@@ -291,6 +291,42 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(br_records.snapshot()["models"], [])
         self.assertEqual(br_records.snapshot()["errors"], ["compressed response metadata unavailable"])
 
+    def test_headerless_sse_sniffing_handles_tiny_chunks_bom_and_gzip(self):
+        sse_plain = (
+            b"\xef\xbb\xbf  \n"
+            b"event: response.created\n"
+            b'data: {"type":"response.created","response":{"id":"r1","model":"gpt-6-luna"}}\n\n'
+            b"event: response.completed\n"
+            b'data: {"type":"response.completed","response":{"id":"r1","model":"gpt-6-luna",'
+            b'"usage":{"input_tokens":15,"output_tokens":6}}}\n\n'
+        )
+        records = ResponseMetadata()
+        collector = _BodyMetadata("", records)
+        for offset in range(0, len(sse_plain), 2):
+            collector.feed(sse_plain[offset:offset + 2])
+        collector.finish()
+        snap = records.snapshot()
+        self.assertEqual(snap["source"], "response.model")
+        self.assertEqual(snap["models"], ["gpt-6-luna"])
+        self.assertEqual(len(snap["observations"]), 2)
+        self.assertEqual(snap["observations"][-1]["usage"], {"input_tokens": 15, "output_tokens": 6})
+        self.assertEqual(snap["errors"], [])
+
+        gz_records = ResponseMetadata()
+        gz_collector = _BodyMetadata("", gz_records, "gzip")
+        gz_payload = gzip.compress(sse_plain)
+        for offset in range(0, len(gz_payload), 5):
+            gz_collector.feed(gz_payload[offset:offset + 5])
+        gz_collector.finish()
+        self.assertEqual(gz_records.snapshot()["models"], ["gpt-6-luna"])
+        self.assertEqual(gz_records.snapshot()["errors"], [])
+
+        json_records = ResponseMetadata()
+        json_collector = _BodyMetadata("", json_records)
+        json_collector.feed(b'{"object":"response","id":"r2","model":"gpt-6-luna"}')
+        json_collector.finish()
+        self.assertEqual(json_records.snapshot()["models"], ["gpt-6-luna"])
+
 
 class ProxyTests(unittest.TestCase):
     def fixture(self, body, content_type="text/event-stream", status=200, content_encoding=None):
@@ -307,7 +343,8 @@ class ProxyTests(unittest.TestCase):
                 captured["accept_encoding_all"] = self.headers.get_all("Accept-Encoding")
                 captured["body"] = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 self.send_response(status)
-                self.send_header("Content-Type", content_type)
+                if content_type is not None:
+                    self.send_header("Content-Type", content_type)
                 if content_encoding is not None:
                     self.send_header("Content-Encoding", content_encoding)
                 self.send_header("Content-Length", str(len(body)))
@@ -386,6 +423,22 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(captured["response_content_encoding"], "br")
         self.assertEqual(metadata["models"], [])
         self.assertEqual(metadata["errors"], ["compressed response metadata unavailable"])
+
+    def test_headerless_sse_upstream_preserves_bytes_and_extracts_metadata(self):
+        body = (
+            b"event: response.created\n"
+            b'data: {"type":"response.created","response":{"id":"r1","model":"gpt-6-luna"}}\n\n'
+            b"event: response.completed\n"
+            b'data: {"type":"response.completed","response":{"id":"r1","model":"gpt-6-luna",'
+            b'"usage":{"input_tokens":20,"output_tokens":8}}}\n\n'
+        )
+        status, received, _, metadata = self.forward(body, content_type=None)
+        self.assertEqual(status, 200)
+        self.assertEqual(received, body)
+        self.assertEqual(metadata["source"], "response.model")
+        self.assertEqual(metadata["models"], ["gpt-6-luna"])
+        self.assertEqual(len(metadata["observations"]), 2)
+        self.assertEqual(metadata["errors"], [])
 
     def test_json_and_upstream_error_are_forwarded_without_fabricating_identity(self):
         body = b'{"object":"response","model":"actual","id":"r"}'

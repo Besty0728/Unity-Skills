@@ -68,8 +68,11 @@ class ResponseMetadata:
 
 
 class _BodyMetadata:
+    _SSE_PREFIXES = (b"event:", b"data:", b"id:", b"retry:", b":")
+
     def __init__(self, content_type, metadata, content_encoding=""):
-        self.sse = "text/event-stream" in content_type.lower()
+        self.sse = "text/event-stream" in (content_type or "").lower()
+        self._sniff_sse = not self.sse
         self.metadata = metadata
         self.buffer = bytearray()
         self.data = []
@@ -136,10 +139,28 @@ class _BodyMetadata:
             self._decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
             return self._decompressor.decompress(sample, MAX_METADATA_EVENT + 1)
 
+    def _maybe_sniff_sse(self):
+        raw = bytes(self.buffer)
+        if raw in (b"\xef", b"\xef\xbb"):
+            return
+        if raw.startswith(b"\xef\xbb\xbf"):
+            raw = raw[3:]
+        head = raw.lstrip(b" \t\r\n")
+        if not head:
+            return
+        if any(head.startswith(prefix) for prefix in self._SSE_PREFIXES):
+            self.sse = True
+            self._sniff_sse = False
+            self.buffer = bytearray(head)
+        elif not any(prefix.startswith(head) for prefix in self._SSE_PREFIXES):
+            self._sniff_sse = False
+
     def _feed_plain(self, chunk):
         if self.oversized or not chunk:
             return
         self.buffer.extend(chunk)
+        if self._sniff_sse:
+            self._maybe_sniff_sse()
         if self.sse:
             while b"\n" in self.buffer:
                 line, _, rest = self.buffer.partition(b"\n")
