@@ -34,17 +34,8 @@ SURFACE = {
 
 
 def declarations():
-    out = {}
-    for skill, filename in SURFACE.items():
-        with open(os.path.join(SOURCE_ROOT, filename), encoding="utf-8-sig") as handle:
-            source = handle.read()
-        offset = source.index('[UnitySkill("' + skill + '"')
-        found = re.search(r"public\s+static\s+object\s+\w+\s*\((.*?)\)\s*\{", source[offset:], re.S)
-        if not found:
-            raise AssertionError("C# declaration not found: " + skill)
-        params = re.sub(r"\[SkillParam\(.*?\)\]", "", found.group(1), flags=re.S)
-        out[skill] = set(re.findall(r"\b(?:string|int|bool|float)\??\s+(\w+)", params))
-    return out
+    from .legacy_surface import declarations as checked_declarations
+    return checked_declarations(SURFACE)
 
 
 def short(kind):

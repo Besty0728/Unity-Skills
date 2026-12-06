@@ -16,6 +16,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import compat
+
 RUNNER_AGENT = "UnitySkillsEval"
 SOLVER_AGENT = "SelftestSolver"
 MUTATING_FLAGS = ("mutatesScene", "mutatesAssets", "mayTriggerReload", "mayEnterPlayMode")
@@ -201,31 +203,59 @@ class Client(object):
                 self._schema[skill["name"]] = skill
         return [n for n in missing if n not in self._schema]
 
-    def is_read_only(self, skill):
-        flags = self.schema([skill])[skill].get("flags") or []
+    def is_read_only(self, skill, action=None):
+        meta = self.schema([skill])[skill]
+        if meta.get("actions") is not None:
+            meta = (meta.get("actions") or {}).get(action) or {}
+        flags = meta.get("flags") or []
         return "readOnly" in flags and not any(f in flags for f in MUTATING_FLAGS)
+
+    def _prepare_eval_call(self, skill, args):
+        # Only the evaluator's own calls may use the compatibility bridge. A client
+        # representing the subject must see the editor's real interface unchanged.
+        if self.agent_id not in (RUNNER_AGENT, SOLVER_AGENT):
+            return skill, args, None
+        try:
+            return compat.prepare(self, skill, args)
+        except compat.CompatibilityError as exc:
+            raise RestError("evaluation compatibility: %s" % exc) from exc
+
+    def prepare_eval_steps(self, values):
+        """Only runner-owned batch and private scenario steps go through this adapter."""
+        if self.agent_id not in (RUNNER_AGENT, SOLVER_AGENT):
+            return values
+        try:
+            return compat.steps(self, values)
+        except compat.CompatibilityError as exc:
+            raise RestError("evaluation compatibility: %s" % exc) from exc
 
     def read(self, skill, **args):
         """Call a read-only skill; refuses anything the schema does not mark readOnly."""
-        if not self.is_read_only(skill):
+        actual, body, _ = self._prepare_eval_call(skill, args)
+        if not self.is_read_only(actual, body.get("action")):
             raise RestError("refused non-read-only skill %s" % skill)
-        payload = self.request("POST", "/skill/%s" % skill, args, write=False)
+        payload = self.request("POST", "/skill/%s" % actual, body, write=False)
         return _unwrap(skill, payload)
 
     def read_raw(self, skill, **args):
         """Like read(), but returns the envelope without raising on business errors."""
-        if not self.is_read_only(skill):
+        actual, body, _ = self._prepare_eval_call(skill, args)
+        if not self.is_read_only(actual, body.get("action")):
             raise RestError("refused non-read-only skill %s" % skill)
-        return self.request("POST", "/skill/%s" % skill, args, write=False)
+        return self.request("POST", "/skill/%s" % actual, body, write=False)
 
     def write(self, skill, **args):
         """Runner-side write; business errors raise SkillError, ambiguity raises WriteUncertain."""
-        payload = self.request("POST", "/skill/%s" % skill, args, write=True)
-        return _unwrap(skill, payload)
+        actual, body, result_kind = self._prepare_eval_call(skill, args)
+        payload = self.request("POST", "/skill/%s" % actual, body, write=True)
+        try:
+            return compat.restore_result(result_kind, _unwrap(skill, payload))
+        except compat.CompatibilityError as exc:
+            raise RestError("evaluation compatibility: %s" % exc) from exc
 
     def batch(self, steps, mode=None, continue_on_error=False):
         path = "/skills/batch" + ("?mode=%s" % mode if mode else "")
-        body = {"steps": steps}
+        body = {"steps": self.prepare_eval_steps(steps)}
         if continue_on_error:
             body["continueOnError"] = True
         payload = self.request("POST", path, body, write=True)

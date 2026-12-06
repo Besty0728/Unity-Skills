@@ -784,9 +784,10 @@ def _run_scenario(rt, client, state, definition, ctx):
     steps = spec.get("steps") or []
     timeout = int(spec.get("timeoutSeconds") or 60)
     try:
+        run_steps = client.prepare_eval_steps(steps)
         client.wait_idle(timeout_s=IDLE_TIMEOUT_S)
         _stop_play(client)
-        started = client.write("editor_run_scenario", steps=json.dumps(steps),
+        started = client.write("editor_run_scenario", steps=json.dumps(run_steps),
                                executionMode=spec.get("executionMode") or "play", timeoutSeconds=timeout)
     except SkillError as exc:
         return {"status": "rejected", "passed": False, "error": "%s: %s" % (exc.code, str(exc)[:300]),
@@ -804,9 +805,19 @@ def _run_scenario(rt, client, state, definition, ctx):
         return None, "scenario_infra: job %s: %s" % (job_id, str(exc)[:300])
     store.atomic_write_json(_file(rt, state, "scenario.json"), dict({"schema": 1}, **job))
     data = job.get("resultData") or {}
+    # The raw job above stays intact. Some pinned private verifiers select records by the
+    # skill name in their own scenario definition, so restore that name only in their view.
+    verifier_steps = []
+    for record in data.get("steps") or []:
+        row = dict(record) if isinstance(record, dict) else record
+        index = row.get("index") if isinstance(row, dict) else None
+        if isinstance(index, int) and 0 <= index < len(steps) and isinstance(steps[index], dict) \
+                and isinstance(run_steps[index], dict) and row.get("skill") == run_steps[index].get("skill"):
+            row["skill"] = steps[index].get("skill")
+        verifier_steps.append(row)
     return {"status": data.get("status") or job.get("status"), "passed": data.get("passed"),
             "error": data.get("error") or job.get("error"), "interrupted": bool(data.get("interrupted")),
-            "executionUncertain": bool(data.get("executionUncertain")), "steps": data.get("steps") or [],
+            "executionUncertain": bool(data.get("executionUncertain")), "steps": verifier_steps,
             "compilation": data.get("compilation"), "logWindow": data.get("logWindow")}, None
 
 

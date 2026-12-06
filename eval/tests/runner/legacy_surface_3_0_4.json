@@ -1,0 +1,407 @@
+{
+  "commit": "e14ec13952d2dfcf4a4c2450fcbc17728f8baa08",
+  "skills": {
+    "component_add": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "componentType",
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "component_add_batch": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "items"
+      ]
+    },
+    "component_get_properties": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "componentType",
+        "entityId",
+        "includePrivate",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "component_get_serialized_properties": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "componentType",
+        "entityId",
+        "includeChildren",
+        "includeHidden",
+        "instanceId",
+        "limit",
+        "name",
+        "path"
+      ]
+    },
+    "component_list": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "entityId",
+        "includeProperties",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "component_remove": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "componentIndex",
+        "componentType",
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "component_set_enabled": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "componentType",
+        "enabled",
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "component_set_property": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "assetPath",
+        "componentType",
+        "entityId",
+        "instanceId",
+        "name",
+        "path",
+        "propertyName",
+        "referenceEntityId",
+        "referenceName",
+        "referencePath",
+        "value"
+      ]
+    },
+    "component_set_serialized_property": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "assetPath",
+        "componentType",
+        "entityId",
+        "instanceId",
+        "name",
+        "objectType",
+        "path",
+        "propertyPath",
+        "referenceEntityId",
+        "referenceInstanceId",
+        "referenceName",
+        "referencePath",
+        "value"
+      ]
+    },
+    "component_set_serialized_property_batch": {
+      "file": "ComponentSkills.cs",
+      "params": [
+        "items"
+      ]
+    },
+    "gameobject_create": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "name",
+        "parentEntityId",
+        "parentInstanceId",
+        "parentName",
+        "parentPath",
+        "primitiveType",
+        "rotX",
+        "rotY",
+        "rotZ",
+        "scaleX",
+        "scaleY",
+        "scaleZ",
+        "space",
+        "x",
+        "y",
+        "z"
+      ]
+    },
+    "gameobject_create_batch": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "items"
+      ]
+    },
+    "gameobject_delete": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "gameobject_duplicate": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "gameobject_find": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "component",
+        "layer",
+        "limit",
+        "name",
+        "tag",
+        "useRegex"
+      ]
+    },
+    "gameobject_get_info": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "gameobject_rename": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "name",
+        "newName",
+        "path"
+      ]
+    },
+    "gameobject_set_active": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "active",
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "gameobject_set_parent": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "childEntityId",
+        "childInstanceId",
+        "childName",
+        "childPath",
+        "parentEntityId",
+        "parentInstanceId",
+        "parentName",
+        "parentPath"
+      ]
+    },
+    "gameobject_set_sibling_index": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "entityId",
+        "index",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "gameobject_set_transform": {
+      "file": "GameObjectSkills.cs",
+      "params": [
+        "anchorMaxX",
+        "anchorMaxY",
+        "anchorMinX",
+        "anchorMinY",
+        "anchoredPosX",
+        "anchoredPosY",
+        "entityId",
+        "height",
+        "instanceId",
+        "localPosX",
+        "localPosY",
+        "localPosZ",
+        "name",
+        "path",
+        "pivotX",
+        "pivotY",
+        "posX",
+        "posY",
+        "posZ",
+        "rotX",
+        "rotY",
+        "rotZ",
+        "scaleX",
+        "scaleY",
+        "scaleZ",
+        "sizeDeltaX",
+        "sizeDeltaY",
+        "width"
+      ]
+    },
+    "material_assign": {
+      "file": "MaterialSkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "materialPath",
+        "name",
+        "path"
+      ]
+    },
+    "material_create_batch": {
+      "file": "MaterialSkills.cs",
+      "params": [
+        "items"
+      ]
+    },
+    "material_get_properties": {
+      "file": "MaterialSkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    },
+    "material_set_shader": {
+      "file": "MaterialSkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "name",
+        "path",
+        "shaderName"
+      ]
+    },
+    "prefab_create": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "name",
+        "path",
+        "savePath"
+      ]
+    },
+    "prefab_find_instances": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "includeInactive",
+        "limit",
+        "prefabPath"
+      ]
+    },
+    "prefab_get_hierarchy": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "limit",
+        "prefabPath"
+      ]
+    },
+    "prefab_get_overrides": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "entityId",
+        "includeDetails",
+        "instanceId",
+        "limit",
+        "name",
+        "path"
+      ]
+    },
+    "prefab_get_serialized_properties": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "componentIndex",
+        "componentType",
+        "gameObjectPath",
+        "includeChildren",
+        "includeHidden",
+        "limit",
+        "prefabPath"
+      ]
+    },
+    "prefab_instantiate": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "name",
+        "parentEntityId",
+        "parentInstanceId",
+        "parentName",
+        "parentPath",
+        "prefabPath",
+        "x",
+        "y",
+        "z"
+      ]
+    },
+    "prefab_instantiate_batch": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "items"
+      ]
+    },
+    "prefab_list_components": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "gameObjectPath",
+        "includeHidden",
+        "includeProperties",
+        "prefabPath"
+      ]
+    },
+    "prefab_set_transform": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "anchorMaxX",
+        "anchorMaxY",
+        "anchorMinX",
+        "anchorMinY",
+        "anchoredPosX",
+        "anchoredPosY",
+        "gameObjectPath",
+        "pivotX",
+        "pivotY",
+        "posX",
+        "posY",
+        "posZ",
+        "prefabPath",
+        "rotX",
+        "rotY",
+        "rotZ",
+        "scaleX",
+        "scaleY",
+        "scaleZ",
+        "sizeDeltaX",
+        "sizeDeltaY"
+      ]
+    },
+    "prefab_unpack": {
+      "file": "PrefabSkills.cs",
+      "params": [
+        "completely",
+        "entityId",
+        "instanceId",
+        "name",
+        "path"
+      ]
+    }
+  },
+  "source": "v3.0.4"
+}

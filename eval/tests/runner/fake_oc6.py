@@ -29,37 +29,8 @@ SURFACE = {
 
 
 def declarations():
-    result = {}
-    for skill, filename in SURFACE.items():
-        with open(os.path.join(REPO, "SkillsForUnity", "Editor", "Skills", filename), encoding="utf-8-sig") as stream:
-            source = stream.read()
-        start = source.index('[UnitySkill("' + skill + '"')
-        match = re.search(r"public\s+static\s+object\s+\w+\s*\(", source[start:])
-        if match is None:
-            raise AssertionError("No C# declaration: " + skill)
-        opening = start + match.end() - 1
-        depth, quoted, escaped, closing = 0, False, False, opening
-        for closing in range(opening, len(source)):
-            char = source[closing]
-            if quoted:
-                if escaped:
-                    escaped = False
-                elif char == "\\":
-                    escaped = True
-                elif char == '"':
-                    quoted = False
-                continue
-            if char == '"':
-                quoted = True
-            elif char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-        signature = re.sub(r"\[[^\]]*\]", "", source[opening + 1:closing], flags=re.S)
-        result[skill] = set(re.findall(r"\b(?:string|int|float|bool)\??\s+(\w+)", signature))
-    return result
+    from .legacy_surface import declarations as checked_declarations
+    return checked_declarations(SURFACE)
 
 
 class GateEditor(OpsFakeEditor):
