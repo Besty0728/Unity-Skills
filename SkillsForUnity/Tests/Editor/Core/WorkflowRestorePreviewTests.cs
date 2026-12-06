@@ -60,13 +60,13 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("gameobject_create", Args(("name", "WpKeep"), ("x", 0f)));
-                Call("gameobject_create", Args(("name", "WpDel"), ("x", 1f)));
+                Call("gameobject", Args(("action", "create"), ("name", "WpKeep"), ("x", 0f)));
+                Call("gameobject", Args(("action", "create"), ("name", "WpDel"), ("x", 1f)));
                 Call("workflow_checkpoint", Args(("label", "wpBase")));
-                Call("gameobject_create", Args(("name", "WpNew"), ("x", 2f)));
-                Call("gameobject_set_transform", Args(("name", "WpKeep"), ("posX", 5f)));
-                Call("component_add", Args(("name", "WpKeep"), ("componentType", "BoxCollider")));
-                Call("gameobject_delete", Args(("name", "WpDel")));
+                Call("gameobject", Args(("action", "create"), ("name", "WpNew"), ("x", 2f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "WpKeep"), ("posX", 5f)));
+                Call("component", Args(("action", "add"), ("name", "WpKeep"), ("componentType", "BoxCollider")));
+                Call("gameobject", Args(("action", "delete"), ("name", "WpDel")));
 
                 int checkpoints = WorkflowManager.History.checkpoints.Count;
                 int restores = WorkflowManager.History.restores.Count;
@@ -99,9 +99,9 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("gameobject_create", Args(("name", "WpUser"), ("x", 0f)));
+                Call("gameobject", Args(("action", "create"), ("name", "WpUser"), ("x", 0f)));
                 Call("workflow_checkpoint", Args(("label", "wpUser")));
-                Call("gameobject_set_transform", Args(("name", "WpUser"), ("posX", 5f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "WpUser"), ("posX", 5f)));
                 UserEdit("WpUser", 9f);
 
                 var dry = DryRunJson("workflow_restore", Args(("to", "wpUser")));
@@ -134,14 +134,14 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("gameobject_create", Args(("name", "WpMid"), ("x", 0f)));
-                Call("gameobject_set_transform", Args(("name", "WpMid"), ("posX", 1f)));
-                Call("gameobject_set_transform", Args(("name", "WpMid"), ("posX", 2f)));
-                Call("gameobject_set_transform", Args(("name", "WpMid"), ("posX", 3f)));
+                Call("gameobject", Args(("action", "create"), ("name", "WpMid"), ("x", 0f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "WpMid"), ("posX", 1f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "WpMid"), ("posX", 2f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "WpMid"), ("posX", 3f)));
 
                 // The second of the three transform steps is the middle one.
                 var transforms = WorkflowManager.History.tasks
-                    .Where(task => task.tag == "gameobject_set_transform")
+                    .Where(task => task.tag == "gameobject:set_transform")
                     .OrderBy(task => task.seq)
                     .ToList();
                 var middle = transforms[transforms.Count - 2];
@@ -166,7 +166,7 @@ namespace UnitySkills.Tests.Core
             {
                 Call("workflow_checkpoint", Args(("label", "wpMany")));
                 for (int i = 0; i < 25; i++)
-                    Call("gameobject_create", Args(("name", "WpMany" + i), ("x", (float)i)));
+                    Call("gameobject", Args(("action", "create"), ("name", "WpMany" + i), ("x", (float)i)));
 
                 var dry = DryRunJson("workflow_restore", Args(("to", "wpMany")));
 

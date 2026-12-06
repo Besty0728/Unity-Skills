@@ -126,7 +126,7 @@ namespace UnitySkills.Tests.Core
         /// The "verdict must lead" rule. .NET's own enum-parse failure text is "Requested value 'X' was
         /// not found.", and the router classifies undeclared errors by message pattern, so the not-found
         /// signature in that phrase would grab the classification first, sending the caller off to call
-        /// gameobject_find for an object that was never the problem. The message must start with "Invalid
+        /// gameobject:find for an object that was never the problem. The message must start with "Invalid
         /// value" for the semantic-category verdict to win instead.
         /// </summary>
         [Test]
@@ -257,9 +257,9 @@ namespace UnitySkills.Tests.Core
             long declaredMask = fields
                 .Aggregate(0L, (acc, f) => acc | Convert.ToInt64(f.GetRawConstantValue()));
 
-            Assume.That(liveMask, Is.Not.EqualTo(0L),
-                "Every StaticEditorFlags member is deprecated on this editor; the alias falls back to " +
-                "the full mask and there is nothing to distinguish.");
+            if (liveMask == 0L)
+                Assert.Ignore("Every StaticEditorFlags member is deprecated on this editor; the alias falls back to " +
+                    "the full mask and there is nothing to distinguish.");
             Assert.That(Convert.ToInt64(all), Is.EqualTo(liveMask),
                 $"'Everything' resolved to 0x{Convert.ToInt64(all):X} but the live members OR to " +
                 $"0x{liveMask:X} (all declared members OR to 0x{declaredMask:X}). Folding a deprecated " +
@@ -564,7 +564,7 @@ namespace UnitySkills.Tests.Core
                 "No colon means no members — let it fail as a comma form rather than an empty object.");
         }
 
-        // ---------- component_set_property: value as a JSON object form ----------
+        // ---------- component:set: value as a JSON object form ----------
 
         [Test]
         public void ComponentSetProperty_AcceptsVectorJsonObjectForm()
@@ -574,8 +574,8 @@ namespace UnitySkills.Tests.Core
             {
                 GameObjectFinder.InvalidateCache();
 
-                var response = JObject.Parse(SkillRouter.Execute("component_set_property",
-                    "{\"name\":\"__prop_vec__\",\"componentType\":\"Transform\"," +
+                var response = JObject.Parse(SkillRouter.Execute("component",
+                    "{\"action\":\"set\",\"name\":\"__prop_vec__\",\"componentType\":\"Transform\"," +
                     "\"propertyName\":\"localPosition\",\"value\":\"{\\\"x\\\":1.5,\\\"y\\\":2.5,\\\"z\\\":-3.5}\"}"));
 
                 Assert.That(response["errorCode"], Is.Null,
@@ -598,8 +598,8 @@ namespace UnitySkills.Tests.Core
             {
                 GameObjectFinder.InvalidateCache();
 
-                var response = JObject.Parse(SkillRouter.Execute("component_set_property",
-                    "{\"name\":\"__prop_csv__\",\"componentType\":\"Transform\"," +
+                var response = JObject.Parse(SkillRouter.Execute("component",
+                    "{\"action\":\"set\",\"name\":\"__prop_csv__\",\"componentType\":\"Transform\"," +
                     "\"propertyName\":\"localPosition\",\"value\":\"1.5,2.5,-3.5\"}"));
 
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
@@ -625,14 +625,14 @@ namespace UnitySkills.Tests.Core
             {
                 GameObjectFinder.InvalidateCache();
 
-                var withAlpha = JObject.Parse(SkillRouter.Execute("component_set_property",
-                    "{\"name\":\"__prop_col__\",\"componentType\":\"Light\",\"propertyName\":\"color\"," +
+                var withAlpha = JObject.Parse(SkillRouter.Execute("component",
+                    "{\"action\":\"set\",\"name\":\"__prop_col__\",\"componentType\":\"Light\",\"propertyName\":\"color\"," +
                     "\"value\":\"{\\\"r\\\":1,\\\"g\\\":0,\\\"b\\\":0,\\\"a\\\":0.25}\"}"));
                 Assert.That(withAlpha["errorCode"], Is.Null, withAlpha.ToString(Formatting.None));
                 Assert.That(go.GetComponent<Light>().color.a, Is.EqualTo(0.25f).Within(0.001f));
 
-                var withoutAlpha = JObject.Parse(SkillRouter.Execute("component_set_property",
-                    "{\"name\":\"__prop_col__\",\"componentType\":\"Light\",\"propertyName\":\"color\"," +
+                var withoutAlpha = JObject.Parse(SkillRouter.Execute("component",
+                    "{\"action\":\"set\",\"name\":\"__prop_col__\",\"componentType\":\"Light\",\"propertyName\":\"color\"," +
                     "\"value\":\"{\\\"r\\\":0,\\\"g\\\":1,\\\"b\\\":0}\"}"));
                 Assert.That(withoutAlpha["errorCode"], Is.Null, withoutAlpha.ToString(Formatting.None));
                 Assert.That(go.GetComponent<Light>().color.a, Is.EqualTo(1f).Within(0.001f),
@@ -658,8 +658,8 @@ namespace UnitySkills.Tests.Core
             {
                 GameObjectFinder.InvalidateCache();
 
-                var first = JObject.Parse(SkillRouter.Execute("component_set_property",
-                    "{\"name\":\"__prop_round__\",\"componentType\":\"Transform\"," +
+                var first = JObject.Parse(SkillRouter.Execute("component",
+                    "{\"action\":\"set\",\"name\":\"__prop_round__\",\"componentType\":\"Transform\"," +
                     "\"propertyName\":\"localPosition\",\"value\":\"0.192156866,0.1,-0.3333333\"}"));
                 Assert.That(first["errorCode"], Is.Null, first.ToString(Formatting.None));
 
@@ -672,8 +672,8 @@ namespace UnitySkills.Tests.Core
 
                 // The echo carries parentheses — that's the documented display form, and the parser
                 // accepting it fed back in is the entire point of the round-trip guarantee.
-                var replay = JObject.Parse(SkillRouter.Execute("component_set_property",
-                    "{\"name\":\"__prop_round__\",\"componentType\":\"Transform\"," +
+                var replay = JObject.Parse(SkillRouter.Execute("component",
+                    "{\"action\":\"set\",\"name\":\"__prop_round__\",\"componentType\":\"Transform\"," +
                     "\"propertyName\":\"localPosition\",\"value\":" + JsonConvert.ToString(echo) + "}"));
                 Assert.That(replay["errorCode"], Is.Null,
                     $"valueSet echo '{echo}' was not accepted back as input: {replay.ToString(Formatting.None)}");
@@ -697,8 +697,8 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
                 var before = go.transform.localPosition;
 
-                var response = JObject.Parse(SkillRouter.Execute("component_set_property",
-                    "{\"name\":\"__prop_bad__\",\"componentType\":\"Transform\"," +
+                var response = JObject.Parse(SkillRouter.Execute("component",
+                    "{\"action\":\"set\",\"name\":\"__prop_bad__\",\"componentType\":\"Transform\"," +
                     "\"propertyName\":\"localPosition\",\"value\":\"{\\\"x\\\":oops}\"}"));
 
                 Assert.That(response["errorCode"], Is.Not.Null,

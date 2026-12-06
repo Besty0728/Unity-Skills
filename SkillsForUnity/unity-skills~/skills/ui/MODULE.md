@@ -18,7 +18,7 @@ Unity UGUI and Canvas workflows. This module is separate from UI Toolkit. Parame
 - To delete a UI node, use the [gameobject](../gameobject/MODULE.md) module.
 
 ## Pitfalls
-- `ui_add_canvas`, `ui_create_label`, `ui_create_checkbox` and `ui_set_color` do not exist. Use `ui_create_canvas`, `ui_create_text`, `ui_create_toggle`, and `component_set_property` on `Image` or `Text` (or the dedicated UI property skills).
+- `ui_add_canvas`, `ui_create_label`, `ui_create_checkbox` and `ui_set_color` do not exist. Use `ui_create_canvas`, `ui_create_text`, `ui_create_toggle`, and `component` (`action:"set"`) on `Image` or `Text` (or the dedicated UI property skills).
 - Do not confuse UGUI (`ui`) with UI Toolkit (`uitoolkit`). UXML, USS and UIDocument belong to `uitoolkit`.
 
 ## Skills Overview
@@ -76,6 +76,6 @@ Transport-level codes (COMPILING, RATE_LIMIT and others): [error codes](../../re
 
 | Error | Trigger | Fix |
 |---|---|---|
-| `TARGET_NOT_FOUND` | The parent, UI element, RectTransform, text or image component, or sprite asset was not found. | Locate the element with `ui_find_all` or `gameobject_find`; check sprite paths with `asset_find`. |
+| `TARGET_NOT_FOUND` | The parent, UI element, RectTransform, text or image component, or sprite asset was not found. | Locate the element with `ui_find_all` or `gameobject` (`action:"find"`); check sprite paths with `asset_find`. |
 | `SEMANTIC_INVALID` | An unknown anchor preset, layout type or alignment, or a name with path separators. | Use a valid value from the error (for example `MiddleCenter`, `Vertical`, `TopLeft`) and retry. |
 | `SKILL_ERROR` | A selection-based operation had too few UI elements selected. | Select the required elements in the Hierarchy first. |

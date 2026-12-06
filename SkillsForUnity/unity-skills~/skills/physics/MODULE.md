@@ -13,13 +13,13 @@ Editor-time physics queries (raycast, sphere and box casts, overlap), gravity, P
 - Raycast and cast results use world-space coordinates.
 - `layerMask` on queries is a bit mask (bit n = layer n; for example 256 = layer 8 only), not a layer index. `-1` means all layers.
 - `layer1` and `layer2` on the layer-collision skills are indices 0-31. A name from `layer1Name` / `layer2Name` overrides the index on the same side.
-- Adding physics components belongs to the [component](../component/MODULE.md) module (`component_add` with `Rigidbody`, `BoxCollider`, etc.).
+- Adding physics components belongs to the [component](../component/MODULE.md) module (`component` (`action:"add"`) with `Rigidbody`, `BoxCollider`, etc.).
 
 ## Pitfalls
 - `physics_add_rigidbody`, `physics_add_collider` and `physics_simulate` do not exist.
 - `physics_raycast` returns `collider` (the collider name) and `objectName` (the GameObject name), not `hitObjectName`.
 - A zero direction vector returns `error: "Direction vector cannot be zero"`. Radius and half-extent values must be non-negative.
-- `TARGET_NOT_FOUND` on `physics_set_material` means the target has no `Collider` (add one with `component_add`) or the PhysicMaterial path did not load (check it with `asset_find`).
+- `TARGET_NOT_FOUND` on `physics_set_material` means the target has no `Collider` (add one with `component` (`action:"add"`)) or the PhysicMaterial path did not load (check it with `asset_find`).
 - `physics_create_material` refuses a read-only package (registry, git or built-in) or a path no package owns with `SEMANTIC_INVALID`, before anything is created.
 
 ## Skills

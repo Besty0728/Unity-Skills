@@ -16,7 +16,7 @@ UI Toolkit only: UXML for structure, USS for styling, `UIDocument` for scene att
 - `uitk_create_editor_window` and `uitk_create_runtime_ui` write a `.cs` file and trigger a domain reload. They are refused under Approval and Auto, and a `?mode=transactional` batch that contains either is rejected with `400` before it runs. Call them outside a transactional batch.
 - Version-gated skills and parameters are listed in [version-gates](reference/version-gates.md). Read the minimum Unity version first.
 - `binding-path` on `uitk_add_element` and `uitk_modify_element` is the old SerializedObject editor binding, not runtime data binding. Use `uitk_runtime_binding_add` for runtime binding.
-- For a world-space panel use `uitk_worldspace_panel_create`. Do not add a `PanelRenderer` with `component_add`.
+- For a world-space panel use `uitk_worldspace_panel_create`. Do not add a `PanelRenderer` with `component` (`action:"add"`).
 - Unity 6 world-space panels: create the `PanelSettings` first, then `uitk_worldspace_panel_create` (not `uitk_create_document`).
 - Attach an existing UXML to a scene object with `uitk_create_document` or `uitk_set_document`. For a starter layout, use `uitk_create_from_template`.
 

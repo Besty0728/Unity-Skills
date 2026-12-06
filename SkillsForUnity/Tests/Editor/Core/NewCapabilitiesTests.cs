@@ -17,7 +17,7 @@ namespace UnitySkills.Tests.Core
         [SetUp]
         public void SetUp()
         {
-            // The batch steps here call write-class skills (including gameobject_delete, which never gets through under semi). Force Bypass so the mode gate doesn't silently turn
+            // The batch steps here call write-class skills (including gameobject:delete, which never gets through under semi). Force Bypass so the mode gate doesn't silently turn
             // a step into a MODE_FORBIDDEN no-op -- otherwise the diff assertion would only fail
             // when the persisted EditorPref mode happens to be auto/semi (e.g. on a fresh CI environment).
             _savedMode = SkillsModeManager.CurrentMode;
@@ -466,8 +466,8 @@ namespace UnitySkills.Tests.Core
         public void BatchDiff_CreateThenModify_ReportsOnlyFinalAddedObject()
         {
             var steps = JArray.Parse(@"[
-                { 'skill':'gameobject_create', 'args':{ 'name':'BatchDiffCreated' } },
-                { 'skill':'gameobject_set_transform', 'args':{ 'name':'BatchDiffCreated', 'posX':4 } }
+                { 'skill':'gameobject', 'args':{ 'action':'create', 'name':'BatchDiffCreated' } },
+                { 'skill':'gameobject', 'args':{ 'action':'set_transform', 'name':'BatchDiffCreated', 'posX':4 } }
             ]");
 
             var response = SkillsHttpServer.ExecuteBatchCore(steps, null, false, false, false, "tests", true);
@@ -486,8 +486,8 @@ namespace UnitySkills.Tests.Core
             target.transform.position = Vector3.zero;
             GameObjectFinder.InvalidateCache();
             var steps = JArray.Parse(@"[
-                { 'skill':'gameobject_set_transform', 'args':{ 'name':'BatchDiffExisting', 'posX':2 } },
-                { 'skill':'gameobject_set_transform', 'args':{ 'name':'BatchDiffExisting', 'posX':7 } }
+                { 'skill':'gameobject', 'args':{ 'action':'set_transform', 'name':'BatchDiffExisting', 'posX':2 } },
+                { 'skill':'gameobject', 'args':{ 'action':'set_transform', 'name':'BatchDiffExisting', 'posX':7 } }
             ]");
 
             var response = SkillsHttpServer.ExecuteBatchCore(steps, null, false, false, false, "tests", true);
@@ -511,7 +511,7 @@ namespace UnitySkills.Tests.Core
         {
             new GameObject("BatchDiffDeleted");
             GameObjectFinder.InvalidateCache();
-            var steps = JArray.Parse("[{ 'skill':'gameobject_delete', 'args':{ 'name':'BatchDiffDeleted' } }]");
+            var steps = JArray.Parse("[{ 'skill':'gameobject', 'args':{ 'action':'delete', 'name':'BatchDiffDeleted' } }]");
 
             var response = SkillsHttpServer.ExecuteBatchCore(steps, null, false, false, false, "tests", true);
             var diff = (JObject)response["sceneDiff"];
@@ -527,7 +527,7 @@ namespace UnitySkills.Tests.Core
             var target = new GameObject("BatchDiffPartial");
             GameObjectFinder.InvalidateCache();
             var steps = JArray.Parse(@"[
-                { 'skill':'gameobject_set_transform', 'args':{ 'name':'BatchDiffPartial', 'posX':3 } },
+                { 'skill':'gameobject', 'args':{ 'action':'set_transform', 'name':'BatchDiffPartial', 'posX':3 } },
                 { 'skill':'skill_that_does_not_exist', 'args':{} }
             ]");
 
@@ -544,7 +544,7 @@ namespace UnitySkills.Tests.Core
             var target = new GameObject("BatchDiffRollback");
             GameObjectFinder.InvalidateCache();
             var steps = JArray.Parse(@"[
-                { 'skill':'gameobject_set_transform', 'args':{ 'name':'BatchDiffRollback', 'posX':9 } },
+                { 'skill':'gameobject', 'args':{ 'action':'set_transform', 'name':'BatchDiffRollback', 'posX':9 } },
                 { 'skill':'skill_that_does_not_exist', 'args':{} }
             ]");
 
@@ -560,8 +560,8 @@ namespace UnitySkills.Tests.Core
         public void BatchDiff_ResolvedRefTarget_IsAggregated()
         {
             var steps = JArray.Parse(@"[
-                { 'skill':'gameobject_create', 'args':{ 'name':'BatchDiffRef' } },
-                { 'skill':'gameobject_set_transform', 'args':{
+                { 'skill':'gameobject', 'args':{ 'action':'create', 'name':'BatchDiffRef' } },
+                { 'skill':'gameobject', 'args':{ 'action':'set_transform',
                     'entityId':{ '$ref':'$0.entityId' }, 'posX':6
                 } }
             ]");

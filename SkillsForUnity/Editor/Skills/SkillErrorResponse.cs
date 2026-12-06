@@ -313,7 +313,7 @@ namespace UnitySkills
         // Rule 3a — The target *is already* located; what's missing is the property or field the caller
         // named. Must come before Rule 3, because that rule claims the bare "not found" text: "Property
         // not found: _Cull" would match there and return TARGET_NOT_FOUND, sending the suggested fix to
-        // gameobject_find to hunt for an object that was never the problem, and never pointing at the
+        // gameobject:find to hunt for an object that was never the problem, and never pointing at the
         // property-reading skill it actually needs. It must likewise come before Rule 5 — that rule's
         // ^no [a-z] branch would claim "No color property found on material".
         //
@@ -340,7 +340,7 @@ namespace UnitySkills
         // A bare "shader" would also match "shaders" (GraphicsSettings' plural Always Included Shaders list)
         // and "shader graph property type not found" (an internal type-name lookup failure, not a
         // property that genuinely exists on some material/shader instance) — neither should be routed to
-        // material_get_properties. So we anchor on the singular word to make the plural miss, and exclude
+        // material:get_info. So we anchor on the singular word to make the plural miss, and exclude
         // "property type" to make type-lookup failures miss too; while "Shader Graph property 'x' was not
         // found" (a genuine named-property miss) still matches and keeps its existing routing.
         private static readonly Regex ShaderPropertyPhrase = new Regex(
@@ -383,7 +383,7 @@ namespace UnitySkills
         // "Unknown step 'y'."). Messages like this often quote an inner exception in their second half, and
         // .NET's own enum-parsing failure reads as "Requested value 'X' was not found" — without this
         // handling, that would match the not-found marker first, reporting an invalid enum value as a
-        // missing scene object and sending the caller to gameobject_find.
+        // missing scene object and sending the caller to gameobject:find.
         // Anchored at the start, so only the message's own leading verdict word takes effect, never a
         // phrase buried in a quoted inner-exception text.
         private static readonly Regex LeadingSemanticPattern = new Regex(
@@ -517,13 +517,14 @@ namespace UnitySkills
 
             if (text.Contains("component"))
             {
-                classification.RelatedSkills = new List<string> { "component_list", "gameobject_get_info" };
+                classification.RelatedSkills = new List<string> { "component", "gameobject" };
                 classification.SuggestedFixes = new List<SuggestedFix>
                 {
                     new SuggestedFix
                     {
                         action = "find_target",
-                        skill = "component_list",
+                        skill = "component",
+                        args = new { action = "list" },
                         reason = "List the components actually present on the object, then retry with a name from that list."
                     },
                 };
@@ -545,7 +546,7 @@ namespace UnitySkills
                 return classification;
             }
 
-            // A job id is not a scene object: if we sent the caller to gameobject_find here, it would go
+            // A job id is not a scene object: if we sent the caller to gameobject:find here, it would go
             // hunting through the hierarchy for something that only ever exists in the job table.
             if (text.Contains("job"))
             {
@@ -562,13 +563,14 @@ namespace UnitySkills
                 return classification;
             }
 
-            classification.RelatedSkills = new List<string> { "gameobject_find", "scene_get_hierarchy" };
+            classification.RelatedSkills = new List<string> { "gameobject", "scene_get_hierarchy" };
             classification.SuggestedFixes = new List<SuggestedFix>
             {
                 new SuggestedFix
                 {
                     action = "find_target",
-                    skill = "gameobject_find",
+                    skill = "gameobject",
+                    args = new { action = "find" },
                     reason = "Confirm the target exists in an open scene, then retry with the entityId it returns rather than a name."
                 },
                 new SuggestedFix
@@ -587,8 +589,8 @@ namespace UnitySkills
         /// the caller named just doesn't have it — there's nothing to find, just a parameter to change.
         ///
         /// <para>Which read skill gets recommended depends on the kind of property, and that's the entire
-        /// value of this suggestion: recommending component_get_properties for a shader property would be
-        /// just as useless as the gameobject_find this rule replaces.
+        /// value of this suggestion: recommending component:get for a shader property would be
+        /// just as useless as the gameobject:find this rule replaces.
         /// When the message gives no clue — "Property not found: _Cull" doesn't tell you whether it's a
         /// material or a component — both read skills are given, rather than guessing one.</para>
         /// </summary>
@@ -605,7 +607,7 @@ namespace UnitySkills
             // enum parse failure would get routed to the material-property read skill.
             if (text.Contains("enum value"))
             {
-                classification.RelatedSkills = new List<string> { "component_get_serialized_properties" };
+                classification.RelatedSkills = new List<string> { "component" };
                 classification.SuggestedFixes = new List<SuggestedFix>
                 {
                     new SuggestedFix
@@ -616,7 +618,8 @@ namespace UnitySkills
                     new SuggestedFix
                     {
                         action = "fix_param",
-                        skill = "component_get_serialized_properties",
+                        skill = "component",
+                        args = new { action = "get", serialized = true },
                         reason = "If the accepted names are not enough to tell which property was addressed, list the serialized properties and confirm the propertyPath."
                     },
                 };
@@ -625,16 +628,17 @@ namespace UnitySkills
 
             // Excludes "GraphicsSettings serialized property not found" — that SerializedObject belongs
             // to a project settings asset, not a component, and recommending
-            // component_get_serialized_properties would send the caller to inspect an object that was never involved.
+            // component:get (serialized=true) would send the caller to inspect an object that was never involved.
             if (text.Contains("serialized") && !text.Contains("graphicssettings"))
             {
-                classification.RelatedSkills = new List<string> { "component_get_serialized_properties" };
+                classification.RelatedSkills = new List<string> { "component" };
                 classification.SuggestedFixes = new List<SuggestedFix>
                 {
                     new SuggestedFix
                     {
                         action = "fix_param",
-                        skill = "component_get_serialized_properties",
+                        skill = "component",
+                        args = new { action = "get", serialized = true },
                         reason = "Serialized paths are not the C# member names — list them and retry with an exact propertyPath."
                     },
                 };
@@ -643,27 +647,29 @@ namespace UnitySkills
 
             if (text.Contains("material") || ShaderPropertyPhrase.IsMatch(text))
             {
-                classification.RelatedSkills = new List<string> { "material_get_properties" };
+                classification.RelatedSkills = new List<string> { "material" };
                 classification.SuggestedFixes = new List<SuggestedFix>
                 {
                     new SuggestedFix
                     {
                         action = "fix_param",
-                        skill = "material_get_properties",
+                        skill = "material",
+                        args = new { action = "get_info" },
                         reason = "Shader property names vary by render pipeline (_Color vs _BaseColor). List what this material's shader exposes, then retry with a name from that list."
                     },
                 };
                 return classification;
             }
 
-            classification.RelatedSkills = new List<string> { "component_get_properties", "material_get_properties" };
+            classification.RelatedSkills = new List<string> { "component", "material" };
             classification.SuggestedFixes = new List<SuggestedFix>
             {
                 new SuggestedFix
                 {
                     action = "fix_param",
-                    skill = "component_get_properties",
-                    reason = "The target exists but carries no such property. List the properties it does expose, then retry with one of them — use material_get_properties instead if the target is a material."
+                    skill = "component",
+                    args = new { action = "get" },
+                    reason = "The target exists but carries no such property. List the properties it does expose, then retry with one of them — use material with action=get_info instead if the target is a material."
                 },
             };
             return classification;

@@ -1,6 +1,6 @@
 ### workflow_snapshot_created
 Record a newly created object for undo tracking. Requires an active task (call workflow_task_start first).
-**Note:** `component_add` and `gameobject_create` automatically record created objects, so you typically don't need to call this manually.
+**Note:** `component` (`action:"add"`) and `gameobject` (`action:"create"`) automatically record created objects, so you typically don't need to call this manually.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -12,13 +12,13 @@ Record a newly created object for undo tracking. Requires an active task (call w
 
 **Auto-tracked operations.** The following are recorded automatically while a session or task is active:
 
-- `gameobject_create` / `gameobject_create_batch`
-- `gameobject_duplicate` / `gameobject_duplicate_batch`
-- `component_add` / `component_add_batch`
+- `gameobject` (`action:"create"`, optionally with `items`)
+- `gameobject` (`action:"duplicate"`, optionally with `items`)
+- `component` (`action:"add"`, optionally with `items`)
 - `ui_create_*` (canvas, button, text, image, etc.)
 - `light_create`
-- `prefab_instantiate` / `prefab_instantiate_batch`
-- `material_create` / `material_duplicate`
+- `prefab` (`action:"instantiate"`, optionally with `items`)
+- `material` (`action:"create"`) / `material` (`action:"duplicate"`)
 - `terrain_create`
 - `cinemachine_create_vcam`
 

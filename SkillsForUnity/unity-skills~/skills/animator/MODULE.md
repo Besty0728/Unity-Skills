@@ -20,7 +20,7 @@ Create Animator Controllers, add states, transitions and parameters, assign cont
 
 ## Pitfalls
 - `animator_create_clip` and `animator_add_clip` do not exist: AnimationClips come from the Unity Editor or asset import.
-- `animator_set_speed` does not exist: set the `speed` property with `component_set_property` on the Animator.
+- `animator_set_speed` does not exist: set the `speed` property with `component` (`action:"set"`) on the Animator.
 
 ## Example: setup, then drive at runtime
 

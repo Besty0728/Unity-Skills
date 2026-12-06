@@ -57,8 +57,8 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("gameobject_create", Args(("name", "AsMoved"), ("x", 0f)));
-                Call("gameobject_set_transform", Args(("name", "AsMoved"), ("posX", 3f)));
+                Call("gameobject", Args(("action", "create"), ("name", "AsMoved"), ("x", 0f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "AsMoved"), ("posX", 3f)));
             }
 
             var snapshot = StepSnapshot("AsMoved", SnapshotType.Modified, "Transform");
@@ -92,8 +92,8 @@ namespace UnitySkills.Tests.Core
             string matPath = AssetRoot + "/AsColor.mat";
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("material_create", Args(("name", "AsColor"), ("savePath", matPath)));
-                Call("material_set_color", Args(("path", matPath), ("r", 1f), ("g", 0f), ("b", 0f)));
+                Call("material", Args(("action", "create"), ("name", "AsColor"), ("savePath", matPath)));
+                Call("material", Args(("action", "patch"), ("path", matPath), ("color", new JArray(1f, 0f, 0f))));
             }
 
             var snapshot = Hydrated(WorkflowManager.History.tasks.Last().snapshots
@@ -108,8 +108,8 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("gameobject_create", Args(("name", "AsReplayed"), ("x", 0f)));
-                Call("gameobject_set_transform", Args(("name", "AsReplayed"), ("posX", 2f)));
+                Call("gameobject", Args(("action", "create"), ("name", "AsReplayed"), ("x", 0f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "AsReplayed"), ("posX", 2f)));
             }
             var before = StepSnapshot("AsReplayed", SnapshotType.Modified, "Transform");
             string afterHash = before.afterStateHash;

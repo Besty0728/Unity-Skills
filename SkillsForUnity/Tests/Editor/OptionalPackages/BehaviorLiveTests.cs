@@ -91,7 +91,7 @@ namespace UnitySkills.Tests.OptionalPackages
         public void AgentAdd_ThenAgentGet_ReadsBoundGraph()
         {
             var path = CreateGraph("R6AgentGraph");
-            Ok(Run("gameobject_create", new JObject { ["name"] = "R6BehaviorGo" }));
+            Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6BehaviorGo" }));
 
             var added = Ok(Run("behavior_agent_add", new JObject { ["name"] = "R6BehaviorGo", ["graphAssetPath"] = path }));
             Assert.That(added["componentAdded"]?.Value<bool>(), Is.True, added.ToString());

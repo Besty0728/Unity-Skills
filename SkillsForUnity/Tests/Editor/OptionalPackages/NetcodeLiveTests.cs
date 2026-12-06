@@ -32,7 +32,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void AddNetworkObject_ThenGetNetworkObjectInfo_ReadsBackConfiguredFields()
         {
-            Ok(Run("gameobject_create", new JObject { ["name"] = "R6NetObj" }));
+            Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6NetObj" }));
             var added = Ok(Run("netcode_add_network_object", new JObject
             {
                 ["name"] = "R6NetObj", ["synchronizeTransform"] = true, ["dontDestroyWithOwner"] = true,
@@ -83,8 +83,8 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void AddNetworkRigidbody_ThreeD_RequiresRigidbodyAndNetworkObject()
         {
-            Ok(Run("gameobject_create", new JObject { ["name"] = "R6NetRb3D" }));
-            Ok(Run("component_add", new JObject { ["name"] = "R6NetRb3D", ["componentType"] = "Rigidbody" }));
+            Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6NetRb3D" }));
+            Ok(Run("component", new JObject { ["action"] = "add", ["name"] = "R6NetRb3D", ["componentType"] = "Rigidbody" }));
             Ok(Run("netcode_add_network_object", new JObject { ["name"] = "R6NetRb3D" }));
 
             var result = Ok(Run("netcode_add_network_rigidbody", new JObject { ["name"] = "R6NetRb3D" }));
@@ -96,8 +96,8 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void AddNetworkRigidbody_TwoD_UsesRigidbody2DVariant()
         {
-            Ok(Run("gameobject_create", new JObject { ["name"] = "R6NetRb2D" }));
-            Ok(Run("component_add", new JObject { ["name"] = "R6NetRb2D", ["componentType"] = "Rigidbody2D" }));
+            Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6NetRb2D" }));
+            Ok(Run("component", new JObject { ["action"] = "add", ["name"] = "R6NetRb2D", ["componentType"] = "Rigidbody2D" }));
             Ok(Run("netcode_add_network_object", new JObject { ["name"] = "R6NetRb2D" }));
 
             var result = Ok(Run("netcode_add_network_rigidbody", new JObject
@@ -112,8 +112,8 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void AddNetworkAnimator_RequiresAnimatorAndNetworkObject()
         {
-            Ok(Run("gameobject_create", new JObject { ["name"] = "R6NetAnim" }));
-            Ok(Run("component_add", new JObject { ["name"] = "R6NetAnim", ["componentType"] = "Animator" }));
+            Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6NetAnim" }));
+            Ok(Run("component", new JObject { ["action"] = "add", ["name"] = "R6NetAnim", ["componentType"] = "Animator" }));
             Ok(Run("netcode_add_network_object", new JObject { ["name"] = "R6NetAnim" }));
 
             var result = Ok(Run("netcode_add_network_animator", new JObject { ["name"] = "R6NetAnim" }));

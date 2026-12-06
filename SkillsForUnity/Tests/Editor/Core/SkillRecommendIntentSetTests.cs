@@ -35,46 +35,46 @@ namespace UnitySkills.Tests.Core
 
         private static readonly (string intent, string[] targets)[] Cases =
         {
-            ("set box collider center and size", new[] { "component_set_property", "component_set_property_batch" }),
-            ("set box collider center size on gameobject", new[] { "component_set_property", "component_set_property_batch" }),
-            ("box collider center size", new[] { "component_set_property", "component_get_properties" }),
-            ("set boxcollider properties center size", new[] { "component_set_property" }),
-            ("get box collider properties", new[] { "component_get_properties" }),
-            ("read component properties of a gameobject", new[] { "component_get_properties", "component_list" }),
-            ("set rigidbody mass and use gravity", new[] { "component_set_property", "component_set_property_batch" }),
-            ("add rigidbody component to gameobject", new[] { "component_add" }),
-            ("add component to gameobject and set field value", new[] { "component_add", "component_set_property" }),
-            ("set public field value on a component", new[] { "component_set_property", "component_set_serialized_property" }),
-            ("component set property", new[] { "component_set_property" }),
-            ("set light color and intensity", new[] { "light_set_properties", "component_set_property" }),
+            ("set box collider center and size", new[] { "component:set" }),
+            ("set box collider center size on gameobject", new[] { "component:set" }),
+            ("box collider center size", new[] { "component:set", "component:get" }),
+            ("set boxcollider properties center size", new[] { "component:set" }),
+            ("get box collider properties", new[] { "component:get" }),
+            ("read component properties of a gameobject", new[] { "component:get", "component:list" }),
+            ("set rigidbody mass and use gravity", new[] { "component:set" }),
+            ("add rigidbody component to gameobject", new[] { "component:add" }),
+            ("add component to gameobject and set field value", new[] { "component:add", "component:set" }),
+            ("set public field value on a component", new[] { "component:set" }),
+            ("component set property", new[] { "component:set" }),
+            ("set light color and intensity", new[] { "light_set_properties", "component:set" }),
             ("make point light warm orange intensity 3", new[] { "light_set_properties" }),
             ("get light color intensity", new[] { "light_get_info" }),
-            ("assign material to renderer", new[] { "material_assign", "material_assign_batch" }),
-            ("assign existing material asset to gameobject", new[] { "material_assign", "material_assign_batch" }),
-            ("material color", new[] { "material_set_color" }),
+            ("assign material to renderer", new[] { "material:assign" }),
+            ("assign existing material asset to gameobject", new[] { "material:assign" }),
+            ("material color", new[] { "material:patch" }),
             ("create monobehaviour script", new[] { "script_create", "script_create_batch" }),
             ("create a new MonoBehaviour script file", new[] { "script_create", "script_create_batch" }),
             ("add public field to script", new[] { "script_replace", "script_append" }),
-            ("create empty gameobject with parent and position", new[] { "gameobject_create", "gameobject_create_batch" }),
-            ("create cube under parent at position", new[] { "gameobject_create", "gameobject_create_batch" }),
-            ("set gameobject world position and scale", new[] { "gameobject_set_transform", "gameobject_set_transform_batch" }),
-            ("set transform world position of gameobject", new[] { "gameobject_set_transform", "gameobject_set_transform_batch" }),
-            ("rename gameobject", new[] { "gameobject_rename", "gameobject_rename_batch" }),
-            ("set gameobject inactive", new[] { "gameobject_set_active", "gameobject_set_active_batch" }),
-            ("duplicate gameobject under parent", new[] { "gameobject_duplicate", "gameobject_duplicate_batch" }),
-            ("find gameobject by name", new[] { "gameobject_find", "find_objects_by_name", "scene_find_objects" }),
-            ("find child objects by name under parent", new[] { "gameobject_find", "find_objects_by_name", "gameobject_get_info", "scene_find_objects" }),
-            ("get gameobject info transform and children", new[] { "gameobject_get_info" }),
+            ("create empty gameobject with parent and position", new[] { "gameobject:create" }),
+            ("create cube under parent at position", new[] { "gameobject:create" }),
+            ("set gameobject world position and scale", new[] { "gameobject:set_transform" }),
+            ("set transform world position of gameobject", new[] { "gameobject:set_transform" }),
+            ("rename gameobject", new[] { "gameobject:rename" }),
+            ("set gameobject inactive", new[] { "gameobject:set_active" }),
+            ("duplicate gameobject under parent", new[] { "gameobject:duplicate" }),
+            ("find gameobject by name", new[] { "gameobject:find", "find_objects_by_name", "scene_find_objects" }),
+            ("find child objects by name under parent", new[] { "gameobject:find", "find_objects_by_name", "gameobject:get_info", "scene_find_objects" }),
+            ("get gameobject info transform and children", new[] { "gameobject:get_info" }),
             ("get scene hierarchy", new[] { "scene_get_hierarchy", "scene_get_info" }),
-            ("create prefab", new[] { "prefab_create" }),
+            ("create prefab", new[] { "prefab:create" }),
             ("run test", new[] { "test_run" }),
             ("list installed packages", new[] { "package_list" }),
             ("check if probuilder package is installed", new[] { "package_check", "package_list" }),
             ("set camera field of view", new[] { "camera_set_properties" }),
             ("read current camera properties inspect fov clear flags values", new[] { "camera_get_properties" }),
-            ("设置物体位置", new[] { "gameobject_set_transform", "gameobject_set_transform_batch" }),
-            ("给物体添加组件", new[] { "component_add" }),
-            ("修改材质颜色", new[] { "material_set_color" }),
+            ("设置物体位置", new[] { "gameobject:set_transform" }),
+            ("给物体添加组件", new[] { "component:add" }),
+            ("修改材质颜色", new[] { "material:patch" }),
         };
 
         [Test]
@@ -87,8 +87,8 @@ namespace UnitySkills.Tests.Core
                 if (registered.Length == 0)
                     continue; // optional-package skill absent on this machine; nothing to check
                 var results = Recommend("?intent=" + System.Uri.EscapeDataString(intent) + "&topN=10");
-                if (!results.Take(3).Intersect(registered).Any())
-                    failures.Add($"'{intent}' -> top-10 [{string.Join(", ", results)}], wanted one of [{string.Join(", ", registered)}]");
+                if (!results.Take(3).Any(entry => registered.Any(target => MatchesTarget(entry, target))))
+                    failures.Add($"'{intent}' -> top-10 [{string.Join(", ", results.Select(entry => entry["name"].ToString()))}], wanted one of [{string.Join(", ", registered)}]");
             }
             Assert.That(failures, Is.Empty, string.Join("\n", failures));
         }
@@ -102,12 +102,21 @@ namespace UnitySkills.Tests.Core
             Assert.That(markers, Does.Not.Contain("operation:Modify"));
         }
 
-        private static string[] Recommend(string query)
+        private static bool MatchesTarget(JObject entry, string target)
+        {
+            var parts = target.Split(':');
+            if ((string)entry["name"] != parts[0])
+                return false;
+            return parts.Length == 1 || ((JArray)entry["matchedActions"] ?? new JArray())
+                .Any(action => (string)action == parts[1]);
+        }
+
+        private static JObject[] Recommend(string query)
         {
             var response = JObject.Parse(SkillRouter.GetRecommendations(query));
             Assert.That(response["errorCode"], Is.Null,
                 $"recommend returned an error: {response.ToString(Newtonsoft.Json.Formatting.None)}");
-            return ((JArray)response["results"]).Select(r => r["name"].ToString()).ToArray();
+            return ((JArray)response["results"]).Cast<JObject>().ToArray();
         }
     }
 }

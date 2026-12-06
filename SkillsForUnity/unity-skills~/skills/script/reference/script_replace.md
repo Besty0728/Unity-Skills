@@ -10,4 +10,4 @@ Find and replace inside one script file.
 | `checkCompile` | bool | No | true | Check compilation after replace |
 | `diagnosticLimit` | int | No | 20 | Max compile diagnostics |
 
-**Returns**: `{success, status: "accepted", path, jobId, waitUrl, serverAvailability, replacements}`. `replacements: 0` means nothing matched, yet the file is still rewritten and recompiled.
+**Returns**: `{success, status: "accepted", path, jobId, waitUrl, serverAvailability, replacements, suggestedDocs?}`. `replacements: 0` means nothing matched, yet the file is still rewritten and recompiled.

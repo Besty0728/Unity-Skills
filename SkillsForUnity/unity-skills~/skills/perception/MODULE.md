@@ -20,7 +20,7 @@ Read-only analysis of the open scene, the project and scripts. Parameters come f
 
 ## Routing
 - Current selection, Play Mode or editor state → `editor_get_context`.
-- Object search by name or path → `scene_find_objects` or `gameobject_find`.
+- Object search by name or path → `scene_find_objects` or `gameobject` (`action:"find"`).
 - Script dependency closure → `script_dependency_graph`.
 
 ## Choosing between similar skills

@@ -13,7 +13,7 @@ namespace UnitySkills.Tests.Core
     /// default, true) silently got every item back. They now page whatever verbose says, as
     /// references/protocol-operating-mode.md promises; verbose still governs the automatic truncation alone.
     /// find_objects_by_name declares no offset/limit/verbose, so every one of those keys reaches the envelope.
-    /// A list under another name is paged when it is the only one the skill declares in its Outputs (prefab_find_instances'
+    /// A list under another name is paged when it is the only one the skill declares in its Outputs (prefab:find_instances
     /// instances); with several, the result says why nothing was paged instead of quietly returning everything.
     /// </summary>
     [TestFixture]
@@ -138,7 +138,7 @@ namespace UnitySkills.Tests.Core
             var holder = new GameObject("PagedHolder", typeof(BoxCollider), typeof(Rigidbody));
             GameObjectFinder.InvalidateCache();
 
-            var page = Run("component_list", new JObject { ["name"] = holder.name, ["pageLimit"] = 1 });
+            var page = Run("component", new JObject { ["action"] = "list", ["name"] = holder.name, ["pageLimit"] = 1 });
 
             Assert.That(page["components"], Has.Count.EqualTo(1), page.ToString(Formatting.None));
             Assert.That(page["totalCount"]?.Value<int>(), Is.EqualTo(3));
@@ -165,7 +165,7 @@ namespace UnitySkills.Tests.Core
                     PrefabUtility.InstantiatePrefab(prefab);
                 GameObjectFinder.InvalidateCache();
 
-                var page = Run("prefab_find_instances", new JObject { ["prefabPath"] = prefabPath, ["pageOffset"] = 1, ["pageLimit"] = 1 });
+                var page = Run("prefab", new JObject { ["action"] = "find_instances", ["prefabPath"] = prefabPath, ["pageOffset"] = 1, ["pageLimit"] = 1 });
 
                 Assert.That(page["instances"], Has.Count.EqualTo(1), page.ToString(Formatting.None));
                 Assert.That(page["totalCount"]?.Value<int>(), Is.EqualTo(3));
@@ -189,7 +189,7 @@ namespace UnitySkills.Tests.Core
             new GameObject("PagedChild").transform.SetParent(parent.transform, false);
             GameObjectFinder.InvalidateCache();
 
-            var result = Run("gameobject_get_info", new JObject { ["name"] = "PagedParent", ["pageLimit"] = 1 });
+            var result = Run("gameobject", new JObject { ["action"] = "get_info", ["name"] = "PagedParent", ["pageLimit"] = 1 });
 
             Assert.That(result["pagingIgnored"]?.ToString(), Does.Contain("children").And.Contain("components"), result.ToString(Formatting.None));
             Assert.That(result["isTruncated"], Is.Null);
@@ -204,7 +204,7 @@ namespace UnitySkills.Tests.Core
             var holder = new GameObject("AutoHolder", typeof(BoxCollider), typeof(Rigidbody));
             GameObjectFinder.InvalidateCache();
 
-            var result = Run("component_list", new JObject { ["name"] = holder.name, ["verbose"] = false });
+            var result = Run("component", new JObject { ["action"] = "list", ["name"] = holder.name, ["verbose"] = false });
 
             Assert.That(result["isTruncated"], Is.Null, result.ToString(Formatting.None));
             Assert.That(result["components"], Has.Count.EqualTo(3));

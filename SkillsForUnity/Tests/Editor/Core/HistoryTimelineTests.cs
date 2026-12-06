@@ -96,6 +96,21 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void SummaryUsesTheRecordedActionOperation()
+        {
+            var history = History(checkpoints: new[] { Checkpoint(0) }, steps: new[]
+            {
+                Step(1, tag: "gameobject:delete", target: "Enemy"),
+                Step(2, tag: "gameobject:create", target: "Player"),
+            });
+            Assert.That(Groups(history).Single().SummaryParts, Is.EqualTo(new[]
+            {
+                Part("history_verb_create", "Player"),
+                Part("history_verb_delete", "Enemy"),
+            }));
+        }
+
+        [Test]
         public void SummaryNamesAtMostThreeObjectsPerVerb()
         {
             var history = History(

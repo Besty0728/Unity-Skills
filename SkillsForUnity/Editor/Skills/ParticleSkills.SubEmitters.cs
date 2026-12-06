@@ -154,7 +154,7 @@ namespace UnitySkills
                 if (!childGo.transform.IsChildOf(parentGo.transform))
                 {
                     warnings.Add($"{Codec.Join(entry.Path, "system")}: '{childPath}' is not a child of '{GameObjectFinder.GetPath(parentGo)}'. Unity's Inspector expects sub emitters below the system that triggers them; " +
-                        "this skill never reparents (use gameobject_set_parent if that was the intent).");
+                        "this skill never reparents (use gameobject with action 'set_parent' if that was the intent).");
                 }
             }
 

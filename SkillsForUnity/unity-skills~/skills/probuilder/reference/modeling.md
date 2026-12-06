@@ -92,7 +92,7 @@ Desk assembly under a parent:
 
 ```json
 {"steps":[
- {"skill":"gameobject_create","args":{"name":"Desk_0"}},
+ {"skill":"gameobject","args":{"action":"create","name":"Desk_0"}},
  {"skill":"probuilder_create_batch","args":{"defaultParent":"Desk_0","items":"[{\"shape\":\"Cube\",\"name\":\"Desk_0_Top\",\"sizeX\":1.2,\"sizeY\":0.04,\"sizeZ\":0.6,\"y\":0.73},{\"shape\":\"Cube\",\"name\":\"Desk_0_Leg_FL\",\"sizeX\":0.04,\"sizeY\":0.71,\"sizeZ\":0.04,\"x\":-0.55,\"y\":0.355,\"z\":0.25},{\"shape\":\"Cube\",\"name\":\"Desk_0_Leg_FR\",\"sizeX\":0.04,\"sizeY\":0.71,\"sizeZ\":0.04,\"x\":0.55,\"y\":0.355,\"z\":0.25},{\"shape\":\"Cube\",\"name\":\"Desk_0_Leg_BL\",\"sizeX\":0.04,\"sizeY\":0.71,\"sizeZ\":0.04,\"x\":-0.55,\"y\":0.355,\"z\":-0.25},{\"shape\":\"Cube\",\"name\":\"Desk_0_Leg_BR\",\"sizeX\":0.04,\"sizeY\":0.71,\"sizeZ\":0.04,\"x\":0.55,\"y\":0.355,\"z\":-0.25}]\"}}
 ]}
 ```
@@ -128,4 +128,4 @@ Typical sizes:
 
 ## Mass production
 
-Build one detailed template, then duplicate it with `gameobject_duplicate`, rename each copy with `gameobject_rename` and place it with `gameobject_set_transform`, using the `entityId` returned by each step (`$ref` steps in one batch).
+Build one detailed template, then duplicate it with `gameobject` (`action:"duplicate"`), rename each copy with `gameobject` (`action:"rename"`) and place it with `gameobject` (`action:"set_transform"`), using the `entityId` returned by each step (`$ref` steps in one batch).

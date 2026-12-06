@@ -1,6 +1,7 @@
 ﻿using UnityEngine;
 using UnityEditor;
 using UnityEditorInternal;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
@@ -8,28 +9,268 @@ using Newtonsoft.Json.Linq;
 namespace UnitySkills
 {
     /// <summary>
-    /// GameObject management skills: create, modify, delete, find.
-    /// Supports locating by name, entityId, legacy instanceId, or path.
+    /// Unified GameObject skill (<c>gameobject</c>): create, find, inspect, transform, parent, toggle,
+    /// layer, tag, rename, duplicate, reorder, and delete scene GameObjects (single or atomic <c>items</c> batch).
+    /// Supports locating targets by entityId, legacy instanceId, hierarchy path, or name (with '/' path resolution).
     /// </summary>
     public static class GameObjectSkills
     {
-        private const string TargetNameNote = "Exact name first (case-insensitive; with duplicates the pick is reported in resolutionNotes), else a unique whole-word or substring match; an ambiguous match is an error.";
+        private const string TargetNameNote = "Exact name first (case-insensitive; a name containing '/' is also tried as a hierarchy path; with duplicates the pick is reported in resolutionNotes), else a unique whole-word or substring match; an ambiguous match is an error.";
         private const string TargetPathNote = "Hierarchy path 'Parent/Child' (case-insensitive, scene-name prefix optional). Lookup order entityId > instanceId > path > name; a missed path falls back to name.";
+        private const string BatchItemsNote = "JSON array of per-action item objects (all-or-nothing atomic batch). When supplied, top-level single-target fields are ignored.";
 
-        [UnitySkill("gameobject_create_batch", "Create multiple GameObjects in one call (Efficient). items: JSON array of {name, primitiveType, x, y, z, rotX, rotY, rotZ, scaleX, scaleY, scaleZ, space, parentName, parentPath, parentInstanceId, parentEntityId}. space 'local' (default): x/y/z = localPosition, rot = localEulerAngles; 'world': world position/rotation applied after parenting; scale is always local. parentName/parentPath may name an item earlier in the same call (checked before the scene; the latest match wins). All-or-nothing: if any item fails nothing is created (rolledBack:true, the other items report reverted:true). Results read back position (world), localPosition, rotation (world euler), scale, path, parentPath.",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Create,
-            Tags = new[] { "primitive", "empty", "hierarchy", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true,
+        private static readonly string[] ValidActions =
+        {
+            "create", "find", "get_info", "set_transform", "set_parent", "set_active",
+            "set_layer", "set_tag", "rename", "duplicate", "set_sibling_index", "delete"
+        };
+
+        private static readonly string[] SpaceValues = { "local", "world" };
+
+        [UnitySkill("gameobject",
+            "Manage scene GameObjects via action (create, find, get_info, set_transform, set_parent, set_active, set_layer, set_tag, rename, duplicate, set_sibling_index, delete). Locates targets by entityId > instanceId > path > name (name with '/' resolves as hierarchy path). All write actions accept an atomic items JSON array for batching.",
+            Category = SkillCategory.GameObject,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "gameobject", "hierarchy", "transform", "primitive", "scene", "batch" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path" },
+            TracksWorkflow = true,
+            MutatesScene = true,
             RiskLevel = "medium")]
-        public static object GameObjectCreateBatch(
-            [SkillParam("JSON array of {name, primitiveType?, x/y/z?, rotX/Y/Z?, scaleX/Y/Z? (default 1), space? (local|world), parentName|parentPath|parentInstanceId|parentEntityId?}.")]
-            string items)
+        [SkillAction("create",
+            "Create a GameObject (primitive or empty; supports atomic items batch where later items may parent to earlier ones). x/y/z and rotX/Y/Z are local unless space='world' (applied after parenting); scale is always localScale.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "primitiveType", "x", "y", "z", "parentName", "parentInstanceId", "parentPath", "parentEntityId", "rotX", "rotY", "rotZ", "scaleX", "scaleY", "scaleZ", "space", "items" },
+            RequiredParams = new[] { "name" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "parent", "parentPath", "position", "localPosition", "rotation", "scale" })]
+        [SkillAction("find",
+            "Find GameObjects by name/regex, tag, layer, or component across all loaded scenes (inactive included, except Unity tag lookup).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "useRegex", "tag", "layer", "component", "limit" },
+            Outputs = new[] { "count", "totalMatched", "truncated", "objects" })]
+        [SkillAction("get_info",
+            "Get detailed info about a GameObject (transform, tag, layer, active state, parent, children, components).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "tag", "layer", "isActive", "position", "rotation", "scale", "parent", "parentPath", "childCount", "children", "components" })]
+        [SkillAction("set_transform",
+            "Set world/local transform and optional UI RectTransform properties (supports atomic items batch). posX/Y/Z and rotX/Y/Z are world; localPosX/Y/Z wins on shared axes; scaleX/Y/Z is localScale; omitted axes keep current values.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "posX", "posY", "posZ", "rotX", "rotY", "rotZ", "scaleX", "scaleY", "scaleZ", "localPosX", "localPosY", "localPosZ", "anchoredPosX", "anchoredPosY", "anchorMinX", "anchorMinY", "anchorMaxX", "anchorMaxY", "pivotX", "pivotY", "sizeDeltaX", "sizeDeltaY", "width", "height", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "isUI", "position", "localPosition", "rotation", "scale" })]
+        [SkillAction("set_parent",
+            "Reparent a GameObject (or unparent to scene root when no parent* locator is provided; supports atomic items batch). Target child may be given via shared name/entityId/instanceId/path or child* locators.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "childName", "childInstanceId", "childPath", "childEntityId", "parentName", "parentInstanceId", "parentPath", "parentEntityId", "items" },
+            Outputs = new[] { "child", "childEntityId", "parent", "parentEntityId", "parentPath", "newPath", "position", "localPosition" })]
+        [SkillAction("set_active",
+            "Enable or disable a GameObject (supports atomic items batch).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "active", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "active", "activeInHierarchy" })]
+        [SkillAction("set_layer",
+            "Set a GameObject's layer by defined layer name, optionally recursively for all descendants (supports atomic items batch).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "layer", "recursive", "items" },
+            RequiredParams = new[] { "layer" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "layer" })]
+        [SkillAction("set_tag",
+            "Set a GameObject's tag to an existing registered Tag Manager tag (supports atomic items batch).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "tag", "items" },
+            RequiredParams = new[] { "tag" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "tag" })]
+        [SkillAction("rename",
+            "Rename a GameObject (supports atomic items batch).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "newName", "items" },
+            RequiredParams = new[] { "newName" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "oldName", "newName", "entityId", "instanceId", "path" })]
+        [SkillAction("duplicate",
+            "Duplicate a GameObject as a sibling named <name>_Copy (supports atomic items batch).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "originalName", "copyName", "copyEntityId", "copyInstanceId", "copyPath", "copyParentPath" })]
+        [SkillAction("set_sibling_index",
+            "Set a GameObject's sibling index under its parent or scene root, clamped to valid bounds (supports atomic items batch).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "index", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "path", "parent", "previousIndex", "index", "clamped" })]
+        [SkillAction("delete",
+            "Delete one or more GameObjects (NeverInSemi; supports atomic items batch of locator objects).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "deleted" })]
+        public static object GameObject(
+            [SkillParam("Action: create, find, get_info, set_transform, set_parent, set_active, set_layer, set_tag, rename, duplicate, set_sibling_index, or delete.")]
+            string action,
+            // Shared target locators
+            [SkillParam(TargetNameNote)] string name = null,
+            int instanceId = 0,
+            [SkillParam(TargetPathNote)] string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")] string entityId = null,
+            // Create params
+            [SkillParam("Cube, Sphere, Capsule, Cylinder, Plane or Quad (case-insensitive); omit, or pass Empty/None, for an empty GameObject.")]
+            string primitiveType = null,
+            [SkillParam("Create position X, local to parent unless space='world' (world when unparented).")]
+            float x = 0,
+            [SkillParam("Create position Y, local to parent unless space='world'.")]
+            float y = 0,
+            [SkillParam("Create position Z, local to parent unless space='world'.")]
+            float z = 0,
+            [SkillParam("Coordinate space of create x/y/z and rotX/Y/Z: 'local' (default) or 'world' (applied after parenting). Scale is always localScale.")]
+            string space = "local",
+            // Parent & child locators (create / set_parent)
+            string parentName = null, int parentInstanceId = 0,
+            [SkillParam("Parent hierarchy path, e.g. 'World/Props'. Lookup order: parentEntityId > parentInstanceId > parentPath > parentName; omit all for scene root.")]
+            string parentPath = null, string parentEntityId = null,
+            string childName = null, int childInstanceId = 0, string childPath = null, string childEntityId = null,
+            // Shared create + set_transform rotation / scale (nullable so set_transform keeps omitted axes)
+            [SkillParam("rotX/rotY/rotZ: Euler angles in degrees (local unless space='world' on create; world eulerAngles on set_transform).")]
+            float? rotX = null, float? rotY = null, float? rotZ = null,
+            [SkillParam("scaleX/scaleY/scaleZ: localScale (defaults to 1 on create; omitted axes keep current value on set_transform).")]
+            float? scaleX = null, float? scaleY = null, float? scaleZ = null,
+            // set_transform world/local/UI params
+            [SkillParam("posX/posY/posZ: world position; omitted axes keep their value. localPosX/Y/Z are applied after and win on the same axis.")]
+            float? posX = null, float? posY = null, float? posZ = null,
+            [SkillParam("localPosX/Y/Z: position relative to the parent, applied after posX/Y/Z so it wins on the same axis.")]
+            float? localPosX = null, float? localPosY = null, float? localPosZ = null,
+            [SkillParam("RectTransform only (ignored on non-UI objects): anchoredPosition X/Y, the pivot's offset from the anchor reference point.")]
+            float? anchoredPosX = null, float? anchoredPosY = null,
+            [SkillParam("RectTransform only: anchorMinX/Y and anchorMaxX/Y are 0-1 fractions of the parent rect.")]
+            float? anchorMinX = null, float? anchorMinY = null,
+            float? anchorMaxX = null, float? anchorMaxY = null,
+            [SkillParam("RectTransform only: pivotX/Y are 0-1 fractions of the object's own rect (0.5 = centre).")]
+            float? pivotX = null, float? pivotY = null,
+            [SkillParam("RectTransform only: sizeDeltaX/Y = size relative to the distance between the anchors.")]
+            float? sizeDeltaX = null, float? sizeDeltaY = null,
+            [SkillParam("RectTransform only: width/height set the rect size for the current anchors, applied after sizeDeltaX/Y.")]
+            float? width = null, float? height = null,
+            // find / set_tag / set_layer / set_active / rename / set_sibling_index params
+            bool useRegex = false,
+            [SkillParam("Registered tag name; an unknown tag is rejected. On find, Unity's tag lookup skips inactive objects.")]
+            string tag = null,
+            [SkillParam("Defined layer name as in Tags & Layers (not an integer index); an unknown layer is rejected.")]
+            string layer = null,
+            [SkillParam("Component type name (as in component:add); an unknown type is rejected.")]
+            string component = null,
+            [SkillParam("Max objects returned by find (default 50). truncated=true + totalMatched report any cut.")]
+            int limit = 50,
+            bool active = true,
+            bool recursive = false,
+            string newName = null,
+            int index = 0,
+            // Batch payload
+            [SkillParam(BatchItemsNote)]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            bool hasItems = !string.IsNullOrEmpty(items);
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    if (hasItems) return GameObjectCreateBatch(items);
+                    if (Validate.Required(name, "name") is object createNameErr) return createNameErr;
+                    return GameObjectCreate(name, primitiveType, x, y, z,
+                        parentName, parentInstanceId, parentPath, parentEntityId,
+                        rotX ?? 0f, rotY ?? 0f, rotZ ?? 0f,
+                        scaleX ?? 1f, scaleY ?? 1f, scaleZ ?? 1f, space);
+
+                case "find":
+                    return GameObjectFind(name, useRegex, tag, layer, component, limit);
+
+                case "get_info":
+                    return GameObjectGetInfo(name, instanceId, path, entityId);
+
+                case "set_transform":
+                    return hasItems
+                        ? GameObjectSetTransformBatch(items)
+                        : GameObjectSetTransform(name, instanceId, path,
+                            posX, posY, posZ, rotX, rotY, rotZ, scaleX, scaleY, scaleZ,
+                            localPosX, localPosY, localPosZ,
+                            anchoredPosX, anchoredPosY, anchorMinX, anchorMinY, anchorMaxX, anchorMaxY,
+                            pivotX, pivotY, sizeDeltaX, sizeDeltaY, width, height, entityId);
+
+                case "set_parent":
+                    if (hasItems) return GameObjectSetParentBatch(items);
+                    var (cName, cInstanceId, cPath, cEntityId) = ResolveChildLocator(
+                        childName, childInstanceId, childPath, childEntityId,
+                        name, instanceId, path, entityId);
+                    return GameObjectSetParent(cName, cInstanceId, cPath,
+                        parentName, parentInstanceId, parentPath, cEntityId, parentEntityId);
+
+                case "set_active":
+                    return hasItems
+                        ? GameObjectSetActiveBatch(items)
+                        : GameObjectSetActive(name, instanceId, path, active, entityId);
+
+                case "set_layer":
+                    return hasItems
+                        ? GameObjectSetLayerBatch(items)
+                        : GameObjectSetLayer(name, instanceId, path, layer, recursive, entityId);
+
+                case "set_tag":
+                    return hasItems
+                        ? GameObjectSetTagBatch(items)
+                        : GameObjectSetTag(name, instanceId, path, tag, entityId);
+
+                case "rename":
+                    return hasItems
+                        ? GameObjectRenameBatch(items)
+                        : GameObjectRename(name, instanceId, path, newName, entityId);
+
+                case "duplicate":
+                    return hasItems
+                        ? GameObjectDuplicateBatch(items)
+                        : GameObjectDuplicate(name, instanceId, path, entityId);
+
+                case "set_sibling_index":
+                    return hasItems
+                        ? GameObjectSetSiblingIndexBatch(items)
+                        : GameObjectSetSiblingIndex(name, instanceId, path, index, entityId);
+
+                case "delete":
+                    return hasItems
+                        ? GameObjectDeleteBatch(items)
+                        : GameObjectDelete(name, instanceId, path, entityId);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidActions);
+            }
+        }
+
+        // ============================================================
+        // Action implementations (internal / non-skill C# helpers)
+        // ============================================================
+
+        public static object GameObjectCreateBatch(string items)
         {
             var created = new CreatedInCall();
             return BatchExecutor.Execute<BatchCreateItem>(items, item =>
             {
+                if (Validate.Required(item.name, "name") is object nameErr)
+                    return nameErr;
                 // Everything that can reject the item runs before its object exists, so a failed item never leaves an orphan.
                 if (!TryParseSpace(item.space, out var worldSpace))
                     return SkillParamUtil.InvalidValueError(item.space, "space", SpaceValues, item.name);
@@ -70,34 +311,13 @@ namespace UnitySkills
             public string parentPath { get; set; }
         }
 
-        [UnitySkill("gameobject_create", "Create a new GameObject. primitiveType: Cube, Sphere, Capsule, Cylinder, Plane, Quad, or Empty/null for empty object. x/y/z and rotX/Y/Z are local to the parent unless space='world' (world position/rotation, applied after parenting); scaleX/Y/Z is localScale. Returns read-back position (world), localPosition, rotation (world euler), scale, path, parentPath.",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Create,
-            Tags = new[] { "primitive", "empty", "hierarchy" },
-            // What's listed here must be keys the response actually carries. Writing "gameObject" is wrong —
-            // that's the RequiresInput token name, not a key this skill returns, and it would leave an agent
-            // planning off Outputs waiting on a field that never shows up.
-            // Neither spelling affects chaining: the planner satisfies the "gameObject" token from
-            // name/path/instanceId/entityId in the response, and never reads the literal from Outputs.
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "parent", "parentPath", "position", "localPosition", "rotation", "scale" },
-            TracksWorkflow = true,
-            MutatesScene = true, RiskLevel = "medium")]
         public static object GameObjectCreate(string name,
-            [SkillParam("Cube, Sphere, Capsule, Cylinder, Plane or Quad (case-insensitive); omit it, or pass Empty/None, for an empty GameObject.")]
             string primitiveType = null,
-            [SkillParam("Position X, local to the parent unless space='world' (world when there is no parent).")]
-            float x = 0,
-            [SkillParam("Position Y, local to the parent unless space='world'.")]
-            float y = 0,
-            [SkillParam("Position Z, local to the parent unless space='world'.")]
-            float z = 0,
+            float x = 0, float y = 0, float z = 0,
             string parentName = null, int parentInstanceId = 0,
-            [SkillParam("Parent hierarchy path, e.g. 'World/Props'. Parent lookup order: parentEntityId > parentInstanceId > parentPath > parentName; omit all for a scene-root object.")]
             string parentPath = null, string parentEntityId = null,
-            [SkillParam("rotX/rotY/rotZ: Euler angles in degrees, local to the parent unless space='world'.")]
             float rotX = 0, float rotY = 0, float rotZ = 0,
-            [SkillParam("scaleX/scaleY/scaleZ: localScale; space does not apply to scale.")]
             float scaleX = 1, float scaleY = 1, float scaleZ = 1,
-            [SkillParam("Coordinate space of x/y/z and rotX/rotY/rotZ: 'local' (default) = localPosition/localEulerAngles relative to the parent (same as world when there is no parent); 'world' = world position/rotation, applied after parenting. Scale is always localScale.")]
             string space = "local")
         {
             if (!TryParseSpace(space, out var worldSpace))
@@ -115,14 +335,12 @@ namespace UnitySkills
             return DescribeCreated(go);
         }
 
-        private static readonly string[] SpaceValues = { "local", "world" };
-
         private static bool TryParseSpace(string space, out bool worldSpace)
         {
             worldSpace = false;
-            if (string.IsNullOrEmpty(space) || space.Equals("local", System.StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(space) || space.Equals("local", StringComparison.OrdinalIgnoreCase))
                 return true;
-            worldSpace = space.Equals("world", System.StringComparison.OrdinalIgnoreCase);
+            worldSpace = space.Equals("world", StringComparison.OrdinalIgnoreCase);
             return worldSpace;
         }
 
@@ -132,11 +350,11 @@ namespace UnitySkills
             primitive = null;
             error = null;
             if (string.IsNullOrEmpty(primitiveType) ||
-                primitiveType.Equals("Empty", System.StringComparison.OrdinalIgnoreCase) ||
-                primitiveType.Equals("None", System.StringComparison.OrdinalIgnoreCase))
+                primitiveType.Equals("Empty", StringComparison.OrdinalIgnoreCase) ||
+                primitiveType.Equals("None", StringComparison.OrdinalIgnoreCase))
                 return true;
 
-            if (System.Enum.TryParse<PrimitiveType>(primitiveType, true, out var parsed))
+            if (Enum.TryParse<PrimitiveType>(primitiveType, true, out var parsed))
             {
                 primitive = parsed;
                 return true;
@@ -157,7 +375,7 @@ namespace UnitySkills
             GameObject go;
             if (primitive.HasValue)
             {
-                go = GameObject.CreatePrimitive(primitive.Value);
+                go = UnityEngine.GameObject.CreatePrimitive(primitive.Value);
                 go.name = name;
             }
             else
@@ -188,7 +406,7 @@ namespace UnitySkills
             return go;
         }
 
-        /// <summary>The created object's state read back from its Transform, with the same keys and spaces as gameobject_get_info.</summary>
+        /// <summary>The created object's state read back from its Transform, with the same keys and spaces as gameobject:get_info.</summary>
         private static object DescribeCreated(GameObject go)
         {
             var t = go.transform;
@@ -288,8 +506,8 @@ namespace UnitySkills
                     if (go == null)
                         continue;
                     var actual = GameObjectFinder.GetPath(go);
-                    if (actual.Equals(wanted, System.StringComparison.OrdinalIgnoreCase) ||
-                        (go.scene.name + "/" + actual).Equals(wanted, System.StringComparison.OrdinalIgnoreCase))
+                    if (actual.Equals(wanted, StringComparison.OrdinalIgnoreCase) ||
+                        (go.scene.name + "/" + actual).Equals(wanted, StringComparison.OrdinalIgnoreCase))
                         return go;
                 }
                 return null;
@@ -302,7 +520,7 @@ namespace UnitySkills
                 for (int i = _objects.Count - 1; i >= 0; i--)
                 {
                     var go = _objects[i];
-                    if (go == null || !go.name.Equals(name, System.StringComparison.OrdinalIgnoreCase))
+                    if (go == null || !go.name.Equals(name, StringComparison.OrdinalIgnoreCase))
                         continue;
                     count++;
                     if (match == null)
@@ -311,7 +529,7 @@ namespace UnitySkills
 
                 if (match == null)
                     return null;
-                if (!string.Equals(match.name, name, System.StringComparison.Ordinal))
+                if (!string.Equals(match.name, name, StringComparison.Ordinal))
                     GameObjectFinder.AddResolutionNote($"parent name '{name}' matched '{match.name}' case-insensitively (created earlier in this call, path: {GameObjectFinder.GetPath(match)})");
                 if (count > 1)
                     GameObjectFinder.AddResolutionNote($"parent name '{name}' matches {count} objects created earlier in this call; used the latest (path: {GameObjectFinder.GetPath(match)})");
@@ -319,13 +537,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("gameobject_rename", "Rename a GameObject (supports name/entityId/instanceId/path). Returns, read back from the renamed object: {success, oldName, newName, entityId, instanceId, path}",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "rename", "name", "identity" },
-            Outputs = new[] { "oldName", "newName", "instanceId", "path" },
-            RequiredParams = new[] { "newName" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object GameObjectRename(string name = null, int instanceId = 0, string path = null, string newName = null, string entityId = null)
         {
             if (Validate.Required(newName, "newName") is object err) return err;
@@ -338,25 +549,18 @@ namespace UnitySkills
             Undo.RecordObject(go, "Rename GameObject");
             go.name = newName;
 
-            return new { 
-                success = true, 
-                oldName, 
-                newName = go.name, 
+            return new
+            {
+                success = true,
+                oldName,
+                newName = go.name,
                 entityId = UnityObjectIdUtility.GetEntityId(go),
                 instanceId = UnityObjectIdUtility.GetObjectId(go),
                 path = GameObjectFinder.GetPath(go)
             };
         }
 
-        [UnitySkill("gameobject_rename_batch", "Rename multiple GameObjects in one call (Efficient). items: JSON array of {name, instanceId, path, newName}. Returns array with oldName, newName for each.",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "rename", "name", "identity", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object GameObjectRenameBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, newName}.")]
-            string items)
+        public static object GameObjectRenameBatch(string items)
         {
             return BatchExecutor.Execute<BatchRenameItem>(items, item =>
             {
@@ -371,7 +575,15 @@ namespace UnitySkills
                 Undo.RecordObject(go, "Batch Rename " + go.name);
                 go.name = item.newName;
 
-                return new { success = true, oldName, newName = go.name, entityId = UnityObjectIdUtility.GetEntityId(go), instanceId = UnityObjectIdUtility.GetObjectId(go) };
+                return new
+                {
+                    success = true,
+                    oldName,
+                    newName = go.name,
+                    entityId = UnityObjectIdUtility.GetEntityId(go),
+                    instanceId = UnityObjectIdUtility.GetObjectId(go),
+                    path = GameObjectFinder.GetPath(go)
+                };
             }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(), atomic: true);
         }
 
@@ -384,18 +596,7 @@ namespace UnitySkills
             public string newName { get; set; }
         }
 
-        [UnitySkill("gameobject_delete", "Delete a GameObject (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Delete,
-            Tags = new[] { "destroy", "remove", "hierarchy" },
-            Outputs = new[] { "deleted" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesScene = true, RiskLevel = "medium")]
-        public static object GameObjectDelete(
-            [SkillParam(TargetNameNote)] string name = null,
-            int instanceId = 0,
-            [SkillParam(TargetPathNote)] string path = null,
-            string entityId = null)
+        public static object GameObjectDelete(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
@@ -406,17 +607,7 @@ namespace UnitySkills
             return new { success = true, deleted = deletedName };
         }
 
-        [UnitySkill("gameobject_delete_batch", "Delete multiple GameObjects. items: JSON array of strings (names) or objects {name, instanceId, path}",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Delete,
-            Tags = new[] { "destroy", "remove", "hierarchy", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesScene = true,
-            RiskLevel = "medium")]
-        public static object GameObjectDeleteBatch(
-            [SkillParam("JSON array of names, or of {name|path|instanceId|entityId} objects; the two forms may be mixed.")]
-            string items)
+        public static object GameObjectDeleteBatch(string items)
         {
             if (Validate.RequiredJsonArray(items, "items") is object err) return err;
 
@@ -432,10 +623,10 @@ namespace UnitySkills
                     var deletedName = go.name;
                     if (!WorkflowManager.DeleteSceneObject(go))
                         return new { error = "Failed to capture and delete object" };
-                    return new { target = deletedName, success = true };
+                    return new { target = deletedName, deleted = deletedName, success = true };
                 }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(), atomic: true);
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
                 return new { error = $"Failed to parse items JSON: {ex.Message}" };
             }
@@ -443,10 +634,10 @@ namespace UnitySkills
 
         private static string NormalizeDeleteBatchItems(string items)
         {
-            var tokens = Newtonsoft.Json.Linq.JArray.Parse(items);
+            var tokens = JArray.Parse(items);
             var normalized = tokens.Select(token =>
             {
-                if (token.Type == Newtonsoft.Json.Linq.JTokenType.String)
+                if (token.Type == JTokenType.String)
                     return new BatchDeleteItem { name = token.ToObject<string>() };
 
                 return token.ToObject<BatchDeleteItem>();
@@ -463,23 +654,12 @@ namespace UnitySkills
             public string path { get; set; }
         }
 
-        [UnitySkill("gameobject_find", "Find GameObjects by name/regex, tag, layer, or component in all loaded scenes, inactive ones included. There is no includeInactive or parent filter: for those use batch_query_gameobjects (queryJson includeInactive, parentPath).",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Query,
-            Tags = new[] { "search", "filter", "regex", "tag", "layer" },
-            Outputs = new[] { "count", "totalMatched", "truncated", "objects" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GameObjectFind(
-            [SkillParam("Case-insensitive substring; with useRegex=true a case-sensitive .NET regex.")]
             string name = null,
             bool useRegex = false,
-            [SkillParam("Registered tag name; an unknown one is rejected. With a tag only active objects are found (Unity's tag lookup skips inactive ones).")]
             string tag = null,
-            [SkillParam("Layer name as in Tags & Layers, not an index; an unknown name is rejected with the defined layers.")]
             string layer = null,
-            [SkillParam("Component type name as in component_add; an unknown name is rejected.")]
             string component = null,
-            [SkillParam("Max objects returned. count is how many came back, totalMatched every match; truncated=true means limit cut the list, so raise it to see the rest.")]
             int limit = 50)
         {
             // A tag that isn't registered in TagManager makes GameObject.FindGameObjectsWithTag throw
@@ -488,9 +668,8 @@ namespace UnitySkills
             if (!string.IsNullOrEmpty(tag) && !SkillsCommon.IsTagDefined(tag))
                 return SkillParamUtil.InvalidValueError(tag, "tag", InternalEditorUtility.tags);
 
-            // Same reasoning for layer/component (bugs.md B6): silently skipping an unresolvable
-            // filter used to return every object as if it matched, instead of the empty/narrow
-            // result the caller actually asked for.
+            // Same reasoning for layer/component: silently skipping an unresolvable filter would
+            // return every object as if it matched instead of rejecting the invalid filter.
             if (!string.IsNullOrEmpty(layer) && LayerMask.NameToLayer(layer) < 0)
             {
                 var layerError = JObject.FromObject(SkillParamUtil.InvalidValueError(layer, "layer", SkillsCommon.DefinedLayerNames()));
@@ -498,7 +677,7 @@ namespace UnitySkills
                 return layerError;
             }
 
-            System.Type compType = null;
+            Type compType = null;
             if (!string.IsNullOrEmpty(component))
             {
                 compType = ComponentSkills.FindComponentType(component);
@@ -526,9 +705,9 @@ namespace UnitySkills
             {
                 try
                 {
-                    regex = new System.Text.RegularExpressions.Regex(name, System.Text.RegularExpressions.RegexOptions.None, System.TimeSpan.FromSeconds(1));
+                    regex = new System.Text.RegularExpressions.Regex(name, System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
                 }
-                catch (System.ArgumentException ex)
+                catch (ArgumentException ex)
                 {
                     return new
                     {
@@ -544,7 +723,7 @@ namespace UnitySkills
             // If a tag is given, narrow the scope first with FindGameObjectsWithTag (faster); filtering continues below regardless.
             IEnumerable<GameObject> results;
             if (!string.IsNullOrEmpty(tag))
-                results = GameObject.FindGameObjectsWithTag(tag);
+                results = UnityEngine.GameObject.FindGameObjectsWithTag(tag);
             else
                 results = GameObjectFinder.GetSceneObjects();
 
@@ -553,7 +732,7 @@ namespace UnitySkills
             {
                 results = useRegex
                     ? results.Where(go => regex.IsMatch(go.name))
-                    : results.Where(go => go.name.IndexOf(name, System.StringComparison.OrdinalIgnoreCase) >= 0);
+                    : results.Where(go => go.name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0);
             }
 
             // Re-check the tag again, in case the earlier path took the fallback branch.
@@ -615,37 +794,17 @@ namespace UnitySkills
             return page;
         }
 
-        [UnitySkill("gameobject_set_transform", "Set transform properties (supports name/entityId/instanceId/path). posX/Y/Z = world position, rotX/Y/Z = world euler angles, scaleX/Y/Z = localScale, localPosX/Y/Z = local position (applied after posX/Y/Z, so it wins on the same axis); omitted axes keep their current value. UI/RectTransform also takes anchoredPosX/Y, anchorMinX/Y, anchorMaxX/Y, pivotX/Y, sizeDeltaX/Y, width/height. Returns the read-back position (world), localPosition, rotation (world euler) and scale (local), plus the RectTransform values for UI.",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "transform", "position", "rotation", "scale", "rectTransform" },
-            Outputs = new[] { "instanceId", "position", "rotation", "scale" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object GameObjectSetTransform(
-            [SkillParam(TargetNameNote)] string name = null,
-            int instanceId = 0,
-            [SkillParam(TargetPathNote)] string path = null,
-            // World transform (3D objects)
-            [SkillParam("posX/posY/posZ: world position; omitted axes keep their value. localPosX/Y/Z are applied after and win on the same axis.")]
+            string name = null, int instanceId = 0, string path = null,
             float? posX = null, float? posY = null, float? posZ = null,
-            [SkillParam("rotX/rotY/rotZ: world Euler angles in degrees (transform.eulerAngles); omitted axes keep their value.")]
             float? rotX = null, float? rotY = null, float? rotZ = null,
-            [SkillParam("scaleX/scaleY/scaleZ: localScale (relative to the parent, not world scale).")]
             float? scaleX = null, float? scaleY = null, float? scaleZ = null,
-            // Local transform (shared by 3D and UI)
-            [SkillParam("localPosX/Y/Z: position relative to the parent, applied after posX/Y/Z so it wins on the same axis.")]
             float? localPosX = null, float? localPosY = null, float? localPosZ = null,
-            // RectTransform-specific (UI)
-            [SkillParam("RectTransform only (ignored on non-UI objects): anchoredPosition X/Y, the pivot's offset from the anchor reference point.")]
             float? anchoredPosX = null, float? anchoredPosY = null,
-            [SkillParam("RectTransform only: anchorMinX/Y and anchorMaxX/Y are 0-1 fractions of the parent rect.")]
             float? anchorMinX = null, float? anchorMinY = null,
             float? anchorMaxX = null, float? anchorMaxY = null,
-            [SkillParam("RectTransform only: pivotX/Y are 0-1 fractions of the object's own rect (0.5 = centre).")]
             float? pivotX = null, float? pivotY = null,
-            [SkillParam("RectTransform only: sizeDeltaX/Y = size relative to the distance between the anchors (equals the size when the anchors coincide).")]
             float? sizeDeltaX = null, float? sizeDeltaY = null,
-            [SkillParam("RectTransform only: width/height set the rect size for the current anchors, applied after sizeDeltaX/Y.")]
             float? width = null, float? height = null,
             string entityId = null)
         {
@@ -724,17 +883,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("gameobject_set_transform_batch", "Set transform properties for multiple objects (Efficient). items: JSON array of {name, instanceId, path, entityId, posX/Y/Z, rotX/Y/Z, scaleX/Y/Z, localPosX/Y/Z, anchoredPosX/Y, anchorMinX/Y, anchorMaxX/Y, pivotX/Y, sizeDeltaX/Y, width, height}, with the same spaces as gameobject_set_transform (pos/rot world, scale local, localPos wins on the same axis). If any item fails the whole call is rolled back (rolledBack:true, the other items report reverted:true). Each result reads back position (world; legacy alias pos), localPosition, rotation and scale.",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "transform", "position", "rotation", "scale", "batch" },
-            // Only list the outer envelope's keys, echoed per item inside results[]. Declaring entityId
-            // here would mislead a chaining planner into thinking this skill produces a top-level entityId.
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object GameObjectSetTransformBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, posX/Y/Z?, rotX/Y/Z?, scaleX/Y/Z?, localPosX/Y/Z?, anchoredPosX/Y?, anchorMinX/Y?, anchorMaxX/Y?, pivotX/Y?, sizeDeltaX/Y?, width?, height?}.")]
-            string items)
+        public static object GameObjectSetTransformBatch(string items)
         {
             return BatchExecutor.Execute<BatchTransformItem>(items, item =>
             {
@@ -775,8 +924,8 @@ namespace UnitySkills
 
                     EditorUtility.SetDirty(rt);
 
-                    // Echo back every field this call can write, matching gameobject_set_transform's two response shapes.
-                    // pos is the legacy name of position (world), kept for existing callers.
+                    // Echo back every field this call can write, matching set_transform's two response shapes.
+                    // pos is kept alongside position (world) for existing callers.
                     return new
                     {
                         success = true,
@@ -837,7 +986,7 @@ namespace UnitySkills
             public float? localPosY { get; set; }
             public float? localPosZ { get; set; }
 
-            // RectTransform（UI）
+            // RectTransform (UI)
             public float? anchoredPosX { get; set; }
             public float? anchoredPosY { get; set; }
             public float? anchorMinX { get; set; }
@@ -866,18 +1015,12 @@ namespace UnitySkills
             return true;
         }
 
-        [UnitySkill("gameobject_duplicate", "Duplicate a GameObject (supports name/entityId/instanceId/path) as a sibling named <name>_Copy. Returns, read back from the copy: originalName, copyName, copyEntityId, copyInstanceId, copyPath, copyParentPath",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Create,
-            Tags = new[] { "duplicate", "copy", "clone", "hierarchy" },
-            Outputs = new[] { "copyName", "copyEntityId", "copyInstanceId", "copyPath", "copyParentPath" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object GameObjectDuplicate(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
-            var copy = Object.Instantiate(go, go.transform.parent);
+            var copy = UnityEngine.Object.Instantiate(go, go.transform.parent);
             copy.name = go.name + "_Copy";
             Undo.RegisterCreatedObjectUndo(copy, "Duplicate " + go.name);
             WorkflowManager.SnapshotObject(copy, SnapshotType.Created);
@@ -901,22 +1044,14 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("gameobject_duplicate_batch", "Duplicate multiple GameObjects in one call (Efficient). items: JSON array of {name, instanceId, path, entityId}. Each result carries originalName, copyName, copyEntityId, copyInstanceId, copyPath, copyParentPath; if any item fails the whole call is rolled back (rolledBack:true, the other items report reverted:true).",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Create,
-            Tags = new[] { "duplicate", "copy", "clone", "hierarchy", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object GameObjectDuplicateBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId}.")]
-            string items)
+        public static object GameObjectDuplicateBatch(string items)
         {
             return BatchExecutor.Execute<BatchDuplicateItem>(items, item =>
             {
                 var (go, error) = GameObjectFinder.FindOrError(item.name, item.instanceId, item.path, entityId: item.entityId);
                 if (error != null) return new { error = "Object not found", target = item.name ?? item.path ?? item.entityId };
 
-                var copy = Object.Instantiate(go, go.transform.parent);
+                var copy = UnityEngine.Object.Instantiate(go, go.transform.parent);
                 copy.name = go.name + "_Copy";
                 Undo.RegisterCreatedObjectUndo(copy, "Batch Duplicate " + go.name);
                 WorkflowManager.SnapshotObject(copy, SnapshotType.Created);
@@ -934,16 +1069,19 @@ namespace UnitySkills
             public string path { get; set; }
         }
 
-        [UnitySkill("gameobject_set_parent", "Set the parent of a GameObject (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "parent", "hierarchy", "reparent" },
-            Outputs = new[] { "child", "parent", "newPath", "parentPath", "position", "localPosition" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
+        private static (string name, int instanceId, string path, string entityId) ResolveChildLocator(
+            string childName, int childInstanceId, string childPath, string childEntityId,
+            string fallbackName, int fallbackInstanceId, string fallbackPath, string fallbackEntityId)
+        {
+            bool hasChild = !string.IsNullOrEmpty(childEntityId) || childInstanceId != 0 ||
+                            !string.IsNullOrEmpty(childPath) || !string.IsNullOrEmpty(childName);
+            return hasChild
+                ? (childName, childInstanceId, childPath, childEntityId)
+                : (fallbackName, fallbackInstanceId, fallbackPath, fallbackEntityId);
+        }
+
         public static object GameObjectSetParent(string childName = null, int childInstanceId = 0, string childPath = null,
-            string parentName = null, int parentInstanceId = 0,
-            [SkillParam("New parent's hierarchy path; omit every parent* locator to move the child to the scene root. The child keeps its world position and rotation.")]
-            string parentPath = null,
+            string parentName = null, int parentInstanceId = 0, string parentPath = null,
             string childEntityId = null, string parentEntityId = null)
         {
             var (child, childError) = GameObjectFinder.FindOrError(childName, childInstanceId, childPath, entityId: childEntityId);
@@ -969,7 +1107,8 @@ namespace UnitySkills
                 return ReparentRefusedError(child, parent);
 
             var t = child.transform;
-            return new {
+            return new
+            {
                 success = true,
                 child = child.name,
                 childEntityId = UnityObjectIdUtility.GetEntityId(child),
@@ -985,22 +1124,17 @@ namespace UnitySkills
         /// <summary>
         /// Reparenting an existing (prefab-sourced) child of a Prefab instance to a destination
         /// outside that instance isn't a supported override -- Unity's own SetParent refuses it and
-        /// logs an error (bugs.md B12/read-back matrix). Checking this before calling
-        /// SetTransformParent turns that into a clean structured error instead of an editor LogError
-        /// plus a silent no-op reported as success:true. The instance root itself, and any reparent
-        /// that stays inside the same instance, are unaffected.
+        /// logs an error. Checking this before calling SetTransformParent turns that into a clean
+        /// structured error instead of an editor LogError plus a silent no-op reported as success:true.
+        /// The instance root itself, added overrides, and any reparent that stays inside the same
+        /// instance are unaffected.
         /// </summary>
-        private static bool TryBlockedByPrefabStructure(GameObject child, GameObject newParentOrNull, out object error)
+        internal static bool TryBlockedByPrefabStructure(GameObject child, GameObject newParentOrNull, out object error)
         {
             error = null;
             if (!PrefabUtility.IsPartOfPrefabInstance(child))
                 return false;
 
-            // A GameObject the user added under a Prefab instance (not part of the Prefab asset
-            // itself) is a supported override, and Unity does let it be reparented, including out
-            // of the instance -- only a member the Prefab asset actually defines is structurally
-            // fixed. IsPartOfPrefabInstance alone can't tell the two apart, so an added object must
-            // be excluded here or this guard would reject a reparent Unity would actually allow.
             if (PrefabUtility.IsAddedGameObjectOverride(child))
                 return false;
 
@@ -1021,7 +1155,7 @@ namespace UnitySkills
                 target = child.name,
                 suggestedFixes = new object[]
                 {
-                    new { action = "fix_param", skill = "prefab_unpack", reason = "Unpack the Prefab instance, then reparent freely." }
+                    new { action = "fix_param", skill = "prefab", args = new { action = "unpack" }, reason = "Unpack the Prefab instance, then reparent freely." }
                 }
             };
             return true;
@@ -1041,19 +1175,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("gameobject_get_info", "Get detailed info about a GameObject (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Query,
-            Tags = new[] { "inspect", "info", "details", "components" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "tag", "layer", "isActive",
-                "position", "rotation", "scale", "parent", "parentPath", "childCount", "children", "components" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object GameObjectGetInfo(
-            [SkillParam(TargetNameNote)] string name = null,
-            int instanceId = 0,
-            [SkillParam(TargetPathNote)] string path = null,
-            string entityId = null)
+        public static object GameObjectGetInfo(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
@@ -1099,13 +1221,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("gameobject_set_sibling_index", "Set a GameObject's sibling index — its position among the children of its parent, or among the scene's root objects when it has no parent (supports name/entityId/instanceId/path). index is clamped into the valid range and the response reports clamped=true when that happened.",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "sibling", "order", "reorder", "hierarchy" },
-            Outputs = new[] { "name", "index", "previousIndex", "clamped" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true,
-            MutatesScene = true)]
         public static object GameObjectSetSiblingIndex(string name = null, int instanceId = 0, string path = null, int index = 0, string entityId = null)
         {
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
@@ -1132,12 +1247,45 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("gameobject_set_active", "Enable or disable a GameObject (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "active", "enable", "disable", "visibility" },
-            Outputs = new[] { "name", "active", "activeInHierarchy" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
+        public static object GameObjectSetSiblingIndexBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchSetSiblingIndexItem>(items, item =>
+            {
+                var (go, error) = GameObjectFinder.FindOrError(item.name, item.instanceId, item.path, entityId: item.entityId);
+                if (error != null) return new { error = "Object not found", target = item.name ?? item.path ?? item.entityId };
+
+                var t = go.transform;
+                int siblingCount = t.parent != null ? t.parent.childCount : go.scene.rootCount;
+                int previousIndex = t.GetSiblingIndex();
+                int clampedIndex = Mathf.Clamp(item.index, 0, siblingCount - 1);
+
+                WorkflowManager.SnapshotObject(t);
+                Undo.SetSiblingIndex(t, clampedIndex, "Batch Set Sibling Index");
+
+                return new
+                {
+                    success = true,
+                    target = go.name,
+                    name = go.name,
+                    entityId = UnityObjectIdUtility.GetEntityId(go),
+                    path = GameObjectFinder.GetPath(go),
+                    parent = t.parent != null ? t.parent.name : "(scene root)",
+                    previousIndex,
+                    index = t.GetSiblingIndex(),
+                    clamped = clampedIndex != item.index
+                };
+            }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(), atomic: true);
+        }
+
+        private class BatchSetSiblingIndexItem
+        {
+            public string name { get; set; }
+            public string entityId { get; set; }
+            public int instanceId { get; set; }
+            public string path { get; set; }
+            public int index { get; set; }
+        }
+
         public static object GameObjectSetActive(string name = null, int instanceId = 0, string path = null, bool active = true, string entityId = null)
         {
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
@@ -1150,15 +1298,7 @@ namespace UnitySkills
             return new { success = true, name = go.name, entityId = UnityObjectIdUtility.GetEntityId(go), active = go.activeSelf, activeInHierarchy = go.activeInHierarchy };
         }
 
-        [UnitySkill("gameobject_set_active_batch", "Enable or disable multiple GameObjects. items: JSON array of {name, active}",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "active", "enable", "disable", "visibility", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object GameObjectSetActiveBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, active? (default true)}.")]
-            string items)
+        public static object GameObjectSetActiveBatch(string items)
         {
             return BatchExecutor.Execute<BatchSetActiveItem>(items, item =>
             {
@@ -1181,24 +1321,63 @@ namespace UnitySkills
             public bool active { get; set; } = true;
         }
 
-        [UnitySkill("gameobject_set_layer_batch", "Set layer for multiple GameObjects. items: JSON array of {name, layer, recursive}",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "layer", "rendering", "physics", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object GameObjectSetLayerBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, layer (layer name), recursive? (default false)}.")]
-            string items)
+        public static object GameObjectSetLayer(string name = null, int instanceId = 0, string path = null, string layer = null, bool recursive = false, string entityId = null)
+        {
+            if (Validate.Required(layer, "layer") is object reqErr) return reqErr;
+
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
+            if (error != null) return error;
+
+            int layerId = LayerMask.NameToLayer(layer);
+            if (layerId == -1)
+            {
+                var layerError = JObject.FromObject(SkillParamUtil.InvalidValueError(layer, "layer", SkillsCommon.DefinedLayerNames()));
+                layerError["retryStrategy"] = SkillErrorResponse.RetryFixAndRetry;
+                return layerError;
+            }
+
+            WorkflowManager.SnapshotObject(go);
+            Undo.RecordObject(go, "Set Layer");
+            go.layer = layerId;
+
+            int childrenUpdated = 0;
+            if (recursive)
+            {
+                foreach (Transform child in go.GetComponentsInChildren<Transform>(true))
+                {
+                    if (child.gameObject == go) continue;
+                    WorkflowManager.SnapshotObject(child.gameObject);
+                    Undo.RecordObject(child.gameObject, "Set Layer Recursive");
+                    child.gameObject.layer = layerId;
+                    childrenUpdated++;
+                }
+            }
+
+            var result = new Dictionary<string, object>
+            {
+                ["success"] = true,
+                ["name"] = go.name,
+                ["entityId"] = UnityObjectIdUtility.GetEntityId(go),
+                ["layer"] = LayerMask.LayerToName(go.layer),
+            };
+            if (recursive)
+                result["childrenUpdated"] = childrenUpdated;
+            return result;
+        }
+
+        public static object GameObjectSetLayerBatch(string items)
         {
             return BatchExecutor.Execute<BatchSetLayerItem>(items, item =>
             {
                 var (go, error) = GameObjectFinder.FindOrError(item.name, item.instanceId, item.path, entityId: item.entityId);
                 if (error != null) return new { error = "Object not found", target = item.name ?? item.path ?? item.entityId };
 
+                if (string.IsNullOrEmpty(item.layer))
+                    return new { error = "layer is required", target = go.name };
+
                 int layerId = LayerMask.NameToLayer(item.layer);
                 if (layerId == -1)
-                    return new { error = $"Layer not found: {item.layer}" };
+                    return new { error = $"Layer not found: {item.layer}", target = go.name };
 
                 WorkflowManager.SnapshotObject(go);
                 Undo.RecordObject(go, "Batch Set Layer");
@@ -1210,13 +1389,15 @@ namespace UnitySkills
                     foreach (Transform child in go.GetComponentsInChildren<Transform>(true))
                     {
                         if (child.gameObject == go) continue;
+                        WorkflowManager.SnapshotObject(child.gameObject);
                         Undo.RecordObject(child.gameObject, "Batch Set Layer Recursive");
                         child.gameObject.layer = layerId;
                         childrenUpdated++;
                     }
                 }
 
-                var result = new Dictionary<string, object> {
+                var result = new Dictionary<string, object>
+                {
                     ["target"] = go.name,
                     ["entityId"] = UnityObjectIdUtility.GetEntityId(go),
                     ["success"] = true,
@@ -1238,24 +1419,31 @@ namespace UnitySkills
             public bool recursive { get; set; } = false;
         }
 
-        [UnitySkill("gameobject_set_tag_batch", "Set tag for multiple GameObjects. items: JSON array of {name, tag}",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "tag", "identity", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object GameObjectSetTagBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, tag}; the tag must already exist in the Tag Manager.")]
-            string items)
+        public static object GameObjectSetTag(string name = null, int instanceId = 0, string path = null, string tag = null, string entityId = null)
+        {
+            if (Validate.Required(tag, "tag") is object reqErr) return reqErr;
+
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
+            if (error != null) return error;
+
+            if (!SkillsCommon.IsTagDefined(tag))
+                return SkillParamUtil.InvalidValueError(tag, "tag", InternalEditorUtility.tags, go.name);
+
+            WorkflowManager.SnapshotObject(go);
+            Undo.RecordObject(go, "Set Tag");
+            go.tag = tag;
+            return new { success = true, name = go.name, entityId = UnityObjectIdUtility.GetEntityId(go), tag = go.tag };
+        }
+
+        public static object GameObjectSetTagBatch(string items)
         {
             return BatchExecutor.Execute<BatchSetTagItem>(items, item =>
             {
                 var (go, error) = GameObjectFinder.FindOrError(item.name, item.instanceId, item.path, entityId: item.entityId);
                 if (error != null) return new { error = "Object not found", target = item.name ?? item.path ?? item.entityId };
 
-                // Assigning an unregistered tag to go.tag fails silently in the editor (the assignment
-                // is a no-op, the object keeps its original tag) without throwing, so an entry with a
-                // misspelled tag must be explicitly rejected rather than reported as success:true.
+                // Assigning an unregistered tag to go.tag fails silently in the editor (no-op) without throwing,
+                // so a misspelled tag must be rejected explicitly rather than reported as success:true.
                 string target = item.name ?? item.path ?? item.entityId;
                 if (!SkillsCommon.IsTagDefined(item.tag))
                     return SkillParamUtil.InvalidValueError(item.tag, "tag", InternalEditorUtility.tags, target);
@@ -1276,20 +1464,17 @@ namespace UnitySkills
             public string tag { get; set; }
         }
 
-        [UnitySkill("gameobject_set_parent_batch", "Set parent for multiple GameObjects. items: JSON array of {childName, parentName, ...}",
-            Category = SkillCategory.GameObject, Operation = SkillOperation.Modify,
-            Tags = new[] { "parent", "hierarchy", "reparent", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object GameObjectSetParentBatch(
-            [SkillParam("JSON array of {childName|childPath|childInstanceId|childEntityId, parentName|parentPath|parentInstanceId|parentEntityId?}; no parent locator = scene root.")]
-            string items)
+        public static object GameObjectSetParentBatch(string items)
         {
             return BatchExecutor.Execute<BatchSetParentItem>(items, item =>
             {
-                var (child, childError) = GameObjectFinder.FindOrError(item.childName, item.childInstanceId, item.childPath, entityId: item.childEntityId);
-                if (childError != null) return new { error = "Child object not found", target = item.childName ?? item.childPath ?? item.childEntityId };
+                var (cName, cInstanceId, cPath, cEntityId) = ResolveChildLocator(
+                    item.childName, item.childInstanceId, item.childPath, item.childEntityId,
+                    item.name, item.instanceId, item.path, item.entityId);
+                var targetLabel = cName ?? cPath ?? cEntityId;
+
+                var (child, childError) = GameObjectFinder.FindOrError(cName, cInstanceId, cPath, entityId: cEntityId);
+                if (childError != null) return new { error = "Child object not found", target = targetLabel };
 
                 GameObject parentGo = null;
                 Transform parent = null;
@@ -1297,7 +1482,7 @@ namespace UnitySkills
                 {
                     var (foundParentGo, parentError) = GameObjectFinder.FindOrError(item.parentName, item.parentInstanceId, item.parentPath, entityId: item.parentEntityId);
                     if (parentError != null)
-                        return new { error = $"Parent not found: {item.parentName ?? item.parentPath ?? item.parentEntityId}", target = item.childName ?? item.childPath ?? item.childEntityId };
+                        return new { error = $"Parent not found: {item.parentName ?? item.parentPath ?? item.parentEntityId}", target = targetLabel };
                     parentGo = foundParentGo;
                     parent = parentGo.transform;
                 }
@@ -1319,14 +1504,19 @@ namespace UnitySkills
                     success = true,
                     parent = t.parent != null ? t.parent.name : "(root)",
                     parentPath = t.parent != null ? GameObjectFinder.GetPath(t.parent.gameObject) : null,
+                    newPath = GameObjectFinder.GetPath(child),
                     position = new { x = t.position.x, y = t.position.y, z = t.position.z },
                     localPosition = new { x = t.localPosition.x, y = t.localPosition.y, z = t.localPosition.z },
                 };
-            }, item => item.childName ?? item.childPath ?? item.childEntityId, atomic: true);
+            }, item => item.childName ?? item.childPath ?? item.childEntityId ?? item.name ?? item.path ?? item.entityId, atomic: true);
         }
 
         private class BatchSetParentItem
         {
+            public string name { get; set; }
+            public string entityId { get; set; }
+            public int instanceId { get; set; }
+            public string path { get; set; }
             public string childName { get; set; }
             public string childEntityId { get; set; }
             public int childInstanceId { get; set; }

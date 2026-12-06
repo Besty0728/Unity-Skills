@@ -153,9 +153,9 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("gameobject_create", Args(("name", "WmMove"), ("x", 0f)));
+                Call("gameobject", Args(("action", "create"), ("name", "WmMove"), ("x", 0f)));
                 Call("workflow_checkpoint", Args(("label", "wmMove")));
-                Call("gameobject_set_transform", Args(("name", "WmMove"), ("posX", 5f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "WmMove"), ("posX", 5f)));
             }
             UserEditPosition("WmMove", 9f);
             UserEditPosition("WmMove", 5f);
@@ -175,10 +175,10 @@ namespace UnitySkills.Tests.Core
             Color original;
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("material_create", Args(("name", "WmMat"), ("savePath", matPath)));
+                Call("material", Args(("action", "create"), ("name", "WmMat"), ("savePath", matPath)));
                 original = MaterialColour(matPath);
                 Call("workflow_checkpoint", Args(("label", "wmMat")));
-                Call("material_set_color", Args(("path", matPath), ("r", 0.2f), ("g", 0.2f), ("b", 0.2f), ("a", 1f)));
+                Call("material", Args(("action", "patch"), ("path", matPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
             }
             // Unity re-saves the material outside any REST call, which changes the file's fingerprint but not its state.
             AssetDatabase.SaveAssets();
@@ -226,9 +226,9 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("gameobject_create", Args(("name", "WmOld"), ("x", 0f)));
+                Call("gameobject", Args(("action", "create"), ("name", "WmOld"), ("x", 0f)));
                 Call("workflow_checkpoint", Args(("label", "wmOld")));
-                Call("gameobject_set_transform", Args(("name", "WmOld"), ("posX", 5f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "WmOld"), ("posX", 5f)));
                 // A step recorded before after-states existed.
                 foreach (var snapshot in WorkflowManager.History.tasks.Last().snapshots)
                     snapshot.afterStateHash = null;

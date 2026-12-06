@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?style=for-the-badge&logo=unity" alt="Unity">
-  <img src="https://img.shields.io/badge/Skills-873-green?style=for-the-badge" alt="Skills">
+  <img src="https://img.shields.io/badge/Skills-780-green?style=for-the-badge" alt="Skills">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-orange?style=for-the-badge" alt="License"></a>
   <a href="README.md"><img src="https://img.shields.io/badge/README-English-blue?style=for-the-badge" alt="English"></a>
 </p>
@@ -84,7 +84,7 @@
 
 ## 🚀 核心特性
 
-- 🛠️ **873 REST Skills 全能库**：57 个源文件、55 个分类，另有 30 个 advisory 设计模块，支持 Batch 批处理。
+- 🛠️ **780 REST Skills 全能库**：57 个源文件、55 个分类，另有 30 个 advisory 设计模块，支持 Batch 批处理。
 - ⚡ **支持UnityCLI**：支持绑定UnityCLI，对应项目冷启动，不用开启UnityHub
 - 🔐 **三档权限模式**：Approval / Auto / Bypass + 双轨审批，对齐 Claude Code permission modes。
 - 🤖 **6 大 IDE 原生支持**：Claude Code / Antigravity / Codex / Cursor / OpenCode / Kimi Code，一键安装即用。
@@ -240,7 +240,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 ---
 
 <details>
-<summary><b>📦 Skills 分类概要 (873)</b></summary>
+<summary><b>📦 Skills 分类概要 (780)</b></summary>
 
 | 分类 | 数量 | 核心功能 |
 | :--- | :---: | :--- |
@@ -255,9 +255,9 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 | **ShaderGraph** | 23 | Shader Graph 创建/检查/黑板编辑/受限节点编辑 |
 | **ProBuilder** | 22 | ProBuilder 形体创建/面边操作/UV工具/枢轴编辑/批量创建/网格合并 |
 | **XR** | 22 | XR rig 搭建/Interactor/Interactable/传送/连续移动/UI/触觉反馈/交互层配置 |
-| **Material** | 21 | 材质属性批量修改/HDR/PBR/Emission/关键字/渲染队列 |
+| **Material** | 1 | 材质属性批量修改/HDR/PBR/Emission/关键字/渲染队列 |
 | **PostProcess** | 10 | SRP 后处理效果管理 |
-| **GameObject** | 19 | 创建/查找/变换同步/批量操作/层级管理/重命名/复制 |
+| **GameObject** | 1 | 创建/查找/变换同步/批量操作/层级管理/重命名/复制 |
 | **Perception** | 18 | 场景摘要/健康检查/栈检测/上下文导出/依赖分析/热点发现/差异对比/Tag-Layer统计/性能提示 |
 | **Volume** | 9 | VolumeProfile/Volume/VolumeComponent 创建与参数编辑 |
 | **Validation** | 16 | 项目验证/空文件夹清理/引用检测/网格碰撞/Shader错误 |
@@ -274,13 +274,13 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 | **Camera** | 12 | Scene View控制/Game Camera创建/属性/截图/正交切换/列表 |
 | **Graphics** | 11 | GraphicsSettings/QualitySettings/SRP 资产操作 |
 | **Package** | 11 | 包管理/安装/移除/搜索/版本/依赖/Cinemachine/Splines |
-| **Prefab** | 40 | 创建/实例化/覆盖/变体/资产查询、组件与层级编辑、原子批处理 |
+| **Prefab** | 2 | 创建/实例化/覆盖/变体/资产查询、组件与层级编辑、原子批处理 |
 | **Shader** | 11 | Shader创建/URP模板/编译检查/关键字/变体分析/全局关键字 |
 | **Test** | 13 | 测试运行/按名运行/分类/模板创建/汇总统计 |
 | **Animator** | 10 | 动画控制器/参数/状态机/过渡/分配/播放 |
 | **Audio** | 10 | 音频导入设置/AudioSource/AudioClip/AudioMixer/批量 |
 | **Cleaner** | 10 | 未使用资源/重复文件/空文件夹/丢失脚本修复/依赖树 |
-| **Component** | 18 | 添加/移除/属性配置/批量操作/复制/启用禁用 |
+| **Component** | 1 | 添加/移除/属性配置/批量操作/复制/启用禁用 |
 | **Console** | 10 | 日志捕获/清理/导出/统计/暂停控制/折叠/播放清除 |
 | **Debug** | 11 | 错误日志/编译检查/堆栈/程序集/定义符号/内存信息/编辑器健康诊断 |
 | **Event** | 11 | UnityEvent监听器管理/批量添加/复制/状态控制/列举 |
@@ -345,7 +345,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 │   ├── Evaluation~/                # 评测集：run_eval.py 运行器、usk_eval/、pack/（manifest + 41 题）
 │   └── Editor/
 │       ├── Locales/                # 独立多语言 JSON 资产 (en.json, zh-CN.json, ru.json)
-│       ├── Skills/                 # 核心 Skill 逻辑 (57 个 *Skills.cs → 55 个 SkillCategory 分类，共 873 Skills)
+│       ├── Skills/                 # 核心 Skill 逻辑 (57 个 *Skills.cs → 55 个 SkillCategory 分类，共 780 Skills)
 │       │   ├── SkillsHttpServer.cs # HTTP 服务器核心 (Producer-Consumer)
 │       │   ├── SkillRouter.cs      # 请求路由 & 反射发现 Skills
 │       │   ├── WorkflowManager.cs  # 持久化工作流 (Task/Session/Snapshot)
@@ -353,7 +353,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 │       │   ├── GameObjectFinder.cs # 统一 GO 查找器 (name/entityId/instanceId/path)
 │       │   ├── BatchExecutor.cs    # 泛型批处理框架
 │       │   ├── Localization.cs     # 多语言本地化管理引擎
-│       │   └── ...                 # 873 Skills 源码
+│       │   └── ...                 # 780 Skills 源码
 │       └── UI/                     # UI Toolkit 窗口与控制器
 │           ├── UnitySkillsWindow.{cs,uxml,uss} # 主控制面板窗口
 │           ├── UnityCliWindow.{cs,uxml,uss}    # Unity CLI 配置面板

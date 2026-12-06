@@ -33,21 +33,21 @@ Invoke-RestMethod "$u/health"   # currentMode, surfaceProfile, dryRunPolicy, ins
 One call, targeting by `name` (or the exact `path` / `entityId`):
 
 ```powershell
-Invoke-Skill "/skill/gameobject_set_transform$q" @{ name = 'Crate'; posX = 4; posY = 1.5; posZ = -2 }
+Invoke-Skill "/skill/gameobject$q" @{ action = 'set_transform'; name = 'Crate'; posX = 4; posY = 1.5; posZ = -2 }
 ```
 
-DryRun first (deletes: `operation` has `Delete`, i.e. any `*_delete*` / `*_remove*`, asset or folder cleanup; every `mayTriggerReload` skill except the script writes `script_create` / `script_append` / `script_replace`, which execute directly; non-transactional multi-step batches; approval mode or a `dryRunPolicy`; or when unsure; see the root doc):
+DryRun first (deletes: `operation` has `Delete`, including `gameobject:delete` / `component:remove`, asset or folder cleanup; every `mayTriggerReload` skill except the script writes `script_create` / `script_append` / `script_replace`, which execute directly; non-transactional multi-step batches; approval mode or a `dryRunPolicy`; or when unsure; see the root doc):
 
 ```powershell
-Invoke-Skill "/skill/gameobject_delete$q&mode=dryRun&wire=v2" @{ name = 'Crate' }
+Invoke-Skill "/skill/gameobject$q&mode=dryRun&wire=v2" @{ action = 'delete'; name = 'Crate' }
 ```
 
 Batch, up to 50 steps in one request; `@{ '$ref' = '$0.entityId' }` reads step 0's result. `-Depth` must cover `steps` > step > `args` (the default 2 silently flattens it):
 
 ```powershell
 $steps = @{ steps = @(
-    @{ skill = 'gameobject_create'; args = @{ name = 'Rig' } },
-    @{ skill = 'component_add'; args = @{ entityId = @{ '$ref' = '$0.entityId' }; componentType = 'Rigidbody' } }
+    @{ skill = 'gameobject'; args = @{ action = 'create'; name = 'Rig' } },
+    @{ skill = 'component'; args = @{ action = 'add'; entityId = @{ '$ref' = '$0.entityId' }; componentType = 'Rigidbody' } }
 ) }
 Invoke-Skill "/skills/batch$q" $steps
 ```
@@ -80,8 +80,8 @@ Responses are objects: read `$r.status`, `$r.errorCode`, `$r.suggestedFixes` dir
 ## Python CLI with a parameter file
 
 ```powershell
-Set-Content -Path params.json -Value '{"name":"Crate","primitiveType":"Cube"}' -Encoding UTF8
-python unity_skills.py --params-file params.json gameobject_create
+Set-Content -Path params.json -Value '{"action":"create","name":"Crate","primitiveType":"Cube"}' -Encoding UTF8
+python unity_skills.py --params-file params.json gameobject
 ```
 
 `key=value` arguments after the skill name override keys from the file.

@@ -15,8 +15,8 @@ An **HTTP endpoint, not a skill**: never send `skills_batch` to `POST /skill/<na
 POST /skills/batch
 {
   "steps": [
-    {"skill": "gameobject_create", "args": {"name": "Cube", "primitiveType": "Cube"}},
-    {"skill": "component_add", "args": {"entityId": {"$ref": "$0.entityId"}, "componentType": "Rigidbody"}}
+    {"skill": "gameobject", "args": {"action": "create", "name": "Cube", "primitiveType": "Cube"}},
+    {"skill": "component", "args": {"action": "add", "entityId": {"$ref": "$0.entityId"}, "componentType": "Rigidbody"}}
   ],
   "continueOnError": false
 }

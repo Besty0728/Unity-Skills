@@ -10,7 +10,7 @@ using UnitySkills.Tests.Fixtures;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// Strict text parsing behind component_set_property, the serialized-property writers, prefab_set_property and
+    /// Strict text parsing behind component:set, the serialized-property writers, prefab_edit and
     /// scriptableobject_set(_batch): a bool outside true/false/1/0/yes/no/on/off and an unknown AnimationCurve
     /// preset are rejected instead of silently becoming false / linear, and the JSON curve form works on the
     /// reflection path too.
@@ -79,7 +79,7 @@ namespace UnitySkills.Tests.Core
             box.isTrigger = true;
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentSetProperty(name: "CV_Trigger", componentType: "BoxCollider",
+            var json = ToJson(ComponentSkills.Component("set", name: "CV_Trigger", componentType: "BoxCollider",
                 propertyName: "isTrigger", value: "treu"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), json.ToString(Formatting.None));
@@ -94,8 +94,8 @@ namespace UnitySkills.Tests.Core
             go.AddComponent<BoxCollider>();
             GameObjectFinder.InvalidateCache();
 
-            var dry = JObject.Parse(SkillRouter.DryRun("component_set_property",
-                "{\"name\":\"CV_TriggerPlan\",\"componentType\":\"BoxCollider\",\"propertyName\":\"isTrigger\",\"value\":\"treu\"}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("component",
+                "{\"action\":\"set\",\"name\":\"CV_TriggerPlan\",\"componentType\":\"BoxCollider\",\"propertyName\":\"isTrigger\",\"value\":\"treu\"}"));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             Assert.That(dry["validation"]?["semanticErrors"]?.ToString(Formatting.None), Does.Contain("isTrigger"));
@@ -109,12 +109,12 @@ namespace UnitySkills.Tests.Core
             box.isTrigger = true;
             GameObjectFinder.InvalidateCache();
 
-            var rejected = ToJson(ComponentSkills.ComponentSetSerializedProperty(name: "CV_SerializedTrigger",
+            var rejected = ToJson(ComponentSkills.Component("set", serialized: true, name: "CV_SerializedTrigger",
                 componentType: "BoxCollider", propertyPath: "m_IsTrigger", value: "treu"));
             Assert.That(rejected["error"]?.ToString(), Does.StartWith("Invalid value"), rejected.ToString(Formatting.None));
             Assert.That(box.isTrigger, Is.True);
 
-            var accepted = ToJson(ComponentSkills.ComponentSetSerializedProperty(name: "CV_SerializedTrigger",
+            var accepted = ToJson(ComponentSkills.Component("set", serialized: true, name: "CV_SerializedTrigger",
                 componentType: "BoxCollider", propertyPath: "m_IsTrigger", value: "off"));
             Assert.That(accepted["success"]?.Value<bool>(), Is.True, accepted.ToString(Formatting.None));
             Assert.That(box.isTrigger, Is.False);

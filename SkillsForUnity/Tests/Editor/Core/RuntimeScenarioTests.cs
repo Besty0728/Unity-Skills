@@ -121,6 +121,41 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void ReadOnlyComponentActionRunsEvenWhenItsSkillAlsoHasWriters()
+        {
+            string seenAction = null;
+            RuntimeScenarioService.ExecuteForTests = (skill, args) =>
+            {
+                _dispatches++;
+                if (skill == "component") seenAction = JObject.Parse(args).Value<string>("action");
+                return "{\"status\":\"success\",\"result\":{\"value\":12}}";
+            };
+            var steps = "[{\"kind\":\"read\",\"skill\":\"component\",\"args\":{\"action\":\"get\",\"name\":\"Probe\"}}," + Assertion + "]";
+            var job = Start(steps);
+            RuntimeScenarioService.Process(job);
+            RuntimeScenarioService.Process(job);
+            RuntimeScenarioService.Process(job);
+            Assert.That(job.status, Is.EqualTo("completed"), job.error);
+            Assert.That(seenAction, Is.EqualTo("get"));
+            Assert.That(_dispatches, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void MutatingComponentActionCannotRunAsAReadStep()
+        {
+            var steps = JArray.Parse("[{\"kind\":\"read\",\"skill\":\"component\",\"args\":{\"action\":\"set\"}}," + Assertion + "]");
+            Assert.Throws<ArgumentException>(() => RuntimeScenarioService.ValidateSteps(steps));
+
+            ((JObject)steps[0]["args"])["action"] = "get";
+            var job = Start(steps.ToString());
+            ((JObject)steps[0]["args"])["action"] = "set";
+            job.metadata["steps"] = steps.ToString();
+            RuntimeScenarioService.Process(job);
+            Assert.That(job.status, Is.EqualTo("failed"));
+            Assert.That(_dispatches, Is.Zero);
+        }
+
+        [Test]
         public void AssertionRecordsActualExpectedAndRestoresBackground()
         {
             var job = Start("[" + Assertion + "]");
@@ -155,7 +190,7 @@ namespace UnitySkills.Tests.Core
             child.status = "failed";
             child.currentStage = stage;
             RuntimeScenarioService.ExecuteForTests = (skill, args) => "{\"status\":\"success\",\"result\":{\"jobId\":\"" + child.jobId + "\"}}";
-            var job = Start("[{\"kind\":\"invoke\",\"skill\":\"component_invoke_method\"}," + Assertion + "]");
+            var job = Start("[{\"kind\":\"invoke\",\"skill\":\"component\",\"args\":{\"action\":\"invoke\"}}," + Assertion + "]");
             RuntimeScenarioService.Process(job);
             RuntimeScenarioService.Process(job);
             Assert.That(job.status, Is.EqualTo("failed"));
@@ -205,7 +240,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void InvokeStepIsFlushedBeforeDispatchAndAfterIt()
         {
-            var job = Start("[{\"kind\":\"invoke\",\"skill\":\"component_invoke_method\"}," + Assertion + "]");
+            var job = Start("[{\"kind\":\"invoke\",\"skill\":\"component\",\"args\":{\"action\":\"invoke\"}}," + Assertion + "]");
             bool flushedAtDispatch = false, markedAtDispatch = false;
             RuntimeScenarioService.ExecuteForTests = (skill, args) =>
             {
@@ -370,9 +405,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void RuntimeOperationsAreExcludedFromTransactionalBatchesByPureSeam()
         {
-            foreach (var name in new[] { "component_invoke_method", "component_invoke_method_batch", "editor_run_scenario" })
-                Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill(name), Is.True);
-            Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill("component_get_methods"), Is.False);
+            Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill("component", "invoke"), Is.True);
+            Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill("editor_run_scenario"), Is.True);
+            Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill("component", "get_methods"), Is.False);
         }
     }
 }

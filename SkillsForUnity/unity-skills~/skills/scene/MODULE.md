@@ -14,12 +14,12 @@ Control Unity scenes, the containers that hold the GameObjects. Parameters come 
 - `scene_create`, `scene_load` and `scene_save` are high-risk writes. Other scene skills that modify state are gated by the schema's `approvalBehavior`.
 - `scene_screenshot` captures the Game View (all cameras and UI; the live runtime frame in Play Mode), not the Scene view. For one Game Camera use [camera](../camera/MODULE.md) `camera_screenshot`.
 - For the detailed hierarchy tree or statistics, use the `perception` module (`hierarchy_describe`, `scene_summarize`).
-- `DontDestroyOnLoad` objects appear in Play Mode as a pseudo-scene. They are found by `gameobject_find`, but the pseudo-scene cannot be unloaded or activated.
+- `DontDestroyOnLoad` objects appear in Play Mode as a pseudo-scene. They are found by `gameobject` (`action:"find"`), but the pseudo-scene cannot be unloaded or activated.
 
 ## Pitfalls
 - `scene_delete` and `scene_rename` do not exist. Delete scene files with `asset_delete` and rename them with `asset_move`.
 - `scene_list` does not exist. Use `scene_get_loaded` for loaded scenes, or `asset_find` with `t:Scene` for all scene assets.
-- `scene_find_objects` is a plain name, tag or component filter. For regex, layer or path search use `gameobject_find`.
+- `scene_find_objects` is a plain name, tag or component filter. For regex, layer or path search use `gameobject` (`action:"find"`).
 
 ## Skills
 
@@ -71,7 +71,7 @@ In Play Mode, roots of the `DontDestroyOnLoad` pseudo-scene follow the active-sc
 | `> 0` | `null` | Clipped by `maxDepth`; children exist but were not returned |
 | `> 0` | array | Expanded at this level |
 
-Never read `children: null` as "empty". To see what is below a clipped node, call again with a larger `maxDepth` (the default is 3), or query that subtree with `gameobject_find`.
+Never read `children: null` as "empty". To see what is below a clipped node, call again with a larger `maxDepth` (the default is 3), or query that subtree with `gameobject` (`action:"find"`).
 
 ### scene_screenshot
 Capture the Game View: the final composited frame of all cameras and UI.
@@ -131,5 +131,5 @@ Transport-level codes (COMPILING, RATE_LIMIT and others): [error codes](../../re
 |---|---|---|
 | `TARGET_NOT_FOUND` | The scene is not found or not loaded (`Scene not found`, `Scene is not loaded`). | Check the path with `asset_find`, or list loaded scenes with `scene_get_loaded`. |
 | `MISSING_PARAM` | `scenePath` is missing for `scene_create`, or the active scene has no save path. | Pass `scenePath`, or save the scene once first. |
-| `SEMANTIC_INVALID` | An unknown tag or component type for `scene_find_objects`; `scene_save` during Play Mode. | Use a valid name, consider `gameobject_find`, or run `editor_stop` first. |
+| `SEMANTIC_INVALID` | An unknown tag or component type for `scene_find_objects`; `scene_save` during Play Mode. | Use a valid name, consider `gameobject` (`action:"find"`), or run `editor_stop` first. |
 | `SKILL_ERROR` | A state constraint blocked the call, such as unloading the only loaded scene. | Keep at least one scene loaded. |

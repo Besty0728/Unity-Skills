@@ -8,7 +8,7 @@ using UnityEngine;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// Forward references in previews: an item of gameobject_create_batch may be parented to an earlier item of the same
+    /// Forward references in previews: an item of gameobject:create may be parented to an earlier item of the same
     /// call, and inside <see cref="SkillPlanningService.BeginPendingObjectsScope"/> (the /skills/batch dry run) a step may
     /// name an object an earlier step would create, or a component an earlier step would add. Nothing exists during a
     /// preview, so without this both used to be rejected as "not found" and the caller fell back to one call per object.
@@ -48,7 +48,7 @@ namespace UnitySkills.Tests.Core
                 new JObject { ["name"] = "Leaf", ["parentPath"] = _root + "/Child" },
             };
 
-            var dry = DryRun("gameobject_create_batch", new JObject { ["items"] = items });
+            var dry = DryRun("gameobject", new JObject { ["action"] = "create", ["items"] = items });
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.True, dry.ToString(Formatting.None));
             var predicted = ((JArray)dry["changes"]["create"]).Select(c => (string)c["predictedPath"]).ToArray();
@@ -66,7 +66,7 @@ namespace UnitySkills.Tests.Core
                 new JObject { ["name"] = _root },
             };
 
-            var dry = DryRun("gameobject_create_batch", new JObject { ["items"] = items });
+            var dry = DryRun("gameobject", new JObject { ["action"] = "create", ["items"] = items });
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, "Items run in order; a parent must come first.");
         }
@@ -80,7 +80,7 @@ namespace UnitySkills.Tests.Core
                 new JObject { ["name"] = "Child", ["parentName"] = _root },
             };
 
-            var dry = DryRun("gameobject_create_batch", new JObject { ["items"] = items });
+            var dry = DryRun("gameobject", new JObject { ["action"] = "create", ["items"] = items });
 
             var failedItems = ((JArray)dry["validation"]?["semanticErrors"] ?? new JArray())
                 .Select(error => (string)error["field"])
@@ -100,7 +100,7 @@ namespace UnitySkills.Tests.Core
                 new JObject { ["name"] = "Child", ["space"] = "sideways" },
             };
 
-            var dry = DryRun("gameobject_create_batch", new JObject { ["items"] = items });
+            var dry = DryRun("gameobject", new JObject { ["action"] = "create", ["items"] = items });
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False);
             var created = (JArray)dry["changes"]["create"];
@@ -112,15 +112,15 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Create_StatesTheSpaceOfItsCoordinates()
         {
-            var local = DryRun("gameobject_create", new JObject { ["name"] = _root, ["x"] = 2 });
+            var local = DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root, ["x"] = 2 });
             Assert.That((string)local["changes"]["create"][0]["space"], Is.EqualTo("local"), "Omitted space is the historic local.");
 
-            var world = DryRun("gameobject_create", new JObject { ["name"] = _root, ["space"] = "world", ["rotY"] = 90 });
+            var world = DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root, ["space"] = "world", ["rotY"] = 90 });
             Assert.That(world["valid"]?.Value<bool>(), Is.True, world.ToString(Formatting.None));
             Assert.That((string)world["changes"]["create"][0]["space"], Is.EqualTo("world"));
             Assert.That(world["changes"]["create"][0]["rotation"]?["y"]?.Value<float>(), Is.EqualTo(90f));
 
-            var bad = DryRun("gameobject_create", new JObject { ["name"] = _root, ["space"] = "sideways" });
+            var bad = DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root, ["space"] = "sideways" });
             Assert.That(bad["valid"]?.Value<bool>(), Is.False);
             Assert.That(((JArray)bad["validation"]["semanticErrors"]).Any(e => (string)e["field"] == "space"), Is.True,
                 bad.ToString(Formatting.None));
@@ -133,19 +133,19 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                var create = DryRun("gameobject_create", new JObject { ["name"] = _root });
+                var create = DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
                 Assert.That(create["valid"]?.Value<bool>(), Is.True, create.ToString(Formatting.None));
 
-                var addComponent = DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+                var addComponent = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
                 Assert.That(addComponent["valid"]?.Value<bool>(), Is.True, addComponent.ToString(Formatting.None));
                 Assert.That(StringArray(addComponent["validation"]?["warnings"]).Any(w => w.Contains(_root) && w.Contains("earlier step")),
                     Is.True, "The acceptance must say what it rests on.");
 
-                var child = DryRun("gameobject_create", new JObject { ["name"] = "Child", ["parentName"] = _root });
+                var child = DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = "Child", ["parentName"] = _root });
                 Assert.That(child["valid"]?.Value<bool>(), Is.True, child.ToString(Formatting.None));
                 Assert.That((string)child["changes"]["create"][0]["predictedPath"], Is.EqualTo(_root + "/Child"));
 
-                var byPath = DryRun("gameobject_rename", new JObject { ["path"] = _root + "/Child", ["newName"] = "Renamed" });
+                var byPath = DryRun("gameobject", new JObject { ["action"] = "rename", ["path"] = _root + "/Child", ["newName"] = "Renamed" });
                 Assert.That(byPath["valid"]?.Value<bool>(), Is.True, byPath.ToString(Formatting.None));
             }
         }
@@ -155,10 +155,9 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                DryRun("gameobject_create", new JObject { ["name"] = _root });
+                DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
 
-                var badProperty = DryRun("component_set_property", new JObject
-                {
+                var badProperty = DryRun("component", new JObject { ["action"] = "set",
                     ["name"] = _root,
                     ["componentType"] = "BoxCollider",
                     ["propertyName"] = "noSuchMember",
@@ -167,7 +166,7 @@ namespace UnitySkills.Tests.Core
                 Assert.That(badProperty["valid"]?.Value<bool>(), Is.False,
                     "The property is checked on the component type, which needs no live object: " + badProperty.ToString(Formatting.None));
 
-                var badType = DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "NoSuchComponentType" });
+                var badType = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "NoSuchComponentType" });
                 Assert.That(badType["valid"]?.Value<bool>(), Is.False);
             }
         }
@@ -177,10 +176,10 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                var create = DryRun("gameobject_create", new JObject { ["name"] = _root, ["primitiveType"] = "NoSuchPrimitive" });
+                var create = DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root, ["primitiveType"] = "NoSuchPrimitive" });
                 Assert.That(create["valid"]?.Value<bool>(), Is.False);
 
-                var addComponent = DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+                var addComponent = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
                 Assert.That(addComponent["valid"]?.Value<bool>(), Is.False, "Execution would reject the create, so nothing exists to name.");
             }
         }
@@ -190,10 +189,10 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                var plan = JObject.Parse(SkillRouter.Plan("gameobject_create", new JObject { ["name"] = _root }.ToString(Formatting.None)));
+                var plan = JObject.Parse(SkillRouter.Plan("gameobject", new JObject { ["action"] = "create", ["name"] = _root }.ToString(Formatting.None)));
                 Assert.That(plan["valid"]?.Value<bool>(), Is.True, plan.ToString(Formatting.None));
 
-                var addComponent = DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+                var addComponent = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
                 Assert.That(addComponent["valid"]?.Value<bool>(), Is.True, addComponent.ToString(Formatting.None));
             }
         }
@@ -203,14 +202,14 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                DryRun("gameobject_create", new JObject { ["name"] = _root });
+                DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
                 using (SkillPlanningService.BeginPendingObjectsScope())
                 {
-                    Assert.That(DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" })["valid"]?.Value<bool>(),
+                    Assert.That(DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" })["valid"]?.Value<bool>(),
                         Is.True, "An inner scope sees what the outer one registered.");
                 }
 
-                Assert.That(DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" })["valid"]?.Value<bool>(),
+                Assert.That(DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" })["valid"]?.Value<bool>(),
                     Is.True, "Disposing the inner scope must not end the outer one.");
             }
         }
@@ -218,14 +217,14 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void OutsideAScope_BehaviourIsUnchanged()
         {
-            DryRun("gameobject_create", new JObject { ["name"] = _root });
-            var before = DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+            DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
+            var before = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
             Assert.That(before["valid"]?.Value<bool>(), Is.False, "Without a scope a preview registers nothing.");
 
             using (SkillPlanningService.BeginPendingObjectsScope())
-                DryRun("gameobject_create", new JObject { ["name"] = _root });
+                DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
 
-            var after = DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+            var after = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
             Assert.That(after["valid"]?.Value<bool>(), Is.False, "Predictions end with their scope.");
         }
 
@@ -238,8 +237,8 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
                 using (SkillPlanningService.BeginPendingObjectsScope())
                 {
-                    DryRun("gameobject_create", new JObject { ["name"] = _root });
-                    var addComponent = DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+                    DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
+                    var addComponent = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
 
                     Assert.That(addComponent["valid"]?.Value<bool>(), Is.True, addComponent.ToString(Formatting.None));
                     Assert.That(StringArray(addComponent["validation"]?["warnings"]).Any(w => w.Contains("earlier step")), Is.False,
@@ -258,16 +257,16 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                DryRun("gameobject_create", new JObject { ["name"] = _root });
-                DryRun("gameobject_create", new JObject { ["name"] = "Child", ["parentName"] = _root });
+                DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
+                DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = "Child", ["parentName"] = _root });
 
-                var byPathAsName = DryRun("component_add", new JObject { ["name"] = _root + "/Child", ["componentType"] = "BoxCollider" });
+                var byPathAsName = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root + "/Child", ["componentType"] = "BoxCollider" });
                 Assert.That(byPathAsName["valid"]?.Value<bool>(), Is.True,
                     "Execution reads a '/'-name that names no object as a path: " + byPathAsName.ToString(Formatting.None));
                 Assert.That(StringArray(byPathAsName["validation"]?["warnings"]).Any(w => w.Contains(_root + "/Child") && w.Contains("earlier step")),
                     Is.True, byPathAsName.ToString(Formatting.None));
 
-                var missing = DryRun("component_add", new JObject { ["name"] = _root + "/Missing", ["componentType"] = "BoxCollider" });
+                var missing = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root + "/Missing", ["componentType"] = "BoxCollider" });
                 Assert.That(missing["valid"]?.Value<bool>(), Is.False, "A path nothing predicts is still not found.");
             }
         }
@@ -280,11 +279,11 @@ namespace UnitySkills.Tests.Core
             var light = _root + "_Key";
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                DryRun("gameobject_create", new JObject { ["name"] = _root });
+                DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
                 var create = DryRun("light_create", new JObject { ["name"] = light });
                 Assert.That(create["valid"]?.Value<bool>(), Is.True, create.ToString(Formatting.None));
 
-                var setParent = DryRun("gameobject_set_parent", new JObject { ["childName"] = light, ["parentName"] = _root });
+                var setParent = DryRun("gameobject", new JObject { ["action"] = "set_parent", ["childName"] = light, ["parentName"] = _root });
                 Assert.That(setParent["valid"]?.Value<bool>(), Is.True,
                     "light_create's preview has no create entry, yet execution makes the light: " + setParent.ToString(Formatting.None));
                 Assert.That(StringArray(setParent["validation"]?["warnings"]).Any(w => w.Contains($"child '{light}'") && w.Contains("earlier step")),
@@ -292,7 +291,7 @@ namespace UnitySkills.Tests.Core
             }
 
             DryRun("light_create", new JObject { ["name"] = light });
-            var outside = DryRun("gameobject_set_parent", new JObject { ["childName"] = light });
+            var outside = DryRun("gameobject", new JObject { ["action"] = "set_parent", ["childName"] = light });
             Assert.That(outside["valid"]?.Value<bool>(), Is.False, "Without a scope a preview registers nothing.");
         }
 
@@ -305,7 +304,7 @@ namespace UnitySkills.Tests.Core
                 var panel = DryRun("ui_create_panel", new JObject { ["name"] = "Panel", ["parent"] = _root });
                 Assert.That(panel["valid"]?.Value<bool>(), Is.True, panel.ToString(Formatting.None));
 
-                var byPath = DryRun("gameobject_rename", new JObject { ["path"] = _root + "/Panel", ["newName"] = "Renamed" });
+                var byPath = DryRun("gameobject", new JObject { ["action"] = "rename", ["path"] = _root + "/Panel", ["newName"] = "Renamed" });
                 Assert.That(byPath["valid"]?.Value<bool>(), Is.True, byPath.ToString(Formatting.None));
                 Assert.That(StringArray(byPath["validation"]?["warnings"]).Any(w => w.Contains(_root + "/Panel") && w.Contains("earlier step")),
                     Is.True, byPath.ToString(Formatting.None));
@@ -319,10 +318,10 @@ namespace UnitySkills.Tests.Core
             {
                 DryRun("ui_create_panel", new JObject { ["name"] = _root });
 
-                var byName = DryRun("gameobject_rename", new JObject { ["name"] = _root, ["newName"] = "Renamed" });
+                var byName = DryRun("gameobject", new JObject { ["action"] = "rename", ["name"] = _root, ["newName"] = "Renamed" });
                 Assert.That(byName["valid"]?.Value<bool>(), Is.True, byName.ToString(Formatting.None));
 
-                var byPath = DryRun("gameobject_rename", new JObject { ["path"] = _root, ["newName"] = "Renamed" });
+                var byPath = DryRun("gameobject", new JObject { ["action"] = "rename", ["path"] = _root, ["newName"] = "Renamed" });
                 Assert.That(byPath["valid"]?.Value<bool>(), Is.False,
                     "A UI element without a parent goes under a Canvas, so no path is predicted for it.");
             }
@@ -338,11 +337,11 @@ namespace UnitySkills.Tests.Core
                 var create = DryRun("ui_create_button", new JObject { ["name"] = button, ["parent"] = _root });
                 Assert.That(create["valid"]?.Value<bool>(), Is.True, create.ToString(Formatting.None));
 
-                var byPath = DryRun("gameobject_rename", new JObject { ["path"] = _root + "/" + button, ["newName"] = "Renamed" });
+                var byPath = DryRun("gameobject", new JObject { ["action"] = "rename", ["path"] = _root + "/" + button, ["newName"] = "Renamed" });
                 Assert.That(byPath["valid"]?.Value<bool>(), Is.False,
                     "The panel goes under a Canvas, so 'Panel/Button' is a path that will not exist: " + byPath.ToString(Formatting.None));
 
-                var byName = DryRun("gameobject_rename", new JObject { ["name"] = button, ["newName"] = "Renamed" });
+                var byName = DryRun("gameobject", new JObject { ["action"] = "rename", ["name"] = button, ["newName"] = "Renamed" });
                 Assert.That(byName["valid"]?.Value<bool>(), Is.True, byName.ToString(Formatting.None));
                 Assert.That(StringArray(byName["validation"]?["warnings"]).Any(w => w.Contains(button) && w.Contains("earlier step")),
                     Is.True, byName.ToString(Formatting.None));
@@ -356,14 +355,14 @@ namespace UnitySkills.Tests.Core
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
                 DryRun("ui_create_panel", new JObject { ["name"] = _root });
-                var create = DryRun("gameobject_create", new JObject { ["name"] = child, ["parentName"] = _root });
+                var create = DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = child, ["parentName"] = _root });
                 Assert.That(create["valid"]?.Value<bool>(), Is.True, create.ToString(Formatting.None));
 
-                var byPath = DryRun("gameobject_rename", new JObject { ["path"] = _root + "/" + child, ["newName"] = "Renamed" });
+                var byPath = DryRun("gameobject", new JObject { ["action"] = "rename", ["path"] = _root + "/" + child, ["newName"] = "Renamed" });
                 Assert.That(byPath["valid"]?.Value<bool>(), Is.False,
-                    "gameobject_create predicts '<panel>/<child>', but the panel goes under a Canvas: " + byPath.ToString(Formatting.None));
+                    "gameobject:create predicts '<panel>/<child>', but the panel goes under a Canvas: " + byPath.ToString(Formatting.None));
 
-                var byName = DryRun("gameobject_rename", new JObject { ["name"] = child, ["newName"] = "Renamed" });
+                var byName = DryRun("gameobject", new JObject { ["action"] = "rename", ["name"] = child, ["newName"] = "Renamed" });
                 Assert.That(byName["valid"]?.Value<bool>(), Is.True, byName.ToString(Formatting.None));
                 Assert.That(StringArray(byName["validation"]?["warnings"]).Any(w => w.Contains(child) && w.Contains("earlier step")),
                     Is.True, byName.ToString(Formatting.None));
@@ -375,11 +374,11 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                var add = DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+                var add = DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
                 Assert.That(add["valid"]?.Value<bool>(), Is.False, add.ToString(Formatting.None));
 
-                var rename = DryRun("gameobject_rename", new JObject { ["name"] = _root, ["newName"] = "Renamed" });
-                Assert.That(rename["valid"]?.Value<bool>(), Is.False, "component_add's name locates its target; it creates no object.");
+                var rename = DryRun("gameobject", new JObject { ["action"] = "rename", ["name"] = _root, ["newName"] = "Renamed" });
+                Assert.That(rename["valid"]?.Value<bool>(), Is.False, "component:add's name locates its target; it creates no object.");
             }
         }
 
@@ -388,11 +387,11 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                var material = DryRun("material_create", new JObject { ["name"] = _root });
+                var material = DryRun("material", new JObject { ["action"] = "create", ["name"] = _root });
                 Assert.That(material["valid"]?.Value<bool>(), Is.True, material.ToString(Formatting.None));
 
-                var rename = DryRun("gameobject_rename", new JObject { ["name"] = _root, ["newName"] = "Renamed" });
-                Assert.That(rename["valid"]?.Value<bool>(), Is.False, "material_create names an asset, not a scene object.");
+                var rename = DryRun("gameobject", new JObject { ["action"] = "rename", ["name"] = _root, ["newName"] = "Renamed" });
+                Assert.That(rename["valid"]?.Value<bool>(), Is.False, "material:create names an asset, not a scene object.");
             }
         }
 
@@ -408,11 +407,10 @@ namespace UnitySkills.Tests.Core
                 var entityId = UnityObjectIdUtility.GetEntityId(live);
                 using (SkillPlanningService.BeginPendingObjectsScope())
                 {
-                    var add = DryRun("component_add", new JObject { ["entityId"] = entityId, ["componentType"] = "BoxCollider" });
+                    var add = DryRun("component", new JObject { ["action"] = "add", ["entityId"] = entityId, ["componentType"] = "BoxCollider" });
                     Assert.That(add["valid"]?.Value<bool>(), Is.True, add.ToString(Formatting.None));
 
-                    var set = DryRun("component_set_property", new JObject
-                    {
+                    var set = DryRun("component", new JObject { ["action"] = "set",
                         ["entityId"] = entityId,
                         ["componentType"] = "BoxCollider",
                         ["propertyName"] = "isTrigger",
@@ -422,8 +420,7 @@ namespace UnitySkills.Tests.Core
                     Assert.That(StringArray(set["validation"]?["warnings"]).Any(w => w.Contains("BoxCollider") && w.Contains("added by an earlier step")),
                         Is.True, "The acceptance must say what it rests on: " + set.ToString(Formatting.None));
 
-                    var byBaseType = DryRun("component_set_property", new JObject
-                    {
+                    var byBaseType = DryRun("component", new JObject { ["action"] = "set",
                         ["name"] = _root,
                         ["componentType"] = "Collider",
                         ["propertyName"] = "isTrigger",
@@ -432,8 +429,7 @@ namespace UnitySkills.Tests.Core
                     Assert.That(byBaseType["valid"]?.Value<bool>(), Is.True,
                         "GetComponent(Collider) finds the BoxCollider the earlier step adds: " + byBaseType.ToString(Formatting.None));
 
-                    var badMember = DryRun("component_set_property", new JObject
-                    {
+                    var badMember = DryRun("component", new JObject { ["action"] = "set",
                         ["name"] = _root,
                         ["componentType"] = "BoxCollider",
                         ["propertyName"] = "noSuchMember",
@@ -460,10 +456,9 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
                 using (SkillPlanningService.BeginPendingObjectsScope())
                 {
-                    DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "HingeJoint" });
+                    DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "HingeJoint" });
 
-                    var set = DryRun("component_set_property", new JObject
-                    {
+                    var set = DryRun("component", new JObject { ["action"] = "set",
                         ["name"] = _root,
                         ["componentType"] = "Rigidbody",
                         ["propertyName"] = "mass",
@@ -474,7 +469,7 @@ namespace UnitySkills.Tests.Core
                     Assert.That(StringArray(set["validation"]?["warnings"]).Any(w => w.Contains("Rigidbody") && w.Contains("added by an earlier step")),
                         Is.True, set.ToString(Formatting.None));
 
-                    var remove = DryRun("component_remove", new JObject { ["name"] = _root, ["componentType"] = "Rigidbody" });
+                    var remove = DryRun("component", new JObject { ["action"] = "remove", ["name"] = _root, ["componentType"] = "Rigidbody" });
                     Assert.That(remove["valid"]?.Value<bool>(), Is.False, "The HingeJoint that brings it also blocks its removal.");
                 }
             }
@@ -492,10 +487,9 @@ namespace UnitySkills.Tests.Core
             try
             {
                 GameObjectFinder.InvalidateCache();
-                DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+                DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
 
-                var set = DryRun("component_set_property", new JObject
-                {
+                var set = DryRun("component", new JObject { ["action"] = "set",
                     ["name"] = _root,
                     ["componentType"] = "BoxCollider",
                     ["propertyName"] = "isTrigger",
@@ -522,10 +516,9 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
                 using (SkillPlanningService.BeginPendingObjectsScope())
                 {
-                    DryRun("component_add", new JObject { ["name"] = first.name, ["componentType"] = "BoxCollider" });
+                    DryRun("component", new JObject { ["action"] = "add", ["name"] = first.name, ["componentType"] = "BoxCollider" });
 
-                    var set = DryRun("component_set_property", new JObject
-                    {
+                    var set = DryRun("component", new JObject { ["action"] = "set",
                         ["name"] = second.name,
                         ["componentType"] = "BoxCollider",
                         ["propertyName"] = "isTrigger",
@@ -553,14 +546,14 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
                 using (SkillPlanningService.BeginPendingObjectsScope())
                 {
-                    DryRun("component_add", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+                    DryRun("component", new JObject { ["action"] = "add", ["name"] = _root, ["componentType"] = "BoxCollider" });
 
-                    var remove = DryRun("component_remove", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" });
+                    var remove = DryRun("component", new JObject { ["action"] = "remove", ["name"] = _root, ["componentType"] = "BoxCollider" });
                     Assert.That(remove["valid"]?.Value<bool>(), Is.True, remove.ToString(Formatting.None));
                     Assert.That(StringArray(remove["validation"]?["warnings"]).Any(w => w.Contains("added by an earlier step")), Is.True,
                         remove.ToString(Formatting.None));
 
-                    var outOfRange = DryRun("component_remove", new JObject { ["name"] = _root, ["componentType"] = "BoxCollider", ["componentIndex"] = 1 });
+                    var outOfRange = DryRun("component", new JObject { ["action"] = "remove", ["name"] = _root, ["componentType"] = "BoxCollider", ["componentIndex"] = 1 });
                     Assert.That(((JArray)outOfRange["validation"]["semanticErrors"]).Any(e => (string)e["field"] == "componentIndex"), Is.True,
                         "One earlier add makes one component: " + outOfRange.ToString(Formatting.None));
 
@@ -569,7 +562,7 @@ namespace UnitySkills.Tests.Core
                         new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" },
                         new JObject { ["name"] = _root, ["componentType"] = "BoxCollider" },
                     };
-                    var batch = DryRun("component_remove_batch", new JObject { ["items"] = items });
+                    var batch = DryRun("component", new JObject { ["action"] = "remove", ["items"] = items });
                     var failedItems = ((JArray)batch["validation"]?["semanticErrors"] ?? new JArray())
                         .Select(error => (string)error["field"])
                         .Distinct()
@@ -589,7 +582,7 @@ namespace UnitySkills.Tests.Core
 
         private static JObject DryRun(string skill, JObject body)
         {
-            Assume.That(SkillRouter.HasSkill(skill), Is.True, $"{skill} is not registered.");
+            Assert.That(SkillRouter.HasSkill(skill), Is.True, $"{skill} is not registered.");
             var response = JObject.Parse(SkillRouter.DryRun(skill, body.ToString(Formatting.None)));
             Assert.That(response["status"]?.ToString(), Is.EqualTo("dryRun"), response.ToString(Formatting.None));
             return response;

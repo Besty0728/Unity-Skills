@@ -227,8 +227,8 @@ namespace UnitySkills.Tests.Core
 
             // If a completed PlayMode discovery job produced elsewhere with a newer timestamp exists,
             // it would win the lookup and this test would read someone else's data. Skip in that case rather than asserting on it.
-            Assume.That(payload["total"]?.Value<int>(), Is.EqualTo(5),
-                $"A different PlayMode discovery job won the lookup (job {jobId} not selected).");
+            if (payload["total"]?.Value<int>() != 5)
+                Assert.Ignore($"A different PlayMode discovery job won the lookup (job {jobId} not selected).");
 
             Assert.That(payload["count"]?.Value<int>(), Is.EqualTo(2),
                 "count keeps its v1 meaning here: the number returned.");
@@ -243,8 +243,8 @@ namespace UnitySkills.Tests.Core
 
             var payload = Payload("test_list", "{\"testMode\":\"PlayMode\",\"limit\":100}");
 
-            Assume.That(payload["total"]?.Value<int>(), Is.EqualTo(4),
-                $"A different PlayMode discovery job won the lookup (job {jobId} not selected).");
+            if (payload["total"]?.Value<int>() != 4)
+                Assert.Ignore($"A different PlayMode discovery job won the lookup (job {jobId} not selected).");
             Assert.That(payload["count"]?.Value<int>(), Is.EqualTo(4));
             Assert.That(payload["truncated"]?.Value<bool>(), Is.False);
         }
@@ -360,11 +360,11 @@ namespace UnitySkills.Tests.Core
         /// attached to it -- not necessarily what the caller had in mind, and if shared, the same
         /// asset multiple objects point to. Echo the resolved path so the caller can confirm which <c>.mat</c> this describes before acting on it.
         /// </summary>
-        [TestCase("material_get_properties")]
-        [TestCase("material_get_keywords")]
-        public void MaterialGetters_LookupByGameObject_EchoTheResolvedAssetPath(string skill)
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void MaterialGetters_LookupByGameObject_EchoTheResolvedAssetPath(bool includeProperties, bool includeKeywords)
         {
-            Assume.That(SkillRouter.HasSkill(skill), Is.True);
+            Assert.That(SkillRouter.HasSkill("material"), Is.True);
 
             var assetPath = CreateMaterialAsset("__mat_echo__");
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -375,10 +375,12 @@ namespace UnitySkills.Tests.Core
                     AssetDatabase.LoadAssetAtPath<Material>(assetPath);
                 GameObjectFinder.InvalidateCache();
 
-                var payload = Payload(skill, "{\"name\":\"__mat_owner__\"}");
+                var args = new JObject { ["action"] = "get_info", ["name"] = "__mat_owner__",
+                    ["includeProperties"] = includeProperties, ["includeKeywords"] = includeKeywords };
+                var payload = Payload("material", args.ToString(Formatting.None));
 
                 Assert.That(payload["materialPath"]?.ToString(), Is.EqualTo(assetPath),
-                    $"{skill} must report which .mat it inspected when reached through a GameObject.");
+                    "material:get_info must report which .mat it inspected when reached through a GameObject.");
             }
             finally
             {
@@ -387,26 +389,28 @@ namespace UnitySkills.Tests.Core
             }
         }
 
-        [TestCase("material_get_properties")]
-        [TestCase("material_get_keywords")]
-        public void MaterialGetters_LookupByPath_EchoTheSamePathBack(string skill)
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void MaterialGetters_LookupByPath_EchoTheSamePathBack(bool includeProperties, bool includeKeywords)
         {
-            Assume.That(SkillRouter.HasSkill(skill), Is.True);
+            Assert.That(SkillRouter.HasSkill("material"), Is.True);
             var assetPath = CreateMaterialAsset("__mat_direct__");
 
-            var payload = Payload(skill, "{\"path\":" + JsonConvert.ToString(assetPath) + "}");
+            var args = new JObject { ["action"] = "get_info", ["path"] = assetPath,
+                ["includeProperties"] = includeProperties, ["includeKeywords"] = includeKeywords };
+            var payload = Payload("material", args.ToString(Formatting.None));
 
             Assert.That(payload["materialPath"]?.ToString(), Is.EqualTo(assetPath),
                 "The echo has to hold for the direct lookup too, or callers cannot rely on it.");
         }
 
-        [TestCase("material_get_properties")]
-        [TestCase("material_get_keywords")]
-        public void MaterialGetters_DeclareMaterialPathAmongTheirOutputs(string skill)
+        [Test]
+        public void MaterialGetter_DeclaresMaterialPathAmongItsOutputs()
         {
             // agent plans off of Outputs; a field that only exists in the payload but isn't declared won't be looked for by anyone.
-            Assume.That(SkillRouter.TryGetSkill(skill, out var info), Is.True);
-            Assert.That(info.Outputs, Does.Contain("materialPath"));
+            Assert.That(SkillRouter.TryGetSkill("material", out var info), Is.True);
+            Assert.That(info.TryGetAction("get_info", out var action), Is.True);
+            Assert.That(action.Outputs, Does.Contain("materialPath"));
         }
 
         // ---------- unknown values passed to ?category= / ?operation= ----------
@@ -471,7 +475,7 @@ namespace UnitySkills.Tests.Core
                 .OrderByDescending(g => g.Count())
                 .Select(g => g.Key.ToString())
                 .FirstOrDefault();
-            Assume.That(category, Is.Not.Null, "No categorized skills in the registry.");
+            Assert.That(category, Is.Not.Null, "No categorized skills in the registry.");
 
             var response = JObject.Parse(SkillRouter.GetFilteredManifest($"?category={category}"));
             Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
@@ -547,7 +551,7 @@ namespace UnitySkills.Tests.Core
             // Warm it up first, or the fast path bails for the mundane reason that "nothing has been
             // built yet," and the assertion below would prove nothing about filter validation.
             SkillRouter.GetFilteredManifest("?brief=1");
-            Assume.That(SkillRouter.TryGetCachedGetResponse("/skills", "?brief=1", out _, out _), Is.True,
+            Assert.That(SkillRouter.TryGetCachedGetResponse("/skills", "?brief=1", out _, out _), Is.True,
                 "The brief cache did not warm, so the fast path is not being exercised.");
 
             Assert.That(
@@ -570,7 +574,7 @@ namespace UnitySkills.Tests.Core
             // happens to hit a cold editor gets different bytes -- and a different ETag -- for a URL it already has cached.
             var slowPath = SkillRouter.GetFilteredManifest("?brief=1");
 
-            Assume.That(SkillRouter.TryGetCachedGetResponse("/skills", "?brief=1", out var fastPath, out _), Is.True);
+            Assert.That(SkillRouter.TryGetCachedGetResponse("/skills", "?brief=1", out var fastPath, out _), Is.True);
             Assert.That(fastPath, Is.EqualTo(slowPath),
                 "The brief catalogue differs between the HTTP-thread fast path and the main-thread " +
                 "build, so the same URL answers differently depending on cache state.");
@@ -716,7 +720,7 @@ namespace UnitySkills.Tests.Core
 
             var path = AssetDatabase.GenerateUniqueAssetPath($"Assets/Temp/{name}.mat");
             var shader = Shader.Find("Standard") ?? Shader.Find("Universal Render Pipeline/Lit");
-            Assume.That(shader, Is.Not.Null, "No usable built-in shader found for the probe material.");
+            if (shader == null) Assert.Ignore("No usable built-in shader found for the probe material.");
 
             AssetDatabase.CreateAsset(new Material(shader), path);
             AssetDatabase.SaveAssets();

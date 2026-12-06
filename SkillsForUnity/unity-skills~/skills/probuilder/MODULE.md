@@ -22,7 +22,7 @@ Editable ProBuilder meshes, not ordinary primitive GameObjects; best for blockou
 - `probuilder_set_material` assigns one material or quick colour to the whole object; `probuilder_set_face_material` assigns to selected faces.
 
 ## Routing
-- Ordinary primitives without editable topology → `gameobject_create`.
+- Ordinary primitives without editable topology → `gameobject` (`action:"create"`).
 - Material assets and shaders → `material` module. Lights → `light` module; keep geometry creation here.
 
 ## Skills Overview

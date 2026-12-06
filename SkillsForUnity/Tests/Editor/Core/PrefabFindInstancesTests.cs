@@ -9,9 +9,8 @@ using UnityEngine;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// prefab_find_instances saw only active objects and counted the children of an instance as instances (P12). It now
-    /// returns instance roots only, includes inactive ones when includeInactive is true, and reports totalMatched and
-    /// truncated beside count (named totalMatched, not totalCount: the router's paging wrapper writes its own totalCount).
+    /// Verifies <c>prefab</c> (<c>action="find_instances"</c>): returns instance roots only, respects
+    /// <c>includeInactive</c> and <c>limit</c>, marks nested instances, distinguishes variants, and emits entityId.
     /// </summary>
     [TestFixture]
     public class PrefabFindInstancesTests
@@ -63,7 +62,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ReturnsInstanceRootsOnly_NotTheirChildren()
         {
-            var json = ToJson(PrefabSkills.PrefabFindInstances(CratePath));
+            var json = ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath));
             var names = Names(json);
 
             Assert.That(names, Is.EquivalentTo(new[] { "CrateActive", "CrateHeld" }), json.ToString(Formatting.None));
@@ -75,7 +74,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void SkipsInactiveInstances_ByDefault()
         {
-            var json = ToJson(PrefabSkills.PrefabFindInstances(CratePath));
+            var json = ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath));
 
             Assert.That(Names(json), Does.Not.Contain("CrateInactive"), json.ToString(Formatting.None));
         }
@@ -83,7 +82,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void IncludeInactive_ListsThemAndSaysWhichAreInactive()
         {
-            var json = ToJson(PrefabSkills.PrefabFindInstances(CratePath, includeInactive: true));
+            var json = ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath, includeInactive: true));
             var byName = ((JArray)json["instances"]).Cast<JObject>().ToDictionary(i => (string)i["name"]);
 
             Assert.That(byName.Keys, Is.EquivalentTo(new[] { "CrateActive", "CrateInactive", "CrateHeld" }), json.ToString(Formatting.None));
@@ -98,14 +97,14 @@ namespace UnitySkills.Tests.Core
             _underHolder.transform.parent.gameObject.SetActive(false);
             GameObjectFinder.InvalidateCache();
 
-            Assert.That(Names(ToJson(PrefabSkills.PrefabFindInstances(CratePath))), Is.EquivalentTo(new[] { "CrateActive" }));
-            Assert.That(Names(ToJson(PrefabSkills.PrefabFindInstances(CratePath, includeInactive: true))), Does.Contain("CrateHeld"));
+            Assert.That(Names(ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath))), Is.EquivalentTo(new[] { "CrateActive" }));
+            Assert.That(Names(ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath, includeInactive: true))), Does.Contain("CrateHeld"));
         }
 
         [Test]
         public void EachEntry_NamesItsObjectBothWays()
         {
-            var json = ToJson(PrefabSkills.PrefabFindInstances(CratePath));
+            var json = ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath));
             var held = ((JArray)json["instances"]).Cast<JObject>().Single(i => (string)i["name"] == "CrateHeld");
 
             Assert.That((string)held["path"], Is.EqualTo("Holder/CrateHeld"));
@@ -117,7 +116,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Limit_CutsTheListButNotTheTotal()
         {
-            var json = ToJson(PrefabSkills.PrefabFindInstances(CratePath, limit: 1, includeInactive: true));
+            var json = ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath, limit: 1, includeInactive: true));
 
             Assert.That(json["count"]?.Value<int>(), Is.EqualTo(1), json.ToString(Formatting.None));
             Assert.That(json["instances"], Has.Count.EqualTo(1));
@@ -129,7 +128,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Limit_EqualToTheMatches_IsNotTruncated()
         {
-            var json = ToJson(PrefabSkills.PrefabFindInstances(CratePath, limit: 2));
+            var json = ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath, limit: 2));
 
             Assert.That(json["count"]?.Value<int>(), Is.EqualTo(2));
             Assert.That(json["truncated"]?.Value<bool>(), Is.False);
@@ -147,13 +146,13 @@ namespace UnitySkills.Tests.Core
             Instantiate(StackPath, "StackOne");
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(PrefabSkills.PrefabFindInstances(BarrelPath));
+            var json = ToJson(PrefabSkills.Prefab("find_instances", prefabPath: BarrelPath));
             var byName = ((JArray)json["instances"]).Cast<JObject>().ToDictionary(i => (string)i["name"]);
 
             Assert.That(byName.Keys, Is.EquivalentTo(new[] { "BarrelOne", "InnerBarrel" }), json.ToString(Formatting.None));
             Assert.That(byName["InnerBarrel"]["nested"]?.Value<bool>(), Is.True);
             Assert.That(byName["BarrelOne"]["nested"]?.Value<bool>(), Is.False);
-            Assert.That(Names(ToJson(PrefabSkills.PrefabFindInstances(StackPath))), Is.EquivalentTo(new[] { "StackOne" }));
+            Assert.That(Names(ToJson(PrefabSkills.Prefab("find_instances", prefabPath: StackPath))), Is.EquivalentTo(new[] { "StackOne" }));
         }
 
         [Test]
@@ -165,16 +164,16 @@ namespace UnitySkills.Tests.Core
             Instantiate(VariantPath, "VariantOne");
             GameObjectFinder.InvalidateCache();
 
-            Assert.That(Names(ToJson(PrefabSkills.PrefabFindInstances(VariantPath))), Is.EquivalentTo(new[] { "VariantOne" }));
-            Assert.That(Names(ToJson(PrefabSkills.PrefabFindInstances(CratePath))), Does.Not.Contain("VariantOne"));
+            Assert.That(Names(ToJson(PrefabSkills.Prefab("find_instances", prefabPath: VariantPath))), Is.EquivalentTo(new[] { "VariantOne" }));
+            Assert.That(Names(ToJson(PrefabSkills.Prefab("find_instances", prefabPath: CratePath))), Does.Not.Contain("VariantOne"));
         }
 
         [Test]
         public void ThroughTheRouter_ReturnsTheNewKeysAndNoTotalCount()
         {
-            var args = new JObject { ["prefabPath"] = CratePath, ["includeInactive"] = true, ["limit"] = 2 };
+            var args = new JObject { ["action"] = "find_instances", ["prefabPath"] = CratePath, ["includeInactive"] = true, ["limit"] = 2 };
 
-            var response = JObject.Parse(SkillRouter.Execute("prefab_find_instances", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("prefab", args.ToString(Formatting.None)));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             var result = response["result"];
@@ -186,12 +185,13 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
-        public void Metadata_DeclaresTheNewKeysAndParameters()
+        public void Metadata_DeclaresTheActionOutputsAndParameters()
         {
-            Assert.That(SkillRouter.TryGetSkill("prefab_find_instances", out var info), Is.True);
+            Assert.That(SkillRouter.TryGetSkill("prefab", out var info), Is.True);
+            Assert.That(info.TryGetAction("find_instances", out var action), Is.True);
 
-            Assert.That(info.Outputs, Is.SupersetOf(new[] { "prefabPath", "count", "totalMatched", "truncated", "instances" }));
-            Assert.That(info.ParameterNames, Is.SupersetOf(new[] { "prefabPath", "limit", "includeInactive" }));
+            Assert.That(action.Outputs, Is.SupersetOf(new[] { "prefabPath", "count", "totalMatched", "truncated", "instances" }));
+            Assert.That(action.Params, Is.SupersetOf(new[] { "prefabPath", "limit", "includeInactive" }));
             foreach (var documented in new[] { "limit", "includeInactive" })
                 Assert.That(info.Parameters.Single(p => p.Name == documented).GetCustomAttributes(typeof(SkillParamAttribute), false), Is.Not.Empty,
                     $"{documented} needs a [SkillParam] note.");
@@ -202,7 +202,6 @@ namespace UnitySkills.Tests.Core
         private static string[] Names(JObject json) =>
             ((JArray)json["instances"]).Select(i => (string)i["name"]).ToArray();
 
-        // A root with a chain of children, saved as a prefab asset.
         private static void SavePrefab(string path, string rootName, params string[] childNames)
         {
             var root = new GameObject(rootName);

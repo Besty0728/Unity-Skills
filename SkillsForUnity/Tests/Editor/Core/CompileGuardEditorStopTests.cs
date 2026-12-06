@@ -146,7 +146,7 @@ namespace UnitySkills.Tests.Core
 
             var requests = new (string Path, string Body)[]
             {
-                ("/skill/gameobject_create", "{\"name\":\"CompileGuardProbe\"}"),
+                ("/skill/gameobject", "{\"action\":\"create\",\"name\":\"CompileGuardProbe\"}"),
                 ("/skill/ui_create_canvas", "{}"),
                 ("/skill/editor_get_state", "{}"),
                 ("/skill/editor_play", "{}"),

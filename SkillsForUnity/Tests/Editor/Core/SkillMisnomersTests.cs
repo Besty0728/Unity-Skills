@@ -43,17 +43,59 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void ActionHints_AreRegisteredActions()
+        {
+            var issues = new List<string>();
+            foreach (var entry in SkillMisnomers.AllWithActions)
+            {
+                if (string.IsNullOrEmpty(entry.Action))
+                    continue;
+                if (!SkillRouter.TryGetSkill(entry.Skill, out var skill))
+                {
+                    issues.Add($"{entry.WrongName} -> {entry.Skill}:{entry.Action} (skill not registered)");
+                    continue;
+                }
+                if (!skill.TryGetAction(entry.Action, out _))
+                    issues.Add($"{entry.WrongName} -> {entry.Skill}:{entry.Action} (action not registered on {entry.Skill})");
+            }
+
+            Assert.That(issues, Is.Empty, "SkillMisnomers action hints must be registered [SkillAction] names: " + string.Join(", ", issues));
+        }
+
+        [Test]
         public void KnownWrongName_GetsTheRightSkillFirst()
         {
             var body = JObject.Parse(SkillRouter.ResolveSkillNotFound("gameobject_move"));
 
-            Assert.That((string)body["suggestedFixes"][0]["skill"], Is.EqualTo("gameobject_set_transform"));
+            Assert.That((string)body["suggestedFixes"][0]["skill"], Is.EqualTo("gameobject"));
+            Assert.That(SkillMisnomers.TryGetCorrection("gameobject_move", out var skill, out var action), Is.True);
+            Assert.That(skill, Is.EqualTo("gameobject"));
+            Assert.That(action, Is.EqualTo("set_transform"));
+        }
+
+        [Test]
+        public void RetiredLegacySkills_MapToConsolidatedSkillsWithActions()
+        {
+            Assert.That(SkillMisnomers.TryGetCorrection("gameobject_create", out var goSkill, out var goAction), Is.True);
+            Assert.That((goSkill, goAction), Is.EqualTo(("gameobject", "create")));
+
+            Assert.That(SkillMisnomers.TryGetCorrection("component_set_property", out var compSkill, out var compAction), Is.True);
+            Assert.That((compSkill, compAction), Is.EqualTo(("component", "set")));
+
+            Assert.That(SkillMisnomers.TryGetCorrection("material_set_color", out var matSkill, out var matAction), Is.True);
+            Assert.That((matSkill, matAction), Is.EqualTo(("material", "patch")));
+
+            Assert.That(SkillMisnomers.TryGetCorrection("prefab_instantiate", out var pfSkill, out var pfAction), Is.True);
+            Assert.That((pfSkill, pfAction), Is.EqualTo(("prefab", "instantiate")));
+
+            Assert.That(SkillMisnomers.TryGetCorrection("prefab_add_component", out var peSkill, out var peAction), Is.True);
+            Assert.That((peSkill, peAction), Is.EqualTo(("prefab_edit", (string)null)));
         }
 
         [Test]
         public void UnknownName_StillGetsNearestNames()
         {
-            var body = JObject.Parse(SkillRouter.ResolveSkillNotFound("gameobject_creat"));
+            var body = JObject.Parse(SkillRouter.ResolveSkillNotFound("scene_creat"));
 
             Assert.That((string)body["suggestedFixes"][0]["reason"], Is.EqualTo("Closest registered skill name"));
         }

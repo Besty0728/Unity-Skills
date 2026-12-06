@@ -368,12 +368,15 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void HighRiskMetadataIsExplicitWithoutExecutingGuards()
         {
-            foreach (var name in new[] { "component_invoke_method", "component_invoke_method_batch", "editor_run_scenario" })
-            {
-                Assert.That(SkillRouter.TryGetSkill(name, out var skill), Is.True);
-                Assert.That(skill.RiskLevel, Is.EqualTo("high"));
-                Assert.That(skill.ReadOnly, Is.False);
-            }
+            Assert.That(SkillRouter.TryGetSkill("component", out var component), Is.True);
+            Assert.That(component.TryGetAction("invoke", out var invoke), Is.True);
+            Assert.That(invoke.RiskLevel, Is.EqualTo("high"));
+            Assert.That(invoke.ReadOnly, Is.False);
+            Assert.That(invoke.SupportsBatchItems, Is.True);
+
+            Assert.That(SkillRouter.TryGetSkill("editor_run_scenario", out var scenario), Is.True);
+            Assert.That(scenario.RiskLevel, Is.EqualTo("high"));
+            Assert.That(scenario.ReadOnly, Is.False);
         }
 
         internal sealed class UnsafeResultFixture

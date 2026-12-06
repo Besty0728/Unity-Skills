@@ -195,7 +195,7 @@ namespace UnitySkills.Tests.Core
             Create("OrderProbe_C");
             GameObjectFinder.InvalidateCache();
 
-            var response = Execute("gameobject_find", new JObject { ["name"] = "OrderProbe_" });
+            var response = Execute("gameobject", new JObject { ["action"] = "find", ["name"] = "OrderProbe_" });
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(response["result"]?["objects"]?.Select(item => item["name"]?.ToString()),
@@ -231,7 +231,7 @@ namespace UnitySkills.Tests.Core
             var survivor = Create("Crate");
             GameObjectFinder.InvalidateCache();
 
-            var response = Execute("gameobject_set_active", new JObject { ["entityId"] = staleId, ["name"] = "Crate", ["active"] = false });
+            var response = Execute("gameobject", new JObject { ["action"] = "set_active", ["entityId"] = staleId, ["name"] = "Crate", ["active"] = false });
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("error"), response.ToString(Formatting.None));
             Assert.That(response["error"]?.ToString(), Does.Contain("entityId").And.Contain(staleId));

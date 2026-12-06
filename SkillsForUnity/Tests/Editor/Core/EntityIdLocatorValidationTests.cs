@@ -173,9 +173,9 @@ namespace UnitySkills.Tests.Core
         public void NativeEntityId_NamingNothing_IsRefusedByDryRunAndPlan()
         {
             var staleId = StaleId();
-            var json = new JObject { ["entityId"] = staleId, ["name"] = "Crate", ["active"] = false }.ToString(Formatting.None);
+            var json = new JObject { ["action"] = "set_active", ["entityId"] = staleId, ["name"] = "Crate", ["active"] = false }.ToString(Formatting.None);
 
-            foreach (var payload in new[] { SkillRouter.DryRun("gameobject_set_active", json), SkillRouter.Plan("gameobject_set_active", json) })
+            foreach (var payload in new[] { SkillRouter.DryRun("gameobject", json), SkillRouter.Plan("gameobject", json) })
             {
                 var response = JObject.Parse(payload);
                 Assert.That(response["valid"]?.Value<bool>(), Is.False, payload);
@@ -191,7 +191,7 @@ namespace UnitySkills.Tests.Core
         {
             var staleId = StaleId();
 
-            var dryRun = JObject.Parse(SkillRouter.DryRun("gameobject_delete", new JObject { ["entityId"] = staleId }.ToString(Formatting.None)));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("gameobject", new JObject { ["action"] = "delete", ["entityId"] = staleId }.ToString(Formatting.None)));
 
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.False, dryRun.ToString(Formatting.None));
             var errors = (JArray)dryRun["validation"]?["semanticErrors"];
@@ -206,8 +206,8 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
             var staleId = StaleId();
 
-            var dryRun = JObject.Parse(SkillRouter.DryRun("gameobject_set_parent",
-                new JObject { ["childName"] = "Child", ["parentEntityId"] = staleId }.ToString(Formatting.None)));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("gameobject",
+                new JObject { ["action"] = "set_parent", ["childName"] = "Child", ["parentEntityId"] = staleId }.ToString(Formatting.None)));
 
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.False, dryRun.ToString(Formatting.None));
             var errors = (JArray)dryRun["validation"]?["semanticErrors"];
@@ -236,8 +236,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ZeroNativeEntityId_SatisfiesNoLocatorRequirement()
         {
-            var dryRun = JObject.Parse(SkillRouter.DryRun("gameobject_set_active",
-                new JObject { ["entityId"] = "0", ["active"] = false }.ToString(Formatting.None)));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("gameobject",
+                new JObject { ["action"] = "set_active", ["entityId"] = "0", ["active"] = false }.ToString(Formatting.None)));
 
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.False, dryRun.ToString(Formatting.None));
             var errors = (JArray)dryRun["validation"]?["semanticErrors"];

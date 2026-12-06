@@ -14,7 +14,7 @@ namespace UnitySkills.Tests.Core
     /// <summary>
     /// Component and prefab writes answer with what the Editor now holds (resolved names, world positions, saved
     /// paths, re-read values), record Undo/workflow where they claim to, and dryRun reaches the verdict execution
-    /// does for material_create's save path and light_set_enabled_batch's required enabled.
+    /// does for material:create's save path and light_set_enabled_batch's required enabled.
     /// </summary>
     [TestFixture]
     public class DataWriteReadBackTests
@@ -48,7 +48,7 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
         }
 
-        // ---------- component_set_enabled ----------
+        // ---------- component:set_enabled ----------
 
         [Test]
         public void SetEnabled_OnAnInactiveObject_ReportsIsActiveAndEnabledFalse()
@@ -60,7 +60,7 @@ namespace UnitySkills.Tests.Core
             parent.SetActive(false);
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentSetEnabled(path: "DR_InactiveParent/DR_Child", componentType: "audiosource", enabled: true));
+            var json = ToJson(ComponentSkills.Component("set_enabled", path: "DR_InactiveParent/DR_Child", componentType: "audiosource", enabled: true));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["componentType"]?.ToString(), Is.EqualTo("AudioSource"), "componentType is the resolved type name.");
@@ -75,7 +75,7 @@ namespace UnitySkills.Tests.Core
             go.AddComponent<BoxCollider>();
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentSetEnabled(name: "DR_Collider", componentType: "BoxCollider", enabled: false));
+            var json = ToJson(ComponentSkills.Component("set_enabled", name: "DR_Collider", componentType: "BoxCollider", enabled: false));
 
             Assert.That(json["enabled"]?.Value<bool>(), Is.False, json.ToString(Formatting.None));
             Assert.That(json["isActiveAndEnabled"], Is.Null);
@@ -90,12 +90,12 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
 
             WorkflowManager.BeginTask("DR_SetEnabled", "test");
-            ComponentSkills.ComponentSetEnabled(name: "DR_Snapshot", componentType: "AudioSource", enabled: false);
+            ComponentSkills.Component("set_enabled", name: "DR_Snapshot", componentType: "AudioSource", enabled: false);
 
-            Assert.That(WorkflowManager.CurrentTask.snapshots, Is.Not.Empty, "component_set_enabled tracks workflow, so it must snapshot what it modifies.");
+            Assert.That(WorkflowManager.CurrentTask.snapshots, Is.Not.Empty, "component:set_enabled tracks workflow, so it must snapshot what it modifies.");
         }
 
-        // ---------- component_copy ----------
+        // ---------- component:copy ----------
 
         [Test]
         public void Copy_ByPath_ReportsTheResolvedNamesAndPasted()
@@ -105,7 +105,7 @@ namespace UnitySkills.Tests.Core
             new GameObject("DR_Target");
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentCopy(sourcePath: "DR_Source", targetPath: "DR_Target", componentType: "boxcollider"));
+            var json = ToJson(ComponentSkills.Component("copy", sourcePath: "DR_Source", targetPath: "DR_Target", componentType: "boxcollider"));
 
             Assert.That(json["source"]?.ToString(), Is.EqualTo("DR_Source"), json.ToString(Formatting.None));
             Assert.That(json["target"]?.ToString(), Is.EqualTo("DR_Target"));
@@ -121,8 +121,8 @@ namespace UnitySkills.Tests.Core
             var target = new GameObject("DR_UndoTarget");
             GameObjectFinder.InvalidateCache();
 
-            var copy = JObject.Parse(SkillRouter.Execute("component_copy",
-                "{\"sourceName\":\"DR_UndoSource\",\"targetName\":\"DR_UndoTarget\",\"componentType\":\"AudioSource\"}"));
+            var copy = JObject.Parse(SkillRouter.Execute("component",
+                "{\"action\":\"copy\",\"sourceName\":\"DR_UndoSource\",\"targetName\":\"DR_UndoTarget\",\"componentType\":\"AudioSource\"}"));
             Assert.That(copy["status"]?.ToString(), Is.EqualTo("success"), copy.ToString(Formatting.None));
             Assert.That(target.GetComponent<AudioSource>(), Is.Not.Null);
 
@@ -134,11 +134,12 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Copy_DeclaresThatItMutatesTheScene()
         {
-            Assert.That(SkillRouter.TryGetSkill("component_copy", out var skill), Is.True);
-            Assert.That(skill.MutatesScene, Is.True);
+            Assert.That(SkillRouter.TryGetSkill("component", out var skill), Is.True);
+            Assert.That(skill.TryGetAction("copy", out var action), Is.True);
+            Assert.That(action.MutatesScene, Is.True);
         }
 
-        // ---------- prefab_create / prefab_create_variant ----------
+        // ---------- prefab:create / prefab:create_variant ----------
 
         [Test]
         public void PrefabCreate_ReadsBackThePathAndTheConnection()
@@ -147,7 +148,7 @@ namespace UnitySkills.Tests.Core
             new GameObject("DR_PrefabSource");
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(PrefabSkills.PrefabCreate(name: "DR_PrefabSource", savePath: ProbeFolder + "/DR_Made"));
+            var json = ToJson(PrefabSkills.Prefab("create", name: "DR_PrefabSource", savePath: ProbeFolder + "/DR_Made"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["prefabPath"]?.ToString(), Is.EqualTo(ProbeFolder + "/DR_Made.prefab"), "'.prefab' is appended and the saved path reported.");
@@ -160,7 +161,7 @@ namespace UnitySkills.Tests.Core
         {
             var prefabPath = CreateProbePrefab("DR_VariantBase");
 
-            var json = ToJson(PrefabSkills.PrefabCreateVariant(prefabPath, ProbeFolder + "/DR_Variant"));
+            var json = ToJson(PrefabSkills.Prefab("create_variant", sourcePrefabPath: prefabPath, variantPath: ProbeFolder + "/DR_Variant"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["variantPath"]?.ToString(), Is.EqualTo(ProbeFolder + "/DR_Variant.prefab"));
@@ -169,7 +170,7 @@ namespace UnitySkills.Tests.Core
                 "The temporary instance used to save the variant must not stay in the scene.");
         }
 
-        // ---------- prefab_instantiate_batch ----------
+        // ---------- prefab:instantiate batch ----------
 
         [Test]
         public void PrefabInstantiateBatch_UnderAParent_ReportsWorldAndLocalPosition()
@@ -180,7 +181,7 @@ namespace UnitySkills.Tests.Core
             parent.transform.localScale = new Vector3(2, 2, 2);
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(PrefabSkills.PrefabInstantiateBatch(
+            var json = ToJson(PrefabSkills.Prefab("instantiate", items:
                 "[{\"prefabPath\":\"" + prefabPath + "\",\"name\":\"DR_Spawned\",\"x\":1,\"parentName\":\"DR_SpawnParent\"}]"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
@@ -198,7 +199,7 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
             int before = FindHelper.FindAll<GameObject>(includeInactive: true).Length;
 
-            var json = ToJson(PrefabSkills.PrefabInstantiateBatch(
+            var json = ToJson(PrefabSkills.Prefab("instantiate", items:
                 "[{\"prefabPath\":\"" + prefabPath + "\",\"name\":\"DR_Good\"}," +
                 "{\"prefabPath\":\"" + prefabPath + "\",\"name\":\"DR_Bad\",\"parentName\":\"DR_NoSuchParent_7f3\"}]"));
 
@@ -207,18 +208,18 @@ namespace UnitySkills.Tests.Core
                 "A failed item must not leave a stray instance, and the atomic batch removes the one that succeeded.");
         }
 
-        // ---------- prefab_set_property ----------
+        // ---------- prefab_edit set_serialized_property ----------
 
         [Test]
         public void PrefabSetProperty_ReadsBackTheStoredValueAndResolvedNames()
         {
             var prefabPath = CreateProbePrefab("DR_SetProp", typeof(BoxCollider));
 
-            var json = ToJson(PrefabSkills.PrefabSetProperty(prefabPath, "boxcollider", "size", "1,2,3"));
+            var json = ToJson(SetPrefabProperty(prefabPath, "boxcollider", "size", "1,2,3"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
-            Assert.That(json["component"]?.ToString(), Is.EqualTo("BoxCollider"));
-            Assert.That(json["property"]?.ToString(), Is.EqualTo("m_Size"));
+            Assert.That(json["componentType"]?.ToString(), Does.EndWith("BoxCollider"));
+            Assert.That(json["propertyPath"]?.ToString(), Is.EqualTo("m_Size"));
             Assert.That(json["valueSet"]?.ToString(), Is.EqualTo("1,2,3"));
             Assert.That(json["valueRequested"], Is.Null, "valueRequested appears only when the stored value differs.");
             Assert.That(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).GetComponent<BoxCollider>().size, Is.EqualTo(new Vector3(1, 2, 3)));
@@ -229,7 +230,7 @@ namespace UnitySkills.Tests.Core
         {
             var prefabPath = CreateProbePrefab("DR_Bool", typeof(BoxCollider));
 
-            var json = ToJson(PrefabSkills.PrefabSetProperty(prefabPath, "BoxCollider", "m_IsTrigger", "treu"));
+            var json = ToJson(SetPrefabProperty(prefabPath, "BoxCollider", "m_IsTrigger", "treu"));
 
             Assert.That(json["error"]?.ToString(), Does.StartWith("Invalid value"), json.ToString(Formatting.None));
             Assert.That(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).GetComponent<BoxCollider>().isTrigger, Is.False);
@@ -240,7 +241,7 @@ namespace UnitySkills.Tests.Core
         {
             var prefabPath = CreateProbePrefab("DR_Enum", typeof(EnumProbe));
 
-            var json = ToJson(PrefabSkills.PrefabSetProperty(prefabPath, nameof(EnumProbe), "flags", "3"));
+            var json = ToJson(SetPrefabProperty(prefabPath, nameof(EnumProbe), "flags", "3"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["valueSet"]?.ToString(), Is.EqualTo("3"), "Enums read back as their member index.");
@@ -253,9 +254,9 @@ namespace UnitySkills.Tests.Core
         {
             var prefabPath = CreateProbePrefab("DR_EnumBad", typeof(EnumProbe));
 
-            var json = ToJson(PrefabSkills.PrefabSetProperty(prefabPath, nameof(EnumProbe), "sparse", "99"));
+            var json = ToJson(SetPrefabProperty(prefabPath, nameof(EnumProbe), "sparse", "99"));
 
-            Assert.That(json["error"]?.ToString(), Does.StartWith("Invalid value"), json.ToString(Formatting.None));
+            Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), json.ToString(Formatting.None));
             Assert.That(json["error"]?.ToString(), Does.Contain("Enum value '99' not found"));
         }
 
@@ -266,21 +267,21 @@ namespace UnitySkills.Tests.Core
         {
             const string rawSavePath = "Assets\\__UnitySkillsDataReadBackProbe__";
 
-            var dry = JObject.Parse(SkillRouter.DryRun("material_create",
-                new JObject { ["name"] = "DR_Material", ["savePath"] = rawSavePath }.ToString(Formatting.None)));
+            var dry = JObject.Parse(SkillRouter.DryRun("material",
+                new JObject { ["action"] = "create", ["name"] = "DR_Material", ["savePath"] = rawSavePath }.ToString(Formatting.None)));
             var planned = dry["changes"]?["create"]?[0]?["path"]?.ToString();
 
-            var executed = ToJson(MaterialSkills.MaterialCreate("DR_Material", null, rawSavePath));
+            var executed = ToJson(MaterialSkills.ManageMaterial("create", name: "DR_Material", savePath: rawSavePath));
 
             Assert.That(executed["path"]?.ToString(), Is.EqualTo(ProbeFolder + "/DR_Material.mat"), executed.ToString(Formatting.None));
-            Assert.That(planned, Is.EqualTo(executed["path"]?.ToString()), "dryRun must predict the path material_create writes.");
+            Assert.That(planned, Is.EqualTo(executed["path"]?.ToString()), "dryRun must predict the path material:create writes.");
         }
 
         [Test]
         public void MaterialCreate_ReadOnlyPackagePath_IsRejectedByDryRunToo()
         {
-            var dry = JObject.Parse(SkillRouter.DryRun("material_create",
-                "{\"name\":\"DR_Material\",\"savePath\":\"Packages/com.nobody.nothing7f3/Mats\"}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("material",
+                "{\"action\":\"create\",\"name\":\"DR_Material\",\"savePath\":\"Packages/com.nobody.nothing7f3/Mats\"}"));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             Assert.That(dry["validation"]?["semanticErrors"]?.Any(e => e["field"]?.ToString() == "savePath"), Is.True);
@@ -353,7 +354,7 @@ namespace UnitySkills.Tests.Core
             var path = ProbeFolder + "/" + name + ".prefab";
             var saved = PrefabUtility.SaveAsPrefabAsset(source, path);
             Object.DestroyImmediate(source);
-            Assume.That(saved, Is.Not.Null, "Could not create the prefab fixture.");
+            Assert.That(saved, Is.Not.Null, "Could not create the prefab fixture.");
             GameObjectFinder.InvalidateCache();
             return path;
         }
@@ -363,6 +364,17 @@ namespace UnitySkills.Tests.Core
             Assert.That(token, Is.Not.Null, label);
             var actual = new Vector3(token.Value<float>("x"), token.Value<float>("y"), token.Value<float>("z"));
             Assert.That(Vector3.Distance(actual, expected), Is.LessThan(Tolerance), $"{label}: expected {expected}, got {actual}");
+        }
+
+        private static JObject SetPrefabProperty(string prefabPath, string componentType, string propertyPath, string value)
+        {
+            var ops = new JArray(new JObject
+            {
+                ["op"] = "set_serialized_property", ["componentType"] = componentType,
+                ["propertyPath"] = propertyPath, ["value"] = value
+            });
+            var response = ToJson(PrefabSkills.PrefabEdit(prefabPath, ops.ToString(Formatting.None)));
+            return response["success"]?.Value<bool>() == true ? (JObject)response["results"][0] : response;
         }
 
         private static JObject ToJson(object result) => JObject.Parse(JsonConvert.SerializeObject(result));

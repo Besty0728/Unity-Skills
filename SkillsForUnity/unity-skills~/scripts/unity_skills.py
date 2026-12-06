@@ -1301,7 +1301,7 @@ def set_unity_version(version: str):
     Example:
         import unity_skills
         unity_skills.set_unity_version("6")       # Switch to Unity 6
-        unity_skills.call_skill("gameobject_create", name="Cube")  # Auto-routes
+        unity_skills.call_skill("gameobject", action="create", name="Cube")  # Auto-routes
     """
     global _default_client
     _default_client = UnitySkills(version=version)
@@ -1332,7 +1332,7 @@ def plan_workflow(goal: str = None, target_output: str = None, max_depth: int = 
     Plan a multi-step workflow.
 
     Preferred usage:
-        plan_workflow(skills=[{"name": "gameobject_create", "params": {...}}, ...])
+        plan_workflow(skills=[{"name": "gameobject", "params": {"action": "create", "name": "Cube"}}, ...])
 
     Backward-compatible fallback:
         plan_workflow(goal="build player", target_output="scene")
@@ -1413,7 +1413,7 @@ def execute_batch(steps: List[Dict[str, Any]], dry_run: bool = False,
     Example:
         execute_batch([
             {"skill": "scene_get_info", "args": {}},
-            {"skill": "gameobject_find", "args": {"name": "Main Camera"}},
+            {"skill": "gameobject", "args": {"action": "find", "name": "Main Camera"}},
         ], dry_run=True)
     """
     return _get_default_client().execute_batch(
@@ -1437,8 +1437,8 @@ class WorkflowContext:
 
     Usage:
         with WorkflowContext('Create Scene', 'Build player and environment'):
-            call_skill('gameobject_create', name='Player')
-            call_skill('component_add', name='Player', componentType='Rigidbody')
+            call_skill('gameobject', action='create', name='Player')
+            call_skill('component', action='add', name='Player', componentType='Rigidbody')
     """
     def __init__(self, tag: str, description: str = ''):
         self.tag = tag

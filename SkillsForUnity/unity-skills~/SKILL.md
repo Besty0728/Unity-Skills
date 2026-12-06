@@ -25,42 +25,42 @@ During a domain reload the port answers 503 or refuses for seconds while its `~/
 ## Quick reference
 
 Every skill is `POST /skill/<name>` with JSON args:
-`curl -s "http://localhost:<port>/skill/gameobject_set_transform?expectProject=<project>" -d '{"name":"Crate","posX":4,"posY":1.5,"posZ":-2}'`
+`curl -s "http://localhost:<port>/skill/gameobject?expectProject=<project>" -d '{"action":"set_transform","name":"Crate","posX":4,"posY":1.5,"posZ":-2}'`
 
 Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, `childPath`); skip lookup calls: a wrong name fails and returns candidates.
 
 | Call |
 |---|
-| `gameobject_create {name, primitiveType, parentName, x/y/z, rotX/Y/Z, scaleX/Y/Z, space}` — x/y/z, rot local to the parent unless `space:"world"`; scale local |
-| `gameobject_set_transform {name, posX/Y/Z, rotX/Y/Z, scaleX/Y/Z, localPosX/Y/Z}` — pos, rot world; scale, localPos local; omitted axes kept |
-| `gameobject_find {name, useRegex, component}` · `gameobject_get_info {name}` |
+| `gameobject {action:"create", name, primitiveType, parentName, x/y/z, rotX/Y/Z, scaleX/Y/Z, space}` — x/y/z, rot local to the parent unless `space:"world"`; scale local |
+| `gameobject {action:"set_transform", name, posX/Y/Z, rotX/Y/Z, scaleX/Y/Z, localPosX/Y/Z}` — pos, rot world; scale, localPos local; omitted axes kept |
+| `gameobject {action:"find", name, useRegex, component}` · `gameobject {action:"get_info", name}` |
 | `batch_query_gameobjects {queryJson, sampleLimit}` — every X under Y = one call, not per-object reads: queryJson `{"underPath":"Y","namePattern":"^Slot_","includeInactive":true}`; `sampleLimit` (20) caps `objects` |
-| `gameobject_set_parent {childName, parentName}` · `gameobject_set_active {name, active}` |
-| `gameobject_delete {name}` · `asset_delete {assetPath}` (dryRun first) |
-| `component_add {name, componentType}` |
-| `component_set_property {name, componentType, propertyName, value}` — vectors, colours `"1,2,3"`; references `referenceName`/`referencePath`/`assetPath` |
-| `component_get_properties {name, componentType}` |
-| `material_assign {name, materialPath}` · `scene_save {}` |
+| `gameobject {action:"set_parent", childName, parentName}` · `gameobject {action:"set_active", name, active}` |
+| `gameobject {action:"delete", name}` · `asset_delete {assetPath}` (dryRun first) |
+| `component {action:"add", name, componentType}` |
+| `component {action:"set", name, componentType, propertyName, value}` — vectors, colours `"1,2,3"`; references `referenceName`/`referencePath`/`assetPath` |
+| `component {action:"get", name, componentType}` |
+| `material {action:"assign", name, materialPath}` · `scene_save {}` |
 | `script_create {scriptName, folder, content}` — full source; executes directly; wait below |
 
 ## Everything else: one discovery call
 
-`GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2` → top 3 skills with exact schemas; several needs → one more `&intent=<words>` each, same call. Name known → `GET /skills/schema?names=a,b&wire=v2`. Wider layers, v2 fields, constants → [discovery](references/protocol-discovery.md).
+`GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2` → top 3 skills with exact schemas; several needs → one more `&intent=<words>` each, same call. Name known → `GET /skills/schema?names=a,b&wire=v2`; for one action add `&action=<action>`. Multi-action skills require `action` in the JSON body and may accept `items` for batching. Wider layers, v2 fields, constants → [discovery](references/protocol-discovery.md).
 
 ## Execute
 
-Several steps, one call: `POST /skills/batch?expectProject=<project>` `{"steps":[{"skill":"gameobject_create","args":{"name":"Rig"}},{"skill":"gameobject_create","args":{"name":"Arm","parentName":"Rig"}}]}` — ≤50 steps; a step may use objects/components earlier steps add, by name or `{"$ref":"$0.entityId"}`; the first failure skips the rest unless `continueOnError:true`; `?mode=transactional` = all-or-nothing → [batch](skills/batch/MODULE.md).
+Several steps, one call: `POST /skills/batch?expectProject=<project>` `{"steps":[{"skill":"gameobject","args":{"action":"create","name":"Rig"}},{"skill":"gameobject","args":{"action":"create","name":"Arm","parentName":"Rig"}}]}` — ≤50 steps; a step may use objects/components earlier steps add, by name or `{"$ref":"$0.entityId"}`; the first failure skips the rest unless `continueOnError:true`; `?mode=transactional` = all-or-nothing → [batch](skills/batch/MODULE.md).
 
-**dryRun.** If this table, recommend or schema gave you the signature this session, execute directly: a failed validation runs nothing and returns the dryRun report. Script writes (`script_create`/`script_append`/`script_replace`) execute directly too. DryRun first (`?mode=dryRun&wire=v2`) only for deletes (`operation` has `Delete`: any `*_delete*`/`*_remove*`, asset/folder cleanup), every other `mayTriggerReload` skill, non-transactional multi-step batches, approval mode or when unsure.
+**dryRun.** If this table, recommend or schema gave you the signature this session, execute directly: a failed validation runs nothing and returns the dryRun report. Script writes (`script_create`/`script_append`/`script_replace`) execute directly too. DryRun first (`?mode=dryRun&wire=v2`) only for deletes (`operation` has `Delete`: including `gameobject:delete` and `component:remove`, asset/folder cleanup), every other `mayTriggerReload` skill, non-transactional multi-step batches, approval mode or when unsure.
 
-Never invent skill or parameter names. On failure read `suggestedFixes`; open a module doc only when a schema entry has `doc` or a response names one, or before writing C# against NGO, YooAsset, Addressables, UniTask, DOTween, PrimeTween, ShaderGraph, PICO or QFramework: read its `*-design` doc ([module index](skills/INDEX.md)) first, since its API may postdate your training.
+Read `activeDesignDocs` from `/health` and `recommendedDocs` or `suggestedDocs` in responses when present. Never invent skill or parameter names. On failure read `suggestedFixes`; open a module doc only when a schema entry has `doc` or a response names one, or before writing C# against NGO, YooAsset, Addressables, UniTask, DOTween, PrimeTween, ShaderGraph, PICO or QFramework: read its `*-design` doc ([module index](skills/INDEX.md)) first, since its API may postdate your training.
 
 **Undo**: `workflow_restore {"to":"last"}` or an id/label from `workflow_list` → [workflow](skills/workflow/MODULE.md).
 
 ## Verify from the read-back
 
 A successful write returns the Editor's read-back (e.g. world `position`, `valueSet`): that is the verification. Never follow writes with per-object `*_get_info`/`*_get_properties`; re-read only async results or missing fields. `resolutionNotes` flags a guessed or ambiguous target. Script writes, and `asset_refresh` after writing a `.cs` yourself (`compileTriggered:true`), return `waitUrl` (already pinned): one GET waits out compile+reload. One command:
-`u=http://localhost:<port>; c="$u/skill/script_create?expectProject=<project>"; b='{"scriptName":"Spin","content":"<source>"}'; s='{"steps":[{"skill":"component_add","args":{"name":"Crate","componentType":"Spin"}},{"skill":"component_set_property","args":{"name":"Crate","componentType":"Spin","propertyName":"speed","value":"9"}}]}'; J=$(curl -s "$c" -d "$b" | tee /dev/stderr | grep -o '/jobs/[^"]*') && curl -s --retry 20 --retry-all-errors --retry-delay 2 "$u$J" && curl -s "$u/skills/batch?expectProject=<project>&mode=transactional" -d "$s"`
+`u=http://localhost:<port>; c="$u/skill/script_create?expectProject=<project>"; b='{"scriptName":"Spin","content":"<source>"}'; s='{"steps":[{"skill":"component","args":{"action":"add","name":"Crate","componentType":"Spin"}},{"skill":"component","args":{"action":"set","name":"Crate","componentType":"Spin","propertyName":"speed","value":"9"}}]}'; J=$(curl -s "$c" -d "$b" | tee /dev/stderr | grep -o '/jobs/[^"]*') && curl -s --retry 20 --retry-all-errors --retry-delay 2 "$u$J" && curl -s "$u/skills/batch?expectProject=<project>&mode=transactional" -d "$s"`
 
 ## Surface profile and errors
 

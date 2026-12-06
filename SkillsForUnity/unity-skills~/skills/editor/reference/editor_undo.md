@@ -5,6 +5,6 @@ Undo the last action.
 
 ```bash
 # Safe experimentation with undo
-curl -s "http://localhost:<port>/skill/gameobject_delete?expectProject=<project>" -d '{"name":"TestObject"}'
+curl -s "http://localhost:<port>/skill/gameobject?expectProject=<project>" -d '{"action":"delete","name":"TestObject"}'
 curl -s "http://localhost:<port>/skill/editor_undo?expectProject=<project>" -d '{}'
 ```

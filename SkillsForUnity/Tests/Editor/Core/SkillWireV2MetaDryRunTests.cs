@@ -69,10 +69,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_V1_IsUnchangedByTheOverload()
         {
-            const string body = "{\"name\":\"TargetObject\",\"componentType\":\"BoxCollider\",\"propertyName\":\"center\",\"value\":\"0,0.5,0\"}";
-            Assume.That(SkillRouter.HasSkill("component_set_property"), Is.True);
-            Assert.That(SkillRouter.DryRun("component_set_property", body, 1), Is.EqualTo(SkillRouter.DryRun("component_set_property", body)));
-            var v1 = JObject.Parse(SkillRouter.DryRun("component_set_property", body));
+            const string body = "{\"action\":\"set\",\"name\":\"TargetObject\",\"componentType\":\"BoxCollider\",\"propertyName\":\"center\",\"value\":\"0,0.5,0\"}";
+            Assert.That(SkillRouter.HasSkill("component"), Is.True);
+            Assert.That(SkillRouter.DryRun("component", body, 1), Is.EqualTo(SkillRouter.DryRun("component", body)));
+            var v1 = JObject.Parse(SkillRouter.DryRun("component", body));
             Assert.That(v1["skill"]["description"], Is.Not.Null);
             Assert.That(v1["wire"], Is.Null);
         }
@@ -80,10 +80,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_V2_KeepsVerdictFields_SlimsEchoes()
         {
-            const string body = "{\"name\":\"TargetObject\",\"componentType\":\"BoxCollider\",\"propertyName\":\"center\",\"value\":\"0,0.5,0\"}";
-            Assume.That(SkillRouter.HasSkill("component_set_property"), Is.True);
-            var v1 = JObject.Parse(SkillRouter.DryRun("component_set_property", body));
-            var v2 = JObject.Parse(SkillRouter.DryRun("component_set_property", body, 2));
+            const string body = "{\"action\":\"set\",\"name\":\"TargetObject\",\"componentType\":\"BoxCollider\",\"propertyName\":\"center\",\"value\":\"0,0.5,0\"}";
+            Assert.That(SkillRouter.HasSkill("component"), Is.True);
+            var v1 = JObject.Parse(SkillRouter.DryRun("component", body));
+            var v2 = JObject.Parse(SkillRouter.DryRun("component", body, 2));
 
             Assert.That(v2["wire"].ToString(), Is.EqualTo("v2"));
             Assert.That(v2["status"].ToString(), Is.EqualTo("dryRun"));
@@ -93,7 +93,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(v2["note"].ToString(), Does.StartWith(v1["note"].ToString()), "v2 extends the note; v1 keeps its exact text.");
 
             var skill = (JObject)v2["skill"];
-            Assert.That(skill["name"].ToString(), Is.EqualTo("component_set_property"));
+            Assert.That(skill["name"].ToString(), Is.EqualTo("component"));
             Assert.That(skill["description"], Is.Null);
             Assert.That(skill["flags"], Is.InstanceOf<JArray>());
             Assert.That(((JArray)skill["flags"]).Select(f => f.ToString()), Does.Contain("tracksWorkflow"));
@@ -103,26 +103,26 @@ namespace UnitySkills.Tests.Core
             Assert.That(parameters.Count, Is.LessThan(((JArray)v1["parameters"]).Count));
             foreach (var p in parameters)
                 Assert.That(p["provided"].Value<bool>() || p["required"].Value<bool>(), Is.True, p.ToString());
-            Assert.That(SkillRouter.DryRun("component_set_property", body, 2).Length, Is.LessThan(SkillRouter.DryRun("component_set_property", body).Length));
+            Assert.That(SkillRouter.DryRun("component", body, 2).Length, Is.LessThan(SkillRouter.DryRun("component", body).Length));
         }
 
         [Test]
         public void DryRun_V2_Note_SaysAValidPreviewWithoutPlannerDidNotLookUpTheTarget()
         {
-            const string body = "{\"name\":\"NoSuchObjectForV2NoteTests\",\"active\":false}";
-            var v2 = JObject.Parse(SkillRouter.DryRun("gameobject_set_active", body, 2));
+            const string body = "{\"action\":\"list\",\"name\":\"NoSuchObjectForV2NoteTests\"}";
+            var v2 = JObject.Parse(SkillRouter.DryRun("component", body, 2));
 
             Assert.That(v2["valid"].Value<bool>(), Is.True, v2.ToString());
-            Assert.That(v2["steps"] == null || v2["steps"].Type == JTokenType.Null, Is.True, "gameobject_set_active has no planner.");
+            Assert.That(v2["steps"] == null || v2["steps"].Type == JTokenType.Null, Is.True, "component:list has no planner.");
             Assert.That(v2["note"].ToString(), Does.Contain("valid:true = no validation errors").And.Contain("not looked up"));
-            Assert.That(JObject.Parse(SkillRouter.DryRun("gameobject_set_active", body))["note"].ToString(), Is.EqualTo("No execution performed"));
+            Assert.That(JObject.Parse(SkillRouter.DryRun("component", body))["note"].ToString(), Is.EqualTo("No execution performed"));
         }
 
         [Test]
         public void DryRun_V2_Note_APlannerThatRejectsAMissingTarget_IsInvalid()
         {
-            const string body = "{\"name\":\"NoSuchObjectForV2NoteTests\"}";
-            var v2 = JObject.Parse(SkillRouter.DryRun("gameobject_delete", body, 2));
+            const string body = "{\"action\":\"delete\",\"name\":\"NoSuchObjectForV2NoteTests\"}";
+            var v2 = JObject.Parse(SkillRouter.DryRun("gameobject", body, 2));
 
             Assert.That(v2["valid"].Value<bool>(), Is.False, v2.ToString());
             Assert.That(v2["validation"]["semanticErrors"], Is.InstanceOf<JArray>().And.Not.Empty);

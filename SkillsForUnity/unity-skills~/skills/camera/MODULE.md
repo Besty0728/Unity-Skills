@@ -17,7 +17,7 @@ Control the Scene View camera and Game Cameras: creation, transform, properties,
 - Cinemachine virtual cameras belong to the [cinemachine](../cinemachine/MODULE.md) module. Timeline camera tracks belong to [timeline](../timeline/MODULE.md). For screenshots of the whole Game View, use `scene_screenshot`.
 
 ## Pitfalls
-- `camera_move`, `camera_rotate` and `camera_delete` do not exist: use `camera_set_transform` (Scene View), `gameobject_set_transform` (Game Camera) and `gameobject_delete` (Game Camera).
+- `camera_move`, `camera_rotate` and `camera_delete` do not exist: use `camera_set_transform` (Scene View), `gameobject` (`action:"set_transform"`) (Game Camera) and `gameobject` (`action:"delete"`) (Game Camera).
 - `camera_set_fov` does not exist: use `camera_set_properties` with `fieldOfView`.
 
 ## Skills Overview

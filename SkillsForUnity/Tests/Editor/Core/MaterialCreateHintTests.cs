@@ -8,13 +8,13 @@ using UnityEngine;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// material_create without a savePath warned the caller to "use asset_save", a skill that does not exist (P6), and an
-    /// agent that took the hint at its word got SKILL_NOT_FOUND. Every skill the warning names must be a registered one.
+    /// material (action=create) without a savePath must never suggest nonexistent skills (e.g. asset_save or retired
+    /// material_create); every skill named in the warning must exist, and material:create must accept savePath.
     /// </summary>
     [TestFixture]
     public class MaterialCreateHintTests
     {
-        private static readonly Regex SkillName = new Regex(@"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b");
+        private static readonly Regex SnakeSkillName = new Regex(@"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b");
 
         private SkillsOperatingMode _savedMode;
         private SurfaceProfileKind _savedProfile;
@@ -39,28 +39,32 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
-        public void InMemoryWarning_NamesOnlySkillsThatExist()
+        public void InMemoryWarning_NamesOnlyValidMaterialSkillAndNoGhostSkill()
         {
-            var json = JObject.Parse(JsonConvert.SerializeObject(MaterialSkills.MaterialCreate("HintProbe")));
+            var json = JObject.Parse(JsonConvert.SerializeObject(MaterialSkills.ManageMaterial("create", name: "HintProbe")));
             _created = UnityObjectIdUtility.EntityIdToObject((string)json["entityId"]);
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             var warning = (string)json["warning"];
             Assert.That(warning, Is.Not.Null.And.Not.Empty);
             Assert.That(warning, Does.Not.Contain("asset_save"));
+            Assert.That(warning, Does.Not.Contain("material_create"));
+            Assert.That(warning, Does.Contain("material"));
+            Assert.That(warning, Does.Contain("savePath"));
 
-            var named = SkillName.Matches(warning).Cast<Match>().Select(m => m.Value).ToArray();
-            Assert.That(named, Is.Not.Empty, "The warning should point at the skill that persists the material.");
-            foreach (var skill in named)
+            var namedSnake = SnakeSkillName.Matches(warning).Cast<Match>().Select(m => m.Value).ToArray();
+            foreach (var skill in namedSnake)
                 Assert.That(SkillRouter.TryGetSkill(skill, out _), Is.True, $"The warning names '{skill}', which is not a registered skill: {warning}");
         }
 
         [Test]
-        public void TheSkillTheWarningNames_AcceptsASavePath()
+        public void MaterialCreateAction_AcceptsSavePath()
         {
-            Assert.That(SkillRouter.TryGetSkill("material_create", out var info), Is.True);
+            Assert.That(SkillRouter.TryGetSkill("material", out var info), Is.True);
+            Assert.That(info.TryGetAction("create", out var createAction), Is.True);
 
             Assert.That(info.ParameterNames, Does.Contain("savePath"));
+            Assert.That(createAction.Params, Does.Contain("savePath"));
         }
     }
 }

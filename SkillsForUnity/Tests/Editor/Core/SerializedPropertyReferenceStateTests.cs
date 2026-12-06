@@ -129,7 +129,7 @@ namespace UnitySkills.Tests.Core
             PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
             Object.DestroyImmediate(source);
 
-            var json = JObject.Parse(JsonConvert.SerializeObject(PrefabSkills.PrefabGetSerializedProperties(prefabPath, nameof(PrefabAssetProbe))));
+            var json = JObject.Parse(JsonConvert.SerializeObject(PrefabSkills.Prefab("get_serialized", prefabPath: prefabPath, componentType: nameof(PrefabAssetProbe))));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             var properties = (JArray)json["properties"];
@@ -156,9 +156,9 @@ namespace UnitySkills.Tests.Core
             var target = new GameObject("Referenced");
             new GameObject("Holder").AddComponent<PrefabAssetProbe>().target = target;
             GameObjectFinder.InvalidateCache();
-            var args = new JObject { ["name"] = "Holder", ["componentType"] = nameof(PrefabAssetProbe) };
+            var args = new JObject { ["action"] = "get", ["serialized"] = true, ["name"] = "Holder", ["componentType"] = nameof(PrefabAssetProbe) };
 
-            var response = JObject.Parse(SkillRouter.Execute("component_get_serialized_properties", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("component", args.ToString(Formatting.None)));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             var entry = ((JArray)response["result"]["properties"]).Cast<JObject>().Single(e => (string)e["propertyPath"] == "target");
@@ -226,14 +226,14 @@ namespace UnitySkills.Tests.Core
             var owner = new GameObject("HingeOwner", typeof(Rigidbody), typeof(HingeJoint));
             owner.GetComponent<HingeJoint>().connectedBody = new GameObject("HingeBody", typeof(Rigidbody)).GetComponent<Rigidbody>();
             GameObjectFinder.InvalidateCache();
-            var args = new JObject { ["name"] = "HingeOwner", ["componentType"] = nameof(HingeJoint), ["includeHidden"] = true };
+            var args = new JObject { ["action"] = "get", ["serialized"] = true, ["name"] = "HingeOwner", ["componentType"] = nameof(HingeJoint), ["includeHidden"] = true };
 
-            var response = JObject.Parse(SkillRouter.Execute("component_get_serialized_properties", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("component", args.ToString(Formatting.None)));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(((JArray)response["result"]["properties"]).Any(e => (string)e["propertyPath"] == "m_ConnectedBody"), Is.True);
 
-            Assert.That(SkillRouter.TryGetSkill("component_get_serialized_properties", out var info), Is.True);
+            Assert.That(SkillRouter.TryGetSkill("component", out var info), Is.True);
             var parameter = info.Parameters.Single(p => p.Name == "includeHidden");
             Assert.That(parameter.GetCustomAttributes(typeof(SkillParamAttribute), false), Is.Not.Empty);
         }
@@ -259,31 +259,36 @@ namespace UnitySkills.Tests.Core
         {
             var prefabPath = SaveProbePrefab();
 
-            var visible = PathsOf(PrefabSkills.PrefabGetSerializedProperties(prefabPath, nameof(PrefabAssetProbe)));
-            var everything = PathsOf(PrefabSkills.PrefabGetSerializedProperties(prefabPath, nameof(PrefabAssetProbe), includeHidden: true));
+            var visible = PathsOf(PrefabSkills.Prefab("get_serialized", prefabPath: prefabPath, componentType: nameof(PrefabAssetProbe)));
+            var everything = PathsOf(PrefabSkills.Prefab("get_serialized", prefabPath: prefabPath, componentType: nameof(PrefabAssetProbe), includeHidden: true));
 
             Assert.That(visible, Does.Not.Contain("m_ObjectHideFlags"));
             Assert.That(visible, Does.Contain("label"));
             Assert.That(everything, Does.Contain("m_ObjectHideFlags").And.Contain("m_PrefabInstance").And.Contain("label"));
             Assert.That(everything.Where(visible.Contains).ToList(), Is.EqualTo(visible));
 
-            var listed = ComponentProperties(PrefabSkills.PrefabListComponents(prefabPath, null, true));
-            var listedHidden = ComponentProperties(PrefabSkills.PrefabListComponents(prefabPath, null, true, includeHidden: true));
+            var listed = ComponentProperties(PrefabSkills.Prefab("list_components", prefabPath: prefabPath, includeProperties: true));
+            var listedHidden = ComponentProperties(PrefabSkills.Prefab("list_components", prefabPath: prefabPath, includeProperties: true, includeHidden: true));
             Assert.That(listed, Does.Not.Contain("m_ObjectHideFlags"));
             Assert.That(listedHidden, Does.Contain("m_ObjectHideFlags").And.Contain("label"));
 
-            var withoutProperties = JObject.Parse(JsonConvert.SerializeObject(PrefabSkills.PrefabListComponents(prefabPath, null, false, includeHidden: true)));
+            var withoutProperties = JObject.Parse(JsonConvert.SerializeObject(PrefabSkills.Prefab("list_components", prefabPath: prefabPath, includeProperties: false, includeHidden: true)));
             Assert.That(((JArray)withoutProperties["components"]).Cast<JObject>().All(c => c["properties"] == null), Is.True,
                 "includeHidden only matters together with includeProperties.");
         }
 
-        [TestCase("component_get_serialized_properties")]
-        [TestCase("scriptableobject_get_serialized_properties")]
-        [TestCase("prefab_get_serialized_properties")]
-        [TestCase("prefab_list_components")]
-        public void EveryReader_OffersIncludeHidden_WithANote(string skill)
+        [TestCase("component", "get")]
+        [TestCase("scriptableobject_get_serialized_properties", null)]
+        [TestCase("prefab", "get_serialized")]
+        [TestCase("prefab", "list_components")]
+        public void EveryReader_OffersIncludeHidden_WithANote(string skill, string actionName)
         {
             Assert.That(SkillRouter.TryGetSkill(skill, out var info), Is.True);
+            if (actionName != null)
+            {
+                Assert.That(info.TryGetAction(actionName, out var action), Is.True);
+                Assert.That(action.Params, Does.Contain("includeHidden"));
+            }
 
             var parameter = info.Parameters.SingleOrDefault(p => p.Name == "includeHidden");
             Assert.That(parameter, Is.Not.Null, $"{skill} has no includeHidden parameter.");
@@ -331,7 +336,7 @@ namespace UnitySkills.Tests.Core
         private static JArray Properties(string objectName, string componentType, bool includeHidden = false, int limit = 200)
         {
             var json = JObject.Parse(JsonConvert.SerializeObject(
-                ComponentSkills.ComponentGetSerializedProperties(name: objectName, componentType: componentType, includeHidden: includeHidden, limit: limit)));
+                ComponentSkills.Component("get", serialized: true, name: objectName, componentType: componentType, includeHidden: includeHidden, limit: limit)));
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             return (JArray)json["properties"];
         }

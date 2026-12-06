@@ -41,9 +41,9 @@ namespace UnitySkills.Tests.Core
         /// <summary>Read-only samples; the request body names the specific probe objects the fixture built.</summary>
         private static readonly (string Skill, string Body)[] ReadOnlyProbes =
         {
-            ("gameobject_get_info", "{\"name\":\"" + ProbeChild + "\"}"),
-            ("component_list", "{\"name\":\"" + ProbeChild + "\"}"),
-            ("material_get_properties", "{\"path\":\"" + ProbeMaterialPath + "\"}"),
+            ("gameobject", "{\"action\":\"get_info\",\"name\":\"" + ProbeChild + "\"}"),
+            ("component", "{\"action\":\"list\",\"name\":\"" + ProbeChild + "\"}"),
+            ("material", "{\"action\":\"get_info\",\"path\":\"" + ProbeMaterialPath + "\"}"),
         };
 
         private SkillsOperatingMode _savedMode;
@@ -89,7 +89,7 @@ namespace UnitySkills.Tests.Core
         {
             CreateProbeHierarchy();
 
-            AssertResponseCoversDeclaredOutputs("gameobject_get_info", "{\"name\":\"" + ProbeChild + "\"}");
+            AssertResponseCoversDeclaredOutputs("gameobject", "{\"action\":\"get_info\",\"name\":\"" + ProbeChild + "\"}");
         }
 
         [Test]
@@ -97,35 +97,37 @@ namespace UnitySkills.Tests.Core
         {
             CreateProbeHierarchy();
 
-            AssertResponseCoversDeclaredOutputs("component_list", "{\"name\":\"" + ProbeChild + "\"}");
+            AssertResponseCoversDeclaredOutputs("component", "{\"action\":\"list\",\"name\":\"" + ProbeChild + "\"}");
         }
 
         /// <summary>The MutatesScene representative.</summary>
         [Test]
         public void GameObjectCreate_ResponseCarriesEveryDeclaredOutput()
         {
-            Assume.That(SkillRouter.TryGetSkill("gameobject_create", out var declared), Is.True);
-            Assume.That(declared.MutatesScene, Is.True,
+            Assert.That(SkillRouter.TryGetSkill("gameobject", out var declared), Is.True);
+            Assert.That(declared.TryGetAction("create", out var create), Is.True);
+            Assert.That(create.MutatesScene, Is.True,
                 "Chosen as the MutatesScene representative; if it stops declaring that, pick another skill.");
 
-            AssertResponseCoversDeclaredOutputs("gameobject_create",
-                "{\"name\":\"" + ProbeChild + "\",\"primitiveType\":\"Cube\"}");
+            AssertResponseCoversDeclaredOutputs("gameobject",
+                "{\"action\":\"create\",\"name\":\"" + ProbeChild + "\",\"primitiveType\":\"Cube\"}");
 
             Assert.That(FindProbe(ProbeChild), Is.Not.Null,
-                "gameobject_create answered success without putting anything in the scene.");
+                "gameobject:create answered success without putting anything in the scene.");
         }
 
         /// <summary>The MutatesAssets representative.</summary>
         [Test]
         public void MaterialCreate_ResponseCarriesEveryDeclaredOutput()
         {
-            Assume.That(SkillRouter.TryGetSkill("material_create", out var declared), Is.True);
-            Assume.That(declared.MutatesAssets, Is.True,
+            Assert.That(SkillRouter.TryGetSkill("material", out var declared), Is.True);
+            Assert.That(declared.TryGetAction("create", out var create), Is.True);
+            Assert.That(create.MutatesAssets, Is.True,
                 "Chosen as the MutatesAssets representative; if it stops declaring that, pick another skill.");
             EnsureProbeFolder();
 
-            var payload = AssertResponseCoversDeclaredOutputs("material_create",
-                "{\"name\":\"behavior_probe_mat\",\"savePath\":\"" + ProbeFolder + "\"}");
+            var payload = AssertResponseCoversDeclaredOutputs("material",
+                "{\"action\":\"create\",\"name\":\"behavior_probe_mat\",\"savePath\":\"" + ProbeFolder + "\"}");
 
             // `path` is the caller's only handle on the asset it just created, so it must be a path that actually loads -- an echo that resolves to nothing would leave the caller
             // unable to address its own new material.
@@ -133,7 +135,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(createdPath, Is.Not.Null.And.Not.Empty);
             _createdAssetPaths.Add(createdPath);
             Assert.That(AssetDatabase.LoadAssetAtPath<Material>(createdPath), Is.Not.Null,
-                $"material_create reported path '{createdPath}' but nothing loads from it.");
+                $"material:create reported path '{createdPath}' but nothing loads from it.");
         }
 
         /// <summary>
@@ -216,8 +218,8 @@ namespace UnitySkills.Tests.Core
 
             foreach (var (skill, body) in ReadOnlyProbes)
             {
-                Assume.That(SkillRouter.TryGetSkill(skill, out var declared), Is.True, $"{skill} is not registered.");
-                Assume.That(declared.ReadOnly, Is.True,
+                var declared = PolicyFor(skill, body);
+                Assert.That(declared.ReadOnly, Is.True,
                     $"{skill} is in the read-only sample but no longer declares ReadOnly.");
 
                 var objectsBefore = SceneObjectNames();
@@ -254,8 +256,8 @@ namespace UnitySkills.Tests.Core
         /// </summary>
         private static JObject AssertResponseCoversDeclaredOutputs(string skill, string body)
         {
-            Assume.That(SkillRouter.TryGetSkill(skill, out var declared), Is.True, $"{skill} is not registered.");
-            Assume.That(declared.Outputs, Is.Not.Null.And.Not.Empty, $"{skill} declares no Outputs.");
+            var declared = PolicyFor(skill, body);
+            Assert.That(declared.Outputs, Is.Not.Null.And.Not.Empty, $"{skill} declares no Outputs.");
 
             var response = JObject.Parse(SkillRouter.Execute(skill, body));
             Assert.That(response["errorCode"], Is.Null,
@@ -276,6 +278,17 @@ namespace UnitySkills.Tests.Core
             return payload;
         }
 
+        private static EffectiveSkillPolicy PolicyFor(string skillName, string body)
+        {
+            Assert.That(SkillRouter.TryGetSkill(skillName, out var skill), Is.True, $"{skillName} is not registered.");
+            if (!skill.HasActions)
+                return skill.ResolvePolicy();
+
+            var actionName = JObject.Parse(body).Value<string>("action");
+            Assert.That(skill.TryGetAction(actionName, out var action), Is.True, $"{skillName}:{actionName} is not registered.");
+            return skill.ResolvePolicy(action);
+        }
+
         private static void CreateProbeHierarchy()
         {
             var parent = new GameObject(ProbeParent);
@@ -292,13 +305,13 @@ namespace UnitySkills.Tests.Core
 
             var shaderName = ProjectSkills.GetDefaultShaderName();
             var shader = Shader.Find(shaderName);
-            Assume.That(shader, Is.Not.Null, $"The project's default shader '{shaderName}' did not resolve.");
+            Assert.That(shader, Is.Not.Null, $"The project's default shader '{shaderName}' did not resolve.");
 
             AssetDatabase.CreateAsset(new Material(shader), ProbeMaterialPath);
             AssetDatabase.SaveAssets();
             _createdAssetPaths.Add(ProbeMaterialPath);
 
-            Assume.That(File.Exists(ProbeMaterialPath), Is.True, "Probe material was not written to disk.");
+            Assert.That(File.Exists(ProbeMaterialPath), Is.True, "Probe material was not written to disk.");
         }
 
         /// <summary>

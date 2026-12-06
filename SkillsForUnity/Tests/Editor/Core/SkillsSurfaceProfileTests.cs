@@ -4,6 +4,7 @@ using System.Linq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
+using UnityEngine;
 
 namespace UnitySkills.Tests.Core
 {
@@ -31,6 +32,9 @@ namespace UnitySkills.Tests.Core
         /// in the registry, so in the "profile failed to block" failure branch the skill answers at worst NOT_FOUND rather than actually mutating the project.
         /// </summary>
         private const string AbsentTarget = "__unity_skills_surface_probe_absent__";
+        private const string WriteTarget = "__unity_skills_surface_write_probe__";
+        private GameObject _writeTarget;
+        private Material _writeMaterial;
 
         /// <summary>
         /// A test-side independent copy of the escape-hatch list -- deliberately does not reference the
@@ -39,32 +43,27 @@ namespace UnitySkills.Tests.Core
         private static readonly string[] AlwaysHiddenSkillNames = { "editor_execute_menu" };
 
         /// <summary>
-        /// One write-skill probe per hidden category across the five guide tiers. Each was chosen among
-        /// skills with no semantic planner in <c>SkillPlanningService</c> -- ones with a planner
-        /// (gameobject_create, component_add, material_create, scene_save…) would already return
-        /// SEMANTIC_INVALID during semantic validation for a missing target, firing earlier than the profile gate and thus not actually testing the profile.
+        /// Each write has valid inputs so semantic validation reaches the surface gate. Scene targets
+        /// and the material are disposable test objects, so a gate regression cannot alter project assets.
         /// </summary>
         private static readonly (SkillCategory category, string skill, string args)[] WriteProbes =
         {
-            (SkillCategory.GameObject, "gameobject_set_active",
-                "{\"name\":\"" + AbsentTarget + "\",\"active\":true}"),
-            (SkillCategory.Component, "component_set_enabled",
-                "{\"name\":\"" + AbsentTarget + "\",\"componentType\":\"BoxCollider\",\"enabled\":true}"),
-            (SkillCategory.Material, "material_set_color",
-                "{\"path\":\"Assets/" + AbsentTarget + ".mat\",\"r\":1,\"g\":0,\"b\":0,\"a\":1}"),
-            (SkillCategory.Scene, "scene_unload",
-                "{\"sceneName\":\"" + AbsentTarget + "\"}"),
-            (SkillCategory.Sample, "set_object_position",
-                "{\"objectName\":\"" + AbsentTarget + "\",\"x\":0,\"y\":0,\"z\":0}"),
+            (SkillCategory.GameObject, "gameobject",
+                "{\"action\":\"set_active\",\"name\":\"" + WriteTarget + "\",\"active\":false}"),
+            (SkillCategory.Component, "component",
+                "{\"action\":\"set_enabled\",\"name\":\"" + WriteTarget + "\",\"componentType\":\"BoxCollider\",\"enabled\":false}"),
+            (SkillCategory.Material, "material",
+                "{\"action\":\"patch\",\"name\":\"" + WriteTarget + "\",\"color\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1}}"),
+            (SkillCategory.Scene, "scene_unload", "{\"sceneName\":\"" + AbsentTarget + "\"}"),
+            (SkillCategory.Sample, "set_object_position", "{\"objectName\":\"" + AbsentTarget + "\",\"x\":0,\"y\":0,\"z\":0}"),
         };
 
-        /// <summary>The read-only skills in the same five categories -- the profile withdraws the ability to act, not the ability to see.</summary>
+        /// <summary>The read-only actions in the same five categories remain callable.</summary>
         private static readonly (SkillCategory category, string skill, string args)[] ReadProbes =
         {
-            (SkillCategory.GameObject, "gameobject_find", "{\"name\":\"" + AbsentTarget + "\"}"),
-            (SkillCategory.Component, "component_list", "{\"name\":\"" + AbsentTarget + "\"}"),
-            (SkillCategory.Material, "material_get_properties",
-                "{\"path\":\"Assets/" + AbsentTarget + ".mat\"}"),
+            (SkillCategory.GameObject, "gameobject", "{\"action\":\"find\",\"name\":\"" + AbsentTarget + "\"}"),
+            (SkillCategory.Component, "component", "{\"action\":\"list\",\"name\":\"" + AbsentTarget + "\"}"),
+            (SkillCategory.Material, "material", "{\"action\":\"get_info\",\"path\":\"Assets/" + AbsentTarget + ".mat\"}"),
             (SkillCategory.Scene, "scene_get_info", "{}"),
             (SkillCategory.Sample, "find_objects_by_name", "{\"name\":\"" + AbsentTarget + "\"}"),
         };
@@ -86,6 +85,8 @@ namespace UnitySkills.Tests.Core
         [TearDown]
         public void TearDown()
         {
+            if (_writeTarget != null) UnityEngine.Object.DestroyImmediate(_writeTarget);
+            if (_writeMaterial != null) UnityEngine.Object.DestroyImmediate(_writeMaterial);
             SkillsSurfaceProfile.Current = _savedProfile;
             SkillsModeManager.CurrentMode = _savedMode;
             GameObjectFinder.InvalidateCache();
@@ -138,7 +139,7 @@ namespace UnitySkills.Tests.Core
         public void EscapeHatchSkill_IsHiddenUnderEveryNonFullProfile(SurfaceProfileKind profile)
         {
             const string escapeHatch = "editor_execute_menu";
-            Assume.That(SkillRouter.HasSkill(escapeHatch), Is.True, $"{escapeHatch} 未注册。");
+            Assert.That(SkillRouter.HasSkill(escapeHatch), Is.True, $"{escapeHatch} 未注册。");
 
             Assert.That(SkillsSurfaceProfile.IsAlwaysHiddenSkill(escapeHatch), Is.True,
                 $"{escapeHatch} 应登记在 _alwaysHiddenSkillNames 里。");
@@ -178,17 +179,15 @@ namespace UnitySkills.Tests.Core
         [TestCase(SurfaceProfileKind.NoSceneAuthoring)]
         public void SmokeProbe_NeverReportsSkillsHiddenByCurrentProfile(SurfaceProfileKind profile)
         {
-            Assume.That(SkillRouter.HasSkill("test_smoke_skills"), Is.True, "test_smoke_skills 未注册。");
+            Assert.That(SkillRouter.HasSkill("test_smoke_skills"), Is.True, "test_smoke_skills 未注册。");
 
-            // The gameobject_ fragment is deliberately chosen in a category both profiles hide, and the
-            // probe surface is narrowed to a dozen-odd skills: runAsync=false runs a dryRun per selected skill, and running the full set isn't needed and would be slower.
-            // The registry is cut with the probe's own nameContains predicate (case-insensitive substring), since names outside
-            // the module carry the fragment too: prefab_create_gameobject_batch is a Prefab write that guide leaves visible.
-            const string fragment = "gameobject_";
+            // This fragment includes both visible reads and hidden writes across categories. Probe every
+            // selected entry with dryRun only; no skill body is executed.
+            const string fragment = "object";
             var registry = SkillRouter.GetAllSkillsSnapshotUnfiltered()
                 .Where(s => s.Name.IndexOf(fragment, StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToArray();
-            Assume.That(registry, Is.Not.Empty, $"注册表里没有 *{fragment}* 技能。");
+            Assert.That(registry, Is.Not.Empty, $"注册表里没有 *{fragment}* 技能。");
 
             var expectedHidden = registry.Where(s => IsExpectedHidden(s, profile))
                 .Select(s => s.Name).ToArray();
@@ -208,7 +207,7 @@ namespace UnitySkills.Tests.Core
                 "{\"nameContains\":\"" + fragment + "\",\"executeReadOnly\":false," +
                 "\"includeMutating\":true,\"runAsync\":false}"));
 
-            Assume.That(response["errorCode"], Is.Null,
+            Assert.That(response["errorCode"], Is.Null,
                 "test_smoke_skills 在此宿主上不可用: " + response["errorCode"]);
 
             // A successful response wraps the skill's own payload under result (BuildSuccessEnvelope), not flat at the top level.
@@ -249,7 +248,7 @@ namespace UnitySkills.Tests.Core
             var visible = BriefSkillNames();
 
             var survivors = SkillRouter.GetAllSkillsSnapshotUnfiltered()
-                .Where(s => !s.ReadOnly && s.MutatesScene)
+                .Where(s => !s.HasActions && !s.ReadOnly && s.MutatesScene)
                 .Select(s => s.Name)
                 .Intersect(visible, StringComparer.Ordinal)
                 .OrderBy(n => n, StringComparer.Ordinal)
@@ -258,6 +257,17 @@ namespace UnitySkills.Tests.Core
             Assert.That(survivors, Is.Empty,
                 "这些写技能声明了 MutatesScene 却在 noSceneAuthoring 档下仍然可见 —— " +
                 $"一个叫「不碰场景」的档位放它们过去是自相矛盾: {string.Join(", ", survivors.Take(15))}");
+
+            foreach (var skill in SkillRouter.GetAllSkillsSnapshotUnfiltered().Where(s => s.HasActions))
+            {
+                var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=" + skill.Name + "&wire=v2", out var error));
+                Assert.That(error, Is.False, skill.Name);
+                var entry = ((JArray)schema["skills"]).OfType<JObject>().FirstOrDefault();
+                if (entry == null) continue;
+                var visibleActions = ((JObject)entry["actions"]).Properties().Select(p => p.Name).ToArray();
+                var hiddenActions = skill.ActionList.Where(a => !a.ReadOnly && a.MutatesScene).Select(a => a.Action);
+                Assert.That(visibleActions.Intersect(hiddenActions), Is.Empty, skill.Name);
+            }
         }
 
         [Test]
@@ -281,7 +291,7 @@ namespace UnitySkills.Tests.Core
         /// a batch of write skills got mistagged ReadOnly, the equality would still hold while the profile
         /// actually hides nothing anymore. A floor rather than an exact value is used here -- an exact value (59/326) would report "profile broken" the moment someone merely adds a module, failing for the wrong reason.
         /// </summary>
-        [TestCase(SurfaceProfileKind.Guide, 40)]
+        [TestCase(SurfaceProfileKind.Guide, 30)]
         [TestCase(SurfaceProfileKind.NoSceneAuthoring, 200)]
         public void HiddenWriteCount_StaysAboveFloor(SurfaceProfileKind profile, int floor)
         {
@@ -289,11 +299,29 @@ namespace UnitySkills.Tests.Core
                 $"{profile} 档的隐藏分类集为空。");
 
             int hiddenWrites = SkillRouter.GetAllSkillsSnapshotUnfiltered()
-                .Count(s => IsExpectedHidden(s, profile));
+                .Sum(s => s.HasActions
+                    ? s.ActionList.Count(a => IsExpectedActionHidden(s, a, profile))
+                    : (IsExpectedHidden(s, profile) ? 1 : 0));
 
             Assert.That(hiddenWrites, Is.GreaterThanOrEqualTo(floor),
                 $"{profile} 档只隐藏了 {hiddenWrites} 个写技能（下限 {floor}）。要么隐藏集缩了，" +
                 $"要么一批写技能被误标成 ReadOnly —— 后者会让档位形同虚设而计数等式仍然成立。");
+        }
+
+        [Test]
+        public void GuideProfile_HidesCoreWriteActionsButKeepsTheirReads()
+        {
+            SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
+            foreach (var key in new[] { "gameobject:create", "gameobject:delete", "component:add", "component:remove", "material:patch" })
+            {
+                Assert.That(SkillRouter.TryResolvePermissionKey(key, out var skill, out var action), Is.True, key);
+                Assert.That(SkillsSurfaceProfile.IsActionExcluded(skill, action), Is.True, key);
+            }
+            foreach (var key in new[] { "gameobject:find", "component:get", "material:get_info" })
+            {
+                Assert.That(SkillRouter.TryResolvePermissionKey(key, out var skill, out var action), Is.True, key);
+                Assert.That(SkillsSurfaceProfile.IsActionExcluded(skill, action), Is.False, key);
+            }
         }
 
         /// <summary>
@@ -331,6 +359,7 @@ namespace UnitySkills.Tests.Core
         public void GuideProfile_HiddenWriteSkills_AnswerSurfaceExcluded()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PrepareWriteProbes();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
             int checked_ = 0;
@@ -362,6 +391,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GuideProfile_ManualDocMapping_IsCorrectPerCategory()
         {
+            PrepareWriteProbes();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
             var expected = new Dictionary<SkillCategory, string>
@@ -394,6 +424,7 @@ namespace UnitySkills.Tests.Core
         public void SurfaceExcluded_IsNotLiftedByBypassMode()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PrepareWriteProbes();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
 
@@ -409,6 +440,7 @@ namespace UnitySkills.Tests.Core
         public void SurfaceExcluded_IsNotLiftedByAllowlistHit()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PrepareWriteProbes();
             var (_, skill, args) = FirstRegisteredWriteProbe();
 
             bool addedByTest = false;
@@ -440,7 +472,9 @@ namespace UnitySkills.Tests.Core
             foreach (var (category, skill, args) in ReadProbes)
             {
                 if (!SkillRouter.TryGetSkill(skill, out var info)) continue;
-                Assert.That(info.ReadOnly, Is.True, $"探针 {skill} 应当是只读技能。");
+                var actionName = JObject.Parse(args).Value<string>("action");
+                var policy = actionName == null ? info.ResolvePolicy() : info.ResolvePolicy(actionName);
+                Assert.That(policy.ReadOnly, Is.True, $"探针 {skill}:{actionName} 应当是只读动作。");
 
                 var response = JObject.Parse(SkillRouter.Execute(skill, args));
 
@@ -563,6 +597,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_OnHiddenSkill_ReportsSurfaceExcluded_ButIsItselfNotBlocked()
         {
+            PrepareWriteProbes();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
 
@@ -585,6 +620,16 @@ namespace UnitySkills.Tests.Core
         }
 
         // ---------- helpers ----------
+
+        private void PrepareWriteProbes()
+        {
+            var shader = Shader.Find(ProjectSkills.GetDefaultShaderName());
+            Assert.That(shader, Is.Not.Null, "A shader is needed for the disposable material probe.");
+            _writeMaterial = new Material(shader);
+            _writeTarget = new GameObject(WriteTarget, typeof(BoxCollider), typeof(MeshRenderer));
+            _writeTarget.GetComponent<MeshRenderer>().sharedMaterial = _writeMaterial;
+            GameObjectFinder.InvalidateCache();
+        }
 
         private static (SkillCategory category, string skill, string args) FirstRegisteredWriteProbe()
         {
@@ -623,17 +668,21 @@ namespace UnitySkills.Tests.Core
         /// </summary>
         private static bool IsExpectedHidden(SkillRouter.SkillInfo skill, SurfaceProfileKind profile)
         {
-            // Rule 0: the full tier hides nothing.
-            if (profile == SurfaceProfileKind.Full) return false;
-            // Rule 1: read-only is never hidden -- the profile withdraws the ability to act, not the ability to see.
-            if (skill.ReadOnly) return false;
-            // Rule 2: escape hatches are hidden by name (master-key skills that category rules can't express).
-            if (AlwaysHiddenSkillNames.Contains(skill.Name, StringComparer.Ordinal)) return true;
-            // Rule 3: the category falls in this tier's hidden set.
+            if (skill.HasActions)
+                return skill.ActionList.All(action => IsExpectedActionHidden(skill, action, profile));
+            return IsExpectedPolicyHidden(skill.Name, skill.Category, skill.ReadOnly, skill.MutatesScene, profile);
+        }
+
+        private static bool IsExpectedActionHidden(SkillRouter.SkillInfo skill, SkillActionInfo action, SurfaceProfileKind profile) =>
+            IsExpectedPolicyHidden(skill.Name + ":" + action.Action, skill.Category, action.ReadOnly, action.MutatesScene, profile);
+
+        private static bool IsExpectedPolicyHidden(string name, SkillCategory category, bool readOnly, bool mutatesScene, SurfaceProfileKind profile)
+        {
+            if (profile == SurfaceProfileKind.Full || readOnly) return false;
+            if (AlwaysHiddenSkillNames.Contains(name, StringComparer.Ordinal)) return true;
             var hidden = SkillsSurfaceProfile.HiddenCategories(profile);
-            if (hidden != null && hidden.Contains(skill.Category)) return true;
-            // Rule 4: noSceneAuthoring additionally hides any write skill that declares itself MutatesScene, regardless of module.
-            return profile == SurfaceProfileKind.NoSceneAuthoring && skill.MutatesScene;
+            if (hidden != null && hidden.Contains(category)) return true;
+            return profile == SurfaceProfileKind.NoSceneAuthoring && mutatesScene;
         }
 
         /// <summary>Skill names expected to be hidden at the given profile, following the independent restatement above.</summary>

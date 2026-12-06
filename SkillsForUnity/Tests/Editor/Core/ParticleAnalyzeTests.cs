@@ -149,6 +149,19 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void Analyze_MissingRendererSuggestsRegisteredComponentAction()
+        {
+            var system = Clean(MakeSystem("MissingRendererFix"));
+            UnityEngine.Object.DestroyImmediate(system.GetComponent<ParticleSystemRenderer>());
+            var fix = FindingOf(Analyze(system), "NO_RENDERER")["fix"];
+            Assert.That(fix["skill"]?.ToString(), Is.EqualTo("component"));
+            Assert.That(fix["args"]?["action"]?.ToString(), Is.EqualTo("add"));
+            Assert.That(fix["args"]?["componentType"]?.ToString(), Is.EqualTo("ParticleSystemRenderer"));
+            Assert.That(SkillRouter.TryGetSkill("component", out var skill), Is.True);
+            Assert.That(skill.TryGetAction("add", out _), Is.True);
+        }
+
+        [Test]
         public void Analyze_ScopeIsOneSystemARootOrTheOpenScenes_NeverTwoAtOnce()
         {
             var root = new GameObject("FxRoot");

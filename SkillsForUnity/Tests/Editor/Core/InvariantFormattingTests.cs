@@ -99,7 +99,7 @@ namespace UnitySkills.Tests.Core
         public void Descriptions_UnderACommaDecimalCulture_AreUnchanged(string culture)
         {
             CultureInfo.CurrentCulture = CultureFor(culture);
-            Assume.That(1.5f.ToString(), Is.EqualTo("1,5"), $"{culture} is not a comma-decimal culture on this runtime.");
+            if (1.5f.ToString() != "1,5") Assert.Ignore($"{culture} is not a comma-decimal culture on this runtime.");
 
             Assert.That(Values(), Is.EquivalentTo(Expected));
         }
@@ -109,7 +109,7 @@ namespace UnitySkills.Tests.Core
         {
             CultureInfo.CurrentCulture = GermanCulture();
 
-            var json = JObject.Parse(JsonConvert.SerializeObject(ComponentSkills.ComponentSetSerializedProperty(
+            var json = JObject.Parse(JsonConvert.SerializeObject(ComponentSkills.Component("set", serialized: true,
                 name: "Formatted", componentType: nameof(FormattingProbe), propertyPath: "color", value: "0.25,0.5,0.75,1")));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
@@ -126,7 +126,7 @@ namespace UnitySkills.Tests.Core
 
             foreach (var field in new[] { "vector3", "color" })
             {
-                var json = JObject.Parse(JsonConvert.SerializeObject(ComponentSkills.ComponentSetSerializedProperty(
+                var json = JObject.Parse(JsonConvert.SerializeObject(ComponentSkills.Component("set", serialized: true,
                     name: "Formatted", componentType: nameof(FormattingProbe), propertyPath: field, value: read[field])));
                 Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             }
@@ -140,7 +140,7 @@ namespace UnitySkills.Tests.Core
         private static Dictionary<string, string> Values()
         {
             var json = JObject.Parse(JsonConvert.SerializeObject(
-                ComponentSkills.ComponentGetSerializedProperties(name: "Formatted", componentType: nameof(FormattingProbe))));
+                ComponentSkills.Component("get", serialized: true, name: "Formatted", componentType: nameof(FormattingProbe))));
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             return ((JArray)json["properties"]).Cast<JObject>()
                 .Where(e => Expected.ContainsKey((string)e["propertyPath"]))

@@ -42,7 +42,7 @@ namespace UnitySkills.Tests.Core
         private const string BatchStepSource = "batch step";
         private const string UrlSource = "/skill/ URL";
 
-        private const string SkillNamePattern = @"[a-z][a-z0-9]*(?:_[a-z0-9]+)+";
+        private const string SkillNamePattern = @"[a-z][a-z0-9]*(?:_[a-z0-9]+)*";
 
         private static readonly Regex QuickReferenceCallRegex =
             new Regex(@"`(?<skill>" + SkillNamePattern + @")\s*\{(?<keys>[^}`]*)\}`", RegexOptions.Compiled);
@@ -201,12 +201,12 @@ namespace UnitySkills.Tests.Core
             Assert.That(unparsed, Is.Empty, string.Join("; ", unparsed));
         }
 
-        [TestCase("gameobject_create_batch", "BatchCreateItem")]
-        [TestCase("component_set_property_batch", "BatchSetPropertyItem")]
-        [TestCase("material_set_colors_batch", "BatchColorItem")]
+        [TestCase("light_set_properties_batch", "BatchLightPropsItem")]
+        [TestCase("asset_move_batch", "BatchMoveItem")]
+        [TestCase("ui_create_batch", "BatchUIItem")]
         public void BatchItemType_IsTheExecuteTypeArgument(string skillName, string expectedType)
         {
-            Assume.That(SkillRouter.TryGetSkill(skillName, out var skill), Is.True, $"{skillName} is not registered.");
+            Assert.That(SkillRouter.TryGetSkill(skillName, out var skill), Is.True, $"{skillName} is not registered.");
 
             Assert.That(BatchItemTypeResolver.Resolve(skill.Method)?.Name, Is.EqualTo(expectedType));
         }
@@ -328,30 +328,41 @@ namespace UnitySkills.Tests.Core
                     foreach (Match match in QuickReferenceCallRegex.Matches(row))
                     {
                         var args = new JObject();
-                        foreach (var key in ReadQuickReferenceKeys(match.Groups["keys"].Value))
-                            args[key] = JValue.CreateNull();
+                        foreach (var kv in ReadQuickReferenceEntries(match.Groups["keys"].Value))
+                            args[kv.Key] = kv.Value != null ? (JToken)new JValue(kv.Value) : JValue.CreateNull();
                         add(start + match.Index, match.Groups["skill"].Value, args, QuickReferenceSource);
                     }
                 }
             }
 
-            /// <summary>Comma-separated names; <c>posX/Y/Z</c> expands to posX, posY, posZ and <c>r/g/b</c> to r, g, b.</summary>
-            private static IEnumerable<string> ReadQuickReferenceKeys(string keys)
+            /// <summary>Comma-separated names; preserves literal action:"foo" value so multi-action ValidateParameters resolves the right action; expands posX/Y/Z and r/g/b.</summary>
+            private static IEnumerable<KeyValuePair<string, string>> ReadQuickReferenceEntries(string keys)
             {
                 foreach (var raw in keys.Split(','))
                 {
-                    var key = raw.Split(':', '=')[0].Trim().Trim('"', '\'');
+                    var trimmed = raw.Trim();
+                    string literalAction = null;
+                    int sepIdx = trimmed.IndexOfAny(new[] { ':', '=' });
+                    var keyPart = sepIdx >= 0 ? trimmed.Substring(0, sepIdx) : trimmed;
+                    var key = keyPart.Trim().Trim('"', '\'');
                     if (key.Length == 0 || key.StartsWith("...", StringComparison.Ordinal) || key[0] == '\u2026' || key[0] == '<')
                         continue;
 
+                    if (sepIdx >= 0 && string.Equals(key, "action", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var val = trimmed.Substring(sepIdx + 1).Trim().Trim('"', '\'');
+                        if (val.Length > 0 && Regex.IsMatch(val, @"^[a-z][a-z0-9_]*$"))
+                            literalAction = val;
+                    }
+
                     var parts = key.Split('/');
                     var stem = parts[0].Trim();
-                    yield return stem;
+                    yield return new KeyValuePair<string, string>(stem, literalAction);
                     for (int i = 1; i < parts.Length; i++)
                     {
                         var part = parts[i].Trim();
                         bool axis = part.Length == 1 && char.IsUpper(part[0]) && stem.Length > 1 && char.IsUpper(stem[stem.Length - 1]);
-                        yield return axis ? stem.Substring(0, stem.Length - 1) + part : part;
+                        yield return new KeyValuePair<string, string>(axis ? stem.Substring(0, stem.Length - 1) + part : part, null);
                     }
                 }
             }

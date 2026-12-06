@@ -38,12 +38,12 @@ namespace UnitySkills.Tests.Core
             SkillTelemetryService.Enabled = _savedTelemetry;
         }
 
-        [TestCase("material+color", "material_set_color")]
-        [TestCase("create+prefab", "prefab_create")]
+        [TestCase("material+color", "material")]
+        [TestCase("create+prefab", "prefab")]
         [TestCase("run+test", "test_run")]
         public void Recommend_FixedIntent_RanksExpectedSkillInTopThree(string intent, string expected)
         {
-            Assume.That(SkillRouter.HasSkill(expected), Is.True,
+            Assert.That(SkillRouter.HasSkill(expected), Is.True,
                 $"{expected} 未注册（可选包缺失？），该意图的 golden 断言无从检验。");
 
             var results = Recommend($"?intent={intent}&topN=10");
@@ -70,7 +70,7 @@ namespace UnitySkills.Tests.Core
 
             Assert.That(results, Is.Not.Empty, "The intent matched nothing; the assertion would be vacuous.");
             Assert.That(SkillRouter.TryGetSkill(results[0], out var top), Is.True);
-            Assert.That(top.ReadOnly, Is.True,
+            Assert.That(RecommendedReadOnly(results[0], intent), Is.True,
                 $"A read-shaped intent led with the write skill '{results[0]}'. top-10: {string.Join(", ", results)}");
         }
 
@@ -84,7 +84,7 @@ namespace UnitySkills.Tests.Core
             var response = JObject.Parse(SkillRouter.GetRecommendations(
                 "?intent=read+current+camera+properties+inspect+fov+clear+flags+values&topN=10"));
             var entries = ((JArray)response["results"]).Cast<JObject>().ToArray();
-            Assume.That(entries, Is.Not.Empty);
+            Assert.That(entries, Is.Not.Empty);
 
             foreach (var entry in entries)
             {
@@ -96,8 +96,9 @@ namespace UnitySkills.Tests.Core
 
                 // Read-only skills get the bonus; write skills must not be tagged with this marker. The write penalty won't appear here -- it only applies to
                 // "read-only skills under a write-shaped intent", and this intent isn't write-shaped.
-                Assert.That(markers.Contains("intent:read+3"), Is.EqualTo(info.ReadOnly),
-                    $"{name} (readOnly={info.ReadOnly}) carries matchedOn=[{string.Join(" ", markers)}]. " +
+                bool readOnly = RecommendedReadOnly(entry, info);
+                Assert.That(markers.Contains("intent:read+3"), Is.EqualTo(readOnly),
+                    $"{name} (readOnly={readOnly}) carries matchedOn=[{string.Join(" ", markers)}]. " +
                     "The read bonus must be recorded on exactly the skills that received it.");
                 Assert.That(markers, Does.Not.Contain("intent:write-1"),
                     $"{name}: a read-shaped intent must not apply the write penalty.");
@@ -113,17 +114,20 @@ namespace UnitySkills.Tests.Core
         {
             var results = Recommend("?intent=add+Rigidbody+component+to+GameObject&topN=10");
 
-            Assume.That(SkillRouter.HasSkill("component_add"), Is.True);
-            Assert.That(results.Take(3).ToArray(), Does.Contain("component_add"),
+            Assert.That(SkillRouter.HasSkill("component"), Is.True);
+            Assert.That(results.Take(3).ToArray(), Does.Contain("component"),
                 $"A write-shaped intent must reach the write skill. top-10: {string.Join(", ", results)}");
+            var entries = (JArray)JObject.Parse(SkillRouter.GetRecommendations("?intent=add+Rigidbody+component+to+GameObject&topN=10"))["results"];
+            var component = entries.Cast<JObject>().First(e => (string)e["name"] == "component");
+            Assert.That(component["matchedActions"]?.Select(a => a.ToString()), Does.Contain("add"));
         }
 
         [TestCase("get+light+color+intensity", "light_get_info")]
-        [TestCase("add+Rigidbody+component+to+GameObject", "component_add")]
+        [TestCase("add+Rigidbody+component+to+GameObject", "component")]
         public void Recommend_NaturalLanguageIntent_RanksExpectedSkillInTopThree(string intent, string expected)
         {
             // Multi-word, sentence-shaped intents -- this is the form agents actually send, as opposed to the two-keyword probes above.
-            Assume.That(SkillRouter.HasSkill(expected), Is.True,
+            Assert.That(SkillRouter.HasSkill(expected), Is.True,
                 $"{expected} is not registered (missing optional package?).");
 
             var results = Recommend($"?intent={intent}&topN=10");
@@ -140,7 +144,7 @@ namespace UnitySkills.Tests.Core
         public void Recommend_IntentWithoutSampleWords_DoesNotLeadWithASampleSkill()
         {
             var results = Recommend("?intent=move+object+to+position&topN=5");
-            Assume.That(results, Is.Not.Empty);
+            Assert.That(results, Is.Not.Empty);
 
             Assert.That(SkillRouter.TryGetSkill(results[0], out var top), Is.True);
             Assert.That(top.Category, Is.Not.EqualTo(SkillCategory.Sample),
@@ -156,7 +160,7 @@ namespace UnitySkills.Tests.Core
                     .Where(s => s.Category == SkillCategory.Sample)
                     .Select(s => s.Name),
                 StringComparer.Ordinal);
-            Assume.That(sampleSkills, Is.Not.Empty, "No Sample skills registered.");
+            Assert.That(sampleSkills, Is.Not.Empty, "No Sample skills registered.");
 
             var results = Recommend("?intent=sample+demo+example+cube&topN=10");
 
@@ -176,7 +180,7 @@ namespace UnitySkills.Tests.Core
                               score: r["score"].Value<int>(),
                               semantic: r["semanticScore"].Value<int>()))
                 .ToArray();
-            Assume.That(entries.Length, Is.GreaterThan(1));
+            Assert.That(entries.Length, Is.GreaterThan(1));
 
             for (int i = 1; i < entries.Length; i++)
             {
@@ -242,6 +246,22 @@ namespace UnitySkills.Tests.Core
 
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("MISSING_PARAM"));
             Assert.That(response["retryStrategy"]?.ToString(), Is.EqualTo(SkillErrorResponse.RetryFixAndRetry));
+        }
+
+        private static bool RecommendedReadOnly(string skillName, string intent)
+        {
+            var response = JObject.Parse(SkillRouter.GetRecommendations($"?intent={intent}&topN=10"));
+            var entry = ((JArray)response["results"]).Cast<JObject>().First(e => (string)e["name"] == skillName);
+            Assert.That(SkillRouter.TryGetSkill(skillName, out var info), Is.True);
+            return RecommendedReadOnly(entry, info);
+        }
+
+        private static bool RecommendedReadOnly(JObject entry, SkillRouter.SkillInfo info)
+        {
+            var actionName = entry["matchedActions"]?.First?.ToString();
+            if (actionName != null && info.TryGetAction(actionName, out var action))
+                return action.ReadOnly;
+            return info.ReadOnly;
         }
 
         private static string[] Recommend(string query)

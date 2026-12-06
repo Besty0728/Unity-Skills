@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -110,8 +110,8 @@ namespace UnitySkills.Tests.Core
             {
                 SetUpParentAndChild();
                 Call("workflow_checkpoint", Args(("label", "scTreeName")));
-                Call("gameobject_set_transform", Args(("name", "ScParent"), ("posX", 5f)));
-                Call("gameobject_set_transform", Args(("name", "ScChild"), ("localPosX", 1f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "ScParent"), ("posX", 5f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "ScChild"), ("localPosX", 1f)));
             }
             float childLocalBefore = GameObject.Find("ScChild").transform.localPosition.x;
 
@@ -131,8 +131,8 @@ namespace UnitySkills.Tests.Core
             {
                 SetUpParentAndChild();
                 Call("workflow_checkpoint", Args(("label", "scTreeSub")));
-                Call("gameobject_set_transform", Args(("name", "ScParent"), ("posX", 5f)));
-                Call("gameobject_set_transform", Args(("name", "ScChild"), ("localPosX", 1f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "ScParent"), ("posX", 5f)));
+                Call("gameobject", Args(("action", "set_transform"), ("name", "ScChild"), ("localPosX", 1f)));
             }
 
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
@@ -156,8 +156,8 @@ namespace UnitySkills.Tests.Core
                 CreateMaterials(firstPath, secondPath);
                 original = MaterialColour(firstPath);
                 Call("workflow_checkpoint", Args(("label", "scMatFile")));
-                Call("material_set_color", Args(("path", firstPath), ("r", 0.2f), ("g", 0.2f), ("b", 0.2f), ("a", 1f)));
-                Call("material_set_color", Args(("path", secondPath), ("r", 0.2f), ("g", 0.2f), ("b", 0.2f), ("a", 1f)));
+                Call("material", Args(("action", "patch"), ("path", firstPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
+                Call("material", Args(("action", "patch"), ("path", secondPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
             }
 
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
@@ -182,8 +182,8 @@ namespace UnitySkills.Tests.Core
                 CreateMaterials(firstPath, secondPath);
                 original = MaterialColour(firstPath);
                 Call("workflow_checkpoint", Args(("label", "scMatFolder")));
-                Call("material_set_color", Args(("path", firstPath), ("r", 0.2f), ("g", 0.2f), ("b", 0.2f), ("a", 1f)));
-                Call("material_set_color", Args(("path", secondPath), ("r", 0.2f), ("g", 0.2f), ("b", 0.2f), ("a", 1f)));
+                Call("material", Args(("action", "patch"), ("path", firstPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
+                Call("material", Args(("action", "patch"), ("path", secondPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
             }
 
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
@@ -248,11 +248,11 @@ namespace UnitySkills.Tests.Core
             JObject dry;
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("gameobject_create", Args(("name", "ScHolder")));
-                Call("gameobject_create", Args(("name", "ScDoomed")));
+                Call("gameobject", Args(("action", "create"), ("name", "ScHolder")));
+                Call("gameobject", Args(("action", "create"), ("name", "ScDoomed")));
                 WorkflowManager.EndTask();
                 doomedStep = WorkflowManager.History.tasks.Last().seq;
-                Call("component_add", Args(("name", "ScDoomed"), ("componentType", "Rigidbody")));
+                Call("component", Args(("action", "add"), ("name", "ScDoomed"), ("componentType", "Rigidbody")));
                 AddJointReferencing("ScHolder", "ScDoomed");
 
                 // The preview is the caller's: it lists the steps AgentA recorded.
@@ -340,18 +340,18 @@ namespace UnitySkills.Tests.Core
         // A parent GameObject with a child under it, both created before the checkpoint the tests restore to.
         private static void SetUpParentAndChild()
         {
-            Call("gameobject_create", Args(("name", "ScParent")));
-            Call("gameobject_create", Args(("name", "ScChild")));
-            Call("gameobject_set_parent", Args(("childName", "ScChild"), ("parentName", "ScParent")));
+            Call("gameobject", Args(("action", "create"), ("name", "ScParent")));
+            Call("gameobject", Args(("action", "create"), ("name", "ScChild")));
+            Call("gameobject", Args(("action", "set_parent"), ("childName", "ScChild"), ("parentName", "ScParent")));
         }
 
         // Two materials in the scope folder, created before the checkpoint.
         private static void CreateMaterials(string firstPath, string secondPath)
         {
             if (!AssetDatabase.IsValidFolder(AssetRoot + "/ScFolder")) AssetDatabase.CreateFolder(AssetRoot, "ScFolder");
-            Call("material_create", Args(("name", "ScM1"), ("savePath", firstPath)));
+            Call("material", Args(("action", "create"), ("name", "ScM1"), ("savePath", firstPath)));
             WorkflowManager.EndTask();
-            Call("material_create", Args(("name", "ScM2"), ("savePath", secondPath)));
+            Call("material", Args(("action", "create"), ("name", "ScM2"), ("savePath", secondPath)));
             WorkflowManager.EndTask();
         }
 

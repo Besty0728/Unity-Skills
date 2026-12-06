@@ -12,7 +12,7 @@ Demo skills for smoke-testing the REST API. Parameters come from the schema (`GE
 
 ## Pitfalls
 - `sample_create`, `sample_hello` and `sample_ping` do not exist. The module's skills are the ones listed below, with no `sample_` prefix.
-- `create_cube` and `create_sphere` are simplified primitives; prefer `gameobject_create`.
+- `create_cube` and `create_sphere` are simplified primitives; prefer `gameobject` (`action:"create"`).
 
 ## Skills
 

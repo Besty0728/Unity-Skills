@@ -9,7 +9,7 @@ using UnitySkills.Tests.Fixtures;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// component_remove / component_remove_batch honour RequireComponent the way the requirement is meant: a
+    /// component:remove (single and items batch) honours RequireComponent the way the requirement is meant: a
     /// dependent blocks removing the last component that satisfies it (base types included), not a component that
     /// another instance still covers; the batch checks before removing anything, takes an optional componentIndex,
     /// and the planner reaches the same verdict with the same message.
@@ -46,7 +46,7 @@ namespace UnitySkills.Tests.Core
             Attach<RequiresLeafProbe>(go);
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentRemoveBatch("[{\"name\":\"RD_Dependent\",\"componentType\":\"RequiredLeafProbe\"}]"));
+            var json = ToJson(ComponentSkills.Component(action: "remove", items: "[{\"name\":\"RD_Dependent\",\"componentType\":\"RequiredLeafProbe\"}]"));
 
             Assert.That(json["failCount"]?.Value<int>(), Is.EqualTo(1), json.ToString(Formatting.None));
             var item = json["results"]?[0];
@@ -64,7 +64,7 @@ namespace UnitySkills.Tests.Core
             go.AddComponent<AudioSource>();
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentRemoveBatch("[{\"name\":\"RD_Audio\",\"componentType\":\"AudioSource\"}]"));
+            var json = ToJson(ComponentSkills.Component(action: "remove", items: "[{\"name\":\"RD_Audio\",\"componentType\":\"AudioSource\"}]"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["results"]?[0]?["count"]?.Value<int>(), Is.EqualTo(2));
@@ -80,8 +80,8 @@ namespace UnitySkills.Tests.Core
             go.AddComponent<AudioSource>();
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentRemoveBatch(
-                "[{\"name\":\"RD_AudioPair\",\"componentType\":\"AudioSource\",\"componentIndex\":1}]"));
+            var json = ToJson(ComponentSkills.Component(action: "remove",
+                items: "[{\"name\":\"RD_AudioPair\",\"componentType\":\"AudioSource\",\"componentIndex\":1}]"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["warnings"], Is.Null, "componentIndex must be a known item field.");
@@ -99,8 +99,8 @@ namespace UnitySkills.Tests.Core
             go.AddComponent<AudioSource>();
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentRemoveBatch(
-                "[{\"name\":\"RD_AudioOne\",\"componentType\":\"AudioSource\",\"componentIndex\":3}]"));
+            var json = ToJson(ComponentSkills.Component(action: "remove",
+                items: "[{\"name\":\"RD_AudioOne\",\"componentType\":\"AudioSource\",\"componentIndex\":3}]"));
 
             Assert.That(json["failCount"]?.Value<int>(), Is.EqualTo(1), json.ToString(Formatting.None));
             Assert.That(json["results"]?[0]?["error"]?.ToString(), Does.Contain("out of range"));
@@ -116,7 +116,7 @@ namespace UnitySkills.Tests.Core
             Attach<RequiresAnyBaseProbe>(go);
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentRemove(name: "RD_AnyBase", componentType: "RequiredLeafProbe"));
+            var json = ToJson(ComponentSkills.Component(action: "remove", name: "RD_AnyBase", componentType: "RequiredLeafProbe"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), json.ToString(Formatting.None));
             Assert.That(json["requiredBy"]?.Values<string>(), Does.Contain(nameof(RequiresAnyBaseProbe)));
@@ -138,7 +138,7 @@ namespace UnitySkills.Tests.Core
             Attach<RequiresLeafProbe>(go);
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentRemove(name: "RD_TwoLeaves", componentType: "RequiredLeafProbe", componentIndex: 1));
+            var json = ToJson(ComponentSkills.Component(action: "remove", name: "RD_TwoLeaves", componentType: "RequiredLeafProbe", componentIndex: 1));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["remainingOfType"]?.Value<int>(), Is.EqualTo(1));
@@ -153,7 +153,7 @@ namespace UnitySkills.Tests.Core
             go.AddComponent<AudioSource>();
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentRemove(name: "RD_Resolved", componentType: "audiosource"));
+            var json = ToJson(ComponentSkills.Component(action: "remove", name: "RD_Resolved", componentType: "audiosource"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["removed"]?.ToString(), Is.EqualTo("AudioSource"), "removed is the resolved type, not the request text.");
@@ -167,7 +167,7 @@ namespace UnitySkills.Tests.Core
             go.AddComponent<AudioSource>();
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentRemove(name: "RD_Negative", componentType: "AudioSource", componentIndex: -1));
+            var json = ToJson(ComponentSkills.Component(action: "remove", name: "RD_Negative", componentType: "AudioSource", componentIndex: -1));
 
             Assert.That(json["error"]?.ToString(), Does.Contain("out of range"), json.ToString(Formatting.None));
             Assert.That(go.GetComponent<AudioSource>(), Is.Not.Null);
@@ -180,8 +180,8 @@ namespace UnitySkills.Tests.Core
             Attach<RequiresLeafProbe>(go);
             GameObjectFinder.InvalidateCache();
 
-            var dry = JObject.Parse(SkillRouter.DryRun("component_remove", "{\"name\":\"RD_PlanSingle\",\"componentType\":\"RequiredLeafProbe\"}"));
-            var executed = ToJson(ComponentSkills.ComponentRemove(name: "RD_PlanSingle", componentType: "RequiredLeafProbe"));
+            var dry = JObject.Parse(SkillRouter.DryRun("component", "{\"action\":\"remove\",\"name\":\"RD_PlanSingle\",\"componentType\":\"RequiredLeafProbe\"}"));
+            var executed = ToJson(ComponentSkills.Component(action: "remove", name: "RD_PlanSingle", componentType: "RequiredLeafProbe"));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             var planned = dry["validation"]?["semanticErrors"]?.FirstOrDefault(e => e["field"]?.ToString() == "component");
@@ -197,8 +197,8 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
             const string items = "[{\"name\":\"RD_PlanBatch\",\"componentType\":\"RequiredLeafProbe\"}]";
 
-            var dry = JObject.Parse(SkillRouter.DryRun("component_remove_batch", new JObject { ["items"] = items }.ToString(Formatting.None)));
-            var executed = ToJson(ComponentSkills.ComponentRemoveBatch(items));
+            var dry = JObject.Parse(SkillRouter.DryRun("component", new JObject { ["action"] = "remove", ["items"] = items }.ToString(Formatting.None)));
+            var executed = ToJson(ComponentSkills.Component(action: "remove", items: items));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             var planned = dry["validation"]?["semanticErrors"]?.FirstOrDefault(e => e["field"]?.ToString() == "items[0]");
@@ -219,10 +219,10 @@ namespace UnitySkills.Tests.Core
             const string items = "[{\"name\":\"RD_Ordered\",\"componentType\":\"RequiresLeafProbe\"}," +
                                  "{\"name\":\"RD_Ordered\",\"componentType\":\"RequiredLeafProbe\"}]";
 
-            var dry = JObject.Parse(SkillRouter.DryRun("component_remove_batch", new JObject { ["items"] = items }.ToString(Formatting.None)));
+            var dry = JObject.Parse(SkillRouter.DryRun("component", new JObject { ["action"] = "remove", ["items"] = items }.ToString(Formatting.None)));
             Assert.That(dry["valid"]?.Value<bool>(), Is.True, dry.ToString(Formatting.None));
 
-            var executed = ToJson(ComponentSkills.ComponentRemoveBatch(items));
+            var executed = ToJson(ComponentSkills.Component(action: "remove", items: items));
             Assert.That(executed["success"]?.Value<bool>(), Is.True, executed.ToString(Formatting.None));
             Assert.That(go.GetComponent<RequiredLeafProbe>(), Is.Null);
             Assert.That(go.GetComponent<RequiresLeafProbe>(), Is.Null);

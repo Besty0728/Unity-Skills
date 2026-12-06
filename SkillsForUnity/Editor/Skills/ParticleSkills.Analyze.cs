@@ -242,7 +242,7 @@ namespace UnitySkills
             if (renderer == null)
             {
                 Add("NO_RENDERER", SeverityWarning, "renderer", "There is no ParticleSystemRenderer: the particles simulate but are never drawn.",
-                    fix: Fix("fix_param", "component_add", "Add a ParticleSystemRenderer (componentType 'ParticleSystemRenderer')."));
+                    fix: Fix("fix_param", "component", "Add a ParticleSystemRenderer.", new { action = "add", componentType = "ParticleSystemRenderer" }));
             }
             else
             {
@@ -421,7 +421,7 @@ namespace UnitySkills
                     else if (!child.transform.IsChildOf(system.transform))
                     {
                         Add("SUB_EMITTER_NOT_CHILD", SeverityInfo, $"{SubEmittersPath}[{i}].system", $"Sub emitter '{GameObjectFinder.GetPath(child.gameObject)}' is not a child of this system; Unity's Inspector expects it below the system that triggers it.",
-                            fix: Fix("fix_param", "gameobject_set_parent", "Parent the sub emitter under this system."));
+                            fix: Fix("fix_param", "gameobject", "Parent the sub emitter under this system.", new { action = "set_parent" }));
                     }
                 }
             }

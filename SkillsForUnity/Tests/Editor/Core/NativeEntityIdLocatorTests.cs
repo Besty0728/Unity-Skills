@@ -12,7 +12,7 @@ namespace UnitySkills.Tests.Core
     /// Built-in skills declare entityId themselves, so an id reaches exactly the object it names on every Unity version.
     /// Same-name siblings share a name and a path, and only the id tells them apart; the router's synthetic entityId had to
     /// refuse them on Unity 6000.4+, where there is no legacy instanceId to forward. Each case acts on the second of two
-    /// same-name objects and checks that the first stayed as it was. Secondary locators (component_copy's source and
+    /// same-name objects and checks that the first stayed as it was. Secondary locators (component:copy source and
     /// target, a reference member, a UI parent) and batch items take their own ids the same way.
     /// </summary>
     [TestFixture]
@@ -58,7 +58,7 @@ namespace UnitySkills.Tests.Core
         {
             var (first, second) = CreateTwins();
 
-            AssertSuccess(Execute("component_add", new JObject { ["entityId"] = Id(second), ["componentType"] = "BoxCollider" }));
+            AssertSuccess(Execute("component", new JObject { ["action"] = "add", ["entityId"] = Id(second), ["componentType"] = "BoxCollider" }));
 
             Assert.That(second.GetComponent<BoxCollider>(), Is.Not.Null);
             Assert.That(first.GetComponent<BoxCollider>(), Is.Null);
@@ -142,8 +142,9 @@ namespace UnitySkills.Tests.Core
             source.AddComponent<BoxCollider>().size = new Vector3(2f, 3f, 4f);
             var (first, second) = CreateTwins();
 
-            AssertSuccess(Execute("component_copy", new JObject
+            AssertSuccess(Execute("component", new JObject
             {
+                ["action"] = "copy",
                 ["sourceEntityId"] = Id(source), ["targetEntityId"] = Id(second), ["componentType"] = "BoxCollider"
             }));
 
@@ -160,8 +161,9 @@ namespace UnitySkills.Tests.Core
             first.AddComponent<Rigidbody>();
             var wanted = second.AddComponent<Rigidbody>();
 
-            AssertSuccess(Execute("component_set_property", new JObject
+            AssertSuccess(Execute("component", new JObject
             {
+                ["action"] = "set",
                 ["name"] = "Holder", ["componentType"] = "HingeJoint", ["propertyName"] = "connectedBody",
                 ["referenceName"] = "Twin", ["referenceEntityId"] = Id(second)
             }));
@@ -174,8 +176,9 @@ namespace UnitySkills.Tests.Core
         {
             var (first, second) = CreateTwins();
 
-            var response = Execute("component_add_batch", new JObject
+            var response = Execute("component", new JObject
             {
+                ["action"] = "add",
                 ["items"] = new JArray { new JObject { ["entityId"] = Id(second), ["componentType"] = "SphereCollider" } }
             });
 
@@ -191,8 +194,9 @@ namespace UnitySkills.Tests.Core
             var survivor = Create("Crate");
             var staleId = StaleId();
 
-            var response = Execute("component_add_batch", new JObject
+            var response = Execute("component", new JObject
             {
+                ["action"] = "add",
                 ["items"] = new JArray { new JObject { ["entityId"] = staleId, ["name"] = "Crate", ["componentType"] = "SphereCollider" } }
             });
 
@@ -277,7 +281,7 @@ namespace UnitySkills.Tests.Core
             Create("Solo", Create("A"));
             GameObjectFinder.InvalidateCache();
 
-            var response = Execute("component_list", new JObject { ["entityId"] = Id(target), ["name"] = "Solo", ["path"] = "A/Solo" });
+            var response = Execute("component", new JObject { ["action"] = "list", ["entityId"] = Id(target), ["name"] = "Solo", ["path"] = "A/Solo" });
 
             AssertSuccess(response);
             Assert.That(response["result"]?["entityId"]?.ToString(), Is.EqualTo(Id(target)));
@@ -287,12 +291,12 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void NativeEntityId_LooksLikeTheSyntheticOneInTheSchema()
         {
-            var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=component_add"));
+            var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=component"));
             var entry = ((JArray)schema["skills"]).Single()["parameters"].Single(parameter => parameter["name"]?.ToString() == "entityId");
 
             Assert.That(entry["type"]?.ToString(), Is.EqualTo("string"));
             Assert.That(entry["required"]?.Value<bool>(), Is.False);
-            Assert.That(entry["description"], Is.Null);
+            Assert.That(entry["description"]?.ToString(), Does.Contain("entityId"));
         }
 
         private static (GameObject first, GameObject second) CreateTwins()

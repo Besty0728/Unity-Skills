@@ -36,7 +36,7 @@ Set a top-level public field/property on a ScriptableObject via reflection. For 
 **Parameters:**
 - `assetPath` (string): Asset path.
 - `fieldName` (string): Field or property name.
-- `value` (string): Value to set, parsed per member type as in `component_set_property` (bools `true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off`, anything else rejected; an AnimationCurve as a preset or the JSON curve below).
+- `value` (string): Value to set, parsed per member type as in `component` (`action:"set"`) (bools `true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off`, anything else rejected; an AnimationCurve as a preset or the JSON curve below).
 
 ### scriptableobject_list_types
 List available ScriptableObject types in the project.

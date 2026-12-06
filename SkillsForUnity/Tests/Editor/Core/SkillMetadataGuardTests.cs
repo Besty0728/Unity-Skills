@@ -346,7 +346,7 @@ namespace UnitySkills.Tests.Core
         [TestCase("scriptableobject_export_json")]
         public void FileWritingAnalysisSkills_AreNotDeclaredReadOnly(string skill)
         {
-            Assume.That(SkillRouter.TryGetSkill(skill, out var info), Is.True, $"{skill} is not registered.");
+            Assert.That(SkillRouter.TryGetSkill(skill, out var info), Is.True, $"{skill} is not registered.");
 
             Assert.That(info.ReadOnly, Is.False,
                 $"{skill} writes a file to the project, so ReadOnly=true makes it unhideable by " +
@@ -354,7 +354,7 @@ namespace UnitySkills.Tests.Core
         }
 
         /// <summary>
-        /// <c>gameobject_get_info</c> is the skill an agent uses to learn everything about an object in one
+        /// <c>gameobject:get_info</c> is the skill an agent uses to learn everything about an object in one
         /// call, and <c>Outputs</c> is exactly what tells it "which follow-up calls it doesn't need to send".
         /// An under-declared Outputs means paying for an extra round trip for every key the response already carries but doesn't advertise.
         ///
@@ -364,7 +364,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GameObjectGetInfo_DeclaresAllFifteenOutputs()
         {
-            Assume.That(SkillRouter.TryGetSkill("gameobject_get_info", out var info), Is.True);
+            Assert.That(SkillRouter.TryGetSkill("gameobject", out var skill), Is.True);
+            Assert.That(skill.TryGetAction("get_info", out var info), Is.True);
 
             var expected = new[]
             {
@@ -418,8 +419,8 @@ namespace UnitySkills.Tests.Core
         [TestCase("light_get_properties", "light_get_info")]
         public void AliasSkill_MirrorsItsTargetsImpactDeclarations(string alias, string target)
         {
-            Assume.That(SkillRouter.TryGetSkill(alias, out var aliasInfo), Is.True, $"{alias} is not registered.");
-            Assume.That(SkillRouter.TryGetSkill(target, out var targetInfo), Is.True, $"{target} is not registered.");
+            Assert.That(SkillRouter.TryGetSkill(alias, out var aliasInfo), Is.True, $"{alias} is not registered.");
+            Assert.That(SkillRouter.TryGetSkill(target, out var targetInfo), Is.True, $"{target} is not registered.");
 
             Assert.That(aliasInfo.ReadOnly, Is.EqualTo(targetInfo.ReadOnly));
             Assert.That(aliasInfo.MutatesScene, Is.EqualTo(targetInfo.MutatesScene));
@@ -446,7 +447,7 @@ namespace UnitySkills.Tests.Core
         public void RequiredInputGroups_NameOnlyRealParameters()
         {
             var groups = RequiredInputGroups();
-            Assume.That(groups, Is.Not.Null.And.Not.Empty,
+            Assert.That(groups, Is.Not.Null.And.Not.Empty,
                 "SkillPlanningService._requiredInputGroups was renamed or emptied.");
 
             var registry = SkillRouter.GetAllSkillsSnapshotUnfiltered().ToArray();
@@ -454,8 +455,10 @@ namespace UnitySkills.Tests.Core
             foreach (var group in groups)
             {
                 var declaring = registry
-                    .Where(s => s.RequiresInput != null &&
-                                s.RequiresInput.Any(t => string.Equals(t, group.Key, StringComparison.OrdinalIgnoreCase)))
+                    .Where(s => (s.RequiresInput != null &&
+                                 s.RequiresInput.Any(t => string.Equals(t, group.Key, StringComparison.OrdinalIgnoreCase))) ||
+                                (s.ActionList != null && s.ActionList.Any(a => a.RequiresInput != null &&
+                                 a.RequiresInput.Any(t => string.Equals(t, group.Key, StringComparison.OrdinalIgnoreCase)))))
                     .ToArray();
                 if (declaring.Length == 0)
                     continue;

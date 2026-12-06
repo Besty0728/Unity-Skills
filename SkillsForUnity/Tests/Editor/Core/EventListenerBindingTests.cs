@@ -208,7 +208,7 @@ namespace UnitySkills.Tests.Core
             var probe = new GameObject("Holder").AddComponent<PrefabAssetProbe>();
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentSetSerializedProperty(
+            var json = ToJson(ComponentSkills.Component("set", serialized: true,
                 name: "Holder", componentType: nameof(PrefabAssetProbe), propertyPath: "target",
                 referenceName: Twin, referenceInstanceId: int.Parse(StaleId)));
 

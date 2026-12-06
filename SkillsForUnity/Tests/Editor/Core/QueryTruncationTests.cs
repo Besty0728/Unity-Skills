@@ -8,7 +8,7 @@ using UnityEngine;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// gameobject_find, scene_find_objects, batch_query_*, batch_query_assets and the batch previews used to stop at
+    /// gameobject:find, scene_find_objects, batch_query_*, batch_query_assets and the batch previews used to stop at
     /// their limit without saying so, so a capped list read as the complete answer (P3, P11). count keeps its meaning
     /// (what came back, or what was found under the cap); the match total before the cap (totalMatched) and a
     /// truncated flag now sit beside it. The find skills deliberately do not echo limit or call the total totalCount:
@@ -47,12 +47,12 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
         }
 
-        // ---------- gameobject_find ----------
+        // ---------- gameobject:find ----------
 
         [Test]
         public void GameObjectFind_LimitBelowMatches_ReportsTheTotalAndTruncation()
         {
-            var json = ToJson(GameObjectSkills.GameObjectFind(name: Probe, limit: 3));
+            var json = ToJson(GameObjectSkills.GameObject("find", name: Probe, limit: 3));
 
             AssertFindShape(json, count: 3, totalMatched: ProbeCount, truncated: true);
         }
@@ -60,7 +60,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GameObjectFind_LimitAboveMatches_IsNotTruncated()
         {
-            var json = ToJson(GameObjectSkills.GameObjectFind(name: Probe));
+            var json = ToJson(GameObjectSkills.GameObject("find", name: Probe));
 
             AssertFindShape(json, count: ProbeCount, totalMatched: ProbeCount, truncated: false);
         }
@@ -68,7 +68,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GameObjectFind_LimitEqualToMatches_IsNotTruncated()
         {
-            var json = ToJson(GameObjectSkills.GameObjectFind(name: Probe, limit: ProbeCount));
+            var json = ToJson(GameObjectSkills.GameObject("find", name: Probe, limit: ProbeCount));
 
             AssertFindShape(json, count: ProbeCount, totalMatched: ProbeCount, truncated: false);
         }
@@ -80,7 +80,7 @@ namespace UnitySkills.Tests.Core
                 new GameObject($"QT_Bulk_{i}");
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(GameObjectSkills.GameObjectFind(name: "QT_Bulk"));
+            var json = ToJson(GameObjectSkills.GameObject("find", name: "QT_Bulk"));
 
             AssertFindShape(json, count: 50, totalMatched: 60, truncated: true);
         }
@@ -88,7 +88,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GameObjectFind_NoMatch_IsZeroAndNotTruncated()
         {
-            var json = ToJson(GameObjectSkills.GameObjectFind(name: "QT_NoSuchObject_7f3"));
+            var json = ToJson(GameObjectSkills.GameObject("find", name: "QT_NoSuchObject_7f3"));
 
             AssertFindShape(json, count: 0, totalMatched: 0, truncated: false);
         }
@@ -96,7 +96,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GameObjectFind_ThroughTheRouter_KeepsTheKeys()
         {
-            var result = ExecuteResult("gameobject_find", new JObject { ["name"] = Probe, ["limit"] = 2 });
+            var result = ExecuteResult("gameobject", new JObject { ["action"] = "find", ["name"] = Probe, ["limit"] = 2 });
 
             AssertFindShape(result, count: 2, totalMatched: ProbeCount, truncated: true);
         }
@@ -104,8 +104,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GameObjectFind_PagedByTheRouter_KeepsTheSkillsOwnTotalAndFlag()
         {
-            var result = ExecuteResult("gameobject_find",
-                new JObject { ["name"] = Probe, ["limit"] = 3, ["pageOffset"] = 0, ["pageLimit"] = 2 });
+            var result = ExecuteResult("gameobject",
+                new JObject { ["action"] = "find", ["name"] = Probe, ["limit"] = 3, ["pageOffset"] = 0, ["pageLimit"] = 2 });
 
             Assert.That(result["totalMatched"]?.Value<int>(), Is.EqualTo(ProbeCount), "The router's totalCount describes its page; the skill's total has its own key.");
             Assert.That(result["truncated"]?.Value<bool>(), Is.True, "limit cut the skill's own list; paging that list must not hide it.");
@@ -354,7 +354,7 @@ namespace UnitySkills.Tests.Core
 
         // ---------- declared Outputs ----------
 
-        [TestCase("gameobject_find", "{\"name\":\"" + Probe + "\"}", new[] { "count", "totalMatched", "truncated", "objects" })]
+        [TestCase("gameobject", "{\"action\":\"find\",\"name\":\"" + Probe + "\"}", new[] { "count", "totalMatched", "truncated", "objects" })]
         [TestCase("scene_find_objects", "{\"namePattern\":\"" + Probe + "\"}", new[] { "count", "totalMatched", "truncated", "objects" })]
         [TestCase("batch_query_gameobjects", "{\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\"}", new[] { "count", "totalMatched", "truncated", "objects", "summary" })]
         [TestCase("batch_query_components", "{\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\"}", new[] { "count", "totalMatched", "truncated", "objects", "summary" })]
@@ -364,9 +364,16 @@ namespace UnitySkills.Tests.Core
         public void NewKeys_AreDeclaredAndReturned(string skill, string argsJson, string[] keys)
         {
             Assert.That(SkillRouter.TryGetSkill(skill, out var info), Is.True);
-            Assert.That(info.Outputs, Is.SupersetOf(keys), $"{skill} must declare the keys it now returns.");
+            var args = JObject.Parse(argsJson);
+            var outputs = info.Outputs;
+            if (info.HasActions)
+            {
+                Assert.That(info.TryGetAction((string)args["action"], out var action), Is.True);
+                outputs = action.Outputs;
+            }
+            Assert.That(outputs, Is.SupersetOf(keys), $"{skill} must declare the keys it now returns.");
 
-            var result = ExecuteResult(skill, JObject.Parse(argsJson));
+            var result = ExecuteResult(skill, args);
 
             foreach (var key in keys)
                 Assert.That(result[key], Is.Not.Null, $"{skill} declares '{key}' but did not return it: {result.ToString(Formatting.None)}");

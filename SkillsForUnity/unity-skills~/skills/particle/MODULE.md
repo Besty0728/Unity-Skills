@@ -25,19 +25,19 @@ Built-in `ParticleSystem` (Shuriken) components in open scenes and prefab instan
 - Axis flags decide which fields apply: `startSize3D`, `startRotation3D`, and `separateAxes` of `noise`, `sizeOverLifetime`, `sizeBySpeed`, `limitVelocityOverLifetime` and the rotation modules (z, the Inspector's "Angular Velocity", always applies). X/Y/Z triplets share one curve mode.
 - Writes need Edit Mode and a **stopped** system; a playing or paused system (including the Scene view preview of a selected one) is refused, never stopped implicitly. Reads always answer.
 - Unsupported in this version and readable only: `main.stopAction` other than `None`, `simulationSpace` Custom, mesh and sprite shapes, and modules `particle_get_capabilities` lists as not configurable. `externalForces` does not write its force-field list or influence mask. The sub-emitter list is replaced by `particle_set_sub_emitters`.
-- **Playback** (`particle_play`, `particle_pause`, `particle_stop`, `particle_simulate`, `particle_emit`) is `FullAuto`, low risk and not workflow-tracked: runtime state only, `undoable: false` in every result. It works in Edit Mode (a preview) and Play Mode, and never enters or leaves Play Mode. No skill here deletes; remove a system with `component_remove` (`ParticleSystem`) or `gameobject_delete`.
+- **Playback** (`particle_play`, `particle_pause`, `particle_stop`, `particle_simulate`, `particle_emit`) is `FullAuto`, low risk and not workflow-tracked: runtime state only, `undoable: false` in every result. It works in Edit Mode (a preview) and Play Mode, and never enters or leaves Play Mode. No skill here deletes; remove a system with `component` (`action:"remove"`) (`ParticleSystem`) or `gameobject` (`action:"delete"`).
 - **Batch playback** validates every item, runs nothing if one is invalid, then runs the items in order without rollback; `executedCount` says how many ran. Resend only the failed items.
 - `withChildren=false` by default; `true` reaches every child system (a dryRun lists them). Two batch items may not reach the same system.
 - `particle_simulate` steps in whole `Time.fixedDeltaTime` steps (`fixedTimeStep=false` for variable steps). Budgets: 300 steps and 10 systems per call, 100000 summed `maxParticles`. Above the inline limit send `runAsync=true` and poll `GET /jobs/{id}`; `job_cancel` stops it. A fixed `randomSeed` repeats only in the same Editor.
 - Refused playback setups: `main.stopAction` other than `None`, collision messages, trigger callbacks, and a running script implementing `OnParticleUpdateJobScheduled` (sub emitters count). `particle_pause` is never refused for these.
-- Material creation and shader choice belong to `material` and `shader`; this module only references a material asset. Saving an effect as a prefab is `prefab_create`. Moving, parenting or deleting the object is the `gameobject` module.
+- Material creation and shader choice belong to `material` and `shader`; this module only references a material asset. Saving an effect as a prefab is `prefab` (`action:"create"`). Moving, parenting or deleting the object is the `gameobject` module.
 
 ## Pitfalls
 - In Edit Mode, Unity advances a playing system only while the Scene view previews it, so `particle_play` sets flags, not time; `particle_simulate` moves time by an exact amount.
 - `main.startRotation*` are radians. `rotationOverLifetime.*` and `rotationBySpeed.*` are radians per second. `velocityOverLifetime.orbitalX/Y/Z` are radians per second. `shape.rotation`, `shape.angle`, `shape.arc` and `noise.rotationAmount` are degrees. `gravityModifier` is a multiplier, not a vector.
 - Do not resend `particle_emit` after a timeout: the first call may have emitted. Read `particleCount` with `particle_get_info` first.
 - Do not put playback steps in `POST /skills/batch?mode=transactional`; that is refused with `400` before anything runs.
-- `component_set_property` on a ParticleSystem module bypasses the curve and gradient contract and validation: use `particle_configure`.
+- `component` (`action:"set"`) on a ParticleSystem module bypasses the curve and gradient contract and validation: use `particle_configure`.
 
 ## Skills Overview
 

@@ -6,7 +6,7 @@ Operating mode is a **server-side permission gate**, configured in the Unity pan
 
 > The root `SKILL.md` "Target the right Editor" is the condensed version of this section. Details below.
 
-`GET /health` is answered off the main thread, never checks an expected instance (below) and has no side effects. Probe it once at the start of a session, in the same shell command as your first request so it costs no extra round trip, adding no other call to that command; when that request is a change `auto` asks you to confirm first (≥5-object batches, prefab apply, scene-level, asset-overwriting or irreversible changes), probe alone before it. Probe again only after a failure: a refused write, 409 `INSTANCE_MISMATCH`, a 503 or refused connection, or mode behaviour that surprises you. It reports:
+`GET /health` goes through the Unity main-thread queue, never checks an expected instance (below) and has no side effects. A blocked main thread can delay the reply or cause a timeout; retry after the Editor becomes responsive. Probe it once at the start of a session, in the same shell command as your first request so it costs no extra round trip, adding no other call to that command; when that request is a change `auto` asks you to confirm first (≥5-object batches, prefab apply, scene-level, asset-overwriting or irreversible changes), probe alone before it. Probe again only after a failure: a refused write, 409 `INSTANCE_MISMATCH`, a 503 or refused connection, or mode behaviour that surprises you. It reports:
 
 - `currentMode` — `"approval"` / `"auto"` / `"bypass"`
 - `panelApprovalRequired` — only meaningful under Approval; selects the grant channel
@@ -14,7 +14,7 @@ Operating mode is a **server-side permission gate**, configured in the Unity pan
 - `surfaceProfile` — `full` / `guide` / `noSceneAuthoring`, see "Surface profile" below; `surfaceProfileHint` carries text only when the profile is not `full`, else null
 - `dryRunPolicy` — `off` / `highRisk` / `allWrites`, see "dryRun policy" below
 - `instanceId`, `projectName`, `port` — who is serving, see "Which Editor answered?" below
-- `mainThreadIdleMs` — milliseconds since Unity's main thread last ran the request loop. `/health` is answered off the main thread, so a fast reply with a **large** `mainThreadIdleMs` means *"the server is alive but Unity is busy"* (a long skill, an import, or a modal dialog) — not *"the server is down"*. Single/double digits is a healthy idle editor; seconds means keep waiting rather than restart. `-1` means the loop has not ticked yet. Add `?live=1` to force the request through the main-thread queue when you need strictly live values instead of a snapshot up to ~1s old.
+- `mainThreadIdleMs` — milliseconds since Unity's main thread last ran the request loop; `-1` means the loop has not ticked yet. Because `/health` itself waits in that queue, it cannot answer independently while a skill blocks the main thread. `?live=1` remains accepted, but ordinary `/health` already uses the same queued live read.
 - `workflowRecoveryMode` — `true` when workflow history failed to load this session: rollback data is degraded and file-store cleanup is suspended until the history is cleared.
 - `summaryAutoTruncate`, `summaryPageSize`, `tokenLevel` — the current token-saving settings; see "Token Level" below.
 

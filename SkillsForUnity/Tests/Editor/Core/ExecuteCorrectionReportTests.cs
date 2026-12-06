@@ -45,7 +45,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void FailedValidation_CarriesEveryBucket_AndTheSignature()
         {
-            Assume.That(SkillRouter.HasSkill(LookAt), Is.True);
+            Assert.That(SkillRouter.HasSkill(LookAt), Is.True);
             // One body, three kinds of mistake: an unknown key, a wrong type, two omitted required parameters.
             var response = Execute(LookAt, "{\"x\":\"not-a-number\",\"bogus\":1}");
 
@@ -72,7 +72,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void FailedValidation_ReportsTheSameBlockAsDryRun()
         {
-            Assume.That(SkillRouter.HasSkill(LookAt), Is.True);
+            Assert.That(SkillRouter.HasSkill(LookAt), Is.True);
             const string body = "{\"x\":\"not-a-number\",\"bogus\":1}";
 
             var executed = Execute(LookAt, body)["details"]?["validation"];
@@ -86,7 +86,7 @@ namespace UnitySkills.Tests.Core
         [TestCase("{\"y\":0}", "MISSING_PARAM", "missingParams")]
         public void EveryValidationBranch_CarriesAllowedParamsAndParameters(string body, string expectedCode, string legacyKey)
         {
-            Assume.That(SkillRouter.HasSkill(LookAt), Is.True);
+            Assert.That(SkillRouter.HasSkill(LookAt), Is.True);
             var response = Execute(LookAt, body);
 
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo(expectedCode), response.ToString(Formatting.None));
@@ -100,7 +100,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void SemanticFailure_CarriesAllowedParamsAndParameters()
         {
-            Assume.That(SkillRouter.HasSkill("camera_set_properties"), Is.True);
+            Assert.That(SkillRouter.HasSkill("camera_set_properties"), Is.True);
             var response = Execute("camera_set_properties", "{\"name\":\"__report_probe__\",\"clearFlags\":\"NoSuchFlag\"}");
 
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), response.ToString(Formatting.None));
@@ -116,7 +116,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void MissingPackage_MakesAWriteSkillInvalid()
         {
-            Assume.That(SkillRouter.TryGetSkill(LookAt, out var real), Is.True);
+            Assert.That(SkillRouter.TryGetSkill(LookAt, out var real), Is.True);
             var probe = CloneWith(real, clone =>
             {
                 clone.RequiresPackages = new[] { NeverInstalledPackage };
@@ -139,7 +139,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void MissingPackage_IsOnlyAWarning_ForAReadOnlySkill()
         {
-            Assume.That(SkillRouter.TryGetSkill(LookAt, out var real), Is.True);
+            Assert.That(SkillRouter.TryGetSkill(LookAt, out var real), Is.True);
             var probe = CloneWith(real, clone =>
             {
                 clone.RequiresPackages = new[] { NeverInstalledPackage };
@@ -212,18 +212,18 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
                 var loose = name.ToLowerInvariant();
 
-                var executed = Execute("gameobject_get_info", "{\"name\":\"" + loose + "\"}");
+                var executed = Execute("gameobject", "{\"action\":\"get_info\",\"name\":\"" + loose + "\"}");
                 Assert.That(executed["status"]?.ToString(), Is.EqualTo("success"), executed.ToString(Formatting.None));
                 Assert.That(StringArray(executed[SkillRouter.ResolutionNotesKey]), Has.Some.Contains(name),
                     "A case-insensitive match must say which object it landed on.");
 
                 GameObjectFinder.InvalidateCache();
-                var dry = JObject.Parse(SkillRouter.DryRun("gameobject_rename",
-                    "{\"name\":\"" + loose + "\",\"newName\":\"Renamed\"}"));
+                var dry = JObject.Parse(SkillRouter.DryRun("gameobject",
+                    "{\"action\":\"rename\",\"name\":\"" + loose + "\",\"newName\":\"Renamed\"}"));
                 Assert.That(StringArray(dry[SkillRouter.ResolutionNotesKey]), Has.Some.Contains(name), dry.ToString(Formatting.None));
 
                 GameObjectFinder.InvalidateCache();
-                var exact = Execute("gameobject_get_info", "{\"name\":\"" + name + "\"}");
+                var exact = Execute("gameobject", "{\"action\":\"get_info\",\"name\":\"" + name + "\"}");
                 Assert.That(exact.Property(SkillRouter.ResolutionNotesKey), Is.Null,
                     "An exact match needs no note, and the success envelope keeps its old shape.");
             }

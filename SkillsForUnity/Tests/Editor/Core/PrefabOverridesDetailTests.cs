@@ -11,11 +11,9 @@ using UnitySkills.Tests.Fixtures;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// prefab_get_overrides described a list but returned counts, and could only find its instance by name or
-    /// instance id (P4). Two same-name instances are now told apart by path, and includeDetails=true lists each
-    /// override beside the unchanged counts: property overrides, added and removed components, added GameObjects, capped by
-    /// limit with count, totalMatched and truncated as prefab_find_instances reports them. prefab_revert_overrides and
-    /// prefab_apply_overrides take the same path.
+    /// Verifies <c>prefab</c> (<c>get_overrides</c>, <c>revert</c>, <c>apply</c>) targeting by path and entityId,
+    /// genuine override filtering, detail pagination, exact component index alignment with <c>prefab:list_components</c>
+    /// and <c>prefab_edit</c>, and router dryRun validation.
     /// </summary>
     [TestFixture]
     public class PrefabOverridesDetailTests
@@ -64,9 +62,9 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
-        public void Default_ReturnsTheSameCountsAsBefore_AndNoList()
+        public void Default_ReturnsCountsAndNoList()
         {
-            var json = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy"));
+            var json = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy"));
 
             Assert.That(json.Properties().Select(p => p.Name), Is.EquivalentTo(new[]
             {
@@ -83,8 +81,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Path_PicksTheSameNameInstanceItNames()
         {
-            var plain = ToJson(PrefabSkills.PrefabGetOverrides(path: "PlainHolder/Enemy"));
-            var changed = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy"));
+            var plain = ToJson(PrefabSkills.Prefab("get_overrides", path: "PlainHolder/Enemy"));
+            var changed = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy"));
 
             Assert.That(plain["hasOverrides"]?.Value<bool>(), Is.False, plain.ToString(Formatting.None));
             Assert.That(plain["propertyOverrides"]?.Value<int>(), Is.EqualTo(0));
@@ -94,8 +92,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Path_OfAChildInsideTheInstance_ResolvesTheOutermostInstance()
         {
-            var viaChild = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy/Arm"));
-            var viaRoot = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy"));
+            var viaChild = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy/Arm"));
+            var viaRoot = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy"));
 
             Assert.That(viaChild["propertyOverrides"], Is.EqualTo(viaRoot["propertyOverrides"]));
             Assert.That(viaChild["addedComponents"], Is.EqualTo(viaRoot["addedComponents"]));
@@ -104,7 +102,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Details_ListEveryOverrideTheCountsCount()
         {
-            var json = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true));
+            var json = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true));
             var overrides = ((JArray)json["overrides"]).Cast<JObject>().ToList();
 
             Assert.That(CountOf(overrides, "property"), Is.EqualTo(json["propertyOverrides"].Value<int>()), json.ToString(Formatting.None));
@@ -122,12 +120,12 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Details_Limit_CutsTheListButNotTheTotal_InKindOrder()
         {
-            var whole = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true));
+            var whole = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true));
             var total = whole["totalMatched"].Value<int>();
-            Assume.That(total, Is.GreaterThan(2));
+            Assert.That(total, Is.GreaterThan(2));
 
-            var one = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true, limit: 1));
-            var two = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true, limit: 2));
+            var one = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true, limit: 1));
+            var two = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true, limit: 2));
 
             Assert.That(one["count"]?.Value<int>(), Is.EqualTo(1), one.ToString(Formatting.None));
             Assert.That(one["overrides"], Has.Count.EqualTo(1));
@@ -142,10 +140,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Details_LimitEqualToTheTotal_IsNotTruncated_AndLimitZeroListsNothing()
         {
-            var total = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true))["totalMatched"].Value<int>();
+            var total = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true))["totalMatched"].Value<int>();
 
-            var exact = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true, limit: total));
-            var none = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true, limit: 0));
+            var exact = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true, limit: total));
+            var none = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true, limit: 0));
 
             Assert.That(exact["truncated"]?.Value<bool>(), Is.False, exact.ToString(Formatting.None));
             Assert.That(exact["overrides"], Has.Count.EqualTo(total));
@@ -157,8 +155,6 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Details_AnOverrideWithoutALiveObject_IsListedWithANullPath_NotDropped()
         {
-            // Unity hands out these three with null members when it has no live object for an entry (a missing script, a destroyed
-            // object); they are built by reflection so a Unity version without a public constructor skips the test, not the build.
             object New(System.Type type) => System.Activator.CreateInstance(type, true);
             AddedComponent added;
             RemovedComponent removed;
@@ -187,7 +183,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Details_NameTheOverriddenPropertyAndItsValue()
         {
-            var json = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true));
+            var json = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true));
             var overrides = ((JArray)json["overrides"]).Cast<JObject>().ToList();
 
             var moved = overrides.Single(o => (string)o["kind"] == "property" && (string)o["property"] == "m_LocalPosition.x");
@@ -200,7 +196,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Details_NameAddedAndRemovedComponentsAndAddedObjects()
         {
-            var json = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy", includeDetails: true));
+            var json = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy", includeDetails: true));
             var overrides = ((JArray)json["overrides"]).Cast<JObject>().ToList();
 
             var added = overrides.Single(o => (string)o["kind"] == "addedComponent");
@@ -219,7 +215,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Details_OfAnUntouchedInstance_AreEmpty()
         {
-            var json = ToJson(PrefabSkills.PrefabGetOverrides(path: "PlainHolder/Enemy", includeDetails: true));
+            var json = ToJson(PrefabSkills.Prefab("get_overrides", path: "PlainHolder/Enemy", includeDetails: true));
 
             Assert.That(json["overrides"], Is.Empty, json.ToString(Formatting.None));
             Assert.That(json["hasOverrides"]?.Value<bool>(), Is.False);
@@ -227,10 +223,8 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
-        public void Details_ComponentIndex_CountsExactTypes_AndIsTheIndexThePrefabEditsTake()
+        public void Details_ComponentIndex_CountsExactTypes_AndMatchesPrefabEdit()
         {
-            // GetComponents(typeof(IndexProbeBase)) lists the subclass instance in front of the base one, so counting subclasses
-            // would call the base component index 1 while prefab_list_components, and the edits that take its index, say 0.
             var source = new GameObject("Probe");
             source.AddComponent<IndexProbeDerived>();
             source.AddComponent<IndexProbeBase>();
@@ -246,17 +240,24 @@ namespace UnitySkills.Tests.Core
             PrefabUtility.RecordPrefabInstancePropertyModifications(onInstance);
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(PrefabSkills.PrefabGetOverrides(path: "IndexInstance", includeDetails: true));
+            var json = ToJson(PrefabSkills.Prefab("get_overrides", path: "IndexInstance", includeDetails: true));
             var entry = ((JArray)json["overrides"]).Cast<JObject>().Single(o => (string)o["kind"] == "property" && (string)o["property"] == "value");
             Assert.That((string)entry["component"], Is.EqualTo(nameof(IndexProbeBase)), json.ToString(Formatting.None));
             Assert.That(entry["componentIndex"]?.Value<int>(), Is.EqualTo(0), "The only component of exactly this type.");
 
-            var listed = ToJson(PrefabSkills.PrefabListComponents(probePath));
+            var listed = ToJson(PrefabSkills.Prefab("list_components", prefabPath: probePath));
             var listedBase = ((JArray)listed["components"]).Cast<JObject>().Single(c => (string)c["componentType"] == typeof(IndexProbeBase).FullName);
-            Assert.That(listedBase["componentIndex"]?.Value<int>(), Is.EqualTo(entry["componentIndex"]?.Value<int>()), "prefab_list_components agrees.");
+            Assert.That(listedBase["componentIndex"]?.Value<int>(), Is.EqualTo(entry["componentIndex"]?.Value<int>()), "prefab:list_components agrees.");
 
-            var edit = ToJson(PrefabSkills.PrefabSetSerializedProperty(probePath, typeof(IndexProbeBase).FullName, "value",
-                componentIndex: entry["componentIndex"].Value<int>(), value: "9"));
+            var ops = new JArray(new JObject
+            {
+                ["op"] = "set_serialized_property",
+                ["componentType"] = typeof(IndexProbeBase).FullName,
+                ["propertyPath"] = "value",
+                ["componentIndex"] = entry["componentIndex"].Value<int>(),
+                ["value"] = "9"
+            });
+            var edit = ToJson(PrefabSkills.PrefabEdit(probePath, ops.ToString(Formatting.None)));
             Assert.That(edit["success"]?.Value<bool>(), Is.True, edit.ToString(Formatting.None));
 
             var asset = AssetDatabase.LoadAssetAtPath<GameObject>(probePath);
@@ -264,7 +265,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(asset.GetComponent<IndexProbeDerived>().value, Is.EqualTo(0), "And not the subclass one that comes first.");
         }
 
-        // ---------- prefab_revert_overrides / prefab_apply_overrides take a path ----------
+        // ---------- prefab:revert / prefab:apply take path & entityId ----------
 
         [Test]
         public void Revert_ByPath_RevertsOnlyThatSameNameInstance()
@@ -275,19 +276,19 @@ namespace UnitySkills.Tests.Core
             PrefabUtility.RecordPrefabInstancePropertyModifications(arm);
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(PrefabSkills.PrefabRevertOverrides(path: "ChangedHolder/Enemy"));
+            var json = ToJson(PrefabSkills.Prefab("revert", path: "ChangedHolder/Enemy"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
-            var changed = ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy"));
+            var changed = ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy"));
             Assert.That(changed["hasOverrides"]?.Value<bool>(), Is.False, changed.ToString(Formatting.None));
-            var plain = ToJson(PrefabSkills.PrefabGetOverrides(path: "PlainHolder/Enemy"));
+            var plain = ToJson(PrefabSkills.Prefab("get_overrides", path: "PlainHolder/Enemy"));
             Assert.That(plain["hasOverrides"]?.Value<bool>(), Is.True, "The other instance keeps its override: " + plain.ToString(Formatting.None));
         }
 
         [Test]
         public void Apply_ByPath_PushesThatInstancesOverridesToTheAsset()
         {
-            var json = ToJson(PrefabSkills.PrefabApplyOverrides(path: "ChangedHolder/Enemy"));
+            var json = ToJson(PrefabSkills.Prefab("apply", path: "ChangedHolder/Enemy"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["appliedTo"]?.ToString(), Is.EqualTo(PrefabPath));
@@ -298,33 +299,33 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void RevertAndApply_ThroughTheRouter_AcceptAPath_AndAnEmptyBodyIsStillRefused()
         {
-            foreach (var skill in new[] { "prefab_revert_overrides", "prefab_apply_overrides" })
+            Assert.That(SkillRouter.TryGetSkill("prefab", out var info), Is.True);
+            Assert.That(info.Parameters.Single(p => p.Name == "path").GetCustomAttributes(typeof(SkillParamAttribute), false), Is.Not.Empty);
+
+            foreach (var action in new[] { "revert", "apply" })
             {
-                var dryRun = JObject.Parse(SkillRouter.DryRun(skill, new JObject { ["path"] = "ChangedHolder/Enemy" }.ToString(Formatting.None)));
-                Assert.That(dryRun["valid"]?.Value<bool>(), Is.True, $"{skill}: {dryRun.ToString(Formatting.None)}");
+                var dryRun = JObject.Parse(SkillRouter.DryRun("prefab", new JObject { ["action"] = action, ["path"] = "ChangedHolder/Enemy" }.ToString(Formatting.None)));
+                Assert.That(dryRun["valid"]?.Value<bool>(), Is.True, $"{action}: {dryRun.ToString(Formatting.None)}");
 
-                var empty = JObject.Parse(SkillRouter.DryRun(skill, "{}"));
-                Assert.That(empty["valid"]?.Value<bool>(), Is.False, $"{skill}: {empty.ToString(Formatting.None)}");
-
-                Assert.That(SkillRouter.TryGetSkill(skill, out var info), Is.True);
-                Assert.That(info.Parameters.Single(p => p.Name == "path").GetCustomAttributes(typeof(SkillParamAttribute), false), Is.Not.Empty);
+                var empty = JObject.Parse(SkillRouter.DryRun("prefab", new JObject { ["action"] = action }.ToString(Formatting.None)));
+                Assert.That(empty["valid"]?.Value<bool>(), Is.False, $"{action}: {empty.ToString(Formatting.None)}");
             }
         }
 
         [Test]
-        public void SyntheticEntityId_WithoutLegacyInstanceIds_ReachesRevertAndGetOverrides_ThroughTheUniquePath()
+        public void EntityId_WithoutLegacyInstanceIds_ReachesRevertAndGetOverrides()
         {
             SkillRouter.LegacyInstanceIdUnavailableForTests = true;
             try
             {
                 var entityId = UnityObjectIdUtility.GetEntityId(_changed);
-                var overrides = JObject.Parse(SkillRouter.Execute("prefab_get_overrides", new JObject { ["entityId"] = entityId }.ToString(Formatting.None)));
+                var overrides = JObject.Parse(SkillRouter.Execute("prefab", new JObject { ["action"] = "get_overrides", ["entityId"] = entityId }.ToString(Formatting.None)));
                 Assert.That(overrides["status"]?.ToString(), Is.EqualTo("success"), overrides.ToString(Formatting.None));
                 Assert.That(overrides["result"]["hasOverrides"]?.Value<bool>(), Is.True);
 
-                var revert = JObject.Parse(SkillRouter.Execute("prefab_revert_overrides", new JObject { ["entityId"] = entityId }.ToString(Formatting.None)));
+                var revert = JObject.Parse(SkillRouter.Execute("prefab", new JObject { ["action"] = "revert", ["entityId"] = entityId }.ToString(Formatting.None)));
                 Assert.That(revert["status"]?.ToString(), Is.EqualTo("success"), revert.ToString(Formatting.None));
-                Assert.That(ToJson(PrefabSkills.PrefabGetOverrides(path: "ChangedHolder/Enemy"))["hasOverrides"]?.Value<bool>(), Is.False);
+                Assert.That(ToJson(PrefabSkills.Prefab("get_overrides", path: "ChangedHolder/Enemy"))["hasOverrides"]?.Value<bool>(), Is.False);
             }
             finally
             {
@@ -333,34 +334,30 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
-        public void ThroughTheRouter_AcceptsPathAndIncludeDetails()
+        public void ThroughTheRouter_AcceptsPathAndIncludeDetails_AndEmptyBodyIsRefused()
         {
-            var args = new JObject { ["path"] = "ChangedHolder/Enemy", ["includeDetails"] = true };
+            var args = new JObject { ["action"] = "get_overrides", ["path"] = "ChangedHolder/Enemy", ["includeDetails"] = true };
 
-            var dryRun = JObject.Parse(SkillRouter.DryRun("prefab_get_overrides", args.ToString(Formatting.None)));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("prefab", args.ToString(Formatting.None)));
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.True, dryRun.ToString(Formatting.None));
 
-            var response = JObject.Parse(SkillRouter.Execute("prefab_get_overrides", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("prefab", args.ToString(Formatting.None)));
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(response["result"]["overrides"], Is.Not.Empty);
+
+            var emptyDry = JObject.Parse(SkillRouter.DryRun("prefab", new JObject { ["action"] = "get_overrides" }.ToString(Formatting.None)));
+            Assert.That(emptyDry["valid"]?.Value<bool>(), Is.False, emptyDry.ToString(Formatting.None));
         }
 
         [Test]
-        public void ThroughTheRouter_AnEmptyBodyIsStillRefused()
+        public void Metadata_DescribesGetOverridesAction()
         {
-            var dryRun = JObject.Parse(SkillRouter.DryRun("prefab_get_overrides", "{}"));
+            Assert.That(SkillRouter.TryGetSkill("prefab", out var info), Is.True);
+            Assert.That(info.TryGetAction("get_overrides", out var action), Is.True);
 
-            Assert.That(dryRun["valid"]?.Value<bool>(), Is.False, dryRun.ToString(Formatting.None));
-        }
-
-        [Test]
-        public void Metadata_DescribesCountsAndTheListSwitch()
-        {
-            Assert.That(SkillRouter.TryGetSkill("prefab_get_overrides", out var info), Is.True);
-
-            Assert.That(info.Description, Does.Contain("includeDetails"));
-            Assert.That(info.Description, Does.Not.StartWith("Get list"), "The skill returns counts unless includeDetails is true.");
-            Assert.That(info.ParameterNames, Is.SupersetOf(new[] { "name", "instanceId", "path", "includeDetails", "limit" }));
+            Assert.That(action.Description, Does.Contain("includeDetails"));
+            Assert.That(action.Description, Does.Not.StartWith("Get list"));
+            Assert.That(action.Params, Is.SupersetOf(new[] { "name", "entityId", "instanceId", "path", "includeDetails", "limit" }));
             foreach (var documented in new[] { "path", "includeDetails", "limit" })
                 Assert.That(info.Parameters.Single(p => p.Name == documented).GetCustomAttributes(typeof(SkillParamAttribute), false), Is.Not.Empty,
                     $"{documented} needs a [SkillParam] note.");
@@ -376,7 +373,6 @@ namespace UnitySkills.Tests.Core
             return instance;
         }
 
-        // A moved child, a component added to it, a component removed from the root, and a new child object.
         private static void Modify(GameObject instance)
         {
             var arm = instance.transform.Find("Arm");
@@ -392,11 +388,10 @@ namespace UnitySkills.Tests.Core
             extra.transform.SetParent(instance.transform, false);
         }
 
-        // GetComponent<IndexProbeBase>() would return the subclass component that comes first.
         private static IndexProbeBase ExactBase(GameObject go) =>
             go.GetComponents<IndexProbeBase>().Single(component => component.GetType() == typeof(IndexProbeBase));
 
-        private static int CountOf(System.Collections.Generic.IEnumerable<JObject> overrides, string kind) =>
+        private static int CountOf(IEnumerable<JObject> overrides, string kind) =>
             overrides.Count(o => (string)o["kind"] == kind);
 
         private static void EnsureTempFolder()

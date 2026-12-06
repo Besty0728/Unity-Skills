@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?style=for-the-badge&logo=unity" alt="Unity">
-  <img src="https://img.shields.io/badge/Skills-873-green?style=for-the-badge" alt="Skills">
+  <img src="https://img.shields.io/badge/Skills-780-green?style=for-the-badge" alt="Skills">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-orange?style=for-the-badge" alt="License"></a>
   <a href="README_CN.md"><img src="https://img.shields.io/badge/README-中文-blue?style=for-the-badge" alt="中文"></a>
 </p>
@@ -84,7 +84,7 @@ This project is a deep refactoring and feature extension based on the excellent 
 
 ## 🚀 Core Features
 
-- 🛠️ **873 REST Skills Toolkit**: 57 source files across 55 categories, plus 30 advisory design modules, with Batch operations.
+- 🛠️ **780 REST Skills Toolkit**: 57 source files across 55 categories, plus 30 advisory design modules, with Batch operations.
 - ⚡ **UnityCLI Support**: Bind UnityCLI to cold-start the bound project — no need to launch Unity Hub.
 - 🔐 **Three-Tier Permission Modes**: Approval / Auto / Bypass with dual approval channels, aligned with Claude Code permission modes.
 - 🤖 **6 Major IDEs Native Support**: Claude Code / Antigravity / Codex / Cursor / OpenCode / Kimi Code — one-click install and use.
@@ -240,7 +240,7 @@ If you're using other tools that support Skills, install according to the Skills
 ---
 
 <details>
-<summary><b>📦 Skills Category Overview (873)</b></summary>
+<summary><b>📦 Skills Category Overview (780)</b></summary>
 
 | Category | Count | Core Functions |
 | :--- | :---: | :--- |
@@ -255,9 +255,9 @@ If you're using other tools that support Skills, install according to the Skills
 | **ShaderGraph** | 23 | Shader Graph create/inspect/blackboard edit/constrained node editing |
 | **ProBuilder** | 22 | ProBuilder shape creation/face-edge operations/UV tools/pivot edits/batch creation/mesh combination |
 | **XR** | 22 | XR rig setup/interactors/interactables/teleportation/continuous move/UI/haptics/interaction layers |
-| **Material** | 21 | Batch material property modification/HDR/PBR/Emission/Keywords/Render queue |
+| **Material** | 1 | Batch material property modification/HDR/PBR/Emission/Keywords/Render queue |
 | **PostProcess** | 10 | SRP post-processing effect management |
-| **GameObject** | 19 | Create/Find/Transform sync/Batch operations/Hierarchy management/Rename/Duplicate |
+| **GameObject** | 1 | Create/Find/Transform sync/Batch operations/Hierarchy management/Rename/Duplicate |
 | **Perception** | 18 | Scene summary/health checks/stack detection/context export/dependency analysis/hotspots/diff/tag-layer stats/performance hints |
 | **Volume** | 9 | VolumeProfile/Volume/VolumeComponent creation and parameter editing |
 | **Validation** | 16 | Project validation/Empty folder cleanup/Reference detection/Mesh collider/Shader errors |
@@ -274,13 +274,13 @@ If you're using other tools that support Skills, install according to the Skills
 | **Camera** | 12 | Scene View control/Game Camera create/Properties/Screenshot/Orthographic toggle/List |
 | **Graphics** | 11 | GraphicsSettings/QualitySettings/SRP asset operations |
 | **Package** | 11 | Package management/Install/Remove/Search/Versions/Dependencies/Cinemachine/Splines |
-| **Prefab** | 40 | Create/Instantiate/Overrides/Variants/Asset queries, components, hierarchy edits and atomic batches |
+| **Prefab** | 2 | Create/Instantiate/Overrides/Variants/Asset queries, components, hierarchy edits and atomic batches |
 | **Shader** | 11 | Shader create/URP templates/Compile check/Keywords/Variant analysis/Global keywords |
 | **Test** | 13 | Test run/Run by name/Categories/Template create/Summary statistics |
 | **Animator** | 10 | Animation controller/Parameters/State machine/Transitions/Assign/Play |
 | **Audio** | 10 | Audio import settings/AudioSource/AudioClip/AudioMixer/Batch |
 | **Cleaner** | 10 | Unused assets/Duplicate files/Empty folders/Missing script fix/Dependency tree |
-| **Component** | 18 | Add/Remove/Property config/Batch operations/Copy/Enable-Disable |
+| **Component** | 1 | Add/Remove/Property config/Batch operations/Copy/Enable-Disable |
 | **Console** | 10 | Log capture/Clear/Export/Statistics/Pause control/Collapse/Clear on play |
 | **Debug** | 11 | Error logs/Compile check/Stack trace/Assemblies/Define symbols/Memory info/Editor health diagnose |
 | **Event** | 11 | UnityEvent listener management/Batch add/Copy/State control/List |
@@ -345,7 +345,7 @@ Each task temporarily adds assets under `Assets/__UnitySkillsEval/` and the runn
 │   ├── Evaluation~/                # Evaluation set: run_eval.py runner, usk_eval/, pack/ (manifest + 41 tasks)
 │   └── Editor/
 │       ├── Locales/                # Decoupled JSON Localization Assets (en.json, zh-CN.json, ru.json)
-│       ├── Skills/                 # Core Skill Logic (57 *Skills.cs files → 55 SkillCategory categories, 873 Skills)
+│       ├── Skills/                 # Core Skill Logic (57 *Skills.cs files → 55 SkillCategory categories, 780 Skills)
 │       │   ├── SkillsHttpServer.cs # HTTP Server Core (Producer-Consumer)
 │       │   ├── SkillRouter.cs      # Request Routing & Reflection-based Skill Discovery
 │       │   ├── WorkflowManager.cs  # Persistent Workflow (Task/Session/Snapshot)
@@ -353,7 +353,7 @@ Each task temporarily adds assets under `Assets/__UnitySkillsEval/` and the runn
 │       │   ├── GameObjectFinder.cs # Unified GO Finder (name/entityId/instanceId/path)
 │       │   ├── BatchExecutor.cs    # Generic Batch Processing Framework
 │       │   ├── Localization.cs     # Multi-Language Localization Engine
-│       │   └── ...                 # 873 Skills source code
+│       │   └── ...                 # 780 Skills source code
 │       └── UI/                     # UI Toolkit Windows & Controllers
 │           ├── UnitySkillsWindow.{cs,uxml,uss} # Main Dashboard Window
 │           ├── UnityCliWindow.{cs,uxml,uss}    # Unity CLI Configuration Panel

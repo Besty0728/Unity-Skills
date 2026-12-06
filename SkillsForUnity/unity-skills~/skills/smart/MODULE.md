@@ -10,7 +10,7 @@ Condition and proximity queries, layout of selected objects, and automatic refer
 ## Rules
 - Layout, transform and binding skills act on the objects selected in the Hierarchy. Select them first; the skills fail when nothing is selected.
 - Smart skills query, lay out and bind. They do not create objects: use the [gameobject](../gameobject/MODULE.md) module for creation.
-- For a simple name or tag search, use `gameobject_find` or `scene_find_objects`.
+- For a simple name or tag search, use `gameobject` (`action:"find"`) or `scene_find_objects`.
 
 ## Pitfalls
 - `smart_create`, `smart_build`, `smart_search`, `smart_query` and `smart_move` do not exist. Use `smart_scene_query` (component property filters), `smart_scene_query_spatial` (region filters), or `smart_snap_to_grid` / `smart_align_to_ground` for moves.

@@ -10,11 +10,11 @@ Work with `.shader` HLSL/ShaderLab files: create from templates, read source, li
 ## Rules
 - `shader_create` takes `template` as raw ShaderLab/HLSL source, written verbatim. It is not a preset name: `template="Standard"` writes the word `Standard` into the file. For a URP preset use `shader_create_urp` with `type` `"Unlit"` or `"Lit"`.
 - Shader names are case-sensitive and path-like: `"Standard"` or `"Universal Render Pipeline/Lit"`, not `"standard"` or `"URP Lit"`.
-- `shader_get_properties` returns property definitions (name, type, range), not current values. For a material's values use `material_get_properties`.
-- Material property changes belong to the [material](../material/MODULE.md) module; per-material keywords use `material_set_keyword`. `shader_set_global_keyword` toggles a global keyword.
+- `shader_get_properties` returns property definitions (name, type, range), not current values. For a material's values use `material` (`action:"get_info"`).
+- Material property changes belong to the [material](../material/MODULE.md) module; per-material keywords use `material` (`action:"patch"`). `shader_set_global_keyword` toggles a global keyword.
 
 ## Pitfalls
-- `shader_set_property`, `shader_apply` and `shader_assign` do not exist. To change a material's shader use `material_set_shader`; to set a material value use `material_set_float`, `material_set_color` and the other `material_set_*` skills.
+- `shader_set_property`, `shader_apply` and `shader_assign` do not exist. Use `material` (`action:"patch"`) to change a material shader, colour or other values.
 
 ## Skills
 

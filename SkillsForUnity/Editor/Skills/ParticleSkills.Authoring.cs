@@ -26,7 +26,7 @@ namespace UnitySkills
         {
             CheckWritable(binding?.GameObject, binding?.System, Codec.Join(prefix, "target"), problems);
             if (binding != null && binding.Renderer == null)
-                problems.Add(Codec.Join(prefix, "target"), $"'{GameObjectFinder.GetPath(binding.GameObject)}' has a ParticleSystem but no ParticleSystemRenderer; add one with component_add (componentType 'ParticleSystemRenderer').", CodeTargetNotFound);
+                problems.Add(Codec.Join(prefix, "target"), $"'{GameObjectFinder.GetPath(binding.GameObject)}' has a ParticleSystem but no ParticleSystemRenderer; add one with component (action 'add', componentType 'ParticleSystemRenderer').", CodeTargetNotFound);
             return PrepareRendererConfig(config, Codec.Join(prefix, "configJson"), binding != null ? PrepareTarget.Live(binding) : PrepareTarget.Unknown, problems, warnings);
         }
 
@@ -47,7 +47,7 @@ namespace UnitySkills
             }
             else if (go != null && go.GetComponent<ParticleSystemRenderer>() != null)
             {
-                problems.Add(targetPath, $"'{GameObjectFinder.GetPath(go)}' has a ParticleSystemRenderer without a ParticleSystem. Remove it first (component_remove, componentType 'ParticleSystemRenderer'): " +
+                problems.Add(targetPath, $"'{GameObjectFinder.GetPath(go)}' has a ParticleSystemRenderer without a ParticleSystem. Remove it first (component action 'remove', componentType 'ParticleSystemRenderer'): " +
                     "Unity removes the renderer together with the system, so undoing the add could not give that renderer back.");
             }
             return PrepareConfig(config, Codec.Join(prefix, "configJson"), PrepareTarget.NewSystem, ConfigKind.Initial, problems, warnings);

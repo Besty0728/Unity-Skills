@@ -15,7 +15,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Execute_WithUnknownTransformParameters_ReturnsStructuredErrorAndSuggestions()
         {
-            var response = JObject.Parse(SkillRouter.Execute("gameobject_set_transform", @"{""x"":0,""y"":1,""z"":2}"));
+            var response = JObject.Parse(SkillRouter.Execute("gameobject", @"{""action"":""set_transform"",""x"":0,""y"":1,""z"":2}"));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("error"));
             StringAssert.Contains("Unknown parameters", response["error"]?.ToString());
@@ -115,22 +115,23 @@ namespace UnitySkills.Tests.Core
             // Canary: isolates metadata attachment from the validation-pipeline computation below. If this ever
             // fails, the attribute itself isn't reaching the registry (reflection/registration bug); if only the
             // tests below fail while this one passes, the bug is downstream in IsParameterRequired/ValidateParameters.
-            Assert.That(SkillRouter.TryGetSkill("material_create", out var skill), Is.True, "material_create is not registered.");
-            Assert.That(skill.RequiredParams, Is.Not.Null.And.Contains("name"));
+            Assert.That(SkillRouter.TryGetSkill("material", out var skill), Is.True, "material is not registered.");
+            Assert.That(skill.TryGetAction("create", out var action), Is.True);
+            Assert.That(action.RequiredParams, Is.Not.Null.And.Contains("name"));
         }
 
         [Test]
         public void MaterialCreate_MissingName_ReportsMissingParam()
         {
-            // material_create.name has no CLR default and was never declared RequiredParams, so an omitted
+            // material:create.name has no CLR default and was never declared RequiredParams, so an omitted
             // name used to sail through dryRun as valid and fail deep inside (a null Material.name).
-            var dry = JObject.Parse(SkillRouter.DryRun("material_create", "{}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("material", "{\"action\":\"create\"}"));
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             var missingParams = (JArray)dry["validation"]?["missingParams"];
             Assert.That(missingParams?.Select(token => token.ToString()), Does.Contain("name"),
                 dry.ToString(Formatting.None));
 
-            var executed = JObject.Parse(SkillRouter.Execute("material_create", "{}"));
+            var executed = JObject.Parse(SkillRouter.Execute("material", "{\"action\":\"create\"}"));
             Assert.That(executed["status"]?.ToString(), Is.EqualTo("error"), executed.ToString(Formatting.None));
             Assert.That(executed["errorCode"]?.ToString(), Is.EqualTo("MISSING_PARAM"));
         }
@@ -140,8 +141,8 @@ namespace UnitySkills.Tests.Core
         {
             // Adding the guard must not touch the behaviour of a call that already provides name: in-memory
             // (no savePath) so the test writes nothing to disk.
-            var response = JObject.Parse(SkillRouter.Execute("material_create",
-                @"{""name"":""__m7_missing_param_probe__""}"));
+            var response = JObject.Parse(SkillRouter.Execute("material",
+                @"{""action"":""create"",""name"":""__m7_missing_param_probe__""}"));
             var result = response["result"];
             Assert.That(result?["success"]?.Value<bool>(), Is.True, response.ToString(Formatting.None));
             Assert.That(result?["name"]?.ToString(), Is.EqualTo("__m7_missing_param_probe__"));

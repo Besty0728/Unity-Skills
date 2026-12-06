@@ -1,6 +1,6 @@
 # Runtime verification and bounded repair
 
-Use `component_get_methods` before invoking a component or static C# method. Discovery returns metadata without executing getters or methods. Select an explicit signature when overloads are ambiguous. Invocation defaults to Play Mode, runs as a job, and can have arbitrary side effects; cancellation stops waiting and subsequent steps, without undoing a started synchronous call.
+Use `component` with `action:"get_methods"` before invoking a component or static C# method. Discovery returns metadata without executing getters or methods. Select an explicit signature when overloads are ambiguous. Invocation defaults to Play Mode, runs as a job, and can have arbitrary side effects; cancellation stops waiting and subsequent steps, without undoing a started synchronous call.
 
 Use `editor_run_scenario` for behavioral evidence: an invocation followed by an explicit assertion, or a condition that must become true. Steps pass through Router permission gates. Read the job's actual values, tolerances, compilation evidence and log window. A completed invocation alone does not prove the target behavior.
 
@@ -12,7 +12,7 @@ from runtime_verification import run_verified_scenario
 report = run_verified_scenario(
     client,
     steps=[
-        {"kind": "invoke", "skill": "component_invoke_method", "args": invocation},
+        {"kind": "invoke", "skill": "component", "args": {**invocation, "action": "invoke"}},
         {"kind": "assert", "select": "returnValue", "expected": 42},
     ],
     repair_callback=repair_related_files,

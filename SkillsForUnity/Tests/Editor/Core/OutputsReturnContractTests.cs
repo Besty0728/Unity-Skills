@@ -76,7 +76,9 @@ namespace UnitySkills.Tests.Core
 
             foreach (var skill in LoadCodeSkills().OrderBy(x => x.Name, StringComparer.Ordinal))
             {
-                if (skill.Outputs == null || skill.Outputs.Length == 0)
+                bool hasSkillOutputs = skill.Outputs != null && skill.Outputs.Length > 0;
+                bool hasActionOutputs = skill.ActionOutputs != null && skill.ActionOutputs.Count > 0;
+                if (!hasSkillOutputs && !hasActionOutputs)
                 {
                     continue;
                 }
@@ -101,8 +103,6 @@ namespace UnitySkills.Tests.Core
                     actual.UnionWith(implementation.File.ReturnKeys(implementation));
                 }
 
-                checkedCount++;
-
                 if (actual.Count == 0)
                 {
                     issues.Add($"解析不出任何返回键: `{skill.Name}` ({owner}.{skill.Method.Name})" +
@@ -110,11 +110,29 @@ namespace UnitySkills.Tests.Core
                     continue;
                 }
 
-                foreach (var ghost in GhostOutputs(skill.Outputs, actual))
+                if (hasSkillOutputs)
                 {
-                    issues.Add($"幽灵输出键: `{skill.Name}.{ghost}` ({owner}.{skill.Method.Name}) —— " +
-                               $"成功路径返回的是 {{{string.Join(", ", actual.OrderBy(x => x, StringComparer.Ordinal))}}}；" +
-                               "按 Outputs 规划 $ref 的 agent 会等到一个永不出现的字段");
+                    checkedCount++;
+                    foreach (var ghost in GhostOutputs(skill.Outputs, actual))
+                    {
+                        issues.Add($"幽灵输出键: `{skill.Name}.{ghost}` ({owner}.{skill.Method.Name}) —— " +
+                                   $"成功路径返回的是 {{{string.Join(", ", actual.OrderBy(x => x, StringComparer.Ordinal))}}}；" +
+                                   "按 Outputs 规划 $ref 的 agent 会等到一个永不出现的字段");
+                    }
+                }
+
+                if (hasActionOutputs)
+                {
+                    foreach (var kv in skill.ActionOutputs.OrderBy(x => x.Key, StringComparer.Ordinal))
+                    {
+                        checkedCount++;
+                        foreach (var ghost in GhostOutputs(kv.Value, actual))
+                        {
+                            issues.Add($"幽灵输出键: `{skill.Name}:{kv.Key}.{ghost}` ({owner}.{skill.Method.Name}) —— " +
+                                       $"成功路径返回的是 {{{string.Join(", ", actual.OrderBy(x => x, StringComparer.Ordinal))}}}；" +
+                                       "按 Outputs 规划 $ref 的 agent 会等到一个永不出现的字段");
+                        }
+                    }
                 }
             }
 
@@ -136,16 +154,19 @@ namespace UnitySkills.Tests.Core
             var index = new MethodIndex(LoadSkillSources());
 
             // A direct return new { ... }
-            AssertParsedKeys(index, "GameObjectSkills", "GameObjectCreate",
-                "name", "instanceId", "path", "parent", "position");
+            AssertParsedKeys(index, "LightSkills", "LightCreate",
+                "name", "instanceId", "lightType", "position", "intensity");
 
             // return BatchExecutor.Execute(...): envelope + per-item object
-            AssertParsedKeys(index, "GameObjectSkills", "GameObjectCreateBatch",
+            AssertParsedKeys(index, "LightSkills", "LightSetPropertiesBatch",
                 "totalItems", "successCount", "failCount", "results");
 
             // Dictionary<string, object> per-key assignment + assignment inside a helper
             AssertParsedKeys(index, "ScriptSkills", "ScriptCreate",
                 "status", "path", "jobId", "className", "namespaceName");
+
+            // JObject indexer initializers in a helper returned through the prefab reader.
+            AssertParsedKeys(index, "PrefabAssetEditor", "DescribeNode", "gameObject", "gameObjectPath");
 
             // Nested keys inside a cross-file helper (RenderPipelineSkillsCommon.DescribeVolumeComponent)
             AssertParsedKeys(index, "PostProcessSkills", "PostProcessGetEffect",
@@ -220,6 +241,7 @@ namespace UnitySkills.Tests.Core
             public string Name;
             public MethodInfo Method;
             public string[] Outputs;
+            public Dictionary<string, string[]> ActionOutputs;
         }
 
         private static List<CodeSkill> LoadCodeSkills()
@@ -237,7 +259,26 @@ namespace UnitySkills.Tests.Core
                         continue;
                     }
 
-                    result.Add(new CodeSkill { Name = attr.Name, Method = method, Outputs = attr.Outputs });
+                    Dictionary<string, string[]> actionOutputs = null;
+                    foreach (var actionAttr in method.GetCustomAttributes<SkillActionAttribute>())
+                    {
+                        if (string.IsNullOrWhiteSpace(actionAttr.Action) ||
+                            actionAttr.Outputs == null || actionAttr.Outputs.Length == 0)
+                        {
+                            continue;
+                        }
+                        if (actionOutputs == null)
+                            actionOutputs = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+                        actionOutputs[actionAttr.Action] = actionAttr.Outputs;
+                    }
+
+                    result.Add(new CodeSkill
+                    {
+                        Name = attr.Name,
+                        Method = method,
+                        Outputs = attr.Outputs,
+                        ActionOutputs = actionOutputs
+                    });
                 }
             }
 
@@ -924,7 +965,8 @@ namespace UnitySkills.Tests.Core
                         continue;
                     }
 
-                    keys.UnionWith(typeName.IndexOf("Dictionary", StringComparison.Ordinal) >= 0
+                    keys.UnionWith(typeName.IndexOf("Dictionary", StringComparison.Ordinal) >= 0 ||
+                                   typeName == "JObject" || typeName.EndsWith(".JObject", StringComparison.Ordinal)
                         ? DictionaryInitializerKeys(j)
                         : AnonymousObjectKeys(j));
                 }

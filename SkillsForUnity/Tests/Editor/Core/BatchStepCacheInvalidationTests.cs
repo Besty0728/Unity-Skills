@@ -66,7 +66,7 @@ namespace UnitySkills.Tests.Core
             new GameObject("BatchCacheProbe");
             PrimeFinderCache();
 
-            var result = RunBatch("gameobject_find", "{\"name\":\"BatchCacheProbe\"}");
+            var result = RunBatch("gameobject", "{\"action\":\"find\",\"name\":\"BatchCacheProbe\"}");
 
             Assert.That(result["executed"]?.Value<int>() ?? 0, Is.GreaterThan(0),
                 $"只读 step 没有执行，无法检验失效行为: {result.ToString(Newtonsoft.Json.Formatting.None)}");
@@ -80,7 +80,7 @@ namespace UnitySkills.Tests.Core
             new GameObject("BatchCacheProbe");
             PrimeFinderCache();
 
-            var result = RunBatch("gameobject_create", "{\"name\":\"BatchCacheWriteProbe\"}");
+            var result = RunBatch("gameobject", "{\"action\":\"create\",\"name\":\"BatchCacheWriteProbe\"}");
 
             Assert.That(result["executed"]?.Value<int>() ?? 0, Is.GreaterThan(0),
                 $"写 step 没有执行: {result.ToString(Newtonsoft.Json.Formatting.None)}");
@@ -109,9 +109,9 @@ namespace UnitySkills.Tests.Core
             // the same batch, a later step must be able to find an object created by an earlier step.
             var steps = new JArray
             {
-                new JObject { ["skill"] = "gameobject_find", ["args"] = new JObject { ["name"] = "Nothing" } },
-                new JObject { ["skill"] = "gameobject_create", ["args"] = new JObject { ["name"] = "BatchLateProbe" } },
-                new JObject { ["skill"] = "gameobject_find", ["args"] = new JObject { ["name"] = "BatchLateProbe" } },
+                new JObject { ["skill"] = "gameobject", ["args"] = new JObject { ["action"] = "find", ["name"] = "Nothing" } },
+                new JObject { ["skill"] = "gameobject", ["args"] = new JObject { ["action"] = "create", ["name"] = "BatchLateProbe" } },
+                new JObject { ["skill"] = "gameobject", ["args"] = new JObject { ["action"] = "find", ["name"] = "BatchLateProbe" } },
             };
 
             var result = SkillsHttpServer.ExecuteBatchCore(

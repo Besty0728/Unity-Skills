@@ -26,12 +26,12 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Names_ReturnsExactlyTheRequestedSkills_OnSchemaAndManifest()
         {
-            foreach (var query in new[] { "?names=component_set_property,light_set_properties", "?names=component_set_property, light_set_properties&wire=v2" })
+            foreach (var query in new[] { "?names=component,light_set_properties", "?names=component, light_set_properties&wire=v2" })
             {
                 var schema = JObject.Parse(SkillRouter.GetFilteredSchema(query, out var schemaError));
                 Assert.That(schemaError, Is.False, query);
                 var names = ((JArray)schema["skills"]).Select(s => s["name"].ToString()).OrderBy(n => n).ToArray();
-                Assert.That(names, Is.EqualTo(new[] { "component_set_property", "light_set_properties" }), query);
+                Assert.That(names, Is.EqualTo(new[] { "component", "light_set_properties" }), query);
                 Assert.That(schema["filtered"].Value<bool>(), Is.True, query);
                 Assert.That(schema["filters"]["names"], Is.Not.Null, query);
 
@@ -58,9 +58,9 @@ namespace UnitySkills.Tests.Core
             Assert.That(body["errorCode"].ToString(), Is.EqualTo("SEMANTIC_INVALID"));
         }
 
-        [TestCase("?skill=component_set_property")]
-        [TestCase("?name=component_set_property&wire=v2")]
-        [TestCase("?category=Component&skillName=component_set_property")]
+        [TestCase("?skill=component")]
+        [TestCase("?name=component&wire=v2")]
+        [TestCase("?category=Component&skillName=component")]
         public void SelectorLikeUnknownKey_IsRejectedWithUnknownParam(string query)
         {
             var body = JObject.Parse(SkillRouter.GetFilteredSchema(query, out var isError));
@@ -84,7 +84,7 @@ namespace UnitySkills.Tests.Core
         public void SelectorLikeUnknownKey_BypassesTheFastPathCache()
         {
             // The HTTP-thread fast path must step aside so the 400 body is minted on the main thread, never a cached 200 catalog.
-            var served = SkillRouter.TryGetCachedGetResponse("/skills/schema", "?skill=component_set_property", out var json, out _);
+            var served = SkillRouter.TryGetCachedGetResponse("/skills/schema", "?skill=component", out var json, out _);
             Assert.That(served, Is.False);
             Assert.That(json, Is.Null);
         }

@@ -58,14 +58,14 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.DrainResolutionNotes();
         }
 
-        // ---------- gameobject_create: spaces and read-back ----------
+        // ---------- gameobject:create: spaces and read-back ----------
 
         [Test]
         public void Create_UnderTransformedParent_ReportsWorldPositionAndLocalPosition()
         {
             var parent = CreateParent("RB_Parent", new Vector3(10, 0, 0), new Vector3(0, 90, 0), new Vector3(2, 2, 2));
 
-            var json = ToJson(GameObjectSkills.GameObjectCreate("RB_Child", parentName: "RB_Parent", x: 1, y: 2, z: 3));
+            var json = ToJson(GameObjectSkills.GameObject("create", name: "RB_Child", parentName: "RB_Parent", x: 1, y: 2, z: 3));
 
             var child = parent.transform.Find("RB_Child");
             Assert.That(child, Is.Not.Null, $"The child was not created under its parent: {json.ToString(Formatting.None)}");
@@ -85,7 +85,7 @@ namespace UnitySkills.Tests.Core
         {
             var parent = CreateParent("RB_Parent", new Vector3(5, 1, -2), new Vector3(0, 90, 0), new Vector3(2, 2, 2));
 
-            var json = ToJson(GameObjectSkills.GameObjectCreate("RB_WorldChild", parentName: "RB_Parent",
+            var json = ToJson(GameObjectSkills.GameObject("create", name: "RB_WorldChild", parentName: "RB_Parent",
                 x: 1, y: 2, z: 3, rotY: 45, space: "world"));
 
             var child = parent.transform.Find("RB_WorldChild");
@@ -102,7 +102,7 @@ namespace UnitySkills.Tests.Core
         {
             int before = CountSceneObjects();
 
-            var json = ToJson(GameObjectSkills.GameObjectCreate("RB_BadSpace", space: "globe"));
+            var json = ToJson(GameObjectSkills.GameObject("create", name: "RB_BadSpace", space: "globe"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), json.ToString(Formatting.None));
             Assert.That(json["validValues"]?.Values<string>(), Is.EquivalentTo(new[] { "local", "world" }));
@@ -114,15 +114,15 @@ namespace UnitySkills.Tests.Core
         {
             CreateParent("RB_RouterParent", new Vector3(0, 5, 0), Vector3.zero, Vector3.one);
 
-            var response = JObject.Parse(SkillRouter.Execute("gameobject_create",
-                "{\"name\":\"RB_RouterChild\",\"parentName\":\"RB_RouterParent\",\"y\":1}"));
+            var response = JObject.Parse(SkillRouter.Execute("gameobject",
+                "{\"action\":\"create\",\"name\":\"RB_RouterChild\",\"parentName\":\"RB_RouterParent\",\"y\":1}"));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             AssertVector(response["result"]?["position"], new Vector3(0, 6, 0), "position (world)");
             AssertVector(response["result"]?["localPosition"], new Vector3(0, 1, 0), "localPosition");
         }
 
-        // ---------- gameobject_create_batch: forward references, spaces, rollback ----------
+        // ---------- gameobject:create batch: forward references, spaces, rollback ----------
 
         [Test]
         public void CreateBatch_LaterItemsParentToEarlierItems_EvenWithAWarmCacheAndALookalike()
@@ -133,7 +133,7 @@ namespace UnitySkills.Tests.Core
             // The router's validation builds the request cache before item 0 runs; reproduce that.
             GameObjectFinder.FindByPath("__warm_the_cache__");
 
-            var json = ToJson(GameObjectSkills.GameObjectCreateBatch(
+            var json = ToJson(GameObjectSkills.GameObject("create", items:
                 "[{\"name\":\"Room\"},{\"name\":\"Wall\",\"parentName\":\"Room\",\"x\":2},{\"name\":\"Door\",\"parentPath\":\"Room/Wall\"}]"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
@@ -151,8 +151,8 @@ namespace UnitySkills.Tests.Core
         public void CreateBatch_ThroughRouter_ForwardParentReferenceExecutes()
         {
             // Covers both halves: the planner must accept a parent created earlier in the same call, and execution must bind it.
-            var response = JObject.Parse(SkillRouter.Execute("gameobject_create_batch",
-                "{\"items\":[{\"name\":\"RB_Hall\"},{\"name\":\"RB_Lamp\",\"parentName\":\"RB_Hall\"}]}"));
+            var response = JObject.Parse(SkillRouter.Execute("gameobject",
+                "{\"action\":\"create\",\"items\":[{\"name\":\"RB_Hall\"},{\"name\":\"RB_Lamp\",\"parentName\":\"RB_Hall\"}]}"));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(GameObject.Find("RB_Hall/RB_Lamp"), Is.Not.Null);
@@ -163,7 +163,7 @@ namespace UnitySkills.Tests.Core
         {
             var parent = CreateParent("RB_Parent", Vector3.zero, new Vector3(0, 90, 0), Vector3.one);
 
-            ToJson(GameObjectSkills.GameObjectCreateBatch("[{\"name\":\"RB_Rot\",\"parentName\":\"RB_Parent\",\"rotY\":10}]"));
+            ToJson(GameObjectSkills.GameObject("create", items: "[{\"name\":\"RB_Rot\",\"parentName\":\"RB_Parent\",\"rotY\":10}]"));
 
             var child = parent.transform.Find("RB_Rot");
             Assert.That(child, Is.Not.Null);
@@ -177,7 +177,7 @@ namespace UnitySkills.Tests.Core
         {
             var parent = CreateParent("RB_Parent", Vector3.zero, new Vector3(0, 90, 0), Vector3.one);
 
-            ToJson(GameObjectSkills.GameObjectCreateBatch(
+            ToJson(GameObjectSkills.GameObject("create", items:
                 "[{\"name\":\"RB_Zero\",\"parentName\":\"RB_Parent\",\"space\":\"world\",\"rotX\":0,\"rotY\":0,\"rotZ\":0}]"));
 
             var child = parent.transform.Find("RB_Zero");
@@ -191,7 +191,7 @@ namespace UnitySkills.Tests.Core
         {
             int before = CountSceneObjects();
 
-            var json = ToJson(GameObjectSkills.GameObjectCreateBatch(
+            var json = ToJson(GameObjectSkills.GameObject("create", items:
                 "[{\"name\":\"RB_Ok\"},{\"name\":\"RB_Orphan\",\"parentName\":\"RB_NoSuchParent_7f3\"}]"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.False);
@@ -220,11 +220,12 @@ namespace UnitySkills.Tests.Core
             ui.transform.SetParent(canvas.transform, false);
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(GameObjectSkills.GameObjectSetTransform(name: "RB_Ui", anchoredPosX: 5));
+            var json = ToJson(GameObjectSkills.GameObject("set_transform", name: "RB_Ui", anchoredPosX: 5));
 
             Assert.That(json["isUI"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
-            Assume.That(SkillRouter.TryGetSkill("gameobject_set_transform", out var skill), Is.True);
-            foreach (var key in skill.Outputs.Where(key => key != "entityId"))
+            Assert.That(SkillRouter.TryGetSkill("gameobject", out var skill), Is.True);
+            Assert.That(skill.TryGetAction("set_transform", out var action), Is.True);
+            foreach (var key in action.Outputs.Where(key => key != "entityId"))
                 Assert.That(json[key], Is.Not.Null, $"The UI branch omits declared output '{key}'.");
             AssertVector(json["position"], ui.transform.position, "position");
         }
@@ -235,7 +236,7 @@ namespace UnitySkills.Tests.Core
             var go = new GameObject("RB_Prop");
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentSetProperty(name: "RB_Prop", componentType: "Transform",
+            var json = ToJson(ComponentSkills.Component("set", name: "RB_Prop", componentType: "Transform",
                 propertyName: "LocalEulerAngles", value: "0,370,0"));
 
             Assert.That(json["error"], Is.Null, json.ToString(Formatting.None));
@@ -254,7 +255,7 @@ namespace UnitySkills.Tests.Core
             new GameObject("RB_Prop");
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentSetProperty(name: "RB_Prop", componentType: "Transform",
+            var json = ToJson(ComponentSkills.Component("set", name: "RB_Prop", componentType: "Transform",
                 propertyName: "localPosition", value: "1,2,3"));
 
             Assert.That(json["valueSet"]?.ToString(), Is.EqualTo("(1, 2, 3)"), json.ToString(Formatting.None));
@@ -267,7 +268,7 @@ namespace UnitySkills.Tests.Core
             new GameObject("RB_Prop");
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(ComponentSkills.ComponentSetProperty(name: "RB_Prop", componentType: "Transform"));
+            var json = ToJson(ComponentSkills.Component("set", name: "RB_Prop", componentType: "Transform"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("MISSING_PARAM"), json.ToString(Formatting.None));
             Assert.That(json["error"]?.ToString(), Does.Contain("propertyName"));
@@ -277,7 +278,7 @@ namespace UnitySkills.Tests.Core
         public void MaterialAssign_ReportsTheMaterialTheRendererNowUses()
         {
             var shader = Shader.Find(ProjectSkills.GetDefaultShaderName());
-            Assume.That(shader, Is.Not.Null, "The project's default shader did not resolve.");
+            if (shader == null) Assert.Ignore("The project's default shader did not resolve.");
             if (!AssetDatabase.IsValidFolder(ProbeFolder))
                 AssetDatabase.CreateFolder("Assets", "__UnitySkillsReadBackProbe__");
             var materialPath = ProbeFolder + "/probe.mat";
@@ -287,7 +288,7 @@ namespace UnitySkills.Tests.Core
             cube.name = "RB_Cube";
             GameObjectFinder.InvalidateCache();
 
-            var json = ToJson(MaterialSkills.MaterialAssign(name: "RB_Cube", materialPath: materialPath));
+            var json = ToJson(MaterialSkills.ManageMaterial("assign", name: "RB_Cube", materialPath: materialPath));
 
             var assigned = cube.GetComponent<Renderer>().sharedMaterial;
             Assert.That(assigned, Is.EqualTo(AssetDatabase.LoadAssetAtPath<Material>(materialPath)), json.ToString(Formatting.None));
@@ -468,7 +469,7 @@ namespace UnitySkills.Tests.Core
         public void PackageCheck_MisspelledId_SuggestsTheInstalledPackage()
         {
             var json = ToJson(PackageSkills.PackageCheck("com.unity.nuget.newtonsoft-jsn"));
-            Assume.That(json["cacheReady"]?.Value<bool>(), Is.True, "The package list cache is not loaded yet.");
+            if (json["cacheReady"]?.Value<bool>() != true) Assert.Ignore("The package list cache is not loaded yet.");
 
             Assert.That(json["installed"]?.Value<bool>(), Is.False);
             Assert.That(json["checkedPackages"]?.Value<int>(), Is.GreaterThan(0));
@@ -481,7 +482,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Router_TargetNotFound_CarriesInstanceLabelOfTheAnsweringEditor()
         {
-            var json = JObject.Parse(SkillRouter.Execute("gameobject_set_transform", "{\"name\":\"UnitySkills_NoSuchObject_Instance\"}"));
+            var json = JObject.Parse(SkillRouter.Execute("gameobject", "{\"action\":\"set_transform\",\"name\":\"UnitySkills_NoSuchObject_Instance\"}"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("TARGET_NOT_FOUND"), json.ToString(Formatting.None));
             StringAssert.Contains("@" + SkillsHttpServer.Port, json["instance"]?.ToString(), json.ToString(Formatting.None));
@@ -490,8 +491,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Router_OtherErrorCodes_CarryNoInstanceField()
         {
-            // gameobject_rename declares newName as required and checks it with Validate.Required before touching the scene.
-            var json = JObject.Parse(SkillRouter.Execute("gameobject_rename", "{\"name\":\"UnitySkills_NoSuchObject_Instance\"}"));
+            // gameobject:rename declares newName as required and checks it with Validate.Required before touching the scene.
+            var json = JObject.Parse(SkillRouter.Execute("gameobject", "{\"action\":\"rename\",\"name\":\"UnitySkills_NoSuchObject_Instance\"}"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("MISSING_PARAM"), json.ToString(Formatting.None));
             Assert.That(json["instance"], Is.Null, json.ToString(Formatting.None));

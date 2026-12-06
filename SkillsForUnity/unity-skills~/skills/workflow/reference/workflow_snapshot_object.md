@@ -1,6 +1,6 @@
 ### workflow_snapshot_object
 Manually snapshot an object's state before modification. Requires an active task (call workflow_task_start first).
-**Call this BEFORE `component_set_property`, `gameobject_set_transform`, etc.**
+**Call this BEFORE `component` (`action:"set"`), `gameobject` (`action:"set_transform"`), etc.**
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|

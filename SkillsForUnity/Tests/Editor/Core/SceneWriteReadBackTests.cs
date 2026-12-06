@@ -10,8 +10,8 @@ namespace UnitySkills.Tests.Core
 {
     /// <summary>
     /// Round5 write-then-read-back fixes that don't belong to a single module's own precision-test
-    /// file: material_set_render_queue / material_set_color's HDR intensity / material_set_texture's
-    /// missing-property case, gameobject_set_active's activeInHierarchy, gameobject_set_parent
+    /// file: material:patch render queue / HDR intensity / texture
+    /// missing-property case, gameobject:set_active activeInHierarchy, gameobject:set_parent
     /// refusing to reparent a nested Prefab-instance child, and the small physics/UI read-backs
     /// (physics_set_material, ui_add_outline).
     /// </summary>
@@ -48,12 +48,12 @@ namespace UnitySkills.Tests.Core
         public void SetRenderQueue_NegativeOne_ReadsBackShaderDefault()
         {
             var shader = Shader.Find("Standard");
-            Assume.That(shader, Is.Not.Null, "Standard shader not found in this project.");
+            if (shader == null) Assert.Ignore("Standard shader not found in this project.");
             var material = new Material(shader);
             var path = $"{ProbeFolder}/RB_RenderQueue.mat";
             AssetDatabase.CreateAsset(material, path);
 
-            var json = ToJson(MaterialSkills.MaterialSetRenderQueue(path: path, renderQueue: -1));
+            var json = ToJson(MaterialSkills.ManageMaterial("patch", path: path, renderQueue: -1));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             var actual = json["renderQueue"]?.Value<int>();
@@ -66,12 +66,12 @@ namespace UnitySkills.Tests.Core
         public void SetColor_Intensity2_ReadsBackTheMultipliedStoredValue()
         {
             var shader = Shader.Find("Unlit/Color");
-            Assume.That(shader, Is.Not.Null, "Unlit/Color shader not found in this project.");
+            if (shader == null) Assert.Ignore("Unlit/Color shader not found in this project.");
             var material = new Material(shader);
             var path = $"{ProbeFolder}/RB_Intensity.mat";
             AssetDatabase.CreateAsset(material, path);
 
-            var json = ToJson(MaterialSkills.MaterialSetColor(path: path, r: 1, g: 0, b: 0, a: 1, intensity: 2));
+            var json = ToJson(MaterialSkills.ManageMaterial("patch", path: path, color: "{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"intensity\":2}"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             var color = json["color"];
@@ -84,13 +84,13 @@ namespace UnitySkills.Tests.Core
         public void SetTexture_MissingProperty_IsRejectedNotSilent()
         {
             var shader = Shader.Find("Unlit/Color");
-            Assume.That(shader, Is.Not.Null, "Unlit/Color shader not found in this project.");
+            if (shader == null) Assert.Ignore("Unlit/Color shader not found in this project.");
             var material = new Material(shader);
-            Assume.That(material.HasProperty("_BaseMap"), Is.False, "Unlit/Color is expected to have no _BaseMap property.");
+            Assert.That(material.HasProperty("_BaseMap"), Is.False, "Unlit/Color is expected to have no _BaseMap property.");
             var path = $"{ProbeFolder}/RB_MissingTexProp.mat";
             AssetDatabase.CreateAsset(material, path);
 
-            var json = ToJson(MaterialSkills.MaterialSetTexture(path: path, texturePath: "Assets/RB_DoesNotExist7f3.png", propertyName: "_BaseMap"));
+            var json = ToJson(MaterialSkills.ManageMaterial("patch", path: path, textures: "{\"_BaseMap\":\"Assets/RB_DoesNotExist7f3.png\"}"));
 
             Assert.That(json["success"]?.Value<bool>() ?? false, Is.False, json.ToString(Formatting.None));
             Assert.That(json["error"]?.ToString(), Does.Contain("_BaseMap"));
@@ -104,7 +104,7 @@ namespace UnitySkills.Tests.Core
             var child = new GameObject("RB_ChildUnderInactiveParent");
             child.transform.SetParent(parent.transform);
 
-            var json = ToJson(GameObjectSkills.GameObjectSetActive(name: child.name, active: true));
+            var json = ToJson(GameObjectSkills.GameObject("set_active", name: child.name, active: true));
 
             Assert.That(json["active"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["activeInHierarchy"]?.Value<bool>(), Is.False,
@@ -122,7 +122,7 @@ namespace UnitySkills.Tests.Core
 
             new GameObject("RB_OtherParent7f3");
 
-            var json = ToJson(GameObjectSkills.GameObjectSetParent(childName: "RB_PrefabNestedChild7f3", parentName: "RB_OtherParent7f3"));
+            var json = ToJson(GameObjectSkills.GameObject("set_parent", childName: "RB_PrefabNestedChild7f3", parentName: "RB_OtherParent7f3"));
 
             Assert.That(json["success"]?.Value<bool>() ?? false, Is.False, json.ToString(Formatting.None));
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"));
@@ -144,10 +144,10 @@ namespace UnitySkills.Tests.Core
             // case above Unity does allow moving it out of the instance (including to scene root).
             var addedChild = new GameObject("RB_AddedChild7f3");
             addedChild.transform.SetParent(root.transform);
-            Assume.That(PrefabUtility.IsAddedGameObjectOverride(addedChild), Is.True,
+            Assert.That(PrefabUtility.IsAddedGameObjectOverride(addedChild), Is.True,
                 "Precondition: addedChild must actually be classified as an added-GameObject override.");
 
-            var json = ToJson(GameObjectSkills.GameObjectSetParent(childName: "RB_AddedChild7f3"));
+            var json = ToJson(GameObjectSkills.GameObject("set_parent", childName: "RB_AddedChild7f3"));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["parent"]?.ToString(), Is.EqualTo("(root)"));

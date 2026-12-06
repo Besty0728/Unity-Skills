@@ -710,7 +710,7 @@ namespace UnitySkills
             if (found != null)
             {
                 error = $"{kind} {id} names a {found.GetType().Name}, not a GameObject or a component";
-                reason = "Pass the id of a scene GameObject or of one of its components; gameobject_find and scene_get_hierarchy return them.";
+                reason = "Pass the id of a scene GameObject or of one of its components; gameobject:find and scene_get_hierarchy return them.";
             }
             else if (kind == "instanceId" && !UnityObjectIdUtility.HasLegacyInstanceIds)
             {
@@ -721,7 +721,7 @@ namespace UnitySkills
             {
                 error = $"GameObject not found: {kind} {id}";
                 reason = $"The {kind} may be stale: ids last one editor session, and a deleted, reloaded or re-created object gets a new one. " +
-                         "Retry with the object's path or name, or look up its current entityId with gameobject_find.";
+                         "Retry with the object's path or name, or look up its current entityId with gameobject:find.";
             }
 
             return new
@@ -729,8 +729,8 @@ namespace UnitySkills
                 error,
                 errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                 retryStrategy = SkillErrorResponse.RetryFindAndRetry,
-                relatedSkills = new[] { "gameobject_find", "scene_get_hierarchy" },
-                suggestedFixes = new[] { new { action = "find_target", skill = "gameobject_find", reason } }
+                relatedSkills = new[] { "gameobject", "scene_get_hierarchy" },
+                suggestedFixes = new[] { new { action = "find_target", skill = "gameobject", args = new { action = "find" }, reason } }
             };
         }
 
@@ -1015,7 +1015,7 @@ namespace UnitySkills
                     suggestions = suggestions.Any() ? suggestions : null,
                     errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                     retryStrategy = SkillErrorResponse.RetryFindAndRetry,
-                    relatedSkills = new[] { "gameobject_find", "scene_get_hierarchy" },
+                    relatedSkills = new[] { "gameobject", "scene_get_hierarchy" },
                     suggestedFixes = BuildNotFoundFixes(identifier, suggestions)
                 });
             }
@@ -1045,7 +1045,7 @@ namespace UnitySkills
                 errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                 retryStrategy = SkillErrorResponse.RetryFindAndRetry,
                 candidates,
-                relatedSkills = new[] { "gameobject_find", "scene_get_hierarchy" },
+                relatedSkills = new[] { "gameobject", "scene_get_hierarchy" },
                 suggestedFixes = candidates.Take(3).Select(candidate => (object)new
                 {
                     action = "fix_param",
@@ -1067,7 +1067,8 @@ namespace UnitySkills
                 fixes.Add(new
                 {
                     action = "find_target",
-                    skill = "gameobject_find",
+                    skill = "gameobject",
+                    args = new { action = "find" },
                     reason = $"Close match already in an open scene: {candidate}"
                 });
             }

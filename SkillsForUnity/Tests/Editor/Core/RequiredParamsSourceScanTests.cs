@@ -283,24 +283,24 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void RequiredParams_MakeADefaultedParameterRequired_WithoutDoubleReporting()
         {
-            Assume.That(SkillRouter.TryGetSkill("component_add", out var real), Is.True, "component_add is not registered.");
-            var probe = CloneWith(real, clone => clone.RequiredParams = new[] { "componentType" });
+            Assert.That(SkillRouter.TryGetSkill("light_set_properties", out var real), Is.True, "light_set_properties is not registered.");
+            var probe = CloneWith(real, clone => clone.RequiredParams = new[] { "intensity" });
 
             var missing = SkillRouter.ValidateParameters(probe, "{\"name\":\"__required_params_probe__\"}");
-            Assert.That(missing.MissingParams, Does.Contain("componentType"));
+            Assert.That(missing.MissingParams, Does.Contain("intensity"));
             Assert.That(missing.Valid, Is.False);
 
             var detail = missing.ParameterDetails.Select(entry => JObject.FromObject(entry))
-                .Single(entry => (string)entry["name"] == "componentType");
+                .Single(entry => (string)entry["name"] == "intensity");
             Assert.That(detail["required"]?.Value<bool>(), Is.True, "dryRun's parameter list must agree with MissingParams.");
 
             var semanticFields = missing.SemanticErrors.Select(error => JObject.FromObject(error))
                 .Select(error => (string)error["field"]).ToArray();
-            Assert.That(semanticFields, Has.None.EqualTo("componentType"),
+            Assert.That(semanticFields, Has.None.EqualTo("intensity"),
                 "A parameter already listed in MissingParams must not come back a second time as a semantic error.");
 
             var provided = SkillRouter.ValidateParameters(probe,
-                "{\"name\":\"__required_params_probe__\",\"componentType\":\"BoxCollider\"}");
+                "{\"name\":\"__required_params_probe__\",\"intensity\":1}");
             Assert.That(provided.MissingParams, Is.Empty);
         }
 

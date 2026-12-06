@@ -1,60 +1,66 @@
 # Unity Material Skills
 
-Create, assign and edit materials. Parameters come from the schema (`GET /skills/schema?category=Material&wire=v2`), never from a skill's name; execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+Create, inspect, search, patch, assign, duplicate and delete materials via the unified `material` skill. Fetch full action schemas with `GET /skills/schema?names=material&wire=v2` (or narrow to one action with `&action=patch`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
-- Changing how a surface looks: colour, emission, texture, tiling or offset
-- Tweaking material float, int or vector properties, or shader keywords
-- Swapping a material's shader or render queue
-- Creating materials and assigning them to renderers
+- Creating persistent `.mat` assets (auto-detects URP, HDRP or Built-in default shader)
+- Modifying surface appearance in one call: shader, colour, emission, floats, ints, vectors, textures, tiling, offset, keywords, renderQueue, GI flags
+- Assigning materials to renderers, duplicating or deleting material assets, or searching materials by name/shader/folder
 
 ## Rules
-- Use the `*_batch` variant for 2 or more objects or materials.
-- Targeting a GameObject edits its material asset, not that one object: every `material_set_*` resolves the object to `renderer.sharedMaterial` and writes the asset on disk. A fresh primitive shares the built-in `Default-Material`, so `material_set_color(name="Cube")` recolours every object using it. Write by asset path (`path="Assets/.../X.mat"`) unless the object owns an unshared material; `material_get_properties` returns the `materialPath` that would be written.
-- "Make this object red": `material_create` with `savePath`, `material_set_color` by `path`, then `material_assign` with `materialPath`.
-- In `material_set_*` and `material_get_*`, `path` is a GameObject hierarchy path or a material asset path (`Assets/...` or `.mat`). In `material_assign`, `path` is a GameObject path only; the material goes in `materialPath`.
-- Colour components are 0-1, not 0-255. HDR glow uses `intensity` above 1.
-- Skills detect the render pipeline. Pass `propertyName` only when detection picks the wrong property, and trust the returned `propertyUsed`.
-- Persist materials with `savePath`; a material created without it is lost on editor restart.
-- A rejected item fails the whole batch and rolls back the others (`rolledBack:true`, `results[i].reverted:true`).
-- Operating mode: `material_get_properties` and `material_get_keywords` are read-only; every writer is `FullAuto`. To delete a material asset, use the `asset` module.
+- **Batch via `items`**: All write actions (`create`, `patch`, `assign`, `duplicate`, `delete`) accept an `items` JSON array when acting on 2 or more targets. `patch` and `assign` batches are atomic (`rolledBack: true`, `results[i].reverted: true` on any failed item).
+- **Shared asset writes**: Targeting a GameObject (`name`, `entityId`, `instanceId` or hierarchy `path`) resolves `renderer.sharedMaterial` and mutates that `.mat` asset on disk, affecting every renderer sharing it. Fresh primitives share built-in `Default-Material`; create a dedicated `.mat` asset with `savePath` and target it by asset `path` (`Assets/.../*.mat`).
+- **Typical workflow ("make Cube red")**: `material(action="create", name="RedMat", savePath="Assets/Materials")` -> `material(action="patch", path="Assets/Materials/RedMat.mat", baseColor={"r":1,"g":0,"b":0})` -> `material(action="assign", name="Cube", materialPath="Assets/Materials/RedMat.mat")`.
+- **Path rules**: In `get_info` and `patch`, `path` accepts either a material asset path (`Assets/...` or `*.mat`) or a scene GameObject hierarchy path. In `assign`, `path` is a scene GameObject path and the material goes in `materialPath`. In `delete`, pass the `.mat` asset path in `path` (or `materialPath`).
+- **Pipeline auto-adaptation**: Colour components are `0..1` (not `0..255`); HDR glow uses `intensity > 1`. `baseColor` and unnamed `color` automatically target `_BaseColor` on URP/HDRP shaders and `_Color` on Built-in shaders; `textures`, `tiling` and `offset` automatically adapt `_BaseMap`/`_BaseColorMap`/`_MainTex`. Always trust the returned `propertyUsed`.
+- **Persist with `savePath`**: Omitting `savePath` on `create` creates an in-memory material lost on editor restart. Read-only packages (`Packages/<registry-pkg>/...`) are rejected before any material is allocated.
+- **Operating mode**: `get_info` and `find` are read-only (`SemiAuto`). `create`, `patch`, `assign`, `duplicate` are `FullAuto`. `delete` carries `Operation.Delete` / `high` risk (`NeverInSemi`).
 
-| Pipeline | Default shader | Colour property | Texture property |
-|----------|----------------|-----------------|------------------|
+| Pipeline | Default shader | Colour property | Main texture property |
+|----------|----------------|-----------------|-----------------------|
 | Built-in | Standard | `_Color` | `_MainTex` |
 | URP | Universal Render Pipeline/Lit | `_BaseColor` | `_BaseMap` |
 | HDRP | HDRP/Lit | `_BaseColor` | `_BaseColorMap` |
 
 ## Pitfalls
-- URP Lit exposes both `_BaseColor` and a legacy `_Color`; only `_BaseColor` is authoritative. A read of `_Color` after writing `_BaseColor` looks like a failed write.
-- Shader property names differ per shader: read them from `material_get_properties`.
-- Writes to a material assigned to many renderers change all of them.
+- URP Lit exposes both `_BaseColor` and a legacy `_Color`; only `_BaseColor` is authoritative. Use `baseColor` or omit `propertyName` so `patch` writes `_BaseColor` directly.
+- When changing `shader` and shader properties in the same `patch` call, `shader` is applied first so all properties are validated against the new shader.
+- Shader property names vary per shader (e.g. `_Glossiness` on Standard vs `_Smoothness` on URP Lit); inspect them first with `material(action="get_info")`.
+- `materialPath` returned by `get_info` / `patch` is empty when no single loadable path resolves back to that exact material (built-in materials or non-first embedded materials in a model file).
 
-## Skills Overview
+### material
 
-| Single | Batch |
-|---|---|
-| `material_create` | `material_create_batch` |
-| `material_assign` | `material_assign_batch` |
-| `material_set_color` | `material_set_colors_batch` |
-| `material_set_emission` | `material_set_emission_batch` |
+Unified material management skill (`action` selects the operation).
 
-No batch: `material_set_texture`, `material_set_texture_offset` / `material_set_texture_scale` (tiling), `material_set_float` / `material_set_int` / `material_set_vector`, `material_set_keyword` (enable or disable shader keywords), `material_set_render_queue`, `material_set_shader`, `material_set_gi_flags`, `material_get_properties` / `material_get_keywords` (read), `material_duplicate`.
+## Actions Overview
 
-Per-skill parameter tables and return shapes: `reference/<skill_name>.md`.
+| Action | Mode | Batch `items` | Purpose |
+|---|---|---|---|
+| `create` | FullAuto | Yes | Create material asset (`name`, `shaderName?`, `savePath?`) |
+| `get_info` | SemiAuto (RO) | No | Read properties, renderQueue, giFlags and keywords (`name\|entityId\|instanceId\|path`, `includeProperties?`, `includeKeywords?`) |
+| `find` | SemiAuto (RO) | No | Search `.mat` assets (`query?`, `shaderName?`, `folder?`, `limit?`) |
+| `patch` | FullAuto | Yes (atomic) | Patch `shader`, `color`/`baseColor`, `emission`, `floats`, `ints`, `vectors`, `textures`, `tiling`, `offset`, `keywords`, `renderQueue`, `giFlags` |
+| `assign` | FullAuto | Yes (atomic) | Assign `materialPath` to a Renderer (`name\|entityId\|instanceId\|path`, `materialPath`) |
+| `duplicate` | FullAuto | Yes | Copy an existing material (`sourcePath`, `newName`, `savePath?`) |
+| `delete` | NeverInSemi | Yes | Delete a `.mat` asset to trash with workflow rollback (`path\|materialPath`) |
 
-**DO NOT** (common hallucinations):
-- `material_set_metallic` / `material_set_smoothness` do not exist: use `material_set_float` with `propertyName="_Metallic"` and `"_Glossiness"` (Standard) or `"_Smoothness"` (URP).
-- `material_set_property` does not exist: use `material_set_float`, `material_set_int`, `material_set_vector` or `material_set_color`.
-- `material_get_color` does not exist: use `material_get_properties`, which returns colours too.
-- Shader changes go to `material_set_shader`; tiling goes to `material_set_texture_scale` or `material_set_texture_offset`.
+#### Patch field formats (`action="patch"`)
+- `color`: `{"r":1,"g":0,"b":0,"a":1,"intensity":1,"propertyName":"_Color"}`, `[r,g,b,a?]`, `"#RRGGBB"`, or `{"_Prop": color}`. `baseColor` accepts a single colour without `propertyName`; omitted colour channels default to 1.
+- `emission`: `{"r":1,"g":0.5,"b":0,"intensity":2,"enableEmission":true}`, `[r,g,b]`, `"#RRGGBB"`, or `false` to disable. Omitted channels default to 1 for a single call, 0 per batch item.
+- `floats` / `ints`: `{"_Metallic": 0.8}` / `{"_SrcBlend": 5}`
+- `vectors`: `{"_Prop": [x,y,z,w]}` or `{"_Prop": {"x":1,"y":0,"z":0,"w":0}}`
+- `textures`: `"Assets/Tex.png"` (main texture) or `{"_BaseMap": "Assets/Tex.png", "_BumpMap": null}`
+- `tiling` / `offset`: `[2, 2]`, `{"x":2,"y":2,"propertyName":"_BaseMap"}`, or `{"_BaseMap": [2, 2]}`
+- `keywords`: `{"_EMISSION": true, "_NORMALMAP": false}` or `["_EMISSION", "!_NORMALMAP"]`
+- `renderQueue`: integer (`-1` shader default, `2000` Geometry, `2450` AlphaTest, `3000` Transparent)
+- `giFlags`: `None` | `RealtimeEmissive` | `BakedEmissive` | `EmissiveIsBlack` | `AnyEmissive`
 
 ## Common Errors
 
 | Error | Trigger and fix |
 |---|---|
-| `TARGET_NOT_FOUND` | Material asset, renderer, shader, texture or property missing. Verify with `asset_find`, `gameobject_find` or `material_get_properties`. |
-| `MISSING_PARAM` | e.g. `materialPath`, `sourcePath`, `texturePath`, `propertyName`, `keyword`, `shaderName`. Supply it; `mode=dryRun` lists all parameters. |
-| `SEMANTIC_INVALID` | Unknown GI flag, invalid asset path, a property the shader does not use, or a `propertyName` not declared as a colour. Correct it per the range or enum in the error. |
+| `TARGET_NOT_FOUND` | Missing material asset, renderer, shader, texture or property. Inspect with `material` (`action="find"` or `action="get_info"`). |
+| `MISSING_PARAM` | Missing `action` or action-required fields (`name`, `materialPath`, `sourcePath`, `newName`). Query `GET /skills/schema?names=material&action=<act>&wire=v2`. |
+| `SEMANTIC_INVALID` | Invalid `giFlags`, read-only package `savePath`, empty `patch`, or explicit non-colour `propertyName`. Fix per `validValues` / error message. |
 
-Transport codes → [error codes](../../references/protocol-error-codes.md).
+Transport codes -> [error codes](../../references/protocol-error-codes.md).

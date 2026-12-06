@@ -144,7 +144,7 @@ namespace UnitySkills.Tests.Core
 
         private JObject Set(string propertyPath, string value)
         {
-            var result = ComponentSkills.ComponentSetSerializedProperty(name: Target, componentType: nameof(EnumProbe),
+            var result = ComponentSkills.Component("set", serialized: true, name: Target, componentType: nameof(EnumProbe),
                 propertyPath: propertyPath, value: value);
             return JObject.Parse(JsonConvert.SerializeObject(result));
         }

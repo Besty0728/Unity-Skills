@@ -45,7 +45,7 @@ namespace UnitySkills.Tests.Core
         public void ANewNestedFolder_IsCreatedAndTheMaterialSaved()
         {
             var folder = TempRoot + "/Fresh/Deeper";
-            Assume.That(AssetDatabase.IsValidFolder(folder), Is.False);
+            Assert.That(AssetDatabase.IsValidFolder(folder), Is.False);
 
             var json = ToJson(PhysicsSkills.PhysicsCreateMaterial("Slippery", folder, 0.1f, 0.2f, 0.9f));
 

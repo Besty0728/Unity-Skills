@@ -1452,7 +1452,7 @@ namespace UnitySkills
                     instanceId = UnityObjectIdUtility.GetObjectId(pbMesh.gameObject),
                     materialName = mat.name,
                     color = new { r = color.r, g = color.g, b = color.b, a = color.a },
-                    note = "Runtime material created. Use material_create + materialPath for persistent materials."
+                    note = "Runtime material created. Use material with action 'create' and materialPath for persistent materials."
                 };
             }
             else

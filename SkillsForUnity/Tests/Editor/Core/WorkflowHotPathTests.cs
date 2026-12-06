@@ -457,8 +457,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void TrackedWrite_ResponseCarriesNoWorkflowTime_TheTelemetryHandOffDoes()
         {
-            var response = JObject.Parse(SkillRouter.Execute("gameobject_create",
-                new JObject { ["name"] = "HotPathEnvelopeProbe" }.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("gameobject",
+                new JObject { ["action"] = "create", ["name"] = "HotPathEnvelopeProbe" }.ToString(Formatting.None)));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(response.Property("workflowEndMs"), Is.Null);
@@ -466,11 +466,11 @@ namespace UnitySkills.Tests.Core
             Assert.That(SkillRouter.ConsumeLastWorkflowEndMs(), Is.Null, "The value is handed off once.");
 
             var task = WorkflowManager.History.tasks.Last();
-            Assert.That(task.tag, Is.EqualTo("gameobject_create"));
+            Assert.That(task.tag, Is.EqualTo("gameobject:create"));
             Assert.That(task.target, Is.EqualTo("HotPathEnvelopeProbe"));
             Assert.That(task.agent, Is.EqualTo(EditorChangeTrackerService.AgentUnknown));
 
-            SkillRouter.Execute("gameobject_create", new JObject { ["name"] = "HotPathEnvelopeProbe2" }.ToString(Formatting.None));
+            SkillRouter.Execute("gameobject", new JObject { ["action"] = "create", ["name"] = "HotPathEnvelopeProbe2" }.ToString(Formatting.None));
             SkillRouter.Execute("no_such_skill_hot_path_probe", "{}");
             Assert.That(SkillRouter.ConsumeLastWorkflowEndMs(), Is.Null,
                 "An unknown skill returns before anything runs and must not hand on the previous call's time.");
@@ -501,8 +501,8 @@ namespace UnitySkills.Tests.Core
             long firstSeq = WorkflowManager.NextTaskSeq;
             var steps = new JArray
             {
-                new JObject { ["skill"] = "gameobject_create", ["args"] = new JObject { ["name"] = "HotPathTxProbe" } },
-                new JObject { ["skill"] = "gameobject_set_active", ["args"] = new JObject { ["name"] = "HotPathTxDoesNotExist", ["active"] = false } },
+                new JObject { ["skill"] = "gameobject", ["args"] = new JObject { ["action"] = "create", ["name"] = "HotPathTxProbe" } },
+                new JObject { ["skill"] = "gameobject", ["args"] = new JObject { ["action"] = "set_active", ["name"] = "HotPathTxDoesNotExist", ["active"] = false } },
             };
 
             var result = SkillsHttpServer.ExecuteBatchCore(steps, new JObject(), continueOnError: false, dryRun: false, transactional: true, agentId: "tests");
@@ -520,7 +520,7 @@ namespace UnitySkills.Tests.Core
             RecordExplicit("before-dry-run", go);
             var steps = new JArray
             {
-                new JObject { ["skill"] = "gameobject_create", ["args"] = new JObject { ["name"] = "HotPathTxDryRunCreate" } },
+                new JObject { ["skill"] = "gameobject", ["args"] = new JObject { ["action"] = "create", ["name"] = "HotPathTxDryRunCreate" } },
                 new JObject { ["skill"] = "no_such_skill_hot_path_probe", ["args"] = new JObject() },
             };
 
@@ -617,7 +617,7 @@ namespace UnitySkills.Tests.Core
                     // Another agent's write is its own task, and a chunk pumped inside its request is still the job's.
                     using (SkillsAuditLog.BeginRequestContext(-1, "Bystander", true))
                     {
-                        SkillRouter.Execute("gameobject_create", new JObject { ["name"] = "HotPathBystander" }.ToString(Formatting.None));
+                        SkillRouter.Execute("gameobject", new JObject { ["action"] = "create", ["name"] = "HotPathBystander" }.ToString(Formatting.None));
                         BatchJobService.Pump(jobId);
                     }
                     Assert.That(WorkflowManager.IsRecording, Is.False, "No task may stay open across frames.");
@@ -628,7 +628,7 @@ namespace UnitySkills.Tests.Core
                     Assert.That(jobTasks, Has.Count.EqualTo(2), "One task per chunk, sharing the job's workflow id.");
                     Assert.That(jobTasks.Select(task => task.agent), Is.All.EqualTo("JobOwner"));
                     Assert.That(jobTasks.Select(task => task.group), Is.All.EqualTo("j" + jobId));
-                    var bystander = WorkflowManager.History.tasks.Single(task => task.tag == "gameobject_create");
+                    var bystander = WorkflowManager.History.tasks.Single(task => task.tag == "gameobject:create");
                     Assert.That(bystander.sessionId, Is.Null);
                     Assert.That(bystander.agent, Is.EqualTo("Bystander"));
                 }

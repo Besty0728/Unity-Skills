@@ -19,7 +19,7 @@ Observe and control the Unity Editor without parsing scene YAML: play mode, sele
 - Routing: compilation check to `debug_check_compilation` (debug); console errors to `debug_get_errors`; scene save to `scene_save` (scene).
 
 ## Pitfalls
-- `editor_execute_menu` needs the exact menu path. A miss returns `Menu item not found or failed: <path>`, which the router reports as `TARGET_NOT_FOUND`; verify with `gameobject_find`, `scene_get_hierarchy` or the path spelling.
+- `editor_execute_menu` needs the exact menu path. A miss returns `Menu item not found or failed: <path>`, which the router reports as `TARGET_NOT_FOUND`; verify with `gameobject` (`action:"find"`), `scene_get_hierarchy` or the path spelling.
 - `SKILL_ERROR` with `Already in play mode`, `Not in play mode`, or a frame-step job already active: enter or exit play mode first, or wait for the step job.
 - `editor_run` does not exist: use `editor_play`.
 - `editor_compile` and `editor_recompile` do not exist: use `debug_force_recompile`.

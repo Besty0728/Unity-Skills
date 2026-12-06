@@ -388,14 +388,14 @@ namespace UnitySkills
             }
             return new { success = false, error = $"Scene '{sceneName}' not found in loaded scenes" };
         }
-        [UnitySkill("scene_find_objects", "Search GameObjects by name pattern, tag, or component type. For advanced search (regex, layer, path) use gameobject_find.",
+        [UnitySkill("scene_find_objects", "Search GameObjects by name pattern, tag, or component type. For advanced search (regex, layer, path) use gameobject with action 'find'.",
             Category = SkillCategory.Scene, Operation = SkillOperation.Query,
             Tags = new[] { "search", "filter", "find", "objects" },
             Outputs = new[] { "count", "totalMatched", "truncated", "objects", "instanceId", "path" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
         public static object SceneFindObjects(
-            [SkillParam("Case-insensitive substring match, not a wildcard or regex pattern (for regex use gameobject_find).")]
+            [SkillParam("Case-insensitive substring match, not a wildcard or regex pattern (for regex use gameobject with action 'find').")]
             string namePattern = null,
             string tag = null, string componentType = null,
             [SkillParam("Max objects returned. count is how many came back, totalMatched every match; truncated=true means limit cut the list, so raise it to see the rest.")]

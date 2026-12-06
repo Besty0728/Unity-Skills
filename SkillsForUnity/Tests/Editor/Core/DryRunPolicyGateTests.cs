@@ -164,7 +164,7 @@ namespace UnitySkills.Tests.Core
         [SetUp] public void SetUp() => _harness.SetUp(DryRunPolicy.Off);
         [TearDown] public void TearDown() => _harness.TearDown();
 
-        private static string Body(string name) => new JObject { ["name"] = name }.ToString(Formatting.None);
+        private static string Body(string name, string action = "create") => new JObject { ["action"] = action, ["name"] = name }.ToString(Formatting.None);
 
         // ---------- off: nothing changes ----------
 
@@ -175,9 +175,9 @@ namespace UnitySkills.Tests.Core
             var calls = new (string Skill, string Body)[]
             {
                 ("scene_get_info", "{}"),
-                ("gameobject_find", "{\"name\":\"NoSuchObjectForDryRunTests\"}"),
-                ("gameobject_create", "{\"bogus\":1}"),
-                ("gameobject_delete", "{\"name\":\"NoSuchObjectForDryRunTests\"}"),
+                ("gameobject", "{\"action\":\"find\",\"name\":\"NoSuchObjectForDryRunTests\"}"),
+                ("gameobject", "{\"action\":\"create\",\"bogus\":1}"),
+                ("gameobject", "{\"action\":\"delete\",\"name\":\"NoSuchObjectForDryRunTests\"}"),
             };
 
             foreach (var (skill, body) in calls)
@@ -189,8 +189,8 @@ namespace UnitySkills.Tests.Core
             foreach (var wire in new[] { 1, 2 })
             {
                 var query = wire == 2 ? "?mode=dryRun&wire=v2" : "?mode=dryRun";
-                var (_, preview) = DryRunPolicyTestHarness.Send("POST", "/skill/gameobject_delete", query, Body("OffProbe"));
-                Assert.That(preview, Is.EqualTo(SkillRouter.DryRun("gameobject_delete", Body("OffProbe"), wire)), "wire v" + wire);
+                var (_, preview) = DryRunPolicyTestHarness.Send("POST", "/skill/gameobject", query, Body("OffProbe", "delete"));
+                Assert.That(preview, Is.EqualTo(SkillRouter.DryRun("gameobject", Body("OffProbe", "delete"), wire)), "wire v" + wire);
                 Assert.That(JObject.Parse(preview).Property("dryRunToken"), Is.Null);
             }
             Assert.That(DryRunPolicyTestHarness.Exists("OffProbe"), Is.True);
@@ -208,9 +208,9 @@ namespace UnitySkills.Tests.Core
             Assert.That(readPreview, Is.EqualTo(SkillRouter.DryRun("scene_get_info", "{}")));
 
             // An invalid preview never carries a token: a call that fails validation can not run anyway.
-            var (_, invalidPreview) = DryRunPolicyTestHarness.Send("POST", "/skill/gameobject_create", "?mode=dryRun", "{}");
+            var (_, invalidPreview) = DryRunPolicyTestHarness.Send("POST", "/skill/gameobject", "?mode=dryRun", "{\"action\":\"create\"}");
             Assert.That(JObject.Parse(invalidPreview)["valid"]?.Value<bool>(), Is.False, invalidPreview);
-            Assert.That(invalidPreview, Is.EqualTo(SkillRouter.DryRun("gameobject_create", "{}")));
+            Assert.That(invalidPreview, Is.EqualTo(SkillRouter.DryRun("gameobject", "{\"action\":\"create\"}")));
         }
 
         // ---------- highRisk / allWrites ----------
@@ -221,7 +221,7 @@ namespace UnitySkills.Tests.Core
             DryRunPolicyService.OverrideForTests = DryRunPolicy.HighRisk;
             DryRunPolicyTestHarness.Spawn("GateProbe");
 
-            var (status, json) = DryRunPolicyTestHarness.Send("POST", "/skill/gameobject_delete", "?expectProject=Probe", Body("GateProbe"));
+            var (status, json) = DryRunPolicyTestHarness.Send("POST", "/skill/gameobject", "?expectProject=Probe", Body("GateProbe", "delete"));
             var response = JObject.Parse(json);
 
             Assert.That(status, Is.EqualTo(200));
@@ -237,11 +237,11 @@ namespace UnitySkills.Tests.Core
             Assert.That(details["dryRun"]?["valid"]?.Value<bool>(), Is.True);
             var token = DryRunPolicyTestHarness.TokenOf(response);
             Assert.That(token, Has.Length.EqualTo(22));
-            StringAssert.Contains($"POST /skill/gameobject_delete?dryRunToken={token}&expectProject=Probe",
+            StringAssert.Contains($"POST /skill/gameobject?dryRunToken={token}&expectProject=Probe",
                 response["suggestedFixes"]?[0]?["reason"]?.ToString());
             Assert.That(DryRunPolicyTestHarness.Exists("GateProbe"), Is.True, "DRYRUN_REQUIRED must mean nothing ran.");
 
-            var executed = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", $"?dryRunToken={token}&expectProject=Probe", Body("GateProbe"));
+            var executed = DryRunPolicyTestHarness.Post("/skill/gameobject", $"?dryRunToken={token}&expectProject=Probe", Body("GateProbe", "delete"));
             Assert.That(executed["status"]?.ToString(), Is.EqualTo("success"), executed.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("GateProbe"), Is.False);
         }
@@ -252,7 +252,7 @@ namespace UnitySkills.Tests.Core
             DryRunPolicyService.OverrideForTests = DryRunPolicy.HighRisk;
 
             Assert.That(DryRunPolicyTestHarness.Post("/skill/scene_get_info", "", "{}")["status"]?.ToString(), Is.EqualTo("success"));
-            var created = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "", Body("PlainWrite"));
+            var created = DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("PlainWrite"));
             Assert.That(created["status"]?.ToString(), Is.EqualTo("success"), created.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("PlainWrite"), Is.True);
         }
@@ -262,20 +262,20 @@ namespace UnitySkills.Tests.Core
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
 
-            var refused = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "", Body("AllWritesProbe"));
+            var refused = DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("AllWritesProbe"));
             Assert.That(refused["errorCode"]?.ToString(), Is.EqualTo("DRYRUN_REQUIRED"), refused.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("AllWritesProbe"), Is.False);
 
             foreach (var query in new[] { "?mode=dryRun", "?mode=dryRun&wire=v2" })
             {
-                var preview = DryRunPolicyTestHarness.Post("/skill/gameobject_create", query, Body("AllWritesProbe"));
+                var preview = DryRunPolicyTestHarness.Post("/skill/gameobject", query, Body("AllWritesProbe"));
                 var names = preview.Properties().Select(p => p.Name).ToList();
                 Assert.That(names.IndexOf("dryRunToken"), Is.EqualTo(names.IndexOf("valid") + 1), query + ": token sits right after valid");
                 Assert.That(DryRunPolicyTestHarness.Exists("AllWritesProbe"), Is.False);
             }
 
-            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?mode=dryRun", Body("AllWritesProbe")));
-            var executed = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + token, Body("AllWritesProbe"));
+            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject", "?mode=dryRun", Body("AllWritesProbe")));
+            var executed = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + token, Body("AllWritesProbe"));
             Assert.That(executed["status"]?.ToString(), Is.EqualTo("success"), executed.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("AllWritesProbe"), Is.True);
         }
@@ -286,11 +286,11 @@ namespace UnitySkills.Tests.Core
         public void Token_IsSingleUse_AndTheRefusalCarriesAFreshOne()
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
-            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "", Body("SingleUse")));
+            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("SingleUse")));
 
-            Assert.That(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + token, Body("SingleUse"))["status"]?.ToString(),
+            Assert.That(DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + token, Body("SingleUse"))["status"]?.ToString(),
                 Is.EqualTo("success"));
-            var replay = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + token, Body("SingleUse"));
+            var replay = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + token, Body("SingleUse"));
 
             Assert.That(replay["errorCode"]?.ToString(), Is.EqualTo("DRYRUN_REQUIRED"));
             Assert.That(replay["details"]?["reason"]?.ToString(), Is.EqualTo("tokenUnknownOrUsed"));
@@ -304,15 +304,15 @@ namespace UnitySkills.Tests.Core
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
             var issuedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             DryRunPolicyService.UtcNowOverrideForTests = () => issuedAt;
-            var early = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "", Body("TtlEarly")));
-            var late = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "", Body("TtlLate")));
+            var early = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("TtlEarly")));
+            var late = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("TtlLate")));
 
             DryRunPolicyService.UtcNowOverrideForTests = () => issuedAt.AddSeconds(299);
-            Assert.That(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + early, Body("TtlEarly"))["status"]?.ToString(),
+            Assert.That(DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + early, Body("TtlEarly"))["status"]?.ToString(),
                 Is.EqualTo("success"));
 
             DryRunPolicyService.UtcNowOverrideForTests = () => issuedAt.AddSeconds(301);
-            var expired = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + late, Body("TtlLate"));
+            var expired = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + late, Body("TtlLate"));
             Assert.That(expired["details"]?["reason"]?.ToString(), Is.EqualTo("tokenExpired"), expired.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("TtlLate"), Is.False);
         }
@@ -321,13 +321,13 @@ namespace UnitySkills.Tests.Core
         public void Token_IsBoundToTheArguments_AndAMismatchDoesNotBurnIt()
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
-            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?mode=dryRun", Body("BoundA")));
+            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject", "?mode=dryRun", Body("BoundA")));
 
-            var changed = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + token, Body("BoundB"));
+            var changed = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + token, Body("BoundB"));
             Assert.That(changed["details"]?["reason"]?.ToString(), Is.EqualTo("argsChanged"), changed.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("BoundB"), Is.False);
 
-            var original = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + token, Body("BoundA"));
+            var original = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + token, Body("BoundA"));
             Assert.That(original["status"]?.ToString(), Is.EqualTo("success"), original.ToString(Formatting.None));
         }
 
@@ -335,11 +335,11 @@ namespace UnitySkills.Tests.Core
         public void Token_ToleratesKeyOrderWhitespaceAndEnvelopeKeys()
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
-            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?mode=dryRun",
-                "{\"name\":\"Ordered\",\"primitiveType\":\"Cube\"}"));
+            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject", "?mode=dryRun",
+                "{\"action\":\"create\",\"name\":\"Ordered\",\"primitiveType\":\"Cube\"}"));
 
-            var executed = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + token,
-                "{ \"primitiveType\" : \"Cube\",\n  \"verbose\": false, \"name\": \"Ordered\" }");
+            var executed = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + token,
+                "{ \"primitiveType\" : \"Cube\",\n  \"verbose\": false, \"action\": \"create\", \"name\": \"Ordered\" }");
             Assert.That(executed["status"]?.ToString(), Is.EqualTo("success"), executed.ToString(Formatting.None));
         }
 
@@ -352,14 +352,14 @@ namespace UnitySkills.Tests.Core
             ConfirmationTokenService.RequireConfirmationOverrideForTests = true;
             DryRunPolicyTestHarness.Spawn("ConfirmProbe");
 
-            var challenge = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "", Body("ConfirmProbe"));
+            var challenge = DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("ConfirmProbe", "delete"));
             Assert.That(challenge["errorCode"]?.ToString(), Is.EqualTo("CONFIRMATION_REQUIRED"), challenge.ToString(Formatting.None));
             Assert.That(challenge["details"]?["dryRun"], Is.Not.Null, "The confirmation challenge already carries the preview.");
             Assert.That(DryRunPolicyTestHarness.Exists("ConfirmProbe"), Is.True);
 
             var confirmToken = challenge["details"]?["_confirm"]?.ToString();
-            var confirmed = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "",
-                new JObject { ["name"] = "ConfirmProbe", ["_confirm"] = confirmToken }.ToString(Formatting.None));
+            var confirmed = DryRunPolicyTestHarness.Post("/skill/gameobject", "",
+                new JObject { ["action"] = "delete", ["name"] = "ConfirmProbe", ["_confirm"] = confirmToken }.ToString(Formatting.None));
             Assert.That(confirmed["status"]?.ToString(), Is.EqualTo("success"), "No dryRun token on top of _confirm: " + confirmed.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("ConfirmProbe"), Is.False);
         }
@@ -369,15 +369,15 @@ namespace UnitySkills.Tests.Core
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.HighRisk;
             DryRunPolicyTestHarness.Spawn("ConsentProbe");
-            var dryRunToken = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "?mode=dryRun", Body("ConsentProbe")));
+            var dryRunToken = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject", "?mode=dryRun", Body("ConsentProbe", "delete")));
 
             ConfirmationTokenService.RequireConfirmationOverrideForTests = true;
 
-            var asConfirm = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "",
-                new JObject { ["name"] = "ConsentProbe", ["_confirm"] = dryRunToken }.ToString(Formatting.None));
+            var asConfirm = DryRunPolicyTestHarness.Post("/skill/gameobject", "",
+                new JObject { ["action"] = "delete", ["name"] = "ConsentProbe", ["_confirm"] = dryRunToken }.ToString(Formatting.None));
             Assert.That(asConfirm["errorCode"]?.ToString(), Is.EqualTo("INVALID_TOKEN"), asConfirm.ToString(Formatting.None));
 
-            var asQuery = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "?dryRunToken=" + dryRunToken, Body("ConsentProbe"));
+            var asQuery = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + dryRunToken, Body("ConsentProbe", "delete"));
             Assert.That(asQuery["errorCode"]?.ToString(), Is.EqualTo("CONFIRMATION_REQUIRED"), asQuery.ToString(Formatting.None));
 
             Assert.That(DryRunPolicyTestHarness.Exists("ConsentProbe"), Is.True, "Neither route may bypass the user's confirmation.");
@@ -390,16 +390,16 @@ namespace UnitySkills.Tests.Core
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
             DryRunPolicyTestHarness.Spawn("AllowlistProbe");
 
-            var forbidden = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "", Body("AllowlistProbe"));
+            var forbidden = DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("AllowlistProbe", "delete"));
             Assert.That(forbidden["errorCode"]?.ToString(), Is.EqualTo("MODE_FORBIDDEN"),
                 "A call that can only end in MODE_FORBIDDEN gets that answer, not a token it cannot use: " + forbidden.ToString(Formatting.None));
 
-            Assert.That(SkillsModeManager.AddToAllowlist("gameobject_delete"), Is.True);
-            var refused = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "", Body("AllowlistProbe"));
+            Assert.That(SkillsModeManager.AddToAllowlist("gameobject:delete"), Is.True);
+            var refused = DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("AllowlistProbe", "delete"));
             Assert.That(refused["errorCode"]?.ToString(), Is.EqualTo("DRYRUN_REQUIRED"), refused.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("AllowlistProbe"), Is.True);
 
-            var executed = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "?dryRunToken=" + DryRunPolicyTestHarness.TokenOf(refused), Body("AllowlistProbe"));
+            var executed = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + DryRunPolicyTestHarness.TokenOf(refused), Body("AllowlistProbe", "delete"));
             Assert.That(executed["status"]?.ToString(), Is.EqualTo("success"), executed.ToString(Formatting.None));
         }
 
@@ -410,13 +410,13 @@ namespace UnitySkills.Tests.Core
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Approval;
             SkillsModeManager.PanelApprovalRequired = false;
 
-            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?mode=dryRun", Body("ApprovalProbe")));
-            var restricted = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + token, Body("ApprovalProbe"));
+            var token = DryRunPolicyTestHarness.TokenOf(DryRunPolicyTestHarness.Post("/skill/gameobject", "?mode=dryRun", Body("ApprovalProbe")));
+            var restricted = DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + token, Body("ApprovalProbe"));
             Assert.That(restricted["errorCode"]?.ToString(), Is.EqualTo("MODE_RESTRICTED"), restricted.ToString(Formatting.None));
 
             var grant = DryRunPolicyTestHarness.Post("/permission/grant", "", new JObject
             {
-                ["skill"] = "gameobject_create",
+                ["skill"] = "gameobject:create",
                 ["token"] = restricted["details"]?["grantRequestToken"]?.ToString(),
             }.ToString(Formatting.None));
             Assert.That(grant["executed"]?.Value<bool>(), Is.True, grant.ToString(Formatting.None));
@@ -429,15 +429,15 @@ namespace UnitySkills.Tests.Core
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
 
-            var unknown = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "", "{\"name\":\"X\",\"bogus\":1}");
+            var unknown = DryRunPolicyTestHarness.Post("/skill/gameobject", "", "{\"action\":\"create\",\"name\":\"X\",\"bogus\":1}");
             Assert.That(unknown["errorCode"]?.ToString(), Is.EqualTo("UNKNOWN_PARAM"));
             Assert.That(unknown["details"]?["dryRunToken"], Is.Null);
 
             DryRunPolicyTestHarness.Spawn("GuideProbe");
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
-            var excluded = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "", Body("GuideProbe"));
+            var excluded = DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("GuideProbe", "delete"));
             Assert.That(excluded["errorCode"]?.ToString(), Is.EqualTo("SURFACE_EXCLUDED"), excluded.ToString(Formatting.None));
-            var preview = DryRunPolicyTestHarness.Post("/skill/gameobject_delete", "?mode=dryRun", Body("GuideProbe"));
+            var preview = DryRunPolicyTestHarness.Post("/skill/gameobject", "?mode=dryRun", Body("GuideProbe", "delete"));
             Assert.That(preview.Property("dryRunToken"), Is.Null, "A hidden skill never gets a token it can not use.");
         }
 
@@ -446,7 +446,7 @@ namespace UnitySkills.Tests.Core
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
 
-            var response = JObject.Parse(SkillRouter.Execute("gameobject_create", Body("PanelProbe")));
+            var response = JObject.Parse(SkillRouter.Execute("gameobject", Body("PanelProbe")));
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), "Panel, tests and replays call the router directly.");
         }
 
@@ -457,17 +457,17 @@ namespace UnitySkills.Tests.Core
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
 
-            var refused = DryRunPolicyTestHarness.Post("/skill/gameobject_create", "", Body("AuditProbe"));
+            var refused = DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("AuditProbe"));
             var call = DryRunPolicyTestHarness.LastAudit("call", e => e["result"]?.ToString() == "dryRunRequired");
             Assert.That(call, Is.Not.Null, "The refusal must leave a call entry.");
-            Assert.That(call["skill"]?.ToString(), Is.EqualTo("gameobject_create"));
+            Assert.That(call["skill"]?.ToString(), Is.EqualTo("gameobject"));
             Assert.That(call["policy"]?.ToString(), Is.EqualTo("allWrites"));
             Assert.That(call["reason"]?.ToString(), Is.EqualTo("missingToken"));
 
-            DryRunPolicyTestHarness.Post("/skill/gameobject_create", "?dryRunToken=" + DryRunPolicyTestHarness.TokenOf(refused), Body("AuditProbe"));
+            DryRunPolicyTestHarness.Post("/skill/gameobject", "?dryRunToken=" + DryRunPolicyTestHarness.TokenOf(refused), Body("AuditProbe"));
             var passed = DryRunPolicyTestHarness.LastAudit("dryrun_passed");
             Assert.That(passed, Is.Not.Null);
-            Assert.That(passed["skill"]?.ToString(), Is.EqualTo("gameobject_create"));
+            Assert.That(passed["skill"]?.ToString(), Is.EqualTo("gameobject"));
             Assert.That(passed["tokenAgeSec"]?.Value<int>(), Is.GreaterThanOrEqualTo(0));
         }
 

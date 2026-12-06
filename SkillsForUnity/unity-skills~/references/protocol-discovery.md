@@ -11,11 +11,11 @@
 - Several needs in one task: repeat `intent=` (`?intent=move+object&intent=light+color&includeSchema=true&topN=3&wire=v2`). Each intent is ranked on its own with the same `topN` / `includeSchema` / `wire`, and the answer becomes `{topN, includeSchema, …, intents:[{intent, expandedKeywords, totalMatches, results}]}`. A single distinct intent keeps the single-intent shape `{intent, expandedKeywords, topN, includeSchema, totalMatches, results}`.
 - A result carries `name`, `description`, `category`, `score`, `semanticScore`, `confidence`, `matchedOn`, optional `telemetry` / `warnings`, and `schema` when `includeSchema=true`. `unavailable` (with `missingPackages`) marks a skill whose optional package is not installed: calling it answers `MISSING_PACKAGE`, so the marker already settles availability (while the package list is still loading, nothing is marked).
 - Skills hidden by the surface profile are left out of the ranking. Under a profile other than `full` the envelope adds `surfaceProfile` and `surfaceProfileHint`: a skill missing from the results may be hidden rather than nonexistent.
-- Skills are named `module_verb` (`<module>_<action>`, `_batch` for the multi-object twin), so the prefix is the routing key. The [module index](../skills/INDEX.md) lists every module, including the docs-only ones (`manual-*`, `*-design`, `unity-cli`).
+- Some skills use `module_verb` names; multi-action skills such as `gameobject` and `component` use a required `action` body field and may accept batch `items`. The [module index](../skills/INDEX.md) lists every module, including the docs-only ones (`manual-*`, `*-design`, `unity-cli`).
 
 ## Exact signatures by name
 
-`GET /skills/schema?names=a,b&wire=v2` returns only the named skills (~4–7 KB for two or three). The answer says `filtered:true`; a server that predates the filter ignores `names=` and returns the whole schema, so check it. Selector-like keys the filter grammar does not have (`skill`, `skills`, `name`, `id`, …) answer 400 `UNKNOWN_PARAM` pointing at `names=` / `q=`.
+`GET /skills/schema?names=a,b&wire=v2` returns only the named skills (~4–7 KB for two or three). The answer says `filtered:true`; a server that predates the filter ignores `names=` and returns the whole schema, so check it. For a multi-action skill, add `&action=<action>` to select one action. Its v2 schema groups `sharedParams` and `actions`; send the skill name in the URL and the action in the JSON body. Selector-like keys the filter grammar does not have (`skill`, `skills`, `name`, `id`, …) answer 400 `UNKNOWN_PARAM` pointing at `names=` / `q=`.
 
 ## Wider layers
 
@@ -34,6 +34,8 @@ All layers are server-cached with ETag / `304`; send `Accept-Encoding: gzip`. Th
 
 - A **`flags`** array replaces v1's six booleans and adds v2-only `longRunning`: `readOnly`, `tracksWorkflow`, `mutatesScene`, `mutatesAssets`, `mayTriggerReload`, `mayEnterPlayMode`, `longRunning`. An absent flag is false.
 - **Omitted means default**: `riskLevel` appears only when it is not `"low"`, `supportsDryRun` only when it is `false`, and null members are dropped, so an absent key is never null.
+- `recommendedDocs` may name relevant advisory docs; `/health` may report `activeDesignDocs` for installed packages, including version drift. Script writes and console errors may return `suggestedDocs`. Follow these paths when provided.
+- For an action with `batchItems`, `batchOutputs` lists the batch response envelope; `outputs` describes the individual result.
 - A **`doc`** string on a skill entry is the module doc path relative to the skill root, present only when that module has multi-skill workflow rules a schema cannot express. Read that doc before chaining the module's skills; most entries have no `doc`.
 - Every v2 response carries a **`defaults`** block (`{"riskLevel":"low","supportsDryRun":true}`) and a `metaUrl`; take the rule from the payload.
 - A v2 dryRun keeps every verdict field (`valid`, `validation`, `impact`, `authorization`, `steps`, `changes`) and slims the echo: `skill` shrinks to name, category, operation, mode, riskLevel, longRunning and flags, and `parameters` lists only what you sent plus required parameters still missing. Its `note` says what `valid:true` proves: no validation errors (`warnings` never block); for a skill without a semantic planner it adds that the target was not looked up, so `valid:true` does not prove the object exists.

@@ -60,11 +60,11 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void CheckpointKey_NonStringIsATypeMismatchInExecuteAndDryRun()
         {
-            const string body = "{\"name\":\"CpBadType\",\"_checkpoint\":5}";
+            const string body = "{\"action\":\"create\",\"name\":\"CpBadType\",\"_checkpoint\":5}";
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                var executed = JObject.Parse(SkillRouter.Execute("gameobject_create", body));
-                var previewed = JObject.Parse(SkillRouter.DryRun("gameobject_create", body));
+                var executed = JObject.Parse(SkillRouter.Execute("gameobject", body));
+                var previewed = JObject.Parse(SkillRouter.DryRun("gameobject", body));
 
                 Assert.That(executed["errorCode"]?.ToString(), Is.EqualTo("TYPE_MISMATCH"), executed.ToString(Formatting.None));
                 Assert.That(previewed["valid"]?.Value<bool>(), Is.False, previewed.ToString(Formatting.None));
@@ -77,7 +77,7 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                var response = JObject.Parse(SkillRouter.Execute("gameobject_create", "{\"name\":\"CpLabelled\",\"_checkpoint\":\"before x\"}"));
+                var response = JObject.Parse(SkillRouter.Execute("gameobject", "{\"action\":\"create\",\"name\":\"CpLabelled\",\"_checkpoint\":\"before x\"}"));
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
             }
 
@@ -93,11 +93,11 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                var failed = JObject.Parse(SkillRouter.Execute("gameobject_set_transform",
-                    "{\"name\":\"CpNoSuchObject\",\"x\":1,\"_checkpoint\":\"lost\"}"));
+                var failed = JObject.Parse(SkillRouter.Execute("gameobject",
+                    "{\"action\":\"set_transform\",\"name\":\"CpNoSuchObject\",\"posX\":1,\"_checkpoint\":\"lost\"}"));
                 Assert.That(failed["errorCode"], Is.Not.Null, failed.ToString(Formatting.None));
 
-                JObject.Parse(SkillRouter.Execute("gameobject_create", "{\"name\":\"CpAfterFailure\"}"));
+                JObject.Parse(SkillRouter.Execute("gameobject", "{\"action\":\"create\",\"name\":\"CpAfterFailure\"}"));
             }
 
             Assert.That(WorkflowManager.GetCheckpoints().Any(c => c.label == "lost"), Is.False);
@@ -222,8 +222,8 @@ namespace UnitySkills.Tests.Core
         public void BatchCheckpoint_IsAcceptedAndItsTasksShareOneGroup()
         {
             const string body = "{\"_checkpoint\":\"before batch\",\"steps\":[" +
-                                "{\"skill\":\"gameobject_create\",\"args\":{\"name\":\"CpBatchA\"}}," +
-                                "{\"skill\":\"gameobject_create\",\"args\":{\"name\":\"CpBatchB\"}}]}";
+                                "{\"skill\":\"gameobject\",\"args\":{\"action\":\"create\",\"name\":\"CpBatchA\"}}," +
+                                "{\"skill\":\"gameobject\",\"args\":{\"action\":\"create\",\"name\":\"CpBatchB\"}}]}";
             var (status, json) = ProcessRequest("POST", "/skills/batch", "", body);
             Assert.That(status, Is.EqualTo(200), json);
 
@@ -238,7 +238,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void BatchCheckpoint_NonStringIsRejected()
         {
-            const string body = "{\"_checkpoint\":7,\"steps\":[{\"skill\":\"gameobject_create\",\"args\":{\"name\":\"CpBatchBad\"}}]}";
+            const string body = "{\"_checkpoint\":7,\"steps\":[{\"skill\":\"gameobject\",\"args\":{\"action\":\"create\",\"name\":\"CpBatchBad\"}}]}";
             var (status, json) = ProcessRequest("POST", "/skills/batch", "", body);
             Assert.That(status, Is.EqualTo(400), json);
             Assert.That(WorkflowManager.History.tasks, Is.Empty);

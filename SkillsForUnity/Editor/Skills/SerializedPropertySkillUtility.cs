@@ -475,7 +475,8 @@ namespace UnitySkills
             error = message,
             errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
             retryStrategy = SkillErrorResponse.RetryFindAndRetry,
-            relatedSkills = new[] { "gameobject_find", "scene_get_hierarchy" }
+            relatedSkills = new[] { "gameobject", "scene_get_hierarchy" },
+            suggestedFixes = new[] { new SuggestedFix { action = "find_target", skill = "gameobject", args = new { action = "find" }, reason = "Locate the target GameObject before retrying." } }
         };
 
         public static List<object> CompareSerializedProperties(UnityEngine.Object source, UnityEngine.Object target, int limit = 50)

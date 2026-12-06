@@ -56,7 +56,7 @@ namespace UnitySkills
             if (binding.Renderer != null)
                 return null;
             return Error(CodeTargetNotFound, $"'{GameObjectFinder.GetPath(binding.GameObject)}' has a ParticleSystem but no ParticleSystemRenderer.",
-                fixes: new[] { Fix("fix_param", "component_add", "Add a ParticleSystemRenderer (componentType 'ParticleSystemRenderer') to draw the particles.") });
+                fixes: new[] { Fix("fix_param", "component", "Add a ParticleSystemRenderer to draw the particles.", new { action = "add", componentType = "ParticleSystemRenderer" }) });
         }
 
         /// <summary>
@@ -131,11 +131,13 @@ namespace UnitySkills
 
         // ===================== Errors =====================
 
-        internal static Dictionary<string, object> Fix(string action, string skill, string reason)
+        internal static Dictionary<string, object> Fix(string action, string skill, string reason, object args = null)
         {
             var fix = new Dictionary<string, object> { ["action"] = action };
             if (!string.IsNullOrEmpty(skill))
                 fix["skill"] = skill;
+            if (args != null)
+                fix["args"] = args;
             fix["reason"] = reason;
             return fix;
         }

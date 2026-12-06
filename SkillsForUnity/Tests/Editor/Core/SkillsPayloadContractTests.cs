@@ -340,8 +340,18 @@ namespace UnitySkills.Tests.Core
                                              "mutatesAssets", "mayTriggerReload", "mayEnterPlayMode" })
                 {
                     bool v1Value = v1[flag]?.Value<bool>() ?? false;
-                    if (flags.Contains(flag) != v1Value)
-                        issues.Add($"{name}.{flag}: v1={v1Value}，v2 flags {(flags.Contains(flag) ? "含" : "不含")}");
+                    bool v2Value = flags.Contains(flag);
+                    if (v2["actions"] is JObject actions)
+                    {
+                        var actionFlags = actions.Properties().Select(p => new HashSet<string>(
+                            (p.Value["flags"] as JArray)?.Select(f => f.ToString()) ?? Enumerable.Empty<string>(),
+                            StringComparer.Ordinal)).ToArray();
+                        v2Value = flag == "readOnly"
+                            ? actionFlags.Length > 0 && actionFlags.All(f => f.Contains(flag))
+                            : actionFlags.Any(f => f.Contains(flag));
+                    }
+                    if (v2Value != v1Value)
+                        issues.Add($"{name}.{flag}: v1={v1Value}, v2={v2Value}");
                 }
             }
 

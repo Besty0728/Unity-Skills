@@ -36,7 +36,7 @@ namespace UnitySkills.Tests.Core
             SkillsModeManager.ResetForTests();
             SkillsModeManager.ExistingInstallOverrideForTests = false;
             SkillsAuditLog.ResetForTests();
-            // The mode-gate assertions below drive gameobject_create, which the Guide / NoSceneAuthoring
+            // The mode-gate assertions below drive gameobject, which the Guide / NoSceneAuthoring
             // profiles withdraw before the mode gate is ever consulted (SURFACE_EXCLUDED instead of
             // MODE_RESTRICTED). Pin Full so the tests see the gate they're written against; the pref is
             // global to the machine, so restore it in TearDown.
@@ -223,7 +223,7 @@ namespace UnitySkills.Tests.Core
             const string objectName = "ModeRestrictedProbeCube";
             Assert.That(GameObject.Find(objectName), Is.Null, "Precondition: object must not already exist.");
 
-            string response = SkillRouter.Execute("gameobject_create", "{\"name\":\"" + objectName + "\"}");
+            string response = SkillRouter.Execute("gameobject", "{\"action\":\"create\",\"name\":\"" + objectName + "\"}");
             var json = JObject.Parse(response);
 
             Assert.That(json["status"]?.ToString(), Is.EqualTo("error"));

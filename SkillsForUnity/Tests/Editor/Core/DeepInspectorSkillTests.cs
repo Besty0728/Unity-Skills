@@ -86,11 +86,11 @@ namespace UnitySkills.Tests.Core
             var materialPath = $"{TempRoot}/Fixture.mat";
             AssetDatabase.CreateAsset(material, materialPath);
 
-            AssertSuccess(ComponentSkills.ComponentSetSerializedProperty(name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "privateText", value: "changed"));
-            AssertSuccess(ComponentSkills.ComponentSetSerializedProperty(name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "nested.vector", value: "1,2,3"));
-            AssertSuccess(ComponentSkills.ComponentSetSerializedProperty(name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "mode", value: "Advanced"));
-            AssertSuccess(ComponentSkills.ComponentSetSerializedProperty(name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "references.Array.data[0]", referenceName: "Target", objectType: "GameObject"));
-            AssertSuccess(ComponentSkills.ComponentSetSerializedProperty(name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "material", assetPath: materialPath, objectType: "Material"));
+            AssertSuccess(ComponentSkills.Component("set", serialized: true, name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "privateText", value: "changed"));
+            AssertSuccess(ComponentSkills.Component("set", serialized: true, name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "nested.vector", value: "1,2,3"));
+            AssertSuccess(ComponentSkills.Component("set", serialized: true, name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "mode", value: "Advanced"));
+            AssertSuccess(ComponentSkills.Component("set", serialized: true, name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "references.Array.data[0]", referenceName: "Target", objectType: "GameObject"));
+            AssertSuccess(ComponentSkills.Component("set", serialized: true, name: "Owner", componentType: nameof(DeepInspectorFixture), propertyPath: "material", assetPath: materialPath, objectType: "Material"));
 
             Assert.That(component.PrivateText, Is.EqualTo("changed"));
             Assert.That(component.NestedVector, Is.EqualTo(new Vector3(1, 2, 3)));
@@ -107,7 +107,7 @@ namespace UnitySkills.Tests.Core
             var sourceComponent = source.AddComponent<DeepInspectorFixture>();
             sourceComponent.ConfigureForCopy("copied", new Vector3(7, 8, 9), DeepInspectorMode.Advanced);
 
-            var result = JObject.FromObject(ComponentSkills.ComponentCopyExact(
+            var result = JObject.FromObject(ComponentSkills.Component("copy", exact: true,
                 sourceName: "Source",
                 targetName: "Target",
                 componentType: nameof(DeepInspectorFixture)));

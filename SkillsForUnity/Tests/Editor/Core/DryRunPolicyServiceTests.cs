@@ -213,14 +213,26 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void HashSkillArgs_IgnoresKeyOrderWhitespaceAndUndeclaredEnvelopeKeys()
         {
-            var skill = Registered("gameobject_create");
-            var reference = DryRunPolicyService.HashSkillArgs(skill, "{\"name\":\"A\",\"x\":1,\"nested\":{\"b\":1,\"a\":[2,{\"d\":1,\"c\":0}]}}");
+            var skill = Registered("gameobject");
+            var reference = DryRunPolicyService.HashSkillArgs(skill, "{\"action\":\"create\",\"name\":\"A\",\"x\":1,\"nested\":{\"b\":1,\"a\":[2,{\"d\":1,\"c\":0}]}}");
 
-            Assert.That(DryRunPolicyService.HashSkillArgs(skill, " {\n \"nested\" : {\"a\":[2,{\"c\":0,\"d\":1}],\"b\":1}, \"x\":1,\"name\":\"A\" } "),
+            Assert.That(DryRunPolicyService.HashSkillArgs(skill, " {\n \"nested\" : {\"a\":[2,{\"c\":0,\"d\":1}],\"b\":1}, \"x\":1,\"action\":\"create\",\"name\":\"A\" } "),
                 Is.EqualTo(reference));
             Assert.That(DryRunPolicyService.HashSkillArgs(skill,
-                "{\"name\":\"A\",\"x\":1,\"nested\":{\"b\":1,\"a\":[2,{\"d\":1,\"c\":0}]},\"Verbose\":false,\"limit\":5,\"offset\":1,\"pageOffset\":2,\"pageLimit\":3,\"_confirm\":\"c\",\"dryRunToken\":\"t\"}"),
+                "{\"action\":\"create\",\"name\":\"A\",\"x\":1,\"nested\":{\"b\":1,\"a\":[2,{\"d\":1,\"c\":0}]},\"Verbose\":false,\"limit\":5,\"offset\":1,\"pageOffset\":2,\"pageLimit\":3,\"_confirm\":\"c\",\"dryRunToken\":\"t\"}"),
                 Is.EqualTo(reference), "Envelope keys the skill does not declare never change what runs.");
+        }
+
+        [Test]
+        public void HashSkillArgs_UsesOnlyTheSelectedActionsEnvelopeParameters()
+        {
+            var skill = Registered("gameobject");
+            const string create = "{\"action\":\"create\",\"name\":\"A\"}";
+            Assert.That(DryRunPolicyService.HashSkillArgs(skill, create),
+                Is.EqualTo(DryRunPolicyService.HashSkillArgs(skill, "{\"action\":\"create\",\"name\":\"A\",\"limit\":1}")));
+            Assert.That(DryRunPolicyService.HashSkillArgs(skill, "{\"action\":\"find\",\"limit\":1}"),
+                Is.Not.EqualTo(DryRunPolicyService.HashSkillArgs(skill, "{\"action\":\"find\",\"limit\":2}")),
+                "The find action declares limit and must bind it to the token.");
         }
 
         [Test]
@@ -237,7 +249,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void HashSkillArgs_DistinguishesValues()
         {
-            var skill = Registered("gameobject_create");
+            var skill = Registered("gameobject");
             string Hash(string json) => DryRunPolicyService.HashSkillArgs(skill, json);
 
             Assert.That(Hash("{\"name\":\"A\"}"), Is.Not.EqualTo(Hash("{\"name\":\"B\"}")));
@@ -249,8 +261,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void HashBatch_IgnoresKeyOrder_ButNotStepsParamsOrContinueOnError()
         {
-            var steps = JArray.Parse("[{\"skill\":\"gameobject_delete\",\"args\":{\"name\":\"A\",\"path\":\"B\"}},{\"skill\":\"scene_get_info\",\"args\":{}}]");
-            var reordered = JArray.Parse("[{\"args\":{\"path\":\"B\",\"name\":\"A\"},\"skill\":\"gameobject_delete\"},{\"args\":{},\"skill\":\"scene_get_info\"}]");
+            var steps = JArray.Parse("[{\"skill\":\"gameobject\",\"args\":{\"action\":\"delete\",\"name\":\"A\",\"path\":\"B\"}},{\"skill\":\"scene_get_info\",\"args\":{}}]");
+            var reordered = JArray.Parse("[{\"args\":{\"path\":\"B\",\"name\":\"A\",\"action\":\"delete\"},\"skill\":\"gameobject\"},{\"args\":{},\"skill\":\"scene_get_info\"}]");
             var swapped = new JArray(steps[1].DeepClone(), steps[0].DeepClone());
             var reference = DryRunPolicyService.HashBatch(steps, null, false);
 
@@ -268,38 +280,38 @@ namespace UnitySkills.Tests.Core
             var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var store = new OneTimeTokenStore(300, 16, () => now);
 
-            var token = store.Issue("gameobject_delete", "h1");
+            var token = store.Issue("gameobject:delete", "h1");
             Assert.That(token, Does.Match("^[A-Za-z0-9_-]{22}$"));
-            Assert.That(store.TryConsume(token, "gameobject_create", "h1", out _), Is.EqualTo(OneTimeTokenStore.Check.Mismatch));
-            Assert.That(store.TryConsume(token, "gameobject_delete", "h2", out _), Is.EqualTo(OneTimeTokenStore.Check.Mismatch));
+            Assert.That(store.TryConsume(token, "gameobject:create", "h1", out _), Is.EqualTo(OneTimeTokenStore.Check.Mismatch));
+            Assert.That(store.TryConsume(token, "gameobject:delete", "h2", out _), Is.EqualTo(OneTimeTokenStore.Check.Mismatch));
 
             now = now.AddSeconds(42);
-            Assert.That(store.TryConsume(token, "GameObject_Delete", "h1", out var age), Is.EqualTo(OneTimeTokenStore.Check.Ok),
+            Assert.That(store.TryConsume(token, "GameObject:Delete", "h1", out var age), Is.EqualTo(OneTimeTokenStore.Check.Ok),
                 "A mismatch must not burn the token for the arguments it was issued for.");
             Assert.That(age, Is.EqualTo(42));
-            Assert.That(store.TryConsume(token, "gameobject_delete", "h1", out _), Is.EqualTo(OneTimeTokenStore.Check.Unknown));
+            Assert.That(store.TryConsume(token, "gameobject:delete", "h1", out _), Is.EqualTo(OneTimeTokenStore.Check.Unknown));
 
-            var stale = store.Issue("gameobject_delete", "h1");
+            var stale = store.Issue("gameobject:delete", "h1");
             now = now.AddSeconds(301);
-            Assert.That(store.TryConsume(stale, "gameobject_delete", "h1", out _), Is.EqualTo(OneTimeTokenStore.Check.Expired));
-            Assert.That(store.TryConsume(null, "gameobject_delete", "h1", out _), Is.EqualTo(OneTimeTokenStore.Check.Unknown));
+            Assert.That(store.TryConsume(stale, "gameobject:delete", "h1", out _), Is.EqualTo(OneTimeTokenStore.Check.Expired));
+            Assert.That(store.TryConsume(null, "gameobject:delete", "h1", out _), Is.EqualTo(OneTimeTokenStore.Check.Unknown));
         }
 
         [Test]
         public void ConfirmationTokens_AndDryRunTokens_NeverCrossOver()
         {
-            var skill = Registered("gameobject_delete");
-            const string args = "{\"name\":\"CrossOverProbe\"}";
+            var skill = Registered("gameobject");
+            const string args = "{\"action\":\"delete\",\"name\":\"CrossOverProbe\"}";
             var hash = DryRunPolicyService.HashSkillArgs(skill, args);
 
-            var (confirmToken, _) = ConfirmationTokenService.IssueToken(skill.Name, args);
-            Assert.That(DryRunPolicyService.TryConsume(confirmToken, skill.Name, hash, out _), Is.EqualTo(OneTimeTokenStore.Check.Unknown));
+            var (confirmToken, _) = ConfirmationTokenService.IssueToken("gameobject:delete", args);
+            Assert.That(DryRunPolicyService.TryConsume(confirmToken, "gameobject:delete", hash, out _), Is.EqualTo(OneTimeTokenStore.Check.Unknown));
 
-            var dryRunToken = DryRunPolicyService.IssueToken(skill.Name, hash);
-            Assert.That(ConfirmationTokenService.TryConsume(dryRunToken, skill.Name, args), Is.False);
+            var dryRunToken = DryRunPolicyService.IssueToken("gameobject:delete", hash);
+            Assert.That(ConfirmationTokenService.TryConsume(dryRunToken, "gameobject:delete", args), Is.False);
 
-            Assert.That(ConfirmationTokenService.TryConsume(confirmToken, skill.Name, args), Is.True, "Each store still honors its own token.");
-            Assert.That(DryRunPolicyService.TryConsume(dryRunToken, skill.Name, hash, out _), Is.EqualTo(OneTimeTokenStore.Check.Ok));
+            Assert.That(ConfirmationTokenService.TryConsume(confirmToken, "gameobject:delete", args), Is.True, "Each store still honors its own token.");
+            Assert.That(DryRunPolicyService.TryConsume(dryRunToken, "gameobject:delete", hash, out _), Is.EqualTo(OneTimeTokenStore.Check.Ok));
         }
 
         [Test]

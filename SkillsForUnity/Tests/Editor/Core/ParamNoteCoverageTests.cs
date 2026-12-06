@@ -18,36 +18,36 @@ namespace UnitySkills.Tests.Core
         private static readonly (string Skill, string Parameter)[] Curated =
         {
             // Coordinate space and application order.
-            ("gameobject_create", "x"), ("gameobject_create", "y"), ("gameobject_create", "z"),
-            ("gameobject_create", "rotX"), ("gameobject_create", "scaleX"), ("gameobject_create", "space"),
-            ("gameobject_create", "parentPath"),
-            ("gameobject_set_transform", "posX"), ("gameobject_set_transform", "localPosX"),
-            ("gameobject_set_transform", "rotX"), ("gameobject_set_transform", "scaleX"),
-            ("gameobject_set_transform", "name"), ("gameobject_set_transform", "path"),
+            ("gameobject:create", "x"), ("gameobject:create", "y"), ("gameobject:create", "z"),
+            ("gameobject:create", "rotX"), ("gameobject:create", "scaleX"), ("gameobject:create", "space"),
+            ("gameobject:create", "parentPath"),
+            ("gameobject:set_transform", "posX"), ("gameobject:set_transform", "localPosX"),
+            ("gameobject:set_transform", "rotX"), ("gameobject:set_transform", "scaleX"),
+            ("gameobject:set_transform", "name"), ("gameobject:set_transform", "path"),
             ("light_create", "x"),
             ("camera_set_transform", "posX"),
             // Units, ranges and allowed values.
-            ("gameobject_create", "primitiveType"),
+            ("gameobject:create", "primitiveType"),
             ("light_create", "lightType"), ("light_create", "r"), ("light_create", "shadows"),
             ("light_set_properties", "r"), ("light_set_properties", "intensity"),
             ("light_set_properties", "range"), ("light_set_properties", "spotAngle"), ("light_set_properties", "shadows"),
-            ("material_set_color", "r"), ("material_set_color", "intensity"),
+            ("material:patch", "color"), ("material:patch", "color"),
             ("physics_raycast", "layerMask"),
             // Value encodings and references.
-            ("component_add", "componentType"),
-            ("component_set_property", "value"), ("component_set_property", "propertyName"),
-            ("component_set_property", "assetPath"), ("component_set_property", "referencePath"),
-            ("component_set_serialized_property", "propertyPath"), ("component_set_serialized_property", "value"),
-            ("component_set_serialized_property", "objectType"),
+            ("component:add", "componentType"),
+            ("component:set", "value"), ("component:set", "propertyName"),
+            ("component:set", "assetPath"), ("component:set", "referencePath"),
+            ("component:set", "propertyPath"), ("component:set", "value"),
+            ("component:set", "objectType"),
             ("batch_preview_set_property", "value"),
-            ("material_assign", "materialPath"), ("material_set_color", "path"), ("material_create", "savePath"),
+            ("material:assign", "materialPath"), ("material:patch", "path"), ("material:create", "savePath"),
             ("script_create", "scriptName"), ("script_create", "template"), ("script_create", "content"),
             // JSON payload shapes.
-            ("gameobject_create_batch", "items"), ("gameobject_set_transform_batch", "items"),
-            ("component_set_property_batch", "items"), ("batch_query_gameobjects", "queryJson"),
+            ("gameobject:create", "items"), ("gameobject:set_transform", "items"),
+            ("component:set", "items"), ("batch_query_gameobjects", "queryJson"),
             // Prefab/Scene/Asset/Animator/UI parameter semantics (round5 M9): locator precedence, value
             // encodings, enum allowed values and value-application order.
-            ("prefab_instantiate", "x"), ("prefab_set_property", "assetReferencePath"), ("prefab_set_property", "propertyName"),
+            ("prefab:instantiate", "x"), ("prefab_edit", "ops"), ("prefab_edit", "ops"),
             ("scene_load", "additive"), ("scene_save", "scenePath"), ("scene_screenshot", "maxDimension"), ("scene_unload", "sceneName"),
             ("asset_find", "searchFilter"), ("asset_import", "sourcePath"),
             ("animator_add_parameter", "paramType"), ("animator_set_parameter", "paramType"), ("animator_play", "stateName"),
@@ -57,8 +57,8 @@ namespace UnitySkills.Tests.Core
             ("ui_configure_selectable", "normalR"),
             // Agent-eval misuses: values outside the allowed set or format, and params guessed on skills that do not take them.
             ("console_get_logs", "type"), ("console_get_logs", "fromUtc"), ("console_get_logs", "toUtc"),
-            ("component_invoke_method", "executionMode"), ("component_get_properties", "componentType"),
-            ("asset_create_folder", "folderPath"), ("gameobject_find", "tag"),
+            ("component:invoke", "executionMode"), ("component:get", "componentType"),
+            ("asset_create_folder", "folderPath"), ("gameobject:find", "tag"),
             ("scene_get_hierarchy", "maxDepth"),
             ("hierarchy_describe", "maxDepth"), ("hierarchy_describe", "includeInactive"), ("hierarchy_describe", "maxItemsPerLevel"),
         };
@@ -88,7 +88,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void CuratedParameters_ReportADescription_OnBothWires()
         {
-            var names = string.Join(",", Curated.Select(c => c.Skill).Distinct(StringComparer.Ordinal));
+            var names = string.Join(",", Curated.Select(c => c.Skill.Split(':')[0]).Distinct(StringComparer.Ordinal));
             var issues = new List<string>();
 
             foreach (var wire in new[] { "", "&wire=v2" })
@@ -99,17 +99,33 @@ namespace UnitySkills.Tests.Core
 
                 foreach (var (skill, parameter) in Curated)
                 {
-                    if (!skills.TryGetValue(skill, out var entry))
+                    var parts = skill.Split(':');
+                    if (!skills.TryGetValue(parts[0], out var entry))
                     {
                         issues.Add($"schema{wire}: {skill} is not listed");
                         continue;
                     }
 
-                    var listed = ((JArray)entry["parameters"]).Cast<JObject>()
-                        .FirstOrDefault(p => (string)p["name"] == parameter);
+                    JToken listed;
+                    string description;
+                    if (parts.Length == 2)
+                    {
+                        var shared = entry["sharedParams"] as JObject;
+                        var actions = entry["actions"] as JObject;
+                        var action = actions?[parts[1]] as JObject;
+                        var parameters = action?["params"] as JObject;
+                        listed = shared?[parameter] ?? parameters?[parameter];
+                        description = (listed as JObject)?.Value<string>("desc");
+                    }
+                    else
+                    {
+                        listed = (entry["parameters"] as JArray)?.Cast<JObject>()
+                            .FirstOrDefault(p => (string)p["name"] == parameter);
+                        description = (string)listed?["description"];
+                    }
                     if (listed == null)
                         issues.Add($"schema{wire}: {skill} has no parameter '{parameter}'");
-                    else if (string.IsNullOrWhiteSpace((string)listed["description"]))
+                    else if (string.IsNullOrWhiteSpace(description))
                         issues.Add($"schema{wire}: {skill}.{parameter} carries no description");
                 }
             }

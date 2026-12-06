@@ -133,7 +133,7 @@ Get NavMesh build settings.
 **Returns:** `{ success, agentRadius, agentHeight, agentSlope, agentClimb }`
 
 ## Routing
-- NavMeshAgent or NavMeshObstacle properties beyond these skills → `component_add` / `component_set_property`.
+- NavMeshAgent or NavMeshObstacle properties beyond these skills → `component` (`action:"add"`) / `component` (`action:"set"`).
 - Path queries stay in this module (`navmesh_calculate_path`).
 
 **DO NOT** (common hallucinations):

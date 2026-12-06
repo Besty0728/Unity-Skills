@@ -28,11 +28,11 @@ namespace UnitySkills.Tests.Core
             SkillErrorCode.DryRunRequired.ToWireString(),
         };
 
-        private static readonly (string Skill, string Args)[] Probes =
+        private static readonly (string Skill, string Action, string Args)[] Probes =
         {
-            ("gameobject_find", "{\"name\":\"" + TargetName + "\"}"),
-            ("gameobject_set_active", "{\"name\":\"" + TargetName + "\",\"active\":true}"),
-            ("gameobject_delete", "{\"name\":\"" + VictimName + "\"}"),
+            ("gameobject", "find", "{\"action\":\"find\",\"name\":\"" + TargetName + "\"}"),
+            ("gameobject", "set_active", "{\"action\":\"set_active\",\"name\":\"" + TargetName + "\",\"active\":true}"),
+            ("gameobject", "delete", "{\"action\":\"delete\",\"name\":\"" + VictimName + "\"}"),
         };
 
         private ModePreferenceSnapshot _modePreferences;
@@ -80,14 +80,14 @@ namespace UnitySkills.Tests.Core
             foreach (SurfaceProfileKind profile in Enum.GetValues(typeof(SurfaceProfileKind)))
             foreach (SkillsOperatingMode mode in Enum.GetValues(typeof(SkillsOperatingMode)))
             foreach (var allowlisted in new[] { false, true })
-            foreach (var (skill, args) in Probes)
+            foreach (var (skill, action, args) in Probes)
             {
                 SkillsSurfaceProfile.Current = profile;
                 SkillsModeManager.CurrentMode = mode;
                 if (allowlisted)
-                    SkillsModeManager.AddToAllowlist(skill);
+                    SkillsModeManager.AddToAllowlist(skill, action);
                 else
-                    SkillsModeManager.RemoveFromAllowlist(skill);
+                    SkillsModeManager.RemoveFromAllowlist(skill, action);
                 FreshScene();
 
                 var preview = JObject.Parse(SkillRouter.DryRun(skill, args))["authorization"] as JObject;
@@ -95,7 +95,7 @@ namespace UnitySkills.Tests.Core
                 SkillsModeManager.ClearOneShotBypass();
                 cases++;
 
-                var label = $"{profile}/{mode}/{(allowlisted ? "allowlisted" : "not allowlisted")}/{skill}";
+                var label = $"{profile}/{mode}/{(allowlisted ? "allowlisted" : "not allowlisted")}/{skill}:{action}";
                 if (preview == null)
                 {
                     mismatches.Add($"{label}: the dryRun response has no authorization block");
@@ -130,20 +130,20 @@ namespace UnitySkills.Tests.Core
         {
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
-            SkillsModeManager.RemoveFromAllowlist("gameobject_delete");
+            SkillsModeManager.RemoveFromAllowlist("gameobject:delete");
             FreshScene();
-            var args = "{\"name\":\"" + VictimName + "\"}";
+            var args = "{\"action\":\"delete\",\"name\":\"" + VictimName + "\"}";
 
-            var executed = JObject.Parse(SkillRouter.Execute("gameobject_delete", args));
-            var preview = JObject.Parse(SkillRouter.DryRun("gameobject_delete", args))["authorization"];
+            var executed = JObject.Parse(SkillRouter.Execute("gameobject", args));
+            var preview = JObject.Parse(SkillRouter.DryRun("gameobject", args))["authorization"];
 
             Assert.That(executed.Value<string>("errorCode"), Is.EqualTo(SkillErrorCode.ModeForbidden.ToWireString()), executed.ToString());
             Assert.That(GameObject.Find(VictimName), Is.Not.Null);
             var hint = executed["details"]?["hint"]?.ToString();
-            Assert.That(hint, Does.Contain("Only the user can lift this").And.Contain("'gameobject_delete' to the Allowlist"));
+            Assert.That(hint, Does.Contain("Only the user can lift this").And.Contain("'gameobject:delete' to the Allowlist"));
             Assert.That(executed.Value<string>("error"), Does.Contain("allowlists"), "The message must not say Bypass is the only way.");
             Assert.That(preview?["blockedBy"]?.ToString(), Is.EqualTo(SkillErrorCode.ModeForbidden.ToWireString()));
-            Assert.That(preview?["hint"]?.ToString(), Does.Contain("'gameobject_delete' to the Allowlist"));
+            Assert.That(preview?["hint"]?.ToString(), Does.Contain("'gameobject:delete' to the Allowlist"));
         }
 
         private static void FreshScene()

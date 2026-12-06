@@ -236,7 +236,7 @@ namespace UnitySkills.Tests.OptionalPackages
         }
 
         /// <summary>A Main Camera with a CinemachineBrain, needed by every brain/blend skill under test.
-        /// component_add resolves "CinemachineBrain" by simple name, so this works unchanged on CM2 and CM3.</summary>
+        /// component:add resolves "CinemachineBrain" by simple name, so this works unchanged on CM2 and CM3.</summary>
         private static Component CreateMainCameraWithBrain()
         {
             var camGo = CreatePlain("R6MainCamera");
@@ -244,9 +244,9 @@ namespace UnitySkills.Tests.OptionalPackages
             camGo.AddComponent<Camera>();
             GameObjectFinder.InvalidateCache();
 
-            Ok(Run("component_add", new JObject { ["name"] = camGo.name, ["componentType"] = "CinemachineBrain" }));
+            Ok(Run("component", new JObject { ["action"] = "add", ["name"] = camGo.name, ["componentType"] = "CinemachineBrain" }));
             var brain = ComponentNamed(camGo, "CinemachineBrain");
-            Assert.That(brain, Is.Not.Null, "component_add should have attached a CinemachineBrain to the Main Camera.");
+            Assert.That(brain, Is.Not.Null, "component:add should have attached a CinemachineBrain to the Main Camera.");
             return brain;
         }
 

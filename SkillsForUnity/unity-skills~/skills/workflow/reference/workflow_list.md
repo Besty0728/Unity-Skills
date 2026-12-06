@@ -14,8 +14,8 @@ List recorded tasks, newest first, as compact text rows. Each tracked write is o
 ```
 s344 14:36:10 light_set_properties Sun (2)
 s343 14:35:58 light_create Sun (1)
-s342 14:31:02 material_set_color Floor (1) @Codex
-s341 14:28:11 gameobject_create_batch x12 (12)
+s342 14:31:02 material:patch Floor (1) @Codex
+s341 14:28:11 gameobject:create x12 (12)
 ```
 
 A task row is `id time skill target (changes)`, plus `@agent` when another agent made it; `xN` counts an `items` batch. A caller the server could not identify yet (a bare `curl` or Python client) is `unknown` until the process lookup answers. Undo a row with `workflow_undo_task {"taskId":"s344"}`, newest first: undoing an older task restores its objects over any later edit to them.

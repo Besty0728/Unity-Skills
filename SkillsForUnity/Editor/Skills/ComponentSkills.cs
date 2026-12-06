@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using UnityEditor;
+using System;
 using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
@@ -10,17 +11,24 @@ using Newtonsoft.Json.Linq;
 namespace UnitySkills
 {
     /// <summary>
-    /// Component management skills: add/remove components, read/write properties.
-    /// Supports locating targets by name / entityId / instanceId / path, with fairly thorough type conversion and reference resolution.
+    /// Unified Component skill (<c>component</c>): add, remove, list, inspect/read, set (reflection or
+    /// SerializedProperty), copy (standard or exact verified), toggle enabled, discover methods, and invoke
+    /// methods (single or <c>items</c> batch). Supports locating targets by entityId, legacy instanceId, path, or name.
     /// </summary>
     public static class ComponentSkills
     {
         // Also used by BatchSkills' set_property preview, which resolves members and values through the same helpers.
         internal const string PropertyValueNote = "Parsed per member type: vectors '1,2,3' or {\"x\":1,...}; Color 'r,g,b[,a]' (0-1), #RRGGBB or a name; enums by name; Quaternion 'x,y,z' = Euler degrees or 'x,y,z,w'; Rect 'x,y,w,h'; Bounds 'cx,cy,cz,sx,sy,sz' (center, size); LayerMask a layer name or integer bit mask; bool true/false/1/0/yes/no/on/off; AnimationCurve preset (linear, easeIn, easeOut, easeInOut, constant) or JSON {keys:[...]}. Omitted or 'null' = type default.";
-        internal const string PropertyNameNote = "C# property/field name (e.g. mass, isTrigger, a script field), exact then case-insensitive; list the valid names with component_get_properties (includePrivate=true for non-public fields). For m_* serialized paths use component_set_serialized_property.";
+        internal const string PropertyNameNote = "C# property/field name (e.g. mass, isTrigger, a script field), exact then case-insensitive; list valid names with component (action='get', includePrivate=true for non-public fields). Serialized m_* paths or nested paths auto-route to SerializedProperty (or pass serialized=true / propertyPath).";
         internal const string AssetReferenceNote = "Project asset path for an object-reference member (Material, Prefab, ScriptableObject...); takes precedence over referencePath/referenceName and value.";
+        private const string BatchItemsNote = "JSON array of per-action item objects. add/remove/set/copy/set_enabled run as all-or-nothing atomic batches; get_methods runs read-only per item; invoke starts non-atomic async jobs.";
 
-        private static readonly Dictionary<string, System.Type> _typeCache = new Dictionary<string, System.Type>();
+        private static readonly string[] ValidActions =
+        {
+            "add", "remove", "list", "get", "set", "copy", "set_enabled", "get_methods", "invoke"
+        };
+
+        private static readonly Dictionary<string, Type> _typeCache = new Dictionary<string, Type>();
 
         // Property / field lookup cache, avoids repeated reflection.
         // Note: not thread-safe — only ever accessed on the Unity main thread
@@ -60,16 +68,212 @@ namespace UnitySkills
             "Rewired.",
         };
 
-        [UnitySkill("component_add", "Add a component to a GameObject (supports name/entityId/instanceId/path). Works with Cinemachine, TextMeshPro, etc.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Create,
-            Tags = new[] { "add", "attach", "behaviour", "rigidbody", "collider", "script" },
-            Outputs = new[] { "gameObject", "instanceId", "component", "fullTypeName" },
-            RequiresInput = new[] { "gameObject" },
-            RequiredParams = new[] { "componentType" },
+        [UnitySkill("component",
+            "Manage components on a GameObject via action (add, remove, list, get, set, copy, set_enabled, get_methods, invoke). Locates targets by entityId > instanceId > path > name. Write actions accept an items JSON array for batching.",
+            Category = SkillCategory.Component,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
+            Tags = new[] { "component", "property", "serialized", "inspector", "behaviour", "method", "invoke", "batch" },
+            Outputs = new[] { "gameObject", "component", "fullTypeName" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path" },
             TracksWorkflow = true,
-            MutatesScene = true)]
-        public static object ComponentAdd(string name = null, int instanceId = 0, string path = null,
+            MutatesScene = true,
+            RiskLevel = "medium")]
+        [SkillAction("add",
+            "Attach a component to a GameObject (supports atomic items batch; works with Cinemachine, TextMeshPro, custom scripts).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "componentType", "items" },
+            RequiredParams = new[] { "componentType" },
+            RequiresInput = new[] { "gameObject", "component" },
+            Outputs = new[] { "gameObject", "entityId", "instanceId", "component", "fullTypeName" })]
+        [SkillAction("remove",
+            "Remove a component from a GameObject (NeverInSemi; blocks if required by another component; supports atomic items batch).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "high",
+            Params = new[] { "componentType", "componentIndex", "items" },
+            RequiredParams = new[] { "componentType" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "removed", "remainingOfType" })]
+        [SkillAction("list",
+            "List all components on a GameObject with types, enabled state, and optional key property summaries.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "includeProperties" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "entityId", "instanceId", "path", "componentCount", "components" })]
+        [SkillAction("get",
+            "Read public/private C# properties & fields (serialized=false) or Inspector SerializedProperties (serialized=true, includeHidden/includeChildren/limit). Omit componentType to list components.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "componentType", "serialized", "includePrivate", "includeChildren", "limit", "includeHidden", "includeProperties" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "component", "fullTypeName", "properties" })]
+        [SkillAction("set",
+            "Set a component property/field or Inspector SerializedProperty (auto-detects serialized paths or use serialized=true / propertyPath; supports scene/asset references, read-back, and atomic items batch).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "componentType", "propertyName", "propertyPath", "value", "serialized", "referencePath", "referenceName", "referenceInstanceId", "referenceEntityId", "assetPath", "objectType", "items" },
+            RequiredParams = new[] { "componentType" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "component", "valueSet" })]
+        [SkillAction("copy",
+            "Copy a component from source to target GameObject (set exact=true to verify every serialized Inspector field matches after paste; supports atomic items batch).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "sourceName", "sourceInstanceId", "sourcePath", "sourceEntityId", "targetName", "targetInstanceId", "targetPath", "targetEntityId", "componentType", "exact", "items" },
+            RequiredParams = new[] { "componentType" },
+            Outputs = new[] { "source", "target", "componentType" })]
+        [SkillAction("set_enabled",
+            "Enable or disable a Behaviour, Renderer, or Collider component (supports atomic items batch).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "componentType", "enabled", "items" },
+            RequiredParams = new[] { "componentType" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "componentType", "enabled" })]
+        [SkillAction("get_methods",
+            "Discover public/private/protected method signatures and exact parameterTypes for component or static C# calls (supports items batch).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "componentType", "isStatic", "includePrivate", "methodName", "assembly", "items" },
+            RequiredParams = new[] { "componentType" },
+            Outputs = new[] { "componentType", "methods" })]
+        [SkillAction("invoke",
+            "Invoke an exact component or static C# method as an async job (NeverInSemi; executionMode play|edit must match current Editor state; supports non-atomic items batch).",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            RiskLevel = "high", MutatesScene = true, MutatesAssets = true, MayEnterPlayMode = true, MayTriggerReload = true,
+            SupportsDryRun = true, SupportsBatchItems = true,
+            Params = new[] { "componentType", "methodName", "componentIndex", "isStatic", "parameterTypes", "genericTypeArguments", "arguments", "executionMode", "timeoutSeconds", "assembly", "items" },
+            RequiredParams = new[] { "componentType", "methodName" },
+            Outputs = new[] { "jobId", "kind", "waitUrl" })]
+        public static object Component(
+            [SkillParam("Action: add, remove, list, get, set, copy, set_enabled, get_methods, or invoke.")]
+            string action,
+            // Shared target locators
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            // Component type & index
             [SkillParam("Type name, simple or namespace-qualified (Rigidbody, BoxCollider, TMPro.TextMeshProUGUI, your script class); case-insensitive.")]
+            string componentType = null,
+            int componentIndex = 0,
+            // list / get params
+            bool includeProperties = false,
+            [SkillParam("When true on get/set, operate via Unity SerializedObject/SerializedProperty (m_* paths, nested structs, arrays). On set, serialized paths are also auto-detected when omitted.")]
+            bool serialized = false,
+            [SkillParam("Include non-public members (defaults to false on get, true on get_methods).")]
+            bool? includePrivate = null,
+            bool includeChildren = true,
+            [SkillParam("Max serialized properties listed by get(serialized=true), counted over every entry including nested children.")]
+            int limit = 200,
+            [SkillParam(SerializedPropertySkillUtility.IncludeHiddenNote)]
+            bool includeHidden = false,
+            // set params
+            [SkillParam(PropertyNameNote)] string propertyName = null,
+            [SkillParam("SerializedProperty path, e.g. m_Mass or m_Materials.Array.data[0]; a bare name also tries m_<Name>, _<name> and m_<name>.")]
+            string propertyPath = null,
+            [SkillParam(PropertyValueNote)] string value = null,
+            [SkillParam("Hierarchy path of a scene object for a GameObject/Transform/Component reference; overrides value.")]
+            string referencePath = null,
+            [SkillParam("Scene object name for a reference member; used when referencePath is omitted or misses.")]
+            string referenceName = null,
+            int referenceInstanceId = 0,
+            [SkillParam("entityId of the scene object (or of the exact component) for a reference member; outranks referencePath and referenceName.")]
+            string referenceEntityId = null,
+            [SkillParam(AssetReferenceNote)] string assetPath = null,
+            [SkillParam("Type bound for serialized object references: a scene reference is the GameObject unless this names a component (Transform, Rigidbody...); for assetPath an asset type (Material...).")]
+            string objectType = null,
+            // copy params
+            string sourceName = null, int sourceInstanceId = 0, string sourcePath = null, string sourceEntityId = null,
+            string targetName = null, int targetInstanceId = 0, string targetPath = null, string targetEntityId = null,
+            [SkillParam("When true on copy, verify every serialized Inspector field matches after pasting (returns verified and mismatchCount).")]
+            bool exact = false,
+            // set_enabled param
+            bool enabled = true,
+            // get_methods / invoke params
+            bool isStatic = false,
+            string methodName = null,
+            string assembly = null,
+            [SkillParam("Exact CLR parameter type JSON array string; required for overloaded methods (include '&' for ref/out).")]
+            string parameterTypes = null,
+            [SkillParam("JSON array string of CLR type names closing a generic method.")]
+            string genericTypeArguments = null,
+            [SkillParam("JSON array string of positional method arguments.")]
+            string arguments = null,
+            [SkillParam("'play' (default) or 'edit', lowercase, and it must equal the Editor's current state: 'play' only while in Play Mode, 'edit' only while stopped.")]
+            string executionMode = "play",
+            int timeoutSeconds = 30,
+            // Batch payload
+            [SkillParam(BatchItemsNote)]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            bool hasItems = !string.IsNullOrEmpty(items);
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "add":
+                    return hasItems
+                        ? ComponentAddBatch(items)
+                        : ComponentAdd(name, instanceId, path, componentType, entityId);
+
+                case "remove":
+                    return hasItems
+                        ? ComponentRemoveBatch(items)
+                        : ComponentRemove(name, instanceId, path, componentType, componentIndex, entityId);
+
+                case "list":
+                    return ComponentList(name, instanceId, path, includeProperties, entityId);
+
+                case "get":
+                    if (string.IsNullOrEmpty(componentType))
+                        return ComponentList(name, instanceId, path, includeProperties, entityId);
+                    return serialized
+                        ? ComponentGetSerializedProperties(name, instanceId, path, componentType, includeChildren, limit, includeHidden, entityId)
+                        : ComponentGetProperties(name, instanceId, path, componentType, includePrivate ?? false, entityId);
+
+                case "set":
+                    return hasItems
+                        ? ComponentSetBatch(items)
+                        : ComponentSet(name, instanceId, path, componentType, propertyName, propertyPath, value,
+                            serialized, referencePath, referenceName, referenceInstanceId, referenceEntityId,
+                            assetPath, objectType, entityId);
+
+                case "copy":
+                    if (hasItems) return ComponentCopyBatch(items);
+                    var (sName, sInstanceId, sPath, sEntityId) = ResolveSourceLocator(
+                        sourceName, sourceInstanceId, sourcePath, sourceEntityId,
+                        name, instanceId, path, entityId);
+                    return exact
+                        ? ComponentCopyExact(sName, sInstanceId, sPath, targetName, targetInstanceId, targetPath, componentType, sEntityId, targetEntityId)
+                        : ComponentCopy(sName, sInstanceId, sPath, targetName, targetInstanceId, targetPath, componentType, sEntityId, targetEntityId);
+
+                case "set_enabled":
+                    return hasItems
+                        ? ComponentSetEnabledBatch(items)
+                        : ComponentSetEnabled(name, instanceId, path, componentType, enabled, entityId);
+
+                case "get_methods":
+                    return hasItems
+                        ? ComponentGetMethodsBatch(items)
+                        : ComponentGetMethods(componentType, isStatic, includePrivate ?? true, methodName, assembly);
+
+                case "invoke":
+                    return hasItems
+                        ? ComponentInvokeMethodBatch(items)
+                        : ComponentInvokeMethod(componentType, methodName, name, instanceId, path, componentIndex,
+                            isStatic, parameterTypes, genericTypeArguments, arguments, executionMode, timeoutSeconds, assembly, entityId);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidActions);
+            }
+        }
+
+        // ============================================================
+        // Action implementations (non-skill C# helpers)
+        // ============================================================
+
+        public static object ComponentAdd(string name = null, int instanceId = 0, string path = null,
             string componentType = null, string entityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object err) return err;
@@ -79,7 +283,8 @@ namespace UnitySkills
 
             var type = FindComponentType(componentType);
             if (type == null)
-                return new { 
+                return new
+                {
                     error = $"Component type not found: {componentType}",
                     hint = "Try using full type name like 'CinemachineVirtualCamera' or 'Unity.Cinemachine.CinemachineCamera'",
                     availableTypes = GetSimilarTypes(componentType)
@@ -87,7 +292,8 @@ namespace UnitySkills
 
             // Component doesn't allow multiple instances — skip adding if it already exists.
             if (go.GetComponent(type) != null && !AllowMultiple(type))
-                return new { 
+                return new
+                {
                     warning = $"Component {type.Name} already exists on {go.name}",
                     gameObject = go.name,
                     entityId = UnityObjectIdUtility.GetEntityId(go),
@@ -100,13 +306,12 @@ namespace UnitySkills
             var comp = Undo.AddComponent(go, type);
 
             if (WorkflowManager.IsRecording)
-            {
                 WorkflowManager.SnapshotCreatedComponent(comp);
-            }
 
             EditorUtility.SetDirty(go);
 
-            return new {
+            return new
+            {
                 success = true,
                 gameObject = go.name,
                 entityId = UnityObjectIdUtility.GetEntityId(go),
@@ -116,21 +321,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("component_add_batch", "Add components to multiple GameObjects. items: JSON array of {name, componentType, path, entityId}",
-            Category = SkillCategory.Component, Operation = SkillOperation.Create,
-            Tags = new[] { "add", "attach", "behaviour", "batch" },
-            // The keys declared here are for the outer batch envelope, not the per-item keys inside results[].
-            // Declaring an inner-item key here would make /skills/chain think this skill produces a top-level
-            // `component`, so it would be fed as input to a later step — which would never actually see it.
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            // "gameObject" enforced nothing here: the skill's sole real parameter is "items" (the per-item
-            // locators live inside the array), and BatchExecutor.Execute already rejects a null/empty items
-            // string with a structured error - "items" is the truthful, literal-name declaration.
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object ComponentAddBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, componentType}.")]
-            string items)
+        public static object ComponentAddBatch(string items)
         {
             return BatchExecutor.Execute<BatchAddComponentItem>(items, item =>
             {
@@ -154,7 +345,7 @@ namespace UnitySkills
                     WorkflowManager.SnapshotCreatedComponent(comp);
 
                 EditorUtility.SetDirty(go);
-                return new { target = go.name, success = true, component = type.Name };
+                return new { target = go.name, entityId = UnityObjectIdUtility.GetEntityId(go), success = true, component = type.Name, fullTypeName = type.FullName };
             }, item => item.name ?? item.path ?? item.entityId, atomic: true);
         }
 
@@ -167,15 +358,6 @@ namespace UnitySkills
             public string componentType { get; set; }
         }
 
-        [UnitySkill("component_remove", "Remove a component from a GameObject (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.Component, Operation = SkillOperation.Delete,
-            Tags = new[] { "remove", "detach", "destroy" },
-            Outputs = new[] { "gameObject", "removed", "remainingOfType" },
-            RequiresInput = new[] { "gameObject", "component" },
-            RequiredParams = new[] { "componentType" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesScene = true,
-            RiskLevel = "medium")]
         public static object ComponentRemove(string name = null, int instanceId = 0, string path = null, string componentType = null, int componentIndex = 0, string entityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object err) return err;
@@ -199,7 +381,8 @@ namespace UnitySkills
 
             var requiredBy = FindBlockingDependents(go, new[] { comp });
             if (requiredBy.Length > 0)
-                return new {
+                return new
+                {
                     error = $"Cannot remove {componentType} - required by: {string.Join(", ", requiredBy)}",
                     hint = "Remove dependent components first",
                     errorCode = SkillParamUtil.SemanticInvalidCode,
@@ -214,17 +397,7 @@ namespace UnitySkills
             return new { success = true, gameObject = go.name, removed = type.Name, remainingOfType = go.GetComponents(type).Length };
         }
 
-        [UnitySkill("component_remove_batch", "Remove components from multiple GameObjects. items: JSON array of {name, componentType, path, entityId, componentIndex}",
-            Category = SkillCategory.Component, Operation = SkillOperation.Delete,
-            Tags = new[] { "remove", "detach", "destroy", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesScene = true,
-            RiskLevel = "medium")]
-        public static object ComponentRemoveBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, componentType, componentIndex?}; without componentIndex every component of that type is removed; a component another one still needs is refused (as component_remove).")]
-            string items)
+        public static object ComponentRemoveBatch(string items)
         {
             return BatchExecutor.Execute<BatchRemoveComponentItem>(items, item =>
             {
@@ -283,13 +456,6 @@ namespace UnitySkills
             public int? componentIndex { get; set; }
         }
 
-        [UnitySkill("component_list", "List all components on a GameObject with detailed info (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.Component, Operation = SkillOperation.Query,
-            Tags = new[] { "list", "inspect", "enumerate" },
-            Outputs = new[] { "gameObject", "instanceId", "path", "components" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ComponentList(string name = null, int instanceId = 0, string path = null, bool includeProperties = false, string entityId = null)
         {
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
@@ -297,18 +463,16 @@ namespace UnitySkills
 
             var components = go.GetComponents<Component>()
                 .Where(c => c != null)
-                .Select(c => {
+                .Select(c =>
+                {
                     var info = new Dictionary<string, object>
                     {
                         { "type", c.GetType().Name },
                         { "fullType", c.GetType().FullName },
                     };
 
-                    // Behaviour, Renderer, and Collider/Collider2D each declare their own `enabled`
-                    // (the latter two don't inherit from Behaviour), so each type must be checked individually:
-                    // casting only to Behaviour would miss them and fall back to a default of true, reporting a
-                    // Renderer/Collider that was disabled via component_set_enabled as enabled:true. Types with
-                    // no concept of `enabled` (e.g. Transform) simply omit the field rather than guessing.
+                    // Behaviour, Renderer, and Collider/Collider2D each declare their own `enabled`.
+                    // Types with no concept of `enabled` (e.g. Transform) omit the field rather than guessing.
                     if (c is Behaviour behaviour)
                         info["enabled"] = behaviour.enabled;
                     else if (c is Renderer renderer)
@@ -324,12 +488,13 @@ namespace UnitySkills
                         if (props.Any())
                             info["keyProperties"] = props;
                     }
-                    
+
                     return info;
                 })
                 .ToArray();
 
-            return new {
+            return new
+            {
                 gameObject = go.name,
                 entityId = UnityObjectIdUtility.GetEntityId(go),
                 instanceId = UnityObjectIdUtility.GetObjectId(go),
@@ -339,25 +504,154 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("component_set_property", "Set a property/field on a component. Supports Vector2/3/4, Color, scene references by name/path, project assets by assetPath. Vector and Color values accept both the comma form (\"1,2,3\") and the JSON object form ({\"x\":1,\"y\":2,\"z\":3} / {\"r\":1,\"g\":0,\"b\":0,\"a\":1}); Color also accepts #RRGGBB and named colours. In the object form every vector component is required (a partial {\"y\":2} is rejected, not zero-filled); Color's \"a\" may be omitted and defaults to 1. valueSet is read back from the component after the write, in a round-trippable form; valueRequested is added only when the stored value differs (clamped, normalised or wrapped by the setter). component/property report the resolved type and member names.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Modify,
-            Tags = new[] { "property", "field", "value", "reference" },
-            Outputs = new[] { "gameObject", "component", "property", "valueSet", "valueType", "fullTypeName" },
-            RequiresInput = new[] { "gameObject", "component" },
-            RequiredParams = new[] { "componentType", "propertyName" },
-            TracksWorkflow = true, MutatesScene = true)]
+        /// <summary>
+        /// Unified single-component setter routing between reflection (C# member name) and SerializedProperty
+        /// (explicit <paramref name="serialized"/>, <paramref name="propertyPath"/>, or auto-detected serialized path).
+        /// </summary>
+        internal static object ComponentSet(
+            string name = null, int instanceId = 0, string path = null,
+            string componentType = null, string propertyName = null, string propertyPath = null,
+            string value = null, bool serialized = false,
+            string referencePath = null, string referenceName = null, int referenceInstanceId = 0, string referenceEntityId = null,
+            string assetPath = null, string objectType = null, string entityId = null)
+        {
+            if (Validate.Required(componentType, "componentType") is object typeErr) return typeErr;
+
+            string effectiveSerializedPath = !string.IsNullOrEmpty(propertyPath) ? propertyPath : propertyName;
+            if (string.IsNullOrEmpty(propertyName) && string.IsNullOrEmpty(propertyPath))
+                return Validate.Required(null, serialized ? "propertyPath" : "propertyName");
+
+            if (serialized || (!string.IsNullOrEmpty(propertyPath) && string.IsNullOrEmpty(propertyName)))
+            {
+                return ComponentSetSerializedProperty(
+                    name, instanceId, path, componentType, effectiveSerializedPath, value,
+                    referenceName, referenceInstanceId, referencePath, assetPath, objectType,
+                    entityId: entityId, referenceEntityId: referenceEntityId);
+            }
+
+            // Auto-detect: prefer C# reflection for ordinary member names, but route cleanly to SerializedProperty
+            // when objectType/referenceInstanceId is supplied or when reflection finds no member and SerializedObject does.
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
+            if (error != null) return error;
+
+            var type = FindComponentType(componentType);
+            if (type == null)
+                return new { error = $"Component type not found: {componentType}" };
+
+            var comp = go.GetComponent(type);
+            if (comp == null)
+                return new { error = $"Component not found: {componentType}" };
+
+            bool preferSerialized = !string.IsNullOrEmpty(objectType) || referenceInstanceId != 0 ||
+                                    propertyName.IndexOf('.') >= 0 || propertyName.IndexOf('[') >= 0;
+            if (preferSerialized)
+            {
+                var probeSo = new SerializedObject(comp);
+                probeSo.Update();
+                if (SerializedPropertySkillUtility.FindProperty(probeSo, propertyName) != null)
+                {
+                    return ComponentSetSerializedProperty(
+                        name, instanceId, path, componentType, propertyName, value,
+                        referenceName, referenceInstanceId, referencePath, assetPath, objectType,
+                        entityId: entityId, referenceEntityId: referenceEntityId);
+                }
+            }
+
+            var (prop, field) = FindMember(type, propertyName);
+            if (prop != null || field != null)
+            {
+                return ComponentSetProperty(
+                    name, instanceId, path, componentType, propertyName, value,
+                    referencePath, referenceName, assetPath, entityId, referenceEntityId);
+            }
+
+            // Reflection missed: auto-detect whether propertyName resolves as a SerializedProperty (e.g. m_Mass).
+            var autoSo = new SerializedObject(comp);
+            autoSo.Update();
+            if (SerializedPropertySkillUtility.FindProperty(autoSo, propertyName) != null)
+            {
+                return ComponentSetSerializedProperty(
+                    name, instanceId, path, componentType, propertyName, value,
+                    referenceName, referenceInstanceId, referencePath, assetPath, objectType,
+                    entityId: entityId, referenceEntityId: referenceEntityId);
+            }
+
+            return new
+            {
+                error = $"Property/field not found: {propertyName}",
+                availableProperties = GetAvailableProperties(type)
+            };
+        }
+
+        internal static object ComponentSetBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchSetComponentItem>(items, item =>
+            {
+                if (Validate.Required(item.componentType, "componentType") is object typeErr) return typeErr;
+
+                bool explicitSerialized = item.serialized == true ||
+                    (!string.IsNullOrEmpty(item.propertyPath) && string.IsNullOrEmpty(item.propertyName));
+                if (string.IsNullOrEmpty(item.propertyName) && string.IsNullOrEmpty(item.propertyPath))
+                    return Validate.Required(null, explicitSerialized ? "propertyPath" : "propertyName");
+
+                string valStr = FormatBatchValue(item.value);
+                var result = ComponentSet(
+                    item.name, item.instanceId, item.path,
+                    item.componentType, item.propertyName, item.propertyPath, valStr,
+                    item.serialized == true,
+                    item.referencePath, item.referenceName, item.referenceInstanceId, item.referenceEntityId,
+                    item.assetPath, item.objectType, item.entityId);
+
+                if (SkillResultHelper.TryGetError(result, out var errMsg))
+                {
+                    var target = item.name ?? item.path ?? item.entityId;
+                    if (SkillResultHelper.TryGetMemberValue(result, "errorCode", out var errCode) && errCode != null)
+                        return new { error = errMsg, errorCode = errCode, target };
+                    return new { error = errMsg, target };
+                }
+
+                // Preserve `target` in batch item responses for parity with legacy batch results.
+                if (result is Dictionary<string, object> dict && !dict.ContainsKey("target") &&
+                    dict.TryGetValue("gameObject", out var goName))
+                {
+                    dict["target"] = goName;
+                }
+                return result;
+            }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(), atomic: true);
+        }
+
+        private static string FormatBatchValue(object value)
+        {
+            if (value == null) return null;
+            if (value is JToken token)
+                return token.Type == JTokenType.String ? token.Value<string>() : token.ToString(Formatting.None);
+            return SkillParamUtil.FormatScalarR(value);
+        }
+
+        private class BatchSetComponentItem
+        {
+            public string name { get; set; }
+            public string entityId { get; set; }
+            public int instanceId { get; set; }
+            public string path { get; set; }
+            public string componentType { get; set; }
+            public string propertyName { get; set; }
+            public string propertyPath { get; set; }
+            public bool? serialized { get; set; }
+            public object value { get; set; }
+            public string referencePath { get; set; }
+            public string referenceName { get; set; }
+            public int referenceInstanceId { get; set; }
+            public string referenceEntityId { get; set; }
+            public string assetPath { get; set; }
+            public string objectType { get; set; }
+        }
+
         public static object ComponentSetProperty(
             string name = null, int instanceId = 0, string path = null,
-            string componentType = null,
-            [SkillParam(PropertyNameNote)] string propertyName = null,
-            [SkillParam(PropertyValueNote)] string value = null,
-            [SkillParam("Hierarchy path of a scene object for a GameObject/Transform/Component member (its component of the member's type is used); overrides value.")]
-            string referencePath = null,
-            [SkillParam("Scene object name for a reference member; used when referencePath is omitted or misses.")]
-            string referenceName = null,
-            [SkillParam(AssetReferenceNote)] string assetPath = null, string entityId = null,
-            [SkillParam("entityId of the scene object (or of the exact component) for a reference member; outranks referencePath and referenceName.")]
-            string referenceEntityId = null)
+            string componentType = null, string propertyName = null, string value = null,
+            string referencePath = null, string referenceName = null,
+            string assetPath = null, string entityId = null, string referenceEntityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object typeErr) return typeErr;
             if (Validate.Required(propertyName, "propertyName") is object propErr) return propErr;
@@ -368,7 +662,7 @@ namespace UnitySkills
             var type = FindComponentType(componentType);
             if (type == null)
                 return new { error = $"Component type not found: {componentType}" };
-                
+
             var comp = go.GetComponent(type);
             if (comp == null)
                 return new { error = $"Component not found: {componentType}" };
@@ -376,7 +670,8 @@ namespace UnitySkills
             var (prop, field) = FindMember(type, propertyName);
 
             if (prop == null && field == null)
-                return new {
+                return new
+                {
                     error = $"Property/field not found: {propertyName}",
                     availableProperties = GetAvailableProperties(type)
                 };
@@ -446,23 +741,13 @@ namespace UnitySkills
                     parameter = "value",
                 };
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
-                return new {
-                    error = ex.Message,
-                };
+                return new { error = ex.Message };
             }
         }
 
-        [UnitySkill("component_set_property_batch","Set properties on multiple components (Efficient). items: JSON array of {name, entityId, componentType, propertyName, value, referencePath, referenceName, referenceEntityId, assetPath}",
-            Category = SkillCategory.Component, Operation = SkillOperation.Modify,
-            Tags = new[] { "property", "field", "value", "reference", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object ComponentSetPropertyBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, componentType, propertyName, value?, referencePath?, referenceName?, referenceEntityId?, assetPath?}; value may be a string, number, bool or JSON object/array.")]
-            string items)
+        public static object ComponentSetPropertyBatch(string items)
         {
             return BatchExecutor.Execute<BatchSetPropertyItem>(items, item =>
             {
@@ -505,21 +790,7 @@ namespace UnitySkills
                 }
                 else
                 {
-                    // Newtonsoft parses JSON numbers back into double/long; calling ToString() directly would
-                    // follow the editor's locale — on a machine using a comma as decimal separator, 1.5 becomes
-                    // "1,5", which ConvertValue (parsing with invariant culture) can't read back. Nested objects
-                    // / arrays are re-serialized so a form like {"x":..,"y":..} reaches ConvertValue unchanged.
-                    string valStr;
-                    if (item.value == null)
-                        valStr = null;
-                    else if (item.value is JToken token)
-                        valStr = token.Type == JTokenType.String
-                            ? token.Value<string>()
-                            : token.ToString(Formatting.None);
-                    else
-                        valStr = SkillParamUtil.FormatScalarR(item.value);
-
-                    converted = ConvertValue(valStr, targetType);
+                    converted = ConvertValue(FormatBatchValue(item.value), targetType);
                 }
 
                 bool viaProperty = prop != null && prop.CanWrite;
@@ -550,21 +821,10 @@ namespace UnitySkills
             }, item => item.name ?? item.path ?? item.entityId, atomic: true);
         }
 
-        [UnitySkill("component_get_serialized_properties", "List the Inspector serialized properties of a component via SerializedObject (propertyPath, type, value; nested fields and array elements too), up to limit. There is no propertyPath filter or single-property getter: read the entry you need from the list, and pass its propertyPath to component_set_serialized_property to change it.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Query,
-            Tags = new[] { "serialized", "inspector", "property", "field" },
-            Outputs = new[] { "gameObject", "component", "properties" },
-            RequiresInput = new[] { "gameObject", "component" },
-            RequiredParams = new[] { "componentType" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ComponentGetSerializedProperties(
             string name = null, int instanceId = 0, string path = null,
             string componentType = null, bool includeChildren = true,
-            [SkillParam("Max properties listed, counted over every entry including nested children.")]
-            int limit = 200,
-            [SkillParam(SerializedPropertySkillUtility.IncludeHiddenNote)]
-            bool includeHidden = false, string entityId = null)
+            int limit = 200, bool includeHidden = false, string entityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object reqErr) return reqErr;
 
@@ -587,24 +847,11 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("component_set_serialized_property", "Set an Inspector serialized property on a component by propertyPath. Supports nested fields, arrays/lists, object references, vectors, colors, enums, and primitives.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Modify,
-            Tags = new[] { "serialized", "inspector", "property", "field", "reference" },
-            Outputs = new[] { "gameObject", "component", "propertyPath", "valueSet" },
-            RequiresInput = new[] { "gameObject", "component" },
-            RequiredParams = new[] { "componentType", "propertyPath" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object ComponentSetSerializedProperty(
             string name = null, int instanceId = 0, string path = null,
-            string componentType = null,
-            [SkillParam("SerializedProperty path, e.g. m_Mass or m_Materials.Array.data[0]; a bare name also tries m_<Name>, _<name> and m_<name>.")]
-            string propertyPath = null,
-            [SkillParam("Integer (LayerMask = bit mask), bool true/false/1/0/yes/no/on/off, enum name or display name ('A,B' for flags) or number (0..n-1 = member index, warned when it differs from the value; larger = raw value/bitmask), vectors/Color as in component_set_property; omitted/'null' clears an object reference.")]
-            string value = null,
+            string componentType = null, string propertyPath = null, string value = null,
             string referenceName = null, int referenceInstanceId = 0, string referencePath = null,
-            string assetPath = null,
-            [SkillParam("Type bound for object references: a scene reference is the GameObject unless this names a component (Transform, Rigidbody...); for assetPath an asset type (Material...).")]
-            string objectType = null, string entityId = null, string referenceEntityId = null)
+            string assetPath = null, string objectType = null, string entityId = null, string referenceEntityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object reqErr1) return reqErr1;
             if (Validate.Required(propertyPath, "propertyPath") is object reqErr2) return reqErr2;
@@ -660,15 +907,7 @@ namespace UnitySkills
             return response;
         }
 
-        [UnitySkill("component_set_serialized_property_batch", "Set Inspector serialized properties on multiple components. items: JSON array of {name, instanceId, path, entityId, componentType, propertyPath, value, referenceName, referenceInstanceId, referencePath, referenceEntityId, assetPath, objectType}",
-            Category = SkillCategory.Component, Operation = SkillOperation.Modify,
-            Tags = new[] { "serialized", "inspector", "property", "field", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object ComponentSetSerializedPropertyBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, componentType, propertyPath, value?, referenceName?, referenceInstanceId?, referencePath?, referenceEntityId?, assetPath?, objectType?}; value is a string, e.g. \"1,2,3\".")]
-            string items)
+        public static object ComponentSetSerializedPropertyBatch(string items)
         {
             return BatchExecutor.Execute<BatchSetSerializedPropertyItem>(items, item =>
             {
@@ -678,9 +917,7 @@ namespace UnitySkills
                     item.referenceName, item.referenceInstanceId, item.referencePath,
                     item.assetPath, item.objectType, entityId: item.entityId, referenceEntityId: item.referenceEntityId);
                 if (SkillResultHelper.TryGetError(result, out var error))
-                {
                     return new { error = error, target = item.name ?? item.path ?? item.entityId };
-                }
                 return result;
             }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(), atomic: true);
         }
@@ -717,22 +954,12 @@ namespace UnitySkills
             public string objectType { get; set; }
         }
 
-        [UnitySkill("component_get_methods", "Discover public/private/protected method signatures and exact parameterTypes for component or static C# calls.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Query,
-            Tags = new[] { "method", "reflection", "signature", "runtime" }, Outputs = new[] { "componentType", "methods" },
-            RequiredParams = new[] { "componentType" }, ReadOnly = true, Mode = SkillMode.SemiAuto)]
         public static object ComponentGetMethods(string componentType, bool isStatic = false, bool includePrivate = true, string methodName = null, string assembly = null)
         {
             return ComponentInvocationService.GetMethods(componentType, isStatic, includePrivate, methodName, assembly);
         }
 
-        [UnitySkill("component_get_methods_batch", "Discover method signatures for JSON items containing componentType, isStatic, includePrivate, methodName, assembly.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Query,
-            Tags = new[] { "method", "reflection", "batch" }, Outputs = new[] { "results" },
-            RequiredParams = new[] { "items" }, ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ComponentGetMethodsBatch(
-            [SkillParam("JSON array of {componentType, isStatic? (default false), includePrivate? (default true), methodName?, assembly?}, each as in component_get_methods.")]
-            string items)
+        public static object ComponentGetMethodsBatch(string items)
         {
             return BatchExecutor.Execute<MethodDiscoveryItem>(items, item => ComponentGetMethods(item.componentType, item.isStatic, item.includePrivate, item.methodName, item.assembly), item => item.componentType);
         }
@@ -744,43 +971,36 @@ namespace UnitySkills
             public bool includePrivate = true;
         }
 
-        [UnitySkill("component_invoke_method", "Invoke an exact component or static C# method once as a job. Supports arguments, parameterTypes, genericTypeArguments; executionMode (play|edit) must match the current Editor mode and defaults to play. No Undo or atomicity guarantee.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Execute,
-            Tags = new[] { "method", "invoke", "runtime", "job" }, Outputs = new[] { "jobId", "kind", "waitUrl" },
-            RequiredParams = new[] { "componentType", "methodName" }, RiskLevel = "high", MutatesScene = true, MutatesAssets = true, MayEnterPlayMode = true, MayTriggerReload = true, SupportsDryRun = true)]
         public static object ComponentInvokeMethod(string componentType, string methodName, string name = null, int instanceId = 0,
             string path = null, int componentIndex = 0, bool isStatic = false, string parameterTypes = null,
             string genericTypeArguments = null, string arguments = null,
-            [SkillParam("'play' (default) or 'edit', lowercase, and it must equal the Editor's current state: 'play' only while in Play Mode, 'edit' only while stopped. In Edit Mode pass 'edit'; a mismatch is rejected.")]
             string executionMode = "play", int timeoutSeconds = 30, string assembly = null, string entityId = null)
         {
-            return ComponentInvocationService.Start(new ComponentInvocationService.Request { componentType = componentType, methodName = methodName,
-                name = name, instanceId = instanceId, path = path, entityId = entityId, componentIndex = componentIndex, isStatic = isStatic,
-                parameterTypes = parameterTypes, genericTypeArguments = genericTypeArguments, arguments = arguments,
-                executionMode = executionMode, timeoutSeconds = timeoutSeconds, assembly = assembly });
+            return ComponentInvocationService.Start(new ComponentInvocationService.Request
+            {
+                componentType = componentType,
+                methodName = methodName,
+                name = name,
+                instanceId = instanceId,
+                path = path,
+                entityId = entityId,
+                componentIndex = componentIndex,
+                isStatic = isStatic,
+                parameterTypes = parameterTypes,
+                genericTypeArguments = genericTypeArguments,
+                arguments = arguments,
+                executionMode = executionMode,
+                timeoutSeconds = timeoutSeconds,
+                assembly = assembly
+            });
         }
 
-        [UnitySkill("component_invoke_method_batch", "Accept independent method invocation jobs from JSON items. Each item uses component_invoke_method parameters; accepted jobs are non-atomic and cannot be rolled back.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Execute,
-            Tags = new[] { "method", "invoke", "runtime", "batch", "job" }, Outputs = new[] { "results" },
-            RequiredParams = new[] { "items" }, RiskLevel = "high", MutatesScene = true, MutatesAssets = true, MayEnterPlayMode = true, MayTriggerReload = true, SupportsDryRun = true)]
-        public static object ComponentInvokeMethodBatch(
-            [SkillParam("JSON array of {componentType, methodName, name|path|instanceId|entityId? (instance calls), componentIndex?, isStatic?, parameterTypes?, genericTypeArguments?, arguments?, executionMode? (play|edit, default play), timeoutSeconds? (1-600, default 30), assembly?}, each as in component_invoke_method; parameterTypes, genericTypeArguments and arguments are JSON-array strings.")]
-            string items)
+        public static object ComponentInvokeMethodBatch(string items)
         {
             return BatchExecutor.Execute<ComponentInvocationService.Request>(items, ComponentInvocationService.Start, item => item.componentType + "." + item.methodName, atomic: false);
         }
 
-        [UnitySkill("component_get_properties", "Get all properties and fields of a component with types and current values (supports name/entityId/instanceId/path). These names are what component_set_property takes as propertyName; includePrivate=true adds non-public members.",
-            Category = SkillCategory.Component, Operation = SkillOperation.Query,
-            Tags = new[] { "property", "field", "inspect", "reflection" },
-            Outputs = new[] { "gameObject", "component", "properties", "fields" },
-            RequiresInput = new[] { "gameObject", "component" },
-            RequiredParams = new[] { "componentType" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ComponentGetProperties(string name = null, int instanceId = 0, string path = null,
-            [SkillParam("Type name of a component the object already has, as in component_add; with several of that type the first is read.")]
             string componentType = null, bool includePrivate = false, string entityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object err) return err;
@@ -791,7 +1011,7 @@ namespace UnitySkills
             var type = FindComponentType(componentType);
             if (type == null)
                 return new { error = $"Component type not found: {componentType}" };
-                
+
             var comp = go.GetComponent(type);
             if (comp == null)
                 return new { error = $"Component not found: {componentType}" };
@@ -804,16 +1024,17 @@ namespace UnitySkills
                 .Where(p => p.CanRead && !p.GetIndexParameters().Any())
                 .Select(p =>
                 {
-                    try 
-                    { 
+                    try
+                    {
                         var val = ReadPropertyValueSafely(comp, p);
-                        return new { 
-                            name = p.Name, 
-                            type = p.PropertyType.Name, 
+                        return new
+                        {
+                            name = p.Name,
+                            type = p.PropertyType.Name,
                             fullType = p.PropertyType.FullName,
                             value = FormatValue(val),
                             canWrite = p.CanWrite
-                        }; 
+                        };
                     }
                     catch { return new { name = p.Name, type = p.PropertyType.Name, fullType = p.PropertyType.FullName, value = "(error reading)", canWrite = p.CanWrite }; }
                 })
@@ -822,24 +1043,26 @@ namespace UnitySkills
             var fields = type.GetFields(bindingFlags)
                 .Select(f =>
                 {
-                    try 
-                    { 
+                    try
+                    {
                         var val = f.GetValue(comp);
-                        return new { 
-                            name = f.Name, 
-                            type = f.FieldType.Name, 
+                        return new
+                        {
+                            name = f.Name,
+                            type = f.FieldType.Name,
                             fullType = f.FieldType.FullName,
                             value = FormatValue(val),
                             isSerializable = f.IsPublic || f.GetCustomAttribute<SerializeField>() != null
-                        }; 
+                        };
                     }
                     catch { return new { name = f.Name, type = f.FieldType.Name, fullType = f.FieldType.FullName, value = "(error reading)", isSerializable = false }; }
                 })
                 .ToArray();
 
-            return new { 
-                gameObject = go.name, 
-                component = componentType, 
+            return new
+            {
+                gameObject = go.name,
+                component = componentType,
                 fullTypeName = type.FullName,
                 properties = props,
                 fields = fields
@@ -884,9 +1107,9 @@ namespace UnitySkills
                     return (requestedText, null, false);
 
                 var storedText = FormatValue(stored);
-                return (storedText, string.Equals(storedText, requestedText, System.StringComparison.Ordinal) ? null : requestedText, true);
+                return (storedText, string.Equals(storedText, requestedText, StringComparison.Ordinal) ? null : requestedText, true);
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
                 SkillsLogger.LogVerbose($"Read-back of {comp.GetType().Name}.{prop?.Name ?? field?.Name} failed: {ex.Message}");
                 return (requestedText, null, false);
@@ -894,21 +1117,21 @@ namespace UnitySkills
         }
 
         #region Type Finding (Enhanced for Third-Party)
-        
+
         /// <summary>
         /// Searches broadly across namespaces for a component type, so it can hit common plugins like Cinemachine and TextMeshPro.
         /// </summary>
-        public static System.Type FindComponentType(string name)
+        public static Type FindComponentType(string name)
         {
             if (string.IsNullOrEmpty(name)) return null;
 
             if (_typeCache.TryGetValue(name, out var cached))
                 return cached;
 
-            System.Type result = null;
+            Type result = null;
 
             // 1. First try it as-is as a fully-qualified name.
-            result = System.Type.GetType(name);
+            result = Type.GetType(name);
             if (result != null && typeof(Component).IsAssignableFrom(result))
             {
                 CacheType(name, result);
@@ -932,28 +1155,27 @@ namespace UnitySkills
             // 4. Fallback: scan all loaded assemblies by simple name (slowest, but broadest coverage).
             result = SkillsCommon.GetAllLoadedTypes()
                 .FirstOrDefault(t =>
-                    (t.Name.Equals(simpleName, System.StringComparison.OrdinalIgnoreCase) ||
+                    (t.Name.Equals(simpleName, StringComparison.OrdinalIgnoreCase) ||
                      t.FullName == name) &&
                     typeof(Component).IsAssignableFrom(t));
 
             if (result != null)
-            {
                 CacheType(name, result);
-            }
 
             return result;
         }
 
-        private static void CacheType(string name, System.Type type)
+        private static void CacheType(string name, Type type)
         {
             if (_typeCache.Count > 5000) _typeCache.Clear();
             _typeCache[name] = type;
         }
 
-        private static System.Type TryGetTypeFromAssemblies(string fullName)
+        private static Type TryGetTypeFromAssemblies(string fullName)
         {
             // Only search these common assemblies, to avoid a full scan.
-            var assemblyNames = new[] {
+            var assemblyNames = new[]
+            {
                 "UnityEngine",
                 "UnityEngine.UI",
                 "UnityEngine.CoreModule",
@@ -969,7 +1191,7 @@ namespace UnitySkills
             {
                 try
                 {
-                    var type = System.Type.GetType($"{fullName}, {asmName}");
+                    var type = Type.GetType($"{fullName}, {asmName}");
                     if (type != null) return type;
                 }
                 catch { /* Type not in this assembly — expected during package detection */ }
@@ -980,17 +1202,17 @@ namespace UnitySkills
         internal static string[] GetSimilarTypes(string searchTerm)
         {
             var simpleName = searchTerm.Contains(".") ? searchTerm.Substring(searchTerm.LastIndexOf('.') + 1) : searchTerm;
-            
+
             return SkillsCommon.GetAllLoadedTypes()
                 .Where(t => typeof(Component).IsAssignableFrom(t) &&
-                           t.Name.IndexOf(simpleName, System.StringComparison.OrdinalIgnoreCase) >= 0)
+                           t.Name.IndexOf(simpleName, StringComparison.OrdinalIgnoreCase) >= 0)
                 .Take(10)
                 .Select(t => t.FullName)
                 .ToArray();
         }
 
         /// <summary>
-        /// SEMANTIC_INVALID for a component type name no loaded Component matches, in the shape gameobject_find uses
+        /// SEMANTIC_INVALID for a component type name no loaded Component matches, in the shape gameobject:find uses
         /// for its component filter. A dotted parameter (queryJson.componentType) is a key inside a JSON argument, so
         /// its closest type goes into the reason rather than args.
         /// </summary>
@@ -1018,7 +1240,7 @@ namespace UnitySkills
             };
         }
 
-        private static bool AllowMultiple(System.Type type)
+        private static bool AllowMultiple(Type type)
         {
             try { return type.GetCustomAttributes(typeof(DisallowMultipleComponent), true).Length == 0; }
             catch { return true; }
@@ -1069,7 +1291,7 @@ namespace UnitySkills
             }
             return blockers.Distinct().ToArray();
         }
-        
+
         #endregion
 
         #region Value Conversion (Enhanced)
@@ -1077,10 +1299,10 @@ namespace UnitySkills
         /// <summary>
         /// Converts a string value to the target type, covering primitive types, common Unity structs, enums, and AnimationCurve.
         /// </summary>
-        internal static object ConvertValue(string value, System.Type targetType)
+        internal static object ConvertValue(string value, Type targetType)
         {
-            if (value == null || value.Equals("null", System.StringComparison.OrdinalIgnoreCase))
-                return targetType.IsValueType ? System.Activator.CreateInstance(targetType) : null;
+            if (value == null || value.Equals("null", StringComparison.OrdinalIgnoreCase))
+                return targetType.IsValueType ? Activator.CreateInstance(targetType) : null;
 
             if (targetType == typeof(string)) return value;
             if (targetType == typeof(int)) return int.Parse(value, CultureInfo.InvariantCulture);
@@ -1088,27 +1310,27 @@ namespace UnitySkills
             if (targetType == typeof(double)) return double.Parse(value, CultureInfo.InvariantCulture);
             if (targetType == typeof(bool)) return ParseBool(value);
             if (targetType == typeof(long)) return long.Parse(value, CultureInfo.InvariantCulture);
-            
+
             if (targetType == typeof(Vector2)) return ParseVector2(value);
             if (targetType == typeof(Vector3)) return ParseVector3(value);
             if (targetType == typeof(Vector4)) return ParseVector4(value);
             if (targetType == typeof(Vector2Int)) return ParseVector2Int(value);
             if (targetType == typeof(Vector3Int)) return ParseVector3Int(value);
-            
+
             if (targetType == typeof(Quaternion)) return ParseQuaternion(value);
             if (targetType == typeof(Color)) return ParseColor(value);
             if (targetType == typeof(Color32)) return ParseColor32(value);
             if (targetType == typeof(Rect)) return ParseRect(value);
             if (targetType == typeof(Bounds)) return ParseBounds(value);
             if (targetType == typeof(LayerMask)) return ParseLayerMask(value);
-            
+
             if (targetType.IsEnum)
-                return System.Enum.Parse(targetType, value, true);
+                return Enum.Parse(targetType, value, true);
 
             if (targetType == typeof(AnimationCurve))
                 return ParseAnimationCurve(value);
 
-            return System.Convert.ChangeType(value, targetType);
+            return Convert.ChangeType(value, targetType);
         }
 
         private static bool ParseBool(string value)
@@ -1167,43 +1389,38 @@ namespace UnitySkills
 
         private static Quaternion ParseQuaternion(string value)
         {
-            // Accepts both Euler angles (3 values) and a quaternion (4 values).
-            var parts = ParseFloatArray(value, -1); // -1 means variable length
+            var parts = ParseFloatArray(value, -1);
             if (parts.Length == 3)
                 return Quaternion.Euler(parts[0], parts[1], parts[2]);
             if (parts.Length == 4)
                 return new Quaternion(parts[0], parts[1], parts[2], parts[3]);
-            throw new System.ArgumentException("Quaternion requires 3 (euler) or 4 (xyzw) values");
+            throw new ArgumentException("Quaternion requires 3 (euler) or 4 (xyzw) values");
         }
 
         private static Color ParseColor(string value)
         {
-            // JSON object form, as consistently documented in the module docs.
             if (SkillParamUtil.LooksLikeJsonObject(value))
             {
                 var json = ParseJsonObjectFloats(value, new[] { "r", "g", "b", "a" }, new float[] { 0, 0, 0, 1 }, requiredKeyCount: 3);
                 return new Color(json[0], json[1], json[2], json[3]);
             }
 
-            // Hex form.
             if (value.StartsWith("#"))
             {
                 if (ColorUtility.TryParseHtmlString(value, out var color))
                     return color;
             }
 
-            // Named color form.
             var namedColor = GetNamedColor(value);
             if (namedColor.HasValue)
                 return namedColor.Value;
 
-            // Comma-separated float form.
             var parts = ParseFloatArray(value, -1);
             if (parts.Length == 3)
                 return new Color(parts[0], parts[1], parts[2], 1);
             if (parts.Length == 4)
                 return new Color(parts[0], parts[1], parts[2], parts[3]);
-            throw new System.ArgumentException("Color requires 3-4 float values (0-1) or hex string (#RRGGBB)");
+            throw new ArgumentException("Color requires 3-4 float values (0-1) or hex string (#RRGGBB)");
         }
 
         private static Color32 ParseColor32(string value)
@@ -1246,18 +1463,16 @@ namespace UnitySkills
 
         private static LayerMask ParseLayerMask(string value)
         {
-            // First try parsing as a layer name; fall back to an integer mask.
             int layer = LayerMask.NameToLayer(value);
             if (layer != -1)
                 return 1 << layer;
             if (int.TryParse(value, out var mask))
                 return mask;
-            throw new System.ArgumentException($"Invalid layer: {value}");
+            throw new ArgumentException($"Invalid layer: {value}");
         }
 
         private static AnimationCurve ParseAnimationCurve(string value)
         {
-            // Same JSON shape as the serialized-property writers accept.
             if (SkillParamUtil.LooksLikeJsonObject(value))
             {
                 if (!SerializedPropertySkillUtility.TryParseAnimationCurveJson(value, out var curve, out var error))
@@ -1277,30 +1492,11 @@ namespace UnitySkills
             }
         }
 
-        /// <summary>
-        /// Represents "the caller-supplied value is not something the target property can accept". With this,
-        /// the catch block can return a structured SEMANTIC_INVALID error naming the offending parameter: a bare
-        /// FormatException thrown inside a converter would otherwise be classified as an uncategorized
-        /// SKILL_ERROR, whose matching routing action is abort rather than "fix the value and retry".
-        /// All messages start with "Invalid" so callers outside this file, who only see the text, can still
-        /// reach the same conclusion via the classifier's first-word rule.
-        /// </summary>
-        private sealed class PropertyValueException : System.Exception
+        private sealed class PropertyValueException : Exception
         {
             public PropertyValueException(string message) : base(message) { }
         }
 
-        /// <summary>
-        /// Reads a JSON object into an ordered float array: vectors use <c>{"x":1,"y":2,"z":3}</c>,
-        /// colors use <c>{"r":1,"g":0,"b":0,"a":1}</c>. This is the form consistently documented in the module docs.
-        ///
-        /// <para>Key names are case-insensitive and order-independent, but the first <paramref name="requiredKeyCount"/>
-        /// must all be present: vectors are not allowed to give only part of themselves — if <c>{"y":2}</c> were
-        /// treated as <c>(0, 2, 0)</c> and reported success, it would move the object along two axes the caller
-        /// never mentioned, which looks like teleportation. Keys beyond that count can be omitted and fall back to
-        /// their defaults — that's how omitting "a" on a color keeps it opaque. Unrecognized keys are treated as
-        /// errors rather than silently skipped: otherwise {"x":1,"why":2} would leave y at 0 and still report success.</para>
-        /// </summary>
         private static float[] ParseJsonObjectFloats(string value, string[] keys, float[] defaults, int requiredKeyCount)
         {
             JObject obj;
@@ -1319,8 +1515,8 @@ namespace UnitySkills
 
             foreach (var property in obj.Properties())
             {
-                int index = System.Array.FindIndex(keys,
-                    k => string.Equals(k, property.Name, System.StringComparison.OrdinalIgnoreCase));
+                int index = Array.FindIndex(keys,
+                    k => string.Equals(k, property.Name, StringComparison.OrdinalIgnoreCase));
                 if (index < 0)
                     throw new PropertyValueException(
                         $"Invalid key '{property.Name}'. Expected only: {string.Join(", ", keys)}.");
@@ -1332,7 +1528,7 @@ namespace UnitySkills
                 {
                     result[index] = property.Value.Value<float>();
                 }
-                catch (System.Exception ex)
+                catch (Exception ex)
                 {
                     throw new PropertyValueException(
                         $"Invalid value for key '{property.Name}': " +
@@ -1364,24 +1560,22 @@ namespace UnitySkills
         private static float[] ParseFloatArray(string value, int expectedCount)
         {
             value = value.Trim('(', ')', '[', ']', '{', '}');
-            var parts = value.Split(new[] { ',', ' ', ';' }, System.StringSplitOptions.RemoveEmptyEntries);
-            
+            var parts = value.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
+
             if (expectedCount > 0 && parts.Length != expectedCount)
-                throw new System.ArgumentException($"Expected {expectedCount} values, got {parts.Length}");
-            
+                throw new ArgumentException($"Expected {expectedCount} values, got {parts.Length}");
+
             return parts.Select(p => float.Parse(p.Trim(), CultureInfo.InvariantCulture)).ToArray();
         }
 
         private static int[] ParseIntArray(string value, int expectedCount)
         {
             value = value.Trim('(', ')', '[', ']', '{', '}');
-            var parts = value.Split(new[] { ',', ' ', ';' }, System.StringSplitOptions.RemoveEmptyEntries);
-            
+            var parts = value.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
+
             if (expectedCount > 0 && parts.Length != expectedCount)
-                throw new System.ArgumentException($"Expected {expectedCount} values, got {parts.Length}");
-            
-            // Must use InvariantCulture here too, same as the float path above: under an editor locale that uses
-            // a comma as the decimal separator, the dot in "1.000" would be read as a thousands separator, changing the value.
+                throw new ArgumentException($"Expected {expectedCount} values, got {parts.Length}");
+
             return parts.Select(p => int.Parse(p.Trim(), CultureInfo.InvariantCulture)).ToArray();
         }
 
@@ -1390,18 +1584,15 @@ namespace UnitySkills
         #region Reference Resolution
 
         /// <summary>
-        /// Resolves an in-scene Unity object reference by path or name, supporting Transform, GameObject, and components.
+        /// Resolves an in-scene Unity object reference by entityId, path, or name, supporting Transform, GameObject, and components.
         /// </summary>
-        private static object ResolveReference(System.Type targetType, string referencePath, string referenceName, string referenceEntityId = null)
+        private static object ResolveReference(Type targetType, string referencePath, string referenceName, string referenceEntityId = null)
         {
-            // An entityId naming a component of the member's type binds that exact component, not the first of its type.
             if (UnityObjectIdUtility.IsGivenEntityId(referenceEntityId) &&
                 UnityObjectIdUtility.EntityIdToObject(referenceEntityId) is Component named && targetType.IsInstanceOfType(named))
                 return named;
 
-            // Goes through GameObjectFinder uniformly: an entityId decides alone, otherwise path is preferred over name.
             GameObject targetGo = GameObjectFinder.Find(name: referenceName, path: referencePath, entityId: referenceEntityId);
-
             if (targetGo == null)
                 return null;
 
@@ -1419,13 +1610,11 @@ namespace UnitySkills
         /// Resolves a project asset reference by asset path, supporting any UnityEngine.Object:
         /// ScriptableObject, Prefab (GameObject), Material, Texture, AudioClip, etc.
         /// </summary>
-        private static object ResolveAssetReference(System.Type targetType, string assetPath)
+        private static object ResolveAssetReference(Type targetType, string assetPath)
         {
-            // First try loading exactly as the target type.
             var asset = AssetDatabase.LoadAssetAtPath(assetPath, targetType);
             if (asset != null) return asset;
 
-            // Fallback: load as a generic Object, then check assignability.
             asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(assetPath);
             if (asset != null && targetType.IsAssignableFrom(asset.GetType()))
                 return asset;
@@ -1437,12 +1626,6 @@ namespace UnitySkills
 
         #region Helpers
 
-        /// <summary>
-        /// How a property value is reported externally. Every number is run through a lossless, round-trippable,
-        /// culture-invariant formatter: naive string interpolation truncates (0.192156866 reports as 0.1921569,
-        /// and writing it back is a different color), and follows the editor's locale — with a comma decimal
-        /// separator it would output "(0,5, 1, 1)", a string no caller can parse back into a vector.
-        /// </summary>
         private static string FormatValue(object val)
         {
             if (val == null) return "null";
@@ -1456,9 +1639,9 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Looks up a property or field by name (with caching): exact match first, then falls back to a case-insensitive match.
+        /// Looks up a property or field by name (with caching): exact match first, then case-insensitive fallback.
         /// </summary>
-        private static (PropertyInfo prop, FieldInfo field) FindMember(System.Type type, string memberName)
+        internal static (PropertyInfo prop, FieldInfo field) FindMember(Type type, string memberName)
         {
             var cacheKey = $"{type.FullName}:{memberName}";
             if (_memberCache.TryGetValue(cacheKey, out var cached))
@@ -1471,9 +1654,9 @@ namespace UnitySkills
             if (prop == null && field == null)
             {
                 prop = type.GetProperties(flags)
-                    .FirstOrDefault(p => p.Name.Equals(memberName, System.StringComparison.OrdinalIgnoreCase));
+                    .FirstOrDefault(p => p.Name.Equals(memberName, StringComparison.OrdinalIgnoreCase));
                 field = type.GetFields(flags)
-                    .FirstOrDefault(f => f.Name.Equals(memberName, System.StringComparison.OrdinalIgnoreCase));
+                    .FirstOrDefault(f => f.Name.Equals(memberName, StringComparison.OrdinalIgnoreCase));
             }
 
             var result = (prop, field);
@@ -1482,7 +1665,7 @@ namespace UnitySkills
             return result;
         }
 
-        private static string[] GetAvailableProperties(System.Type type)
+        private static string[] GetAvailableProperties(Type type)
         {
             var props = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .Where(p => p.CanWrite)
@@ -1497,9 +1680,7 @@ namespace UnitySkills
         private static Dictionary<string, object> GetComponentPropertiesSummary(Component c)
         {
             var result = new Dictionary<string, object>();
-            var type = c.GetType();
-            
-            // Only pick key properties per component type to output, rather than dumping the whole Inspector.
+
             if (c is Transform t)
             {
                 result["position"] = FormatValue(t.position);
@@ -1520,15 +1701,19 @@ namespace UnitySkills
             return result;
         }
 
+        private static (string name, int instanceId, string path, string entityId) ResolveSourceLocator(
+            string sourceName, int sourceInstanceId, string sourcePath, string sourceEntityId,
+            string fallbackName, int fallbackInstanceId, string fallbackPath, string fallbackEntityId)
+        {
+            bool hasSource = !string.IsNullOrEmpty(sourceEntityId) || sourceInstanceId != 0 ||
+                             !string.IsNullOrEmpty(sourcePath) || !string.IsNullOrEmpty(sourceName);
+            return hasSource
+                ? (sourceName, sourceInstanceId, sourcePath, sourceEntityId)
+                : (fallbackName, fallbackInstanceId, fallbackPath, fallbackEntityId);
+        }
+
         #endregion
 
-        [UnitySkill("component_copy", "Copy a component from one GameObject to another",
-            Category = SkillCategory.Component, Operation = SkillOperation.Create,
-            Tags = new[] { "copy", "paste", "duplicate", "transfer" },
-            Outputs = new[] { "source", "target", "componentType", "pasted" },
-            RequiresInput = new[] { "gameObject", "component" },
-            RequiredParams = new[] { "componentType" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object ComponentCopy(string sourceName = null, int sourceInstanceId = 0, string sourcePath = null, string targetName = null, int targetInstanceId = 0, string targetPath = null, string componentType = null, string sourceEntityId = null, string targetEntityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object err) return err;
@@ -1561,13 +1746,6 @@ namespace UnitySkills
             return new { success = true, source = srcGo.name, target = dstGo.name, componentType = type.Name, pasted = pasted && copied != null };
         }
 
-        [UnitySkill("component_copy_exact", "Copy a component from one GameObject to another and verify every serialized Inspector field matches after paste",
-            Category = SkillCategory.Component, Operation = SkillOperation.Create,
-            Tags = new[] { "copy", "paste", "duplicate", "serialized", "exact" },
-            Outputs = new[] { "source", "target", "componentType", "verified", "mismatchCount" },
-            RequiresInput = new[] { "gameObject", "component" },
-            RequiredParams = new[] { "componentType" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object ComponentCopyExact(string sourceName = null, int sourceInstanceId = 0, string sourcePath = null, string targetName = null, int targetInstanceId = 0, string targetPath = null, string componentType = null, string sourceEntityId = null, string targetEntityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object err) return err;
@@ -1589,15 +1767,11 @@ namespace UnitySkills
 
             UnityEditorInternal.ComponentUtility.CopyComponent(srcComp);
             if (!UnityEditorInternal.ComponentUtility.PasteComponentAsNew(dstGo))
-            {
                 return new { error = $"Failed to paste component as new: {componentType}" };
-            }
 
             var copied = dstGo.GetComponents(type).OfType<Component>().FirstOrDefault(c => !before.Contains(c));
             if (copied == null)
-            {
                 return new { error = $"Could not locate copied component after paste: {componentType}" };
-            }
 
             Undo.RegisterCreatedObjectUndo(copied, "Copy Component Exact");
             WorkflowManager.SnapshotObject(copied, SnapshotType.Created);
@@ -1624,19 +1798,43 @@ namespace UnitySkills
                 source = srcGo.name,
                 target = dstGo.name,
                 componentType,
-                copiedComponentIndex = System.Array.IndexOf(dstGo.GetComponents(type), copied),
+                copiedComponentIndex = Array.IndexOf(dstGo.GetComponents(type), copied),
                 verified = true,
                 mismatchCount = 0
             };
         }
 
-        [UnitySkill("component_set_enabled", "Enable or disable a component (Behaviour, Renderer, Collider, etc.)",
-            Category = SkillCategory.Component, Operation = SkillOperation.Modify,
-            Tags = new[] { "enable", "disable", "toggle", "active" },
-            Outputs = new[] { "gameObject", "componentType", "enabled" },
-            RequiresInput = new[] { "gameObject", "component" },
-            RequiredParams = new[] { "componentType" },
-            TracksWorkflow = true, MutatesScene = true)]
+        public static object ComponentCopyBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchCopyComponentItem>(items, item =>
+            {
+                var (sName, sInstanceId, sPath, sEntityId) = ResolveSourceLocator(
+                    item.sourceName, item.sourceInstanceId, item.sourcePath, item.sourceEntityId,
+                    item.name, item.instanceId, item.path, item.entityId);
+                return item.exact
+                    ? ComponentCopyExact(sName, sInstanceId, sPath, item.targetName, item.targetInstanceId, item.targetPath, item.componentType, sEntityId, item.targetEntityId)
+                    : ComponentCopy(sName, sInstanceId, sPath, item.targetName, item.targetInstanceId, item.targetPath, item.componentType, sEntityId, item.targetEntityId);
+            }, item => (item.sourceName ?? item.sourcePath ?? item.sourceEntityId ?? item.name ?? "") + "->" + (item.targetName ?? item.targetPath ?? item.targetEntityId ?? ""), atomic: true);
+        }
+
+        private class BatchCopyComponentItem
+        {
+            public string name { get; set; }
+            public string entityId { get; set; }
+            public int instanceId { get; set; }
+            public string path { get; set; }
+            public string sourceName { get; set; }
+            public string sourceEntityId { get; set; }
+            public int sourceInstanceId { get; set; }
+            public string sourcePath { get; set; }
+            public string targetName { get; set; }
+            public string targetEntityId { get; set; }
+            public int targetInstanceId { get; set; }
+            public string targetPath { get; set; }
+            public string componentType { get; set; }
+            public bool exact { get; set; }
+        }
+
         public static object ComponentSetEnabled(string name = null, int instanceId = 0, string path = null, string componentType = null, bool enabled = true, string entityId = null)
         {
             if (Validate.Required(componentType, "componentType") is object err) return err;
@@ -1670,6 +1868,30 @@ namespace UnitySkills
             if (comp is Behaviour activeCheck)
                 response["isActiveAndEnabled"] = activeCheck.isActiveAndEnabled;
             return response;
+        }
+
+        public static object ComponentSetEnabledBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchSetEnabledItem>(items, item =>
+            {
+                var result = ComponentSetEnabled(item.name, item.instanceId, item.path, item.componentType, item.enabled, item.entityId);
+                if (SkillResultHelper.TryGetError(result, out var errMsg))
+                    return new { error = errMsg, target = item.name ?? item.path ?? item.entityId };
+                if (result is Dictionary<string, object> dict && !dict.ContainsKey("target") &&
+                    dict.TryGetValue("gameObject", out var goName))
+                    dict["target"] = goName;
+                return result;
+            }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(), atomic: true);
+        }
+
+        private class BatchSetEnabledItem
+        {
+            public string name { get; set; }
+            public string entityId { get; set; }
+            public int instanceId { get; set; }
+            public string path { get; set; }
+            public string componentType { get; set; }
+            public bool enabled { get; set; } = true;
         }
     }
 }

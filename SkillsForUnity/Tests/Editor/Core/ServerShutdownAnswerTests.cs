@@ -27,7 +27,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void RequestClosedBeforeItRan_ReadsAsARetryable503()
         {
-            using (var loopback = Loopback.Open("GET", "/skills/schema?names=gameobject_create"))
+            using (var loopback = Loopback.Open("GET", "/skills/schema?names=gameobject"))
             {
                 SkillsHttpServer.PresetNotExecuted(loopback.Context.Response);
                 loopback.Listener.Stop();
@@ -74,10 +74,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DrainedQueuedJob_IsAnsweredNotExecutedWithJson()
         {
-            using (var loopback = Loopback.Open("POST", "/skill/gameobject_create"))
+            using (var loopback = Loopback.Open("POST", "/skill/gameobject"))
             {
                 SkillsHttpServer.PresetNotExecuted(loopback.Context.Response);
-                var job = NewJob(loopback.Context, "POST", "/skill/gameobject_create");
+                var job = NewJob(loopback.Context, "POST", "/skill/gameobject");
                 int stillQueued = FailQueued(job);
                 SendResponse(job);
                 var reply = loopback.ReadReply();
@@ -97,10 +97,10 @@ namespace UnitySkills.Tests.Core
         public void RealAnswer_ReplacesThePreset()
         {
             const string json = "{\"status\":\"success\",\"result\":{\"name\":\"Cube\"}}";
-            using (var loopback = Loopback.Open("POST", "/skill/gameobject_create"))
+            using (var loopback = Loopback.Open("POST", "/skill/gameobject"))
             {
                 SkillsHttpServer.PresetNotExecuted(loopback.Context.Response);
-                var job = NewJob(loopback.Context, "POST", "/skill/gameobject_create");
+                var job = NewJob(loopback.Context, "POST", "/skill/gameobject");
                 SetField(job, "ResponseJson", json);
                 SendResponse(job);
                 var reply = loopback.ReadReply();
@@ -115,10 +115,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void RetryableAnswer_CarriesRetryAfterFromItsBody()
         {
-            using (var loopback = Loopback.Open("POST", "/skill/gameobject_create"))
+            using (var loopback = Loopback.Open("POST", "/skill/gameobject"))
             {
                 SkillsHttpServer.PresetNotExecuted(loopback.Context.Response);
-                var job = NewJob(loopback.Context, "POST", "/skill/gameobject_create");
+                var job = NewJob(loopback.Context, "POST", "/skill/gameobject");
                 SetField(job, "StatusCode", 429);
                 SetField(job, "ResponseJson", "{\"status\":\"error\",\"errorCode\":\"RATE_LIMIT\",\"retryAfterSeconds\":1}");
                 SendResponse(job);

@@ -16,7 +16,7 @@ AssetDatabase operations: import, move, duplicate, delete, folders, find, refres
 - Import settings belong to the [importer](../importer/MODULE.md) module, materials to [material](../material/MODULE.md), scripts to [script](../script/MODULE.md).
 
 ## Pitfalls
-- `asset_create`, `asset_search` and `asset_copy` do not exist: use `asset_create_folder` (folders), `material_create` (materials), `script_create` (scripts), `asset_find` with a search filter such as `t:Texture2D player`, and `asset_duplicate`.
+- `asset_create`, `asset_search` and `asset_copy` do not exist: use `asset_create_folder` (folders), `material` (`action:"create"`) (materials), `script_create` (scripts), `asset_find` with a search filter such as `t:Texture2D player`, and `asset_duplicate`.
 - `asset_rename` does not exist: `asset_move` to the new path.
 - `asset_find` filters: `t:Type`, `l:Label`, a name fragment, or a combination such as `t:Material player`.
 - `TARGET_NOT_FOUND`: check the path with `asset_find` or `asset_get_info`. `SEMANTIC_INVALID`: the path contains `..`, does not start with `Assets/` or `Packages/`, or the folder already exists. `SKILL_ERROR`: an AssetDatabase or filesystem operation failed (for example a locked file); fix the cause and retry.

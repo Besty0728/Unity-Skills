@@ -102,7 +102,7 @@ A field's min/max apply to the constants; curve key values are any finite number
 
 - `particle_set_sub_emitters` replaces the whole list; `particle_get_sub_emitters` reads it. `modules.subEmitters` holds only `enabled` (written by `particle_configure`) and the read-only `subEmittersCount`; a list on a disabled module is stored and warned about.
 - Refused, with the path of the entry: the system itself, an object without a ParticleSystem, a system in another scene or outside the open scenes, the same system twice with the same type, more than 16 entries, and any entry that closes a cycle (A -> B -> A, also indirect). Cycles are judged on the graph the call leaves behind: in `particle_set_sub_emitters_batch` every item's new list counts, so a chain built in one call is fine and a loop that only the whole batch closes is refused (dryRun reports it too).
-- Warned about, never changed: a sub emitter that is not a child of the parent (Unity's Inspector expects children; use `gameobject_set_parent` to move it), Collision / Trigger entries while that module is disabled, Manual entries.
+- Warned about, never changed: a sub emitter that is not a child of the parent (Unity's Inspector expects children; use `gameobject` (`action:"set_parent"`) to move it), Collision / Trigger entries while that module is disabled, Manual entries.
 - Nothing is created, reparented or enabled. Undo and `workflow_undo_task` restore the previous list with its references, also after the scene is saved and reopened.
 
 ## Units

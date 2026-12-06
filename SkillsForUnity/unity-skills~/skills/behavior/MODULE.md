@@ -18,7 +18,7 @@ Unity Behavior (`com.unity.behavior`, validated against 1.0.16): graph asset dis
 - `graphAssetPath` on `behavior_blackboard_set` changes the shared default for every agent without an override for that variable.
 - Out of scope: adding or editing nodes, creating, renaming, retyping or deleting blackboard variables, event channels, subgraph linking, runtime serialization, and agent lifecycle (`Init` / `Start` / `End` / `Restart`). For node-level changes, duplicate a known-good graph with `asset_duplicate`, or edit the `.asset` YAML with the [yaml-editing](../yaml-editing/MODULE.md) rules.
 - Public types (`BehaviorGraphAgent`, `BehaviorGraph`, `BlackboardReference`, `Blackboard`) are stable; authoring types (`BehaviorAuthoringGraph`, `GraphAsset`) are internal to the package and can move in a package upgrade. `behavior_status` lists which types resolved.
-- Animator state machines belong to `animator_*`. `component_add` attaches the component only; `behavior_agent_add` also binds and validates the graph.
+- Animator state machines belong to `animator_*`. `component` (`action:"add"`) attaches the component only; `behavior_agent_add` also binds and validates the graph.
 
 ## Pitfalls
 - Do not invent a `graphAssetPath`: list the graphs first.

@@ -59,7 +59,7 @@ namespace UnitySkills.Tests.Core
         public void SchemaV1AndV2_CarryTheNote_OnlyWhereOneExists()
         {
             var annotated = AnnotatedSkills();
-            Assume.That(annotated, Is.Not.Empty, "No skill parameter carries a SkillParam note yet.");
+            Assert.That(annotated, Is.Not.Empty, "No skill parameter carries a SkillParam note yet.");
 
             var names = string.Join(",", annotated.Select(s => s.Name));
             foreach (var wire in new[] { "", "&wire=v2" })
@@ -70,7 +70,10 @@ namespace UnitySkills.Tests.Core
                 foreach (var skill in annotated)
                 {
                     Assert.That(entries.TryGetValue(skill.Name, out var entry), Is.True, $"{skill.Name} missing from ?names= schema{wire}");
-                    AssertNotesMatch(skill, (JArray)entry["parameters"], $"schema{wire}");
+                    if (entry["parameters"] is JArray parameters)
+                        AssertNotesMatch(skill, parameters, $"schema{wire}");
+                    else
+                        AssertActionNotesMatch(skill, entry, $"schema{wire}");
                 }
             }
         }
@@ -79,7 +82,7 @@ namespace UnitySkills.Tests.Core
         public void DryRunParameters_CarryTheNote()
         {
             var skill = AnnotatedSkills().FirstOrDefault();
-            Assume.That(skill, Is.Not.Null, "No skill parameter carries a SkillParam note yet.");
+            Assert.That(skill, Is.Not.Null, "No skill parameter carries a SkillParam note yet.");
 
             var dry = JObject.Parse(SkillRouter.DryRun(skill.Name, "{}"));
             Assert.That(dry["status"]?.ToString(), Is.EqualTo("dryRun"), dry.ToString(Formatting.None));
@@ -108,6 +111,31 @@ namespace UnitySkills.Tests.Core
                         $"{surface}: {skill.Name}.{parameter.Name} has no note, so it must carry no description key");
                 else
                     Assert.That((string)entry["description"], Is.EqualTo(note), $"{surface}: {skill.Name}.{parameter.Name}");
+            }
+        }
+
+        private static void AssertActionNotesMatch(SkillRouter.SkillInfo skill, JObject entry, string surface)
+        {
+            Assert.That(skill.HasActions, Is.True, $"{surface}: {skill.Name} lacks a parameter schema");
+            var shared = entry["sharedParams"] as JObject;
+            var actions = entry["actions"] as JObject;
+            Assert.That(actions, Is.Not.Null, $"{surface}: {skill.Name} has no actions");
+            foreach (var action in skill.ActionList)
+            {
+                Assert.That(actions[action.Action], Is.Not.Null, $"{surface}: {action.PermissionKey} is not listed");
+                var actionParams = actions[action.Action]?["params"] as JObject;
+                var listedNames = new HashSet<string>(skill.SharedParams ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+                listedNames.UnionWith(action.Params ?? Array.Empty<string>());
+                listedNames.UnionWith(action.RequiredParams ?? Array.Empty<string>());
+                if (action.SupportsBatchItems) listedNames.Add("items");
+                foreach (var parameter in skill.Parameters.Where(p => listedNames.Contains(p.Name) && p.Name != "action"))
+                {
+                    var item = shared?[parameter.Name] ?? actionParams?[parameter.Name];
+                    Assert.That(item, Is.Not.Null, $"{surface}: {action.PermissionKey}.{parameter.Name} is not listed");
+                    var note = parameter.GetCustomAttribute<SkillParamAttribute>()?.Description;
+                    Assert.That((string)item["desc"], Is.EqualTo(string.IsNullOrWhiteSpace(note) ? null : note),
+                        $"{surface}: {action.PermissionKey}.{parameter.Name}");
+                }
             }
         }
 

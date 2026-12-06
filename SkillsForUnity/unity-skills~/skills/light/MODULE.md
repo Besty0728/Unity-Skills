@@ -12,7 +12,7 @@ Create, configure and inspect lights, probe groups and reflection probes. Parame
 - Target a light by `entityId` (preferred; the only id on Unity 6000.4+), `name`, `instanceId` (older Unity) or `path`. An id that names nothing is an error, never a fallback to the name.
 - Query skills (`light_get_info`, `light_get_properties`, `light_find_all`, `light_get_lightmap_settings`) are `SemiAuto` and run in every mode.
 - The writers (`light_create`, `light_set_properties*`, `light_set_enabled*`, `light_add_probe_group`, `light_add_reflection_probe`) are `FullAuto`: under Approval they need a grant.
-- No skill here deletes a light. Use `gameobject_delete` on its GameObject.
+- No skill here deletes a light. Use `gameobject` (`action:"delete"`) on its GameObject.
 - Colour channels are 0-1, not 0-255.
 
 ## Pitfalls
@@ -51,4 +51,4 @@ Create, configure and inspect lights, probe groups and reflection probes. Parame
 - `light_add` does not exist: use `light_create`.
 - `light_set_color` and `light_set_intensity` do not exist: use `light_set_properties`.
 - `light_set_shadow` does not exist: use `light_set_properties` with `shadows`.
-- `light_delete` does not exist: use `gameobject_delete`.
+- `light_delete` does not exist: use `gameobject` (`action:"delete"`).
