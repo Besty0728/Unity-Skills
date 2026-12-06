@@ -1,4 +1,5 @@
 ﻿"""Offline Codex adapter tests; forwarding tests use local fixture servers only."""
+import gzip
 import http.client
 import http.server
 import json
@@ -12,6 +13,7 @@ import threading
 import unittest
 from unittest import mock
 import urllib.parse
+import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from harness import metrics as M
@@ -95,7 +97,27 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(os.stat(Path(home, "auth.json")).st_mode & 0o777, 0o600)
             self.assertNotIn("leaked", " ".join(command))
             self.assertIn(proxy.base_url, " ".join(command))
+            self.assertIn('"supports_websockets"=false', " ".join(command))
             self.assertNotIn("secret", " ".join(S.redact(command, "TASK")))
+        finally:
+            proxy.close()
+            shutil.rmtree(home)
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "subject.py reads config.toml with tomllib, a 3.11+ module")
+    def test_neutral_codex_home_disables_provider_websockets(self):
+        source = Path(self.docs, "source-ws")
+        source.mkdir()
+        (source / "auth.json").write_text('{"credential":"secret"}', encoding="utf-8")
+        (source / "config.toml").write_text(
+            'model_provider="custom"\n'
+            '[model_providers.custom]\nname="Fixture"\nbase_url="http://127.0.0.1:1/v1"\n'
+            'wire_api="responses"\nsupports_websockets=true\n', encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(source)}):
+            home, command, proxy = S._codex_home()
+        try:
+            joined = " ".join(command)
+            self.assertIn('"supports_websockets"=false', joined)
+            self.assertNotIn('"supports_websockets"=true', joined)
         finally:
             proxy.close()
             shutil.rmtree(home)
@@ -225,9 +247,53 @@ class MetadataTests(unittest.TestCase):
         absent.observe({"type": "response.completed", "response": {"id": "r"}})
         self.assertIsNone(absent.snapshot()["source"])
 
+    def test_gzip_and_deflate_metadata_decompression_and_unsupported_fallback(self):
+        sse_plain = (
+            b'data: {"type":"response.created","response":{"id":"r1","model":"actual"}}\n\n'
+            b'data: {"type":"response.completed","response":{"id":"r1","model":"actual",'
+            b'"usage":{"input_tokens":12,"output_tokens":4}}}\n\n'
+        )
+        gz_records = ResponseMetadata()
+        gz_collector = _BodyMetadata("text/event-stream", gz_records, "gzip")
+        gz_payload = gzip.compress(sse_plain)
+        for offset in range(0, len(gz_payload), 9):
+            gz_collector.feed(gz_payload[offset:offset + 9])
+        gz_collector.finish()
+        gz_snap = gz_records.snapshot()
+        self.assertEqual(gz_snap["source"], "response.model")
+        self.assertEqual(gz_snap["models"], ["actual"])
+        self.assertEqual(gz_snap["errors"], [])
+
+        json_plain = b'{"object":"response","id":"r2","model":"actual","usage":{"input_tokens":5}}'
+        zlib_records = ResponseMetadata()
+        zlib_collector = _BodyMetadata("application/json", zlib_records, "deflate")
+        zlib_payload = zlib.compress(json_plain)
+        for offset in range(0, len(zlib_payload), 5):
+            zlib_collector.feed(zlib_payload[offset:offset + 5])
+        zlib_collector.finish()
+        self.assertEqual(zlib_records.snapshot()["models"], ["actual"])
+        self.assertEqual(zlib_records.snapshot()["errors"], [])
+
+        raw_comp = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        raw_payload = raw_comp.compress(sse_plain) + raw_comp.flush()
+        raw_records = ResponseMetadata()
+        raw_collector = _BodyMetadata("text/event-stream", raw_records, "deflate")
+        raw_collector.feed(raw_payload[:1])
+        raw_collector.feed(raw_payload[1:])
+        raw_collector.finish()
+        self.assertEqual(raw_records.snapshot()["models"], ["actual"])
+        self.assertEqual(raw_records.snapshot()["errors"], [])
+
+        br_records = ResponseMetadata()
+        br_collector = _BodyMetadata("application/json", br_records, "br")
+        br_collector.feed(b"opaque-brotli-bytes")
+        br_collector.finish()
+        self.assertEqual(br_records.snapshot()["models"], [])
+        self.assertEqual(br_records.snapshot()["errors"], ["compressed response metadata unavailable"])
+
 
 class ProxyTests(unittest.TestCase):
-    def fixture(self, body, content_type="text/event-stream", status=200):
+    def fixture(self, body, content_type="text/event-stream", status=200, content_encoding=None):
         captured = {}
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -237,9 +303,13 @@ class ProxyTests(unittest.TestCase):
             def do_POST(self):
                 captured["path"] = self.path
                 captured["auth"] = self.headers.get("Authorization")
+                captured["accept_encoding"] = self.headers.get("Accept-Encoding")
+                captured["accept_encoding_all"] = self.headers.get_all("Accept-Encoding")
                 captured["body"] = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
+                if content_encoding is not None:
+                    self.send_header("Content-Encoding", content_encoding)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("x-request-id", "request-123")
                 self.end_headers()
@@ -252,31 +322,70 @@ class ProxyTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return server, captured
 
-    def forward(self, body, content_type="text/event-stream", status=200):
-        upstream, captured = self.fixture(body, content_type, status)
+    def forward(self, body, content_type="text/event-stream", status=200,
+                content_encoding=None, extra_headers=None):
+        upstream, captured = self.fixture(body, content_type, status, content_encoding=content_encoding)
         proxy = CodexProxy("http://127.0.0.1:%d/v1" % upstream.server_port)
         self.addCleanup(proxy.close)
         address = urllib.parse.urlsplit(proxy.base_url)
         self.assertEqual(address.hostname, "127.0.0.1")
         connection = http.client.HTTPConnection(address.hostname, address.port)
         self.addCleanup(connection.close)
-        connection.request("POST", "/v1/responses?query=x", body=b'{"input":"secret prompt"}',
-                           headers={"Authorization": "Bearer secret credential", "Content-Type": "application/json"})
+        headers = {"Authorization": "Bearer secret credential", "Content-Type": "application/json"}
+        if extra_headers:
+            headers.update(extra_headers)
+        connection.request("POST", "/v1/responses?query=x", body=b'{"input":"secret prompt"}', headers=headers)
         response = connection.getresponse()
         received = response.read()
+        captured["response_content_encoding"] = response.getheader("Content-Encoding")
         return response.status, received, captured, proxy.metadata()
 
     def test_sse_forwarding_preserves_bytes_route_and_auth(self):
         body = b'data: {"type":"response.completed","response":{"id":"r","model":"actual","output":["secret content"]}}\n\n'
-        status, received, captured, metadata = self.forward(body)
+        status, received, captured, metadata = self.forward(body, extra_headers={"Accept-Encoding": "gzip, deflate, br"})
         self.assertEqual(status, 200)
         self.assertEqual(received, body)
         self.assertEqual(captured["path"], "/v1/responses?query=x")
         self.assertEqual(captured["auth"], "Bearer secret credential")
+        self.assertEqual(captured["accept_encoding"], "identity")
+        self.assertEqual(captured["accept_encoding_all"], ["identity"])
         self.assertEqual(captured["body"], b'{"input":"secret prompt"}')
         self.assertEqual(metadata["models"], ["actual"])
         self.assertEqual(metadata["requestIds"], ["request-123"])
         self.assertNotIn("secret", json.dumps(metadata))
+
+    def test_compressed_upstream_forwarding_preserves_bytes_and_decodes_metadata(self):
+        plain_sse = b'data: {"type":"response.completed","response":{"id":"r","model":"actual","usage":{"input_tokens":7,"output_tokens":3}}}\n\n'
+        gz_body = gzip.compress(plain_sse)
+        status, received, captured, metadata = self.forward(
+            gz_body, "text/event-stream", content_encoding="gzip", extra_headers={"Accept-Encoding": "gzip, br"})
+        self.assertEqual(status, 200)
+        self.assertEqual(received, gz_body)
+        self.assertEqual(captured["accept_encoding"], "identity")
+        self.assertEqual(captured["response_content_encoding"], "gzip")
+        self.assertEqual(metadata["source"], "response.model")
+        self.assertEqual(metadata["models"], ["actual"])
+        self.assertEqual(metadata["errors"], [])
+
+        plain_json = b'{"object":"response","model":"actual","id":"r-deflate"}'
+        deflate_body = zlib.compress(plain_json)
+        status, received, captured, metadata = self.forward(
+            deflate_body, "application/json", content_encoding="deflate")
+        self.assertEqual(status, 200)
+        self.assertEqual(received, deflate_body)
+        self.assertEqual(captured["response_content_encoding"], "deflate")
+        self.assertEqual(metadata["source"], "response.model")
+        self.assertEqual(metadata["models"], ["actual"])
+        self.assertEqual(metadata["errors"], [])
+
+        br_body = b"opaque-brotli-bytes"
+        status, received, captured, metadata = self.forward(
+            br_body, "application/json", content_encoding="br")
+        self.assertEqual(status, 200)
+        self.assertEqual(received, br_body)
+        self.assertEqual(captured["response_content_encoding"], "br")
+        self.assertEqual(metadata["models"], [])
+        self.assertEqual(metadata["errors"], ["compressed response metadata unavailable"])
 
     def test_json_and_upstream_error_are_forwarded_without_fabricating_identity(self):
         body = b'{"object":"response","model":"actual","id":"r"}'

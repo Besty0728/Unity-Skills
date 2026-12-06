@@ -372,6 +372,7 @@ def _codex_home(timeout_s=60):
             os.chmod(os.path.join(target, "auth.json"), 0o600)
         proxy = CodexProxy(entry["base_url"], timeout_s=timeout_s)
         entry["base_url"] = proxy.base_url
+        entry["supports_websockets"] = False
         transport = ["-c", "model_provider=" + _toml_value(provider),
                      "-c", "model_providers." + provider + "=" + _toml_value(entry)]
         return target, transport, proxy
