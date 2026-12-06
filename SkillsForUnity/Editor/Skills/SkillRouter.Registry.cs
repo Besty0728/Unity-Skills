@@ -53,7 +53,7 @@ namespace UnitySkills
                         if (skills.TryGetValue(info.Name, out var existing))
                             SkillsLogger.LogWarning($"[UnitySkills] Skill name conflict: '{info.Name}' declared by both {existing.Method.DeclaringType.FullName} and {method.DeclaringType.FullName}; using the latter.");
                         skills[info.Name] = info;
-                        if (attr.TracksWorkflow)
+                        if (info.TracksWorkflow)
                             trackedSkills.Add(info.Name);
                     }
                 }
@@ -95,8 +95,216 @@ namespace UnitySkills
             var parameterNames = parameters.Select(p => p.Name).ToArray();
             var allowedSet = new HashSet<string>(parameterNames, StringComparer.OrdinalIgnoreCase);
             allowedSet.UnionWith(_reservedBodyParameters);
-            if (!allowedSet.Contains(EntityIdParameterName) && SupportsSyntheticEntityId(parameterNames))
+            bool syntheticEntityId = !allowedSet.Contains(EntityIdParameterName) && SupportsSyntheticEntityId(parameterNames);
+            if (syntheticEntityId)
                 allowedSet.Add(EntityIdParameterName);
+
+            var sharedParams = attr.SharedParams?
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            SkillActionAttribute[] actionAttrs = Array.Empty<SkillActionAttribute>();
+            try { actionAttrs = method.GetCustomAttributes<SkillActionAttribute>().ToArray(); }
+            catch { }
+
+            Dictionary<string, SkillActionInfo> actionsDict = null;
+            SkillActionInfo[] actionList = null;
+            List<string> duplicateActions = null;
+
+            if (actionAttrs.Length > 0)
+            {
+                actionsDict = new Dictionary<string, SkillActionInfo>(StringComparer.OrdinalIgnoreCase);
+                var orderedActions = new List<SkillActionInfo>(actionAttrs.Length);
+                var hasItemsMethodParam = ContainsParameter(parameterNames, "items");
+
+                foreach (var actAttr in actionAttrs)
+                {
+                    var actionName = actAttr.Action?.Trim() ?? string.Empty;
+                    var actionAllowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    actionAllowed.UnionWith(_reservedBodyParameters);
+                    actionAllowed.Add("action");
+
+                    var itemAllowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    if (sharedParams != null)
+                    {
+                        foreach (var sp in sharedParams)
+                        {
+                            actionAllowed.Add(sp);
+                            if (!string.Equals(sp, "action", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(sp, "items", StringComparison.OrdinalIgnoreCase))
+                            {
+                                itemAllowed.Add(sp);
+                            }
+                        }
+                    }
+
+                    if (actAttr.Params != null)
+                    {
+                        foreach (var ap in actAttr.Params)
+                        {
+                            if (string.IsNullOrWhiteSpace(ap)) continue;
+                            actionAllowed.Add(ap);
+                            if (!string.Equals(ap, "action", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(ap, "items", StringComparison.OrdinalIgnoreCase))
+                            {
+                                itemAllowed.Add(ap);
+                            }
+                        }
+                    }
+
+                    if (actAttr.RequiredParams != null)
+                    {
+                        foreach (var rp in actAttr.RequiredParams)
+                        {
+                            if (string.IsNullOrWhiteSpace(rp)) continue;
+                            actionAllowed.Add(rp);
+                            if (!string.Equals(rp, "action", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(rp, "items", StringComparison.OrdinalIgnoreCase))
+                            {
+                                itemAllowed.Add(rp);
+                            }
+                        }
+                    }
+
+                    if (actAttr.SupportsBatchItems && hasItemsMethodParam)
+                        actionAllowed.Add("items");
+
+                    if (syntheticEntityId && actionAllowed.Contains("instanceId") && !actionAllowed.Contains(EntityIdParameterName))
+                    {
+                        actionAllowed.Add(EntityIdParameterName);
+                        itemAllowed.Add(EntityIdParameterName);
+                    }
+
+                    // Effective parameter names for error reports and fuzzy suggestions (method-scoped, excluding reserved body keys).
+                    var effectiveNames = new List<string>();
+                    foreach (var pName in parameterNames)
+                    {
+                        if (actionAllowed.Contains(pName) && !effectiveNames.Contains(pName, StringComparer.OrdinalIgnoreCase))
+                            effectiveNames.Add(pName);
+                    }
+                    if (syntheticEntityId && actionAllowed.Contains(EntityIdParameterName) &&
+                        !effectiveNames.Contains(EntityIdParameterName, StringComparer.OrdinalIgnoreCase))
+                    {
+                        effectiveNames.Add(EntityIdParameterName);
+                    }
+
+                    var itemParamNames = effectiveNames
+                        .Where(pName => !string.Equals(pName, "action", StringComparison.OrdinalIgnoreCase) &&
+                                        !string.Equals(pName, "items", StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
+
+                    var actionInfo = new SkillActionInfo
+                    {
+                        SkillName = name,
+                        Action = actionName,
+                        Description = actAttr.Description ?? string.Empty,
+                        Operation = actAttr.Operation,
+                        Mode = actAttr.Mode,
+                        ReadOnly = actAttr.ReadOnly,
+                        TracksWorkflow = actAttr.TracksWorkflow,
+                        SkipAutoPresnapshot = actAttr.SkipAutoPresnapshot,
+                        MutatesScene = actAttr.MutatesScene,
+                        MutatesAssets = actAttr.MutatesAssets,
+                        MayTriggerReload = actAttr.MayTriggerReload,
+                        MayEnterPlayMode = actAttr.MayEnterPlayMode,
+                        SupportsDryRun = actAttr.SupportsDryRun,
+                        LongRunning = actAttr.LongRunning,
+                        SupportsBatchItems = actAttr.SupportsBatchItems,
+                        RiskLevel = actAttr.RiskLevel ?? "low",
+                        Params = actAttr.Params,
+                        RequiredParams = actAttr.RequiredParams,
+                        Outputs = actAttr.Outputs,
+                        RequiresInput = actAttr.RequiresInput,
+                        RequiresPackages = actAttr.RequiresPackages,
+                        ActionLower = actionName.ToLowerInvariant(),
+                        DescriptionLower = (actAttr.Description ?? string.Empty).ToLowerInvariant(),
+                        AllowedParameterSet = actionAllowed,
+                        ItemAllowedParameterSet = itemAllowed,
+                        EffectiveParameterNames = effectiveNames.ToArray(),
+                        ItemParameterNames = itemParamNames
+                    };
+
+                    if (actionsDict.ContainsKey(actionName))
+                    {
+                        duplicateActions ??= new List<string>();
+                        duplicateActions.Add(actionName);
+                        SkillsLogger.LogWarning($"[UnitySkills] Duplicate [SkillAction(\"{actionName}\")] on skill '{name}'; using the latter.");
+                    }
+                    actionsDict[actionName] = actionInfo;
+                    orderedActions.Add(actionInfo);
+                }
+
+                // Keep only the latest entry per duplicate key in declaration order so ActionList matches Actions.
+                if (duplicateActions != null)
+                {
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var deduped = new List<SkillActionInfo>(actionsDict.Count);
+                    foreach (var entry in orderedActions)
+                    {
+                        if (seen.Add(entry.Action))
+                            deduped.Add(actionsDict[entry.Action]);
+                    }
+                    actionList = deduped.ToArray();
+                }
+                else
+                {
+                    actionList = orderedActions.ToArray();
+                }
+            }
+
+            // Aggregate skill-level metadata from actions for multi-action skills so registry-wide checks
+            // (SkillMetadataGuardTests, ?operation=, _outputIndex, batch fallbacks) stay truthful.
+            bool hasActions = actionList != null && actionList.Length > 0;
+            SkillOperation effectiveOperation = attr.Operation;
+            bool effectiveReadOnly = attr.ReadOnly;
+            bool effectiveTracksWorkflow = attr.TracksWorkflow;
+            bool effectiveMutatesScene = attr.MutatesScene;
+            bool effectiveMutatesAssets = attr.MutatesAssets;
+            bool effectiveMayTriggerReload = attr.MayTriggerReload;
+            bool effectiveMayEnterPlayMode = attr.MayEnterPlayMode;
+            bool effectiveSupportsDryRun = attr.SupportsDryRun;
+            bool effectiveLongRunning = attr.LongRunning;
+            string effectiveRiskLevel = attr.RiskLevel ?? "low";
+            SkillMode effectiveMode = attr.Mode;
+            string[] effectiveOutputs = attr.Outputs;
+
+            if (hasActions)
+            {
+                foreach (var a in actionList)
+                {
+                    effectiveOperation |= a.Operation;
+                    effectiveTracksWorkflow |= a.TracksWorkflow;
+                    effectiveMutatesScene |= a.MutatesScene;
+                    effectiveMutatesAssets |= a.MutatesAssets;
+                    effectiveMayTriggerReload |= a.MayTriggerReload;
+                    effectiveMayEnterPlayMode |= a.MayEnterPlayMode;
+                    effectiveLongRunning |= a.LongRunning;
+                    if (RiskRank(a.RiskLevel) > RiskRank(effectiveRiskLevel))
+                        effectiveRiskLevel = a.RiskLevel;
+                }
+                effectiveReadOnly = actionList.All(a => a.ReadOnly);
+                effectiveSupportsDryRun = actionList.Any(a => a.SupportsDryRun);
+                effectiveMode = actionList.All(a => a.Mode == SkillMode.SemiAuto) ? SkillMode.SemiAuto : SkillMode.FullAuto;
+
+                var unionOutputs = new List<string>();
+                if (attr.Outputs != null)
+                {
+                    foreach (var o in attr.Outputs)
+                        if (!string.IsNullOrWhiteSpace(o) && !unionOutputs.Contains(o, StringComparer.OrdinalIgnoreCase))
+                            unionOutputs.Add(o);
+                }
+                foreach (var a in actionList)
+                {
+                    if (a.Outputs == null) continue;
+                    foreach (var o in a.Outputs)
+                        if (!string.IsNullOrWhiteSpace(o) && !unionOutputs.Contains(o, StringComparer.OrdinalIgnoreCase))
+                            unionOutputs.Add(o);
+                }
+                if (unionOutputs.Count > 0)
+                    effectiveOutputs = unionOutputs.ToArray();
+            }
 
             return new SkillInfo
             {
@@ -104,24 +312,28 @@ namespace UnitySkills
                 Description = attr.Description ?? "",
                 Method = method,
                 Parameters = parameters,
-                TracksWorkflow = attr.TracksWorkflow,
+                TracksWorkflow = effectiveTracksWorkflow,
                 SkipAutoPresnapshot = attr.SkipAutoPresnapshot,
                 Category = attr.Category,
-                Operation = attr.Operation,
+                Operation = effectiveOperation,
                 Tags = attr.Tags,
-                Outputs = attr.Outputs,
+                Outputs = effectiveOutputs,
                 RequiresInput = attr.RequiresInput,
                 RequiredParams = attr.RequiredParams,
-                ReadOnly = attr.ReadOnly,
-                MutatesScene = attr.MutatesScene,
-                MutatesAssets = attr.MutatesAssets,
-                MayTriggerReload = attr.MayTriggerReload,
-                MayEnterPlayMode = attr.MayEnterPlayMode,
-                SupportsDryRun = attr.SupportsDryRun,
-                LongRunning = attr.LongRunning,
-                RiskLevel = attr.RiskLevel ?? "low",
+                ReadOnly = effectiveReadOnly,
+                MutatesScene = effectiveMutatesScene,
+                MutatesAssets = effectiveMutatesAssets,
+                MayTriggerReload = effectiveMayTriggerReload,
+                MayEnterPlayMode = effectiveMayEnterPlayMode,
+                SupportsDryRun = effectiveSupportsDryRun,
+                LongRunning = effectiveLongRunning,
+                RiskLevel = effectiveRiskLevel,
                 RequiresPackages = attr.RequiresPackages,
-                Mode = attr.Mode,
+                Mode = effectiveMode,
+                SharedParams = sharedParams,
+                Actions = actionsDict,
+                ActionList = actionList,
+                DuplicateActions = duplicateActions?.ToArray(),
                 ParameterNames = parameterNames,
                 ParameterDescriptions = ReadParameterDescriptions(parameters),
                 AllowedParameterSet = allowedSet,
@@ -163,9 +375,17 @@ namespace UnitySkills
                 return _workflowTrackedSkills.OrderBy(name => name).ToArray();
 
             return _workflowTrackedSkills
-                .Where(name => _skills.TryGetValue(name, out var skill) && !SkillsSurfaceProfile.IsExcluded(skill))
+                .Where(name => _skills.TryGetValue(name, out var skill) && IsWorkflowTrackedVisible(skill))
                 .OrderBy(name => name)
                 .ToArray();
+        }
+
+        private static bool IsWorkflowTrackedVisible(SkillInfo skill)
+        {
+            if (skill == null) return false;
+            if (!skill.HasActions)
+                return !SkillsSurfaceProfile.IsExcluded(skill);
+            return SkillsSurfaceProfile.VisibleActions(skill).Any(a => a.TracksWorkflow);
         }
 
         /// <summary>
@@ -226,11 +446,55 @@ namespace UnitySkills
                 .Select(x => x.Name)
                 .ToList();
 
-            // Edit distance cannot reach the right skill for a known misnomer, so it leads the list when it is visible.
-            if (SkillMisnomers.TryGetCorrection(name, out var correct) && VisibleSkills().Any(s => s.Name == correct))
+            // Edit distance cannot reach the right skill for a known misnomer (or retired legacy skill), so it leads the list when visible.
+            if (SkillMisnomers.TryGetCorrection(name, out var correct, out var correctAction))
             {
-                nearest = nearest.Where(n => n != correct).Take(4).ToList();
-                return SkillErrorResponse.SkillNotFound(name, nearest, correct);
+                var matchedSkill = VisibleSkills().FirstOrDefault(s => s.Name == correct);
+                bool actionVisible = matchedSkill != null &&
+                    (string.IsNullOrEmpty(correctAction) ||
+                     (matchedSkill.TryGetAction(correctAction, out var act) && !SkillsSurfaceProfile.IsActionExcluded(matchedSkill, act)));
+                if (actionVisible)
+                {
+                    nearest = nearest.Where(n => n != correct).Take(4).ToList();
+                    if (!string.IsNullOrEmpty(correctAction))
+                    {
+                        var related = new List<string> { correct }.Concat(nearest).ToList();
+                        var fixes = new List<SuggestedFix>
+                        {
+                            new SuggestedFix
+                            {
+                                action = "retry",
+                                skill = correct,
+                                args = new Dictionary<string, string> { ["action"] = correctAction },
+                                reason = $"Known wrong or retired name; use '{correct}' with action='{correctAction}' instead"
+                            }
+                        };
+                        foreach (var s in nearest)
+                        {
+                            fixes.Add(new SuggestedFix
+                            {
+                                action = "retry",
+                                skill = s,
+                                reason = "Closest registered skill name"
+                            });
+                        }
+                        fixes.Add(new SuggestedFix
+                        {
+                            action = "retry",
+                            skill = "GET /skills/recommend?intent=...",
+                            reason = "Discover skills by natural-language intent"
+                        });
+                        return SkillErrorResponse.Build(
+                            SkillErrorCode.SkillNotFound,
+                            $"Skill '{name}' not found — use '{correct}' with action='{correctAction}' instead.",
+                            skill: name,
+                            details: new { suggestedSkill = correct, suggestedAction = correctAction },
+                            relatedSkills: related,
+                            suggestedFixes: fixes,
+                            retryStrategy: SkillErrorResponse.RetryFixAndRetry);
+                    }
+                    return SkillErrorResponse.SkillNotFound(name, nearest, correct);
+                }
             }
 
             return SkillErrorResponse.SkillNotFound(name, nearest);
@@ -244,6 +508,29 @@ namespace UnitySkills
         {
             Initialize();
             return _skills.TryGetValue(name, out skill);
+        }
+
+        /// <summary>
+        /// Resolves a permission key (<c>"skill"</c> or <c>"skill:action"</c>) to its registered
+        /// <see cref="SkillInfo"/> and optional <see cref="SkillActionInfo"/>.
+        /// </summary>
+        internal static bool TryResolvePermissionKey(string permissionKey, out SkillInfo skill, out SkillActionInfo actionInfo)
+        {
+            skill = null;
+            actionInfo = null;
+            if (string.IsNullOrWhiteSpace(permissionKey))
+                return false;
+
+            Initialize();
+            int colon = permissionKey.IndexOf(':');
+            if (colon > 0 && colon < permissionKey.Length - 1)
+            {
+                var skillName = permissionKey.Substring(0, colon);
+                var actionName = permissionKey.Substring(colon + 1);
+                return _skills.TryGetValue(skillName, out skill) && skill.TryGetAction(actionName, out actionInfo);
+            }
+
+            return _skills.TryGetValue(permissionKey, out skill);
         }
 
         /// <summary>
@@ -276,6 +563,69 @@ namespace UnitySkills
             return _skills.Values
                 .OrderBy(skill => skill.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+        }
+
+        /// <summary>
+        /// Test-only seam: temporarily registers a probe skill built via <see cref="BuildSkillInfo"/> into the live
+        /// router table without decorating it with <c>[UnitySkill]</c> (so global reflection scans never see it).
+        /// Disposing the returned handle restores the prior entry and invalidates output caches.
+        /// </summary>
+        internal static IDisposable RegisterSkillForTests(MethodInfo method, UnitySkillAttribute attr)
+        {
+            Initialize();
+            var info = BuildSkillInfo(method, attr);
+            SkillInfo previous;
+            bool hadPrevious;
+            bool wasTracked;
+            lock (_initLock)
+            {
+                hadPrevious = _skills.TryGetValue(info.Name, out previous);
+                wasTracked = _workflowTrackedSkills.Contains(info.Name);
+                _skills[info.Name] = info;
+                if (info.TracksWorkflow)
+                    _workflowTrackedSkills.Add(info.Name);
+                else
+                    _workflowTrackedSkills.Remove(info.Name);
+            }
+            InvalidateOutputCaches();
+            return new TestSkillRegistrationScope(info.Name, hadPrevious, previous, wasTracked);
+        }
+
+        private sealed class TestSkillRegistrationScope : IDisposable
+        {
+            private readonly string _name;
+            private readonly bool _hadPrevious;
+            private readonly SkillInfo _previous;
+            private readonly bool _wasTracked;
+            private bool _disposed;
+
+            public TestSkillRegistrationScope(string name, bool hadPrevious, SkillInfo previous, bool wasTracked)
+            {
+                _name = name;
+                _hadPrevious = hadPrevious;
+                _previous = previous;
+                _wasTracked = wasTracked;
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                lock (_initLock)
+                {
+                    if (_skills != null)
+                    {
+                        if (_hadPrevious) _skills[_name] = _previous;
+                        else _skills.Remove(_name);
+                    }
+                    if (_workflowTrackedSkills != null)
+                    {
+                        if (_wasTracked) _workflowTrackedSkills.Add(_name);
+                        else _workflowTrackedSkills.Remove(_name);
+                    }
+                }
+                InvalidateOutputCaches();
+            }
         }
     }
 }

@@ -26,10 +26,14 @@ namespace UnitySkills
         /// That question is answered by category, with one exception for the "escape hatch" skills hidden by name: they're hidden
         /// precisely because their category can't describe what they can reach, so a doc derived from category would be the wrong guidance.
         /// </summary>
-        private static string SurfaceExclusionManualDoc(SkillInfo skill) =>
-            SkillsSurfaceProfile.IsAlwaysHiddenSkill(skill.Name)
+        private static string SurfaceExclusionManualDoc(SkillInfo skill, EffectiveSkillPolicy policy) =>
+            IsAlwaysHidden(skill, policy)
                 ? null
-                : SkillsSurfaceProfile.ManualDocFor(skill.Category);
+                : SkillsSurfaceProfile.ManualDocFor(policy?.Category ?? skill.Category);
+
+        private static bool IsAlwaysHidden(SkillInfo skill, EffectiveSkillPolicy policy) =>
+            SkillsSurfaceProfile.IsAlwaysHiddenSkill(policy?.PermissionKey) ||
+            SkillsSurfaceProfile.IsAlwaysHiddenSkill(skill?.Name);
 
         /// <summary>
         /// The two rejection paths -- the dry-run preview (<paramref name="forPreview"/>) and the execute gate -- share one copy,
@@ -42,18 +46,18 @@ namespace UnitySkills
         /// <item><b>Everything else:</b> only the user can lift it.</item>
         /// </list>
         /// </summary>
-        private static string BuildSurfaceExclusionHint(SkillInfo skill, bool forPreview)
+        private static string BuildSurfaceExclusionHint(SkillInfo skill, EffectiveSkillPolicy policy, bool forPreview)
         {
             var profile = SkillsSurfaceProfile.CurrentWire;
 
-            if (SkillsSurfaceProfile.IsAlwaysHiddenSkill(skill.Name))
+            if (IsAlwaysHidden(skill, policy))
             {
                 return forPreview
                     ? $"Hidden by the \"{profile}\" surface profile — it can execute any menu item, including the writes this profile withdraws, so it is off the menu in every mode, allowlist included. Tell the user which Editor menu path does the job and let them run it."
                     : $"Do not retry and do not look for another route — this skill drives arbitrary Editor menu items, which is why the profile withdraws it wholesale. Name the exact menu path (e.g. GameObject > Create Empty) and walk the user through clicking it, or ask them to switch the surface profile back to \"full\" in the UnitySkills panel.";
             }
 
-            var manualDoc = SkillsSurfaceProfile.ManualDocFor(skill.Category);
+            var manualDoc = SkillsSurfaceProfile.ManualDocFor(policy?.Category ?? skill.Category);
             if (manualDoc != null)
             {
                 return forPreview
@@ -75,85 +79,111 @@ namespace UnitySkills
                 : $"Do not retry and do not substitute another module. The \"{profile}\" profile excludes scene-authoring writes; tell the user this step needs one and let them switch the surface profile back to \"full\" in the UnitySkills panel.";
         }
 
-        private static string ApplySurfaceGate(SkillInfo skill, string name)
+        private static string ApplySurfaceGate(SkillInfo skill, EffectiveSkillPolicy policy, string name)
         {
-            if (!SkillsSurfaceProfile.IsExcluded(skill))
+            if (!SkillsSurfaceProfile.IsExcluded(skill, policy))
                 return null;
 
             var profile = SkillsSurfaceProfile.CurrentWire;
-            var category = skill.Category.ToString();
-            var manualDoc = SurfaceExclusionManualDoc(skill);
-            var hint = BuildSurfaceExclusionHint(skill, forPreview: false);
+            var category = policy.Category.ToString();
+            var manualDoc = SurfaceExclusionManualDoc(skill, policy);
+            var hint = BuildSurfaceExclusionHint(skill, policy, forPreview: false);
+            var displayKey = policy.PermissionKey;
 
             SkillsAuditLog.Append("call", new
             {
                 skill = name,
+                action = policy.Action,
+                permissionKey = policy.PermissionKey,
                 result = "surfaceExcluded",
                 surfaceProfile = profile,
                 category,
             });
 
-            return SkillErrorResponse.Build(
-                SkillErrorCode.SurfaceExcluded,
-                // The escape hatch uses its own wording: "a write skill in the Editor category" would be both wrong
-                // (its category isn't what's hidden) and useless (it wouldn't explain why this skill is hidden).
-                // Every other exclusion really is category + write.
-                SkillsSurfaceProfile.IsAlwaysHiddenSkill(name)
-                    ? $"Skill '{name}' is hidden by the current surface profile '{profile}': it can execute any Editor menu item, which would reach the writes this profile withdraws."
-                    : $"Skill '{name}' is hidden by the current surface profile '{profile}': it is a write skill in the {category} category.",
-                skill: name,
-                details: new
+            object details = policy.Action != null
+                ? (object)new
+                {
+                    action = policy.Action,
+                    permissionKey = policy.PermissionKey,
+                    surfaceProfile = profile,
+                    category,
+                    manualDoc,
+                    userControlled = true,
+                    hint,
+                }
+                : new
                 {
                     surfaceProfile = profile,
                     category,
                     manualDoc,
                     userControlled = true,
                     hint,
-                },
+                };
+
+            return SkillErrorResponse.Build(
+                SkillErrorCode.SurfaceExcluded,
+                // The escape hatch uses its own wording: "a write skill in the Editor category" would be both wrong
+                // (its category isn't what's hidden) and useless (it wouldn't explain why this skill is hidden).
+                // Every other exclusion really is category + write.
+                IsAlwaysHidden(skill, policy)
+                    ? $"Skill '{displayKey}' is hidden by the current surface profile '{profile}': it can execute any Editor menu item, which would reach the writes this profile withdraws."
+                    : $"Skill '{displayKey}' is hidden by the current surface profile '{profile}': it is a write skill in the {category} category.",
+                skill: name,
+                details: details,
                 // The closest available strategy: this call must not be repeated as-is. Unlike ask_user_and_grant,
                 // there's no token to obtain here -- either the user changes a panel setting, or the task gets done by hand.
                 retryStrategy: SkillErrorResponse.Abort);
         }
 
         /// <summary>
-        /// Whether the dryRun policy demands a token for this call right now. Beyond <see cref="DryRunPolicyService.IsGated(SkillInfo)"/>,
+        /// Whether the dryRun policy demands a token for this call right now. Beyond <see cref="DryRunPolicyService.IsGated(SkillInfo, EffectiveSkillPolicy)"/>,
         /// a call that can only end in SURFACE_EXCLUDED or MODE_FORBIDDEN is left to those gates, so it gets its real answer in
         /// the same round trip instead of a token it cannot use. Shared by the /skill/ gate, token issuance on ?mode=dryRun and
         /// the /skills/batch gate.
         /// </summary>
         internal static bool DryRunGateApplies(SkillInfo skill) =>
-            DryRunPolicyService.IsGated(skill)
-            && !SkillsSurfaceProfile.IsExcluded(skill)
-            && !PreviewsModeForbidden(skill);
+            DryRunGateApplies(skill, skill?.ResolvePolicy());
+
+        internal static bool DryRunGateApplies(SkillInfo skill, EffectiveSkillPolicy policy) =>
+            DryRunPolicyService.IsGated(skill, policy)
+            && !SkillsSurfaceProfile.IsExcluded(skill, policy)
+            && !PreviewsModeForbidden(policy);
 
         /// <summary>
         /// The MODE_FORBIDDEN rung of <see cref="BuildModeAuthorizationPreview"/>'s ladder as a pure check (CheckAccess would
         /// consume a one-shot grant). A one-shot is only ever set around an approval replay, which is never gated.
         /// </summary>
-        private static bool PreviewsModeForbidden(SkillInfo skill) =>
-            SkillsModeManager.CurrentMode != SkillsOperatingMode.Bypass
-            && !SkillsModeManager.IsInAllowlist(skill.Name)
-            && SkillsModeManager.IsForbiddenInSemi(skill);
+        private static bool PreviewsModeForbidden(EffectiveSkillPolicy policy) =>
+            policy != null
+            && SkillsModeManager.CurrentMode != SkillsOperatingMode.Bypass
+            && !SkillsModeManager.IsInAllowlist(policy.SkillName, policy.Action)
+            && SkillsModeManager.IsForbiddenInSemi(policy);
 
         /// <summary>
         /// Returns null when the call may proceed: the policy does not gate it, or the presented ?dryRunToken= was issued for
         /// exactly these arguments and is now consumed. Otherwise DRYRUN_REQUIRED with the v2 preview and a fresh token.
         /// </summary>
-        private static string ApplyDryRunPolicyGate(SkillInfo skill, string name, string json, DryRunGateContext gate)
+        private static string ApplyDryRunPolicyGate(SkillInfo skill, EffectiveSkillPolicy policy, string name, string json, DryRunGateContext gate)
         {
-            if (!DryRunGateApplies(skill))
+            if (!DryRunGateApplies(skill, policy))
                 return null;
 
             var argsHash = DryRunPolicyService.HashSkillArgs(skill, json);
-            var check = DryRunPolicyService.TryConsume(gate.Token, skill.Name, argsHash, out var tokenAgeSec);
+            var check = DryRunPolicyService.TryConsume(gate.Token, policy.PermissionKey, argsHash, out var tokenAgeSec);
             if (check == OneTimeTokenStore.Check.Ok)
             {
-                SkillsAuditLog.Append("dryrun_passed", new { skill = name, tokenAgeSec });
+                SkillsAuditLog.Append("dryrun_passed", new
+                {
+                    skill = name,
+                    action = policy.Action,
+                    permissionKey = policy.PermissionKey,
+                    tokenAgeSec
+                });
                 return null;
             }
 
             var reason = DryRunPolicyService.ReasonFor(check, gate.Token);
-            var token = DryRunPolicyService.IssueToken(skill.Name, argsHash);
+            var token = DryRunPolicyService.IssueToken(policy.PermissionKey, argsHash);
             JToken preview = null;
             try { preview = DryRunPolicyService.ParseJson(DryRun(name, json, WireV2)); }
             catch { /* best-effort, like the confirmation gate's preview: the token is valid either way */ }
@@ -161,20 +191,22 @@ namespace UnitySkills
             SkillsAuditLog.Append("call", new
             {
                 skill = name,
+                action = policy.Action,
+                permissionKey = policy.PermissionKey,
                 result = "dryRunRequired",
                 policy = DryRunPolicyService.CurrentWire,
                 reason,
                 tokenIssued = true,
             });
-            return DryRunPolicyService.BuildSkillRequiredResponse(skill.Name, reason, token, preview, gate.QueryForFixes);
+            return DryRunPolicyService.BuildSkillRequiredResponse(skill.Name, policy.PermissionKey, reason, token, preview, gate.QueryForFixes);
         }
 
         /// <summary>
-        /// Returns null when the permission tier allows this skill; otherwise returns a serialized error payload
+        /// Returns null when the permission tier allows this skill/action; otherwise returns a serialized error payload
         /// (MODE_RESTRICTED or MODE_FORBIDDEN), for the caller to present as-is.
         /// Always writes a "call" audit entry when the verdict is Allowed, so silent execution under Auto mode is still traceable.
         /// </summary>
-        private static string ApplyModeGate(SkillInfo skill, string name, ParameterValidationResult validation)
+        private static string ApplyModeGate(SkillInfo skill, EffectiveSkillPolicy policy, string name, ParameterValidationResult validation)
         {
             var argsForHash = validation?.Args == null ? new JObject() : (JObject)validation.Args.DeepClone();
             argsForHash.Remove("_confirm");
@@ -182,8 +214,8 @@ namespace UnitySkills
 
             // Critical: allowlist status must be read before CheckAccess -- CheckAccess consumes the one-shot marker internally,
             // while IsInAllowlist can still be queried repeatedly afterward. Recording the allowlist hit first lets the audit distinguish allowlist vs oneShot vs auto.
-            bool allowlistHit = SkillsModeManager.IsInAllowlist(skill.Name);
-            var access = SkillsModeManager.CheckAccess(skill);
+            bool allowlistHit = SkillsModeManager.IsInAllowlist(policy.SkillName, policy.Action);
+            var access = SkillsModeManager.CheckAccess(policy);
             var currentMode = SkillsModeManager.CurrentMode;
             var modeWire = SkillsModeManager.ModeToWire(currentMode);
 
@@ -191,9 +223,9 @@ namespace UnitySkills
             {
                 case SkillsModeManager.AccessResult.Allowed:
                     bool highImpact = currentMode == SkillsOperatingMode.Auto
-                        && (skill.MutatesScene || skill.MutatesAssets
-                            || skill.Operation.HasFlag(SkillOperation.Modify)
-                            || skill.Operation.HasFlag(SkillOperation.Create));
+                        && (policy.MutatesScene || policy.MutatesAssets
+                            || policy.Operation.HasFlag(SkillOperation.Modify)
+                            || policy.Operation.HasFlag(SkillOperation.Create));
                     // grantSource: an allowlist hit takes top priority; otherwise Bypass mode counts as bypass;
                     // every other Allowed that's neither Allowlist nor Bypass is classified as auto (CheckAccess already consumed
                     // any one-shot token before this call, so it can't be told apart afterward; this is the best approximation currently observable).
@@ -204,8 +236,10 @@ namespace UnitySkills
                     SkillsAuditLog.Append("call", new
                     {
                         skill = name,
+                        action = policy.Action,
+                        permissionKey = policy.PermissionKey,
                         mode = modeWire,
-                        skillMode = SkillsModeManager.SkillModeToWire(skill.Mode),
+                        skillMode = SkillsModeManager.SkillModeToWire(policy.Mode),
                         result = "allowed",
                         highImpact,
                         allowlistHit,
@@ -217,69 +251,102 @@ namespace UnitySkills
                     SkillsAuditLog.Append("call", new
                     {
                         skill = name,
+                        action = policy.Action,
+                        permissionKey = policy.PermissionKey,
                         mode = modeWire,
-                        skillMode = SkillsModeManager.SkillModeToWire(skill.Mode),
+                        skillMode = SkillsModeManager.SkillModeToWire(policy.Mode),
                         result = "forbidden",
                     });
+                    object forbiddenDetails = policy.Action != null
+                        ? (object)new
+                        {
+                            action = policy.Action,
+                            permissionKey = policy.PermissionKey,
+                            currentMode = modeWire,
+                            riskLevel = policy.RiskLevel,
+                            mayEnterPlayMode = policy.MayEnterPlayMode,
+                            mayTriggerReload = policy.MayTriggerReload,
+                            operation = FormatOperation(policy.Operation),
+                            hint = ModeForbiddenHint(policy.PermissionKey) + " Tell them, or offer an alternative that does not do the same thing.",
+                        }
+                        : new
+                        {
+                            currentMode = modeWire,
+                            riskLevel = policy.RiskLevel,
+                            mayEnterPlayMode = policy.MayEnterPlayMode,
+                            mayTriggerReload = policy.MayTriggerReload,
+                            operation = FormatOperation(policy.Operation),
+                            hint = ModeForbiddenHint(policy.PermissionKey) + " Tell them, or offer an alternative that does not do the same thing.",
+                        };
                     return SkillErrorResponse.Build(
                         SkillErrorCode.ModeForbidden,
                         "This skill is classified as never-in-semi: it runs only in Bypass mode or once the user allowlists it.",
                         skill: name,
-                        details: new
-                        {
-                            currentMode = modeWire,
-                            riskLevel = skill.RiskLevel,
-                            mayEnterPlayMode = skill.MayEnterPlayMode,
-                            mayTriggerReload = skill.MayTriggerReload,
-                            operation = FormatOperation(skill.Operation),
-                            hint = ModeForbiddenHint(skill.Name) + " Tell them, or offer an alternative that does not do the same thing.",
-                        },
+                        details: forbiddenDetails,
                         retryStrategy: SkillErrorResponse.Abort);
 
                 case SkillsModeManager.AccessResult.NeedsGrant:
-                    var (token, ttl, channel) = SkillsModeManager.IssueGrantRequest(name, argsJson);
+                    var (token, ttl, channel) = SkillsModeManager.IssueGrantRequest(policy.PermissionKey, argsJson);
                     var channelWire = SkillsModeManager.ChannelToWire(channel);
                     var pendingSummary = SkillsModeManager.PeekPending(token);
                     SkillsAuditLog.Append("call", new
                     {
                         skill = name,
+                        action = policy.Action,
+                        permissionKey = policy.PermissionKey,
                         mode = modeWire,
-                        skillMode = SkillsModeManager.SkillModeToWire(skill.Mode),
+                        skillMode = SkillsModeManager.SkillModeToWire(policy.Mode),
                         result = "restricted",
                         grantToken = token,
                         channel = channelWire,
                     });
-                    return SkillErrorResponse.Build(
-                        SkillErrorCode.ModeRestricted,
-                        "This skill is FullAuto and requires user approval under the current mode.",
-                        skill: name,
-                        details: new
+                    var restrictedHint = channel == SkillsModeManager.ApprovalChannel.Dialog
+                        ? "Ask the user; on consent POST /permission/grant {skill, token}. That grant call executes the skill in-line and returns the result (response.result). Do not re-call the original skill."
+                        : "Tell the user to click Approve on the Unity panel; then POST /permission/grant {skill, token} once. That grant call executes the skill in-line and returns the result. Do not poll grant; do not re-call the original skill.";
+                    object restrictedDetails = policy.Action != null
+                        ? (object)new
                         {
+                            action = policy.Action,
+                            permissionKey = policy.PermissionKey,
                             currentMode = modeWire,
-                            skillMode = SkillsModeManager.SkillModeToWire(skill.Mode),
+                            skillMode = SkillsModeManager.SkillModeToWire(policy.Mode),
                             approvalChannel = channelWire,
                             grantRequestToken = token,
                             tokenTtlSeconds = ttl,
                             argsSummary = pendingSummary?.ArgsSummary,
-                            hint = channel == SkillsModeManager.ApprovalChannel.Dialog
-                                ? "Ask the user; on consent POST /permission/grant {skill, token}. That grant call executes the skill in-line and returns the result (response.result). Do not re-call the original skill."
-                                : "Tell the user to click Approve on the Unity panel; then POST /permission/grant {skill, token} once. That grant call executes the skill in-line and returns the result. Do not poll grant; do not re-call the original skill.",
-                        },
+                            hint = restrictedHint,
+                        }
+                        : new
+                        {
+                            currentMode = modeWire,
+                            skillMode = SkillsModeManager.SkillModeToWire(policy.Mode),
+                            approvalChannel = channelWire,
+                            grantRequestToken = token,
+                            tokenTtlSeconds = ttl,
+                            argsSummary = pendingSummary?.ArgsSummary,
+                            hint = restrictedHint,
+                        };
+                    return SkillErrorResponse.Build(
+                        SkillErrorCode.ModeRestricted,
+                        "This skill is FullAuto and requires user approval under the current mode.",
+                        skill: name,
+                        details: restrictedDetails,
                         retryStrategy: SkillErrorResponse.RetryAskUserAndGrant);
             }
             return null;
         }
 
         /// <summary>Who can lift MODE_FORBIDDEN and how; shared by the execute refusal and the dryRun authorization preview.</summary>
-        private static string ModeForbiddenHint(string skillName) =>
-            $"Only the user can lift this: Bypass mode, or adding '{skillName}' to the Allowlist in the UnitySkills panel.";
+        private static string ModeForbiddenHint(string permissionKey) =>
+            $"Only the user can lift this: Bypass mode, or adding '{permissionKey}' to the Allowlist in the UnitySkills panel.";
 
         /// <summary>
-        /// Returns null when this skill is allowed to execute (the token has been consumed); otherwise returns a serialized error payload
+        /// Returns null when this skill/action is allowed to execute (the token has been consumed); otherwise returns a serialized error payload
         /// (CONFIRMATION_REQUIRED or INVALID_TOKEN), which the caller should pass back to the client as-is.
         /// </summary>
         private static string ApplyConfirmationGate(
             SkillInfo skill,
+            EffectiveSkillPolicy policy,
             string name,
             string rawJson,
             ParameterValidationResult validation)
@@ -297,7 +364,7 @@ namespace UnitySkills
 
             if (string.IsNullOrEmpty(token))
             {
-                var (newToken, ttl) = ConfirmationTokenService.IssueToken(name, argsForHashJson);
+                var (newToken, ttl) = ConfirmationTokenService.IssueToken(policy.PermissionKey, argsForHashJson);
                 JObject dryRunPreview = null;
                 try
                 {
@@ -318,14 +385,14 @@ namespace UnitySkills
                     {
                         _confirm = newToken,
                         ttlSeconds = ttl,
-                        why = $"riskLevel={skill.RiskLevel}, operation={string.Join("|", FormatOperation(skill.Operation) ?? new[] { "?" })}",
+                        why = $"riskLevel={policy.RiskLevel}, operation={string.Join("|", FormatOperation(policy.Operation) ?? new[] { "?" })}",
                         dryRun = dryRunPreview
                     },
                     retryStrategy: SkillErrorResponse.RetryConfirmAndRetry,
                     retryAfterSeconds: 0);
             }
 
-            if (!ConfirmationTokenService.TryConsume(token, name, argsForHashJson))
+            if (!ConfirmationTokenService.TryConsume(token, policy.PermissionKey, argsForHashJson))
             {
                 return SkillErrorResponse.Build(
                     SkillErrorCode.InvalidToken,

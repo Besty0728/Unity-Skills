@@ -516,12 +516,20 @@ namespace UnitySkills
 
         private static HistoryVerb FallbackVerb(string tag)
         {
-            if (string.IsNullOrEmpty(tag) || !SkillRouter.TryGetSkill(tag, out var skill))
-                return HistoryVerb.Generic;
-            if ((skill.Operation & SkillOperation.Create) != 0) return HistoryVerb.Create;
-            if ((skill.Operation & SkillOperation.Modify) != 0) return HistoryVerb.Modify;
-            if ((skill.Operation & SkillOperation.Delete) != 0) return HistoryVerb.Delete;
-            if ((skill.Operation & SkillOperation.Execute) != 0) return HistoryVerb.Run;
+            if (string.IsNullOrEmpty(tag)) return HistoryVerb.Generic;
+            if (!SkillRouter.TryResolvePermissionKey(tag, out var skill, out var action))
+            {
+                // Persisted history can contain names retired during action consolidation.
+                if (!SkillMisnomers.TryGetCorrection(tag, out var correctedSkill, out var correctedAction))
+                    return HistoryVerb.Generic;
+                var key = correctedAction == null ? correctedSkill : correctedSkill + ":" + correctedAction;
+                if (!SkillRouter.TryResolvePermissionKey(key, out skill, out action)) return HistoryVerb.Generic;
+            }
+            var operation = action?.Operation ?? skill.Operation;
+            if ((operation & SkillOperation.Create) != 0) return HistoryVerb.Create;
+            if ((operation & SkillOperation.Modify) != 0) return HistoryVerb.Modify;
+            if ((operation & SkillOperation.Delete) != 0) return HistoryVerb.Delete;
+            if ((operation & SkillOperation.Execute) != 0) return HistoryVerb.Run;
             return HistoryVerb.Generic;
         }
 

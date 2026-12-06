@@ -35,7 +35,7 @@ namespace UnitySkills
         private static Thread _listenerThread;
         private static Thread _keepAliveThread;
         private static volatile bool _isRunning;
-        // volatile: read by the /health fast path on the HTTP thread.
+        // volatile: read on the HTTP thread for request metadata and expected-instance responses.
         private static volatile int _port = 8090;
         private static readonly string _prefixBase = "http://localhost:";
         private static string _prefix = $"{_prefixBase}{_port}/";
@@ -176,8 +176,7 @@ namespace UnitySkills
         private static volatile bool _snapSummaryAutoTruncate;
         private static volatile int _snapSummaryPageSize = SkillRouter.DefaultSummaryPageSize;
         private static volatile string _snapTokenLevel;
-        // Before the first full refresh has landed, the fast path always bails out and /health falls back to the
-        // main-thread queue instead of reporting placeholder values.
+        // Tracks whether at least one full snapshot refresh has completed on the main thread.
         private static volatile bool _snapReady;
         // Set from any thread by the SkillsModeManager.OnChanged / SkillsSurfaceProfile.OnChanged / SkillRouter.SummarySettingsChanged
         // hooks, consumed on the next main-thread frame. A flag rather than an in-place refresh is used so that every Unity API read
@@ -691,8 +690,8 @@ namespace UnitySkills
                 // Register with the global registry
                 RegistryService.Register(_port);
 
-                // Populate the /health snapshot before the listener starts accepting, so the first probe takes the fast path
-                // instead of falling back to the queue. The Register() call above must run first — instanceId/projectName come from it.
+                // Populate the /health snapshot before the listener starts accepting, so HTTP-thread identity headers
+                // and expected-instance checks have real values immediately. The Register() call above must run first — instanceId/projectName come from it.
                 RefreshHealthSnapshot(full: true);
                 if (!_modeHookInstalled)
                 {

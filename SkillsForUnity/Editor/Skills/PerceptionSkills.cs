@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEditorInternal;
@@ -861,32 +861,45 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("project_stack_detect", "Detect the current project's render pipeline, UI route, input system, major packages, and common folder conventions.",
+        [UnitySkill("project_stack_detect", "Detect the current project's render pipeline, UI route, input system, installed optional packages, active design docs, and common folder conventions.",
             Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "project", "stack", "detect", "pipeline", "packages" },
-            Outputs = new[] { "unityVersion", "renderPipeline", "ui", "input", "packages", "projectProfile" },
+            Tags = new[] { "project", "stack", "detect", "pipeline", "packages", "advisory" },
+            Outputs = new[] { "unityVersion", "renderPipeline", "ui", "input", "packages", "installedOptionalPackages", "activeDesignDocs", "projectProfile" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
         public static object ProjectStackDetect()
         {
             var metrics = CollectSceneMetrics(includeComponentStats: true);
             var packageIds = ReadInstalledPackageIds();
+            var detectedOptionalPackages = AdvisoryRouter.GetDetectedOptionalPackages();
+            var activeDesignDocs = AdvisoryRouter.GetActiveDesignDocs();
+            var detectedIds = new HashSet<string>(
+                detectedOptionalPackages.Select(p => p.Id).Where(id => !string.IsNullOrEmpty(id)),
+                StringComparer.OrdinalIgnoreCase);
             var hasUiToolkitAssets = AssetDatabase.FindAssets("t:VisualTreeAsset", new[] { "Assets" }).Length > 0
                 || AssetDatabase.FindAssets("t:PanelSettings", new[] { "Assets" }).Length > 0;
 
-            var cinemachineDetected = packageIds.Contains("com.unity.cinemachine")
+            var cinemachineDetected = detectedIds.Contains("cinemachine")
+                || packageIds.Contains("com.unity.cinemachine")
                 || FindTypeInAssemblies("Cinemachine.CinemachineBrain") != null
                 || FindTypeInAssemblies("Unity.Cinemachine.CinemachineBrain") != null;
-            var timelineDetected = packageIds.Contains("com.unity.timeline")
+            var timelineDetected = detectedIds.Contains("timeline")
+                || packageIds.Contains("com.unity.timeline")
                 || AssetDatabase.FindAssets("t:TimelineAsset", new[] { "Assets" }).Length > 0;
-            var navMeshDetected = packageIds.Contains("com.unity.ai.navigation")
+            var navMeshDetected = detectedIds.Contains("ai-navigation")
+                || packageIds.Contains("com.unity.ai.navigation")
                 || FindTypeInAssemblies("Unity.AI.Navigation.NavMeshSurface") != null;
-            var xrDetected = packageIds.Contains("com.unity.xr.interaction.toolkit")
+            var xrDetected = detectedIds.Contains("xr-interaction-toolkit")
+                || detectedIds.Contains("xr-management")
+                || detectedIds.Contains("pico")
+                || packageIds.Contains("com.unity.xr.interaction.toolkit")
                 || packageIds.Contains("com.unity.xr.management")
                 || FindTypeInAssemblies("UnityEngine.XR.Interaction.Toolkit.XRInteractionManager") != null;
-            var proBuilderDetected = packageIds.Contains("com.unity.probuilder")
+            var proBuilderDetected = detectedIds.Contains("probuilder")
+                || packageIds.Contains("com.unity.probuilder")
                 || FindTypeInAssemblies("UnityEngine.ProBuilder.ProBuilderMesh") != null;
-            var inputSystemDetected = packageIds.Contains("com.unity.inputsystem");
+            var inputSystemDetected = detectedIds.Contains("inputsystem")
+                || packageIds.Contains("com.unity.inputsystem");
             var uiRoute = DetermineUiRoute(metrics, hasUiToolkitAssets);
             var inputHandling = DetectInputHandling(packageIds);
             var testAsmdefs = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset", new[] { "Assets" })
@@ -924,8 +937,28 @@ namespace UnitySkills
                     navMesh = navMeshDetected,
                     xr = xrDetected,
                     proBuilder = proBuilderDetected,
-                    inputSystem = inputSystemDetected
+                    inputSystem = inputSystemDetected,
+                    yooAsset = detectedIds.Contains("yooasset"),
+                    addressables = detectedIds.Contains("addressables"),
+                    netcode = detectedIds.Contains("netcode"),
+                    dotween = detectedIds.Contains("dotween"),
+                    primeTween = detectedIds.Contains("primetween"),
+                    pico = detectedIds.Contains("pico"),
+                    uniTask = detectedIds.Contains("unitask"),
+                    qFramework = detectedIds.Contains("qframework"),
+                    shaderGraph = detectedIds.Contains("shadergraph"),
+                    hybridClr = detectedIds.Contains("hybridclr"),
+                    behavior = detectedIds.Contains("behavior"),
+                    splines = detectedIds.Contains("splines"),
+                    localization = detectedIds.Contains("localization"),
+                    luban = detectedIds.Contains("luban"),
+                    spine = detectedIds.Contains("spine"),
+                    r3 = detectedIds.Contains("r3"),
+                    vContainer = detectedIds.Contains("vcontainer"),
+                    fmod = detectedIds.Contains("fmod")
                 },
+                installedOptionalPackages = detectedOptionalPackages,
+                activeDesignDocs,
                 tests = new
                 {
                     detected = hasTestsFolder || testAsmdefs.Any(path => Path.GetFileNameWithoutExtension(path).IndexOf("Test", StringComparison.OrdinalIgnoreCase) >= 0),

@@ -42,17 +42,26 @@ namespace UnitySkills
         public static int Ttl => DefaultTtlSeconds;
 
         /// <summary>
+        /// A resolved policy counts as high-risk when RiskLevel="high" or its Operation includes Delete.
+        /// </summary>
+        public static bool IsHighRisk(EffectiveSkillPolicy policy)
+        {
+            if (policy == null) return false;
+            if (string.Equals(policy.RiskLevel, "high", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (policy.Operation.HasFlag(SkillOperation.Delete))
+                return true;
+            return false;
+        }
+
+        /// <summary>
         /// A skill counts as high-risk when RiskLevel="high" or its Operation includes Delete.
         /// Declared internal because <see cref="SkillRouter.SkillInfo"/> is itself internal.
         /// </summary>
         internal static bool IsHighRisk(SkillRouter.SkillInfo skill)
         {
             if (skill == null) return false;
-            if (string.Equals(skill.RiskLevel, "high", StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (skill.Operation.HasFlag(SkillOperation.Delete))
-                return true;
-            return false;
+            return IsHighRisk(skill.ResolvePolicy());
         }
 
         /// <summary>

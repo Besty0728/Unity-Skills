@@ -74,11 +74,102 @@ namespace UnitySkills
                 // Every declaration shipped with the package today is valid; this check exists so the next one doesn't get miswritten in the direction of hiding risk.
                 if (!IsKnownRiskLevel(s.RiskLevel))
                     issues.Add($"[WARN] {s.Name}: RiskLevel='{s.RiskLevel}' is not one of low/medium/high — it ranks as 'low'");
+
+                if (s.HasActions)
+                    AppendActionMetadataIssues(s, issues);
             }
 
             AppendBatchMirrorIssues(issues);
 
             return issues;
+        }
+
+        private static void AppendActionMetadataIssues(SkillInfo s, List<string> issues)
+        {
+            // Every multi-action skill must declare a string 'action' parameter.
+            var actionParam = s.Parameters.FirstOrDefault(p => string.Equals(p.Name, "action", StringComparison.OrdinalIgnoreCase));
+            if (actionParam == null)
+                issues.Add($"[ERROR] {s.Name}: declares [SkillAction] but method has no 'action' parameter");
+            else if (actionParam.ParameterType != typeof(string))
+                issues.Add($"[ERROR] {s.Name}: 'action' parameter must be of type string, got {actionParam.ParameterType.Name}");
+
+            if (s.DuplicateActions != null)
+            {
+                foreach (var dup in s.DuplicateActions)
+                    issues.Add($"[ERROR] {s.Name}: duplicate [SkillAction(\"{dup}\")] declaration");
+            }
+
+            if (s.SharedParams != null)
+            {
+                foreach (var sp in s.SharedParams)
+                {
+                    if (!s.AllowedParameterSet.Contains(sp))
+                        issues.Add($"[ERROR] {s.Name}: SharedParams declares '{sp}' which is not a parameter of {s.Method.Name}");
+                }
+            }
+
+            bool hasItemsParam = ContainsParameter(s.ParameterNames, "items");
+
+            // Inspect every declaration, including duplicates that registration resolved to one runtime
+            // action. Otherwise a later duplicate can hide invalid or contradictory metadata from diagnostics.
+            foreach (var a in s.Method.GetCustomAttributes<SkillActionAttribute>())
+            {
+                var key = $"{s.Name}:{a.Action?.Trim()}";
+                if (string.IsNullOrWhiteSpace(a.Action))
+                {
+                    issues.Add($"[ERROR] {s.Name}: [SkillAction] declares a blank action name");
+                    continue;
+                }
+
+                if (a.Operation == 0)
+                    issues.Add($"[WARN] {key}: Operation not specified");
+
+                if (a.ReadOnly && a.TracksWorkflow)
+                    issues.Add($"[ERROR] {key}: ReadOnly=true conflicts with TracksWorkflow=true");
+
+                if (a.ReadOnly)
+                {
+                    if (a.MutatesScene)
+                        issues.Add($"[ERROR] {key}: ReadOnly=true conflicts with MutatesScene=true (a read-only action is never hidden by the surface profile)");
+                    if (a.MutatesAssets)
+                        issues.Add($"[ERROR] {key}: ReadOnly=true conflicts with MutatesAssets=true (a read-only action is never hidden by the surface profile)");
+                    var writeOps = FormatOperation(a.Operation & (SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete));
+                    if (writeOps != null)
+                        issues.Add($"[ERROR] {key}: ReadOnly=true conflicts with write Operation {string.Join("|", writeOps)}");
+                }
+
+                if (a.MayEnterPlayMode && a.ReadOnly)
+                    issues.Add($"[WARN] {key}: MayEnterPlayMode=true but ReadOnly=true seems inconsistent");
+
+                if (!a.SupportsDryRun && a.ReadOnly)
+                    issues.Add($"[WARN] {key}: SupportsDryRun=false but ReadOnly=true — read-only actions should support dry run");
+
+                if (!IsKnownRiskLevel(a.RiskLevel))
+                    issues.Add($"[WARN] {key}: RiskLevel='{a.RiskLevel}' is not one of low/medium/high — it ranks as 'low'");
+
+                if (a.SupportsBatchItems && !hasItemsParam)
+                    issues.Add($"[ERROR] {key}: SupportsBatchItems=true but method {s.Method.Name} has no 'items' parameter");
+
+                if (a.Params != null)
+                {
+                    foreach (var pName in a.Params)
+                    {
+                        if (string.IsNullOrWhiteSpace(pName)) continue;
+                        if (!s.AllowedParameterSet.Contains(pName))
+                            issues.Add($"[ERROR] {key}: Params declares '{pName}' which is not a parameter of {s.Method.Name}");
+                    }
+                }
+
+                if (a.RequiredParams != null)
+                {
+                    foreach (var reqName in a.RequiredParams)
+                    {
+                        if (string.IsNullOrWhiteSpace(reqName)) continue;
+                        if (!s.AllowedParameterSet.Contains(reqName))
+                            issues.Add($"[ERROR] {key}: RequiredParams declares '{reqName}' which is not a parameter of {s.Method.Name}");
+                    }
+                }
+            }
         }
 
         private const string BatchSkillSuffix = "_batch";

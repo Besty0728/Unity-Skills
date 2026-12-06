@@ -20,9 +20,9 @@ namespace UnitySkills
 
         /// <summary>
         /// The part of the /health payload that comes from the Unity API or EditorPrefs.
-        /// Two producers, one shape: <see cref="FromSnapshot"/> (HTTP thread, reads mirrored static fields) and
-        /// <see cref="FromLive"/> (main thread, reads live). Sharing one struct and one builder is what keeps the
-        /// fast path and <c>?live=1</c> from drifting into two different response shapes.
+        /// Live <c>GET /health</c> requests run through <c>_lightQueue</c> on the Unity main thread via
+        /// <see cref="FromLive"/>; <see cref="FromSnapshot"/> mirrors the same shape from cached static fields
+        /// for snapshot-based inspection and tests without touching Unity APIs.
         /// </summary>
         private struct HealthVitals
         {
@@ -50,8 +50,10 @@ namespace UnitySkills
             public string TokenLevel;
             // Where Unity resolved com.besty.unity-skills when this domain first refreshed the snapshot (see DomainPackageRoot).
             public string PackageRoot;
+            // Active *-design docs for packages/libraries detected in the current project (domain-load cached).
+            public IReadOnlyList<AdvisoryRouter.ActiveDesignDoc> ActiveDesignDocs;
 
-            /// <summary>HTTP-thread safe: reads only plain static fields, zero Unity API.</summary>
+            /// <summary>Thread-safe snapshot reader: reads only cached static fields, zero Unity API.</summary>
             public static HealthVitals FromSnapshot() => new HealthVitals
             {
                 UnityVersion = _snapUnityVersion,
@@ -71,6 +73,7 @@ namespace UnitySkills
                 SummaryPageSize = _snapSummaryPageSize,
                 TokenLevel = _snapTokenLevel,
                 PackageRoot = _snapPackageRoot,
+                ActiveDesignDocs = AdvisoryRouter.GetActiveDesignDocsSnapshot(),
             };
 
             /// <summary>Main thread only — reads the Unity API, EditorPrefs, and permission sets.</summary>
@@ -97,6 +100,7 @@ namespace UnitySkills
                     // Lowercase wire form, matching ModeToWire/CurrentWire's convention for other enum-backed fields.
                     TokenLevel = SkillsTokenLevel.Current.ToString().ToLowerInvariant(),
                     PackageRoot = DomainPackageRoot(),
+                    ActiveDesignDocs = AdvisoryRouter.GetActiveDesignDocs(),
                 };
             }
         }
@@ -117,7 +121,8 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Main thread only. Mirrors <see cref="HealthVitals"/> into the static fields read by the HTTP thread's /health path.
+        /// Main thread only. Mirrors <see cref="HealthVitals"/> into the cached static fields used by HTTP-thread
+        /// identity headers, expected-instance checks, and <see cref="HealthVitals.FromSnapshot"/>.
         ///
         /// full=false is the per-frame path, touching only two compilation flags — cheap reads, and the only metrics
         /// that genuinely change frame to frame. full=true also re-reads EditorPrefs and the permission sets
@@ -173,8 +178,9 @@ namespace UnitySkills
         private static void OnPermissionStateChanged() => _healthSnapshotDirty = true;
 
         /// <summary>
-        /// Serializes the /health payload. The caller supplies vitals; everything else is a plain static read safe on
-        /// any thread, which is why this one method backs both the HTTP-thread fast path and the main thread's <c>?live=1</c> path.
+        /// Serializes the /health payload from the supplied vitals and atomic queue/liveness counters.
+        /// Live <c>GET /health</c> requests call this on the Unity main thread via <c>_lightQueue</c>; keeping the
+        /// serializer pure allows snapshot-based callers and tests to reuse the exact same wire shape.
         /// </summary>
         private static string BuildHealthJson(HealthVitals v, bool live)
         {
@@ -195,7 +201,7 @@ namespace UnitySkills
                 : profile == SkillsSurfaceProfile.WireNoSceneAuthoring ? "noSceneAuthoring profile: scene-authoring write skills are hidden and answer SURFACE_EXCLUDED. Do the rest of the task normally; if it genuinely needs scene authoring, say so and let the user switch the profile back to full."
                 : null;
 
-            return JsonConvert.SerializeObject(new
+            var payload = new
             {
                 status = "ok",
                 service = "UnitySkills",
@@ -256,8 +262,7 @@ namespace UnitySkills
 
                 // ---- 2.3 additions (purely incremental, doesn't change the semantics of any existing field) ----
                 port = _port,
-                // Milliseconds since the last EditorApplication.update tick reached us. This is exactly what makes the
-                // fast-path /health worthwhile: the server answers instantly while still telling you if the main thread is stuck.
+                // Milliseconds since the last EditorApplication.update tick reached us.
                 // A single-digit value means the editor is idle and healthy; several seconds means "alive but Unity is busy"
                 // (a long skill, a modal dialog, importing) rather than "the server is dead".
                 mainThreadIdleMs = idleMs,
@@ -287,16 +292,26 @@ namespace UnitySkills
                 packageRoot = v.PackageRoot,
                 assembliesLoadedAtUtc = new DateTime(CompilationResultService.DomainLoadedUtcTicks, DateTimeKind.Utc)
                     .ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-                // false = answered on the HTTP thread from a snapshot up to ~1 second old.
-                // true  = answered after a live read on the main thread (GET /health?live=1).
+                // true  = answered from a live main-thread read (standard GET /health via _lightQueue).
+                // false = built from the cached snapshot struct (HealthVitals.FromSnapshot).
                 live,
                 note = "If you get 'Connection Refused', Unity may be reloading scripts. Wait 2-3 seconds and retry."
-            }, _jsonSettings);
+            };
+
+            if (v.ActiveDesignDocs != null && v.ActiveDesignDocs.Count > 0)
+            {
+                var serializer = JsonSerializer.Create(_jsonSettings);
+                var obj = JObject.FromObject(payload, serializer);
+                obj["activeDesignDocs"] = JArray.FromObject(v.ActiveDesignDocs, serializer);
+                return JsonConvert.SerializeObject(obj, _jsonSettings);
+            }
+
+            return JsonConvert.SerializeObject(payload, _jsonSettings);
         }
 
         /// <summary>
-        /// Returns true for GET /health?live=1 (or live=true) — an explicit opt-in to fall back to the main-thread
-        /// queue, where every field is read live rather than pulled from a snapshot up to ~1 second old.
+        /// Returns true for GET /health?live=1 (or live=true), kept for backwards compatibility with clients that
+        /// explicitly request a live main-thread /health read (now the default via _lightQueue).
         /// </summary>
         private static bool WantsLiveHealth(string query)
         {

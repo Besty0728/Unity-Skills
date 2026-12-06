@@ -21,9 +21,9 @@ namespace UnitySkills
         /// </summary>
         private static void ProcessJobQueue()
         {
-            // Main-thread liveness mirror, written before anything else this frame. The HTTP thread reports
-            // /health.mainThreadIdleMs by subtracting "now" from it — exactly how a caller tells "server is dead" from
-            // "Unity is busy". Writing it early means the next probe counts a long job in this tick as idle — the honest reading.
+            // Main-thread liveness mirror, written before anything else this frame. /health reports mainThreadIdleMs
+            // by subtracting it from "now" — helping callers distinguish "Unity is busy" from "server is dead".
+            // Writing it early means a subsequent probe counts a long job in this tick as idle — the honest reading.
             Interlocked.Exchange(ref _mainThreadTickUtc, DateTime.UtcNow.Ticks);
             Interlocked.Increment(ref _mainThreadTickCount);
             int playerFrame = Time.frameCount;
@@ -218,11 +218,10 @@ namespace UnitySkills
             
             string path = job.Path;
 
-            // Health check. Only reached when the HTTP-thread fast path bails out: either the caller asked for ?live=1,
-            // or the first snapshot hasn't been taken yet. Both share the same shape — BuildHealthJson is its sole source.
+            // Health check (queued on the light lane and served on the Unity main thread).
+            // Refreshes the snapshot mirror and builds the live payload via BuildHealthJson.
             if (path == "/" || string.Equals(path, "/health", StringComparison.OrdinalIgnoreCase))
             {
-                // The live read also refreshes the mirror, so the next fast-path probe picks up the latest values.
                 RefreshHealthSnapshot(full: true);
                 job.StatusCode = 200;
                 job.ResponseJson = BuildHealthJson(HealthVitals.FromLive(), live: true);

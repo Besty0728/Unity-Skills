@@ -148,6 +148,16 @@ namespace UnitySkills
             return task;
         }
 
+        /// <summary>
+        /// Starts an automatic workflow task keyed by <see cref="EffectiveSkillPolicy.PermissionKey"/>
+        /// (e.g. <c>"gameobject:create"</c> for multi-action skills or <c>"skill_name"</c> for single-action skills).
+        /// </summary>
+        internal static WorkflowTask BeginAutoTask(EffectiveSkillPolicy policy, string description, string target)
+        {
+            var tag = policy?.PermissionKey ?? policy?.SkillName ?? string.Empty;
+            return BeginAutoTask(tag, description, target);
+        }
+
         public static void EndTask()
         {
             if (_currentTask == null) return;

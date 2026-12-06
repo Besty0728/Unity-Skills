@@ -111,10 +111,28 @@ namespace UnitySkills
                     var skillName = step.Value<string>("skill");
                     if (string.IsNullOrWhiteSpace(skillName)) throw new ArgumentException("This step requires skill.");
                     if (!SkillRouter.TryGetSkill(skillName, out var info)) throw new ArgumentException("Unknown step skill: " + skillName);
-                    if (kind == "invoke" && skillName != "component_invoke_method")
-                        throw new ArgumentException("invoke steps currently require component_invoke_method; lifecycle-changing skills are not scenario steps.");
-                    if (kind != "invoke" && !info.ReadOnly) throw new ArgumentException("Read, assert and wait_condition require a ReadOnly skill.");
                     if (step["args"] != null && !(step["args"] is JObject)) throw new ArgumentException("Step args must be an object.");
+
+                    var stepArgs = step["args"] as JObject;
+                    var stepAction = stepArgs?.GetValue("action", StringComparison.OrdinalIgnoreCase)?.ToString();
+                    EffectiveSkillPolicy policy;
+                    if (info.HasActions)
+                    {
+                        if (string.IsNullOrWhiteSpace(stepAction) || !info.TryGetAction(stepAction, out var actInfo))
+                            throw new ArgumentException($"Step skill '{skillName}' requires a valid args.action.");
+                        policy = info.ResolvePolicy(actInfo);
+                    }
+                    else
+                    {
+                        policy = info.ResolvePolicy();
+                    }
+
+                    bool isComponentInvoke = string.Equals(skillName, "component_invoke_method", StringComparison.OrdinalIgnoreCase) ||
+                        (string.Equals(skillName, "component", StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(stepAction, "invoke", StringComparison.OrdinalIgnoreCase));
+                    if (kind == "invoke" && !isComponentInvoke)
+                        throw new ArgumentException("invoke steps currently require component (action='invoke'); lifecycle-changing skills are not scenario steps.");
+                    if (kind != "invoke" && !policy.ReadOnly) throw new ArgumentException("Read, assert and wait_condition require a ReadOnly skill.");
                 }
             }
         }
@@ -198,7 +216,25 @@ namespace UnitySkills
             else
             {
                 string skillName = step.Value<string>("skill");
-                if (!SkillRouter.TryGetSkill(skillName, out var info) || (kind != "invoke" && !info.ReadOnly)) { Finish(job, false, "Step skill metadata changed; re-submit after inspection."); return; }
+                if (!SkillRouter.TryGetSkill(skillName, out var info))
+                {
+                    Finish(job, false, "Step skill metadata changed; re-submit after inspection."); return;
+                }
+                var action = (step["args"] as JObject)?.GetValue("action", StringComparison.OrdinalIgnoreCase)?.ToString();
+                EffectiveSkillPolicy policy;
+                if (info.HasActions)
+                {
+                    if (string.IsNullOrWhiteSpace(action) || !info.TryGetAction(action, out var actionInfo))
+                    {
+                        Finish(job, false, "Step skill metadata changed; re-submit after inspection."); return;
+                    }
+                    policy = info.ResolvePolicy(actionInfo);
+                }
+                else policy = info.ResolvePolicy();
+                if (kind != "invoke" && !policy.ReadOnly)
+                {
+                    Finish(job, false, "Step skill metadata changed; re-submit after inspection."); return;
+                }
                 // Persist before dispatch so a reload inside arbitrary skill code cannot replay this step. ReadOnly skills cannot reload.
                 if (kind == "invoke") { job.metadata["stepExecuting"] = true; Save(job); }
                 using (SkillsAuditLog.BeginRequestContext((int)Number(job, "callerRemotePort"),

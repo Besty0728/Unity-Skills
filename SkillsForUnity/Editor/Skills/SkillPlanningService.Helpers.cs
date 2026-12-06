@@ -194,6 +194,19 @@ namespace UnitySkills
             if (validation == null || string.IsNullOrWhiteSpace(message))
                 return;
 
+            // A supplied stale entityId takes precedence over every name/path fallback.
+            if (string.Equals(field, "gameObject", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(validation.EffectivePolicy?.Action, "delete", StringComparison.OrdinalIgnoreCase) &&
+                message.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                var entityId = GetStringArg(validation.Args, "entityId");
+                if (UnityObjectIdUtility.IsGivenEntityId(entityId) && UnityObjectIdUtility.EntityIdToObject(entityId) == null)
+                {
+                    field = "entityId";
+                    message = $"Object not found for entityId: {entityId.Trim()}";
+                }
+            }
+
             bool exists = validation.SemanticErrors.Any(entry =>
                 SkillResultHelper.TryGetMemberValue(entry, "field", out var existingField) &&
                 SkillResultHelper.TryGetMemberValue(entry, "error", out var existingError) &&

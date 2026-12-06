@@ -126,24 +126,38 @@ namespace UnitySkills
             return false;
         }
 
-        /// <summary>Whether the current policy holds this skill to a dryRun first; see the overload.</summary>
-        internal static bool IsGated(SkillRouter.SkillInfo skill) => IsGated(skill, Current);
+        /// <summary>Whether the current policy holds this skill to a dryRun first; see the overloads.</summary>
+        internal static bool IsGated(SkillRouter.SkillInfo skill) => IsGated(skill, skill?.ResolvePolicy(), Current);
+
+        /// <summary>Action-aware overload: evaluates the resolved <see cref="EffectiveSkillPolicy"/> under the current dryRun policy.</summary>
+        internal static bool IsGated(SkillRouter.SkillInfo skill, EffectiveSkillPolicy effectivePolicy) =>
+            IsGated(skill, effectivePolicy, Current);
+
+        /// <summary>Backwards-compatible single-skill overload.</summary>
+        internal static bool IsGated(SkillRouter.SkillInfo skill, DryRunPolicy policy) =>
+            IsGated(skill, skill?.ResolvePolicy(), policy);
 
         /// <summary>
-        /// HighRisk gates the never-in-semi writes (<see cref="SkillsModeManager.IsForbiddenInSemi"/>), AllWrites every
-        /// non-read-only skill. Exempt under every policy: skills that cannot dryRun (SupportsDryRun=false), skills with their
-        /// own preview-then-confirmToken protocol, and skills the confirmation gate challenges.
+        /// HighRisk gates the never-in-semi writes (<see cref="SkillsModeManager.IsForbiddenInSemi(EffectiveSkillPolicy)"/>),
+        /// AllWrites every non-read-only skill/action. Exempt under every policy: calls that cannot dryRun
+        /// (SupportsDryRun=false), calls with their own preview-then-confirmToken protocol, and calls the confirmation gate challenges.
         /// </summary>
-        internal static bool IsGated(SkillRouter.SkillInfo skill, DryRunPolicy policy)
+        internal static bool IsGated(SkillRouter.SkillInfo skill, EffectiveSkillPolicy effectivePolicy, DryRunPolicy policy)
         {
-            if (skill == null || policy == DryRunPolicy.Off) return false;
-            if (skill.ReadOnly || !skill.SupportsDryRun || ConsumesPreviewToken(skill)) return false;
-            if (policy == DryRunPolicy.HighRisk && !SkillsModeManager.IsForbiddenInSemi(skill)) return false;
+            if (skill == null || effectivePolicy == null || policy == DryRunPolicy.Off) return false;
+            if (effectivePolicy.ReadOnly || !effectivePolicy.SupportsDryRun || ConsumesPreviewToken(skill, effectivePolicy)) return false;
+            if (policy == DryRunPolicy.HighRisk && !SkillsModeManager.IsForbiddenInSemi(effectivePolicy)) return false;
             // CONFIRMATION_REQUIRED already carries a dryRun preview; gating here too would ask for a second token.
-            return !(ConfirmationTokenService.RequireConfirmation && ConfirmationTokenService.IsHighRisk(skill));
+            return !(ConfirmationTokenService.RequireConfirmation && ConfirmationTokenService.IsHighRisk(effectivePolicy));
         }
 
-        private static bool ConsumesPreviewToken(SkillRouter.SkillInfo skill) => Declares(skill, "confirmToken");
+        private static bool ConsumesPreviewToken(SkillRouter.SkillInfo skill, EffectiveSkillPolicy effectivePolicy)
+        {
+            if (effectivePolicy?.ActionInfo != null)
+                return effectivePolicy.ActionInfo.AllowedParameterSet != null &&
+                       effectivePolicy.ActionInfo.AllowedParameterSet.Contains("confirmToken");
+            return ContainsParameter(skill?.ParameterNames, "confirmToken");
+        }
 
         // ===== Tokens =====
 
@@ -176,9 +190,11 @@ namespace UnitySkills
         internal static string HashSkillArgs(SkillRouter.SkillInfo skill, string json)
         {
             var body = ParseJson(json) as JObject ?? new JObject();
+            var actionToken = body.GetValue("action", StringComparison.OrdinalIgnoreCase);
+            var actionName = actionToken?.Type == JTokenType.String ? actionToken.Value<string>() : null;
             foreach (var property in body.Properties().ToList())
             {
-                if (IsEnvelopeKey(property.Name) && !Declares(skill, property.Name))
+                if (IsEnvelopeKey(property.Name) && !Declares(skill, actionName, property.Name))
                     property.Remove();
             }
             return Sha256Hex(Canonicalize(body).ToString(Formatting.None));
@@ -210,9 +226,22 @@ namespace UnitySkills
         private static bool IsEnvelopeKey(string name) =>
             SkillRouter.IsReservedBodyParameter(name) || string.Equals(name, TokenQueryKey, StringComparison.OrdinalIgnoreCase);
 
-        private static bool Declares(SkillRouter.SkillInfo skill, string parameterName) =>
-            skill?.ParameterNames != null &&
-            skill.ParameterNames.Any(p => string.Equals(p, parameterName, StringComparison.OrdinalIgnoreCase));
+        private static bool Declares(SkillRouter.SkillInfo skill, string actionName, string parameterName)
+        {
+            if (skill == null) return false;
+            if (skill.HasActions && skill.TryGetAction(actionName, out var action))
+            {
+                // A grouped method may declare an envelope-named parameter for just one action.
+                // Hash only parameters the selected action actually receives as skill input.
+                return ContainsParameter(skill.SharedParams, parameterName) ||
+                       ContainsParameter(action.Params, parameterName) ||
+                       ContainsParameter(action.RequiredParams, parameterName);
+            }
+            return ContainsParameter(skill.ParameterNames, parameterName);
+        }
+
+        private static bool ContainsParameter(string[] parameters, string name) =>
+            parameters != null && parameters.Any(p => string.Equals(p, name, StringComparison.OrdinalIgnoreCase));
 
         private static JToken Canonicalize(JToken token)
         {
@@ -242,8 +271,14 @@ namespace UnitySkills
         // ===== DRYRUN_REQUIRED =====
 
         internal static string BuildSkillRequiredResponse(string skill, string reason, string token, JToken preview, string queryForFixes) =>
-            BuildRequiredResponse(skill, $"{skill} runs only after a dryRun of these exact arguments", reason, token, preview,
+            BuildSkillRequiredResponse(skill, skill, reason, token, preview, queryForFixes);
+
+        internal static string BuildSkillRequiredResponse(string skill, string permissionKey, string reason, string token, JToken preview, string queryForFixes)
+        {
+            var label = string.IsNullOrEmpty(permissionKey) ? skill : permissionKey;
+            return BuildRequiredResponse(skill, $"{label} runs only after a dryRun of these exact arguments", reason, token, preview,
                 $"/skill/{skill}", queryForFixes, fixSkill: skill, gatedSteps: null);
+        }
 
         internal static string BuildBatchRequiredResponse(string reason, string token, JToken preview, string queryForFixes, int[] gatedSteps) =>
             BuildRequiredResponse("skills_batch", "this batch runs only after a dryRun of the same body", reason, token, preview,

@@ -103,6 +103,9 @@ namespace UnitySkills
             string entityIdKey = "entityId")
         {
             var (_, name, instanceId, path, entityId) = ReadObjectLocator(args, nameKey, instanceIdKey, pathKey, entityIdKey);
+            if (string.IsNullOrWhiteSpace(name) && instanceId == 0 && string.IsNullOrWhiteSpace(path) &&
+                !UnityObjectIdUtility.IsGivenEntityId(entityId))
+                return TargetResolution.Failed(new { error = $"Provide one of: {nameKey}, {instanceIdKey}, {pathKey}, {entityIdKey}." });
             return ResolveLocator(name, instanceId, path, entityId);
         }
 

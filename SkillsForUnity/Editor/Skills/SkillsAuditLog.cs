@@ -346,7 +346,64 @@ namespace UnitySkills
                     payload["data"] = token;
                 }
             }
+            EnsureActionAndPermissionKey(payload);
             return JsonConvert.SerializeObject(payload, Formatting.None, SkillsCommon.JsonSettings);
+        }
+
+        /// <summary>
+        /// Guarantees that every skill-scoped audit record carries nullable <c>action</c> and <c>permissionKey</c>
+        /// fields (<c>"skill:action"</c> for multi-action calls, <c>"skill"</c> for single-action calls), even when
+        /// emitted by call sites that only pass a legacy <c>skill</c> field.
+        /// </summary>
+        private static void EnsureActionAndPermissionKey(Dictionary<string, object> payload)
+        {
+            if (!payload.TryGetValue("skill", out var skillObj) || skillObj == null)
+                return;
+
+            var skillVal = skillObj is Newtonsoft.Json.Linq.JToken st
+                ? (st.Type == Newtonsoft.Json.Linq.JTokenType.Null ? null : st.ToString())
+                : skillObj.ToString();
+            if (string.IsNullOrEmpty(skillVal))
+                return;
+
+            string actionVal = null;
+            bool hasAction = payload.TryGetValue("action", out var actionObj);
+            if (hasAction && actionObj != null)
+            {
+                actionVal = actionObj is Newtonsoft.Json.Linq.JToken at
+                    ? (at.Type == Newtonsoft.Json.Linq.JTokenType.Null ? null : at.ToString())
+                    : actionObj.ToString();
+            }
+
+            bool hasPermissionKey = payload.TryGetValue("permissionKey", out var permObj) &&
+                permObj != null &&
+                !(permObj is Newtonsoft.Json.Linq.JToken pt && pt.Type == Newtonsoft.Json.Linq.JTokenType.Null);
+
+            if (!hasPermissionKey)
+            {
+                int colon = skillVal.IndexOf(':');
+                if (colon > 0 && colon < skillVal.Length - 1)
+                {
+                    var baseSkill = skillVal.Substring(0, colon);
+                    var parsedAction = skillVal.Substring(colon + 1);
+                    payload["skill"] = baseSkill;
+                    if (!hasAction || string.IsNullOrEmpty(actionVal))
+                        payload["action"] = parsedAction;
+                    payload["permissionKey"] = skillVal;
+                }
+                else
+                {
+                    if (!hasAction)
+                        payload["action"] = null;
+                    payload["permissionKey"] = string.IsNullOrEmpty(actionVal)
+                        ? skillVal
+                        : $"{skillVal}:{actionVal}";
+                }
+            }
+            else if (!hasAction)
+            {
+                payload["action"] = null;
+            }
         }
 
         /// <summary>

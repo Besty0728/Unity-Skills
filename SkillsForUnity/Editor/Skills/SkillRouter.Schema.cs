@@ -134,12 +134,23 @@ namespace UnitySkills
             }
         }
 
-        /// <summary>Whether a skill with the given name is registered.</summary>
+        /// <summary>
+        /// Whether a skill or <c>skill:action</c> permission key is registered.
+        /// Accepts both single skill names (<c>"gameobject"</c>) and action keys (<c>"gameobject:delete"</c>).
+        /// </summary>
         public static bool HasSkill(string name)
         {
+            if (string.IsNullOrEmpty(name))
+                return false;
             Initialize();
-            return !string.IsNullOrEmpty(name) && _skills.ContainsKey(name);
+            if (name.IndexOf(':') > 0)
+                return TryResolvePermissionKey(name, out _, out _);
+            return _skills.ContainsKey(name);
         }
+
+        /// <summary>Whether a skill name or <c>skill:action</c> permission key resolves to a registered skill/action.</summary>
+        public static bool HasPermissionKey(string permissionKey) =>
+            TryResolvePermissionKey(permissionKey, out _, out _);
 
         private static string ToSnakeCase(string s) =>
             System.Text.RegularExpressions.Regex.Replace(s, "([a-z])([A-Z])", "$1_$2").ToLower();
@@ -161,6 +172,8 @@ namespace UnitySkills
         /// </summary>
         private static bool IsParameterRequired(SkillInfo skill, ParameterInfo p)
         {
+            if (skill != null && skill.HasActions && string.Equals(p.Name, "action", StringComparison.OrdinalIgnoreCase))
+                return true;
             if (ContainsParameter(skill?.RequiredParams, p.Name) || ContainsParameter(skill?.RequiresInput, p.Name))
                 return true;
             if (p.HasDefaultValue) return false;
@@ -528,16 +541,24 @@ namespace UnitySkills
             if (filters.TryGetValue("category", out var cat))
                 filtered = filtered.Where(s => s.Category.ToString().Equals(cat, StringComparison.OrdinalIgnoreCase));
 
-            if (filters.TryGetValue("operation", out var op))
-                filtered = filtered.Where(s => s.Operation != 0 &&
-                    Enum.TryParse<SkillOperation>(op, true, out var flag) && s.Operation.HasFlag(flag));
+            if (filters.TryGetValue("operation", out var op) && Enum.TryParse<SkillOperation>(op, true, out var opFlag))
+            {
+                filtered = filtered.Where(s => s.HasActions
+                    ? SkillsSurfaceProfile.VisibleActions(s).Any(a => a.Operation != 0 && a.Operation.HasFlag(opFlag))
+                    : (s.Operation != 0 && s.Operation.HasFlag(opFlag)));
+            }
 
             if (filters.TryGetValue("tags", out var tag))
                 filtered = filtered.Where(s => s.Tags != null &&
                     s.Tags.Any(t => t.Equals(tag, StringComparison.OrdinalIgnoreCase)));
 
             if (filters.TryGetValue("readonly", out var ro))
-                filtered = filtered.Where(s => s.ReadOnly == (ro.Equals("true", StringComparison.OrdinalIgnoreCase)));
+            {
+                bool wantReadOnly = ro.Equals("true", StringComparison.OrdinalIgnoreCase);
+                filtered = filtered.Where(s => s.HasActions
+                    ? SkillsSurfaceProfile.VisibleActions(s).Any(a => a.ReadOnly == wantReadOnly)
+                    : s.ReadOnly == wantReadOnly);
+            }
 
             if (filters.TryGetValue("q", out var q))
             {
@@ -545,7 +566,9 @@ namespace UnitySkills
                 filtered = filtered.Where(s => keywords.Any(kw =>
                     s.NameLower.Contains(kw) ||
                     s.DescriptionLower.Contains(kw) ||
-                    (s.TagsLower != null && s.TagsLower.Any(t => t.Contains(kw)))));
+                    (s.TagsLower != null && s.TagsLower.Any(t => t.Contains(kw))) ||
+                    (s.HasActions && SkillsSurfaceProfile.VisibleActions(s).Any(a =>
+                        a.ActionLower.Contains(kw) || a.DescriptionLower.Contains(kw)))));
             }
 
             // ?names=a,b -- exact skill names, the cheapest way to fetch a known signature (no sibling entries, unlike q=).
@@ -555,6 +578,17 @@ namespace UnitySkills
                     namesValue.Split(',').Select(n => n.Trim()).Where(n => n.Length > 0),
                     StringComparer.OrdinalIgnoreCase);
                 filtered = filtered.Where(s => wanted.Contains(s.Name));
+            }
+
+            // ?action=<act> -- single-action schema pruning for multi-action skills.
+            string actionFilter = null;
+            if (filters.TryGetValue("action", out var actionVal) && !string.IsNullOrWhiteSpace(actionVal))
+            {
+                actionFilter = actionVal.Trim();
+                filtered = filtered.Where(s =>
+                    s.HasActions &&
+                    s.TryGetAction(actionFilter, out var act) &&
+                    !SkillsSurfaceProfile.IsActionExcluded(s, act));
             }
 
             var results = filtered.ToList();
@@ -574,7 +608,7 @@ namespace UnitySkills
             bool isFiltered = narrowingFilters.Count > 0;
             int wire = ResolveWireVersion(filters);
 
-            var manifest = BuildManifest(results, isFiltered, isFiltered ? narrowingFilters : null, manifestType, summary, wire);
+            var manifest = BuildManifest(results, isFiltered, isFiltered ? narrowingFilters : null, manifestType, summary, wire, actionFilter);
             var json = JsonConvert.SerializeObject(manifest, wire == WireV2 ? _jsonSettingsV2 : _jsonSettings);
             if (_filteredOutputCache.Count >= MaxCacheEntries) _filteredOutputCache.Clear();
             _filteredOutputCache[cacheKey] = json;
@@ -607,16 +641,26 @@ namespace UnitySkills
                  _entityIdNameFallbackParameters.Any(name => ContainsParameter(parameterNames, name)));
         }
 
-        private static bool ShouldExposeSyntheticEntityId(SkillInfo skill)
+        private static bool ShouldExposeSyntheticEntityId(SkillInfo skill) =>
+            ShouldExposeSyntheticEntityId(skill, null);
+
+        private static bool ShouldExposeSyntheticEntityId(SkillInfo skill, SkillActionInfo actionInfo)
         {
-            return skill != null &&
-                !ContainsParameter(skill.ParameterNames, EntityIdParameterName) &&
-                skill.AllowedParameterSet != null &&
+            if (skill == null || ContainsParameter(skill.ParameterNames, EntityIdParameterName))
+                return false;
+
+            if (actionInfo != null)
+                return actionInfo.AllowedParameterSet != null && actionInfo.AllowedParameterSet.Contains(EntityIdParameterName);
+
+            return skill.AllowedParameterSet != null &&
                 skill.AllowedParameterSet.Contains(EntityIdParameterName);
         }
 
-        private static string[] GetEffectiveParameterNames(SkillInfo skill)
+        private static string[] GetEffectiveParameterNames(SkillInfo skill, SkillActionInfo actionInfo = null)
         {
+            if (actionInfo != null)
+                return actionInfo.EffectiveParameterNames ?? Array.Empty<string>();
+
             if (skill?.ParameterNames == null)
                 return Array.Empty<string>();
 
@@ -698,7 +742,7 @@ namespace UnitySkills
         /// names. Explicit paging keys also reach a list under any other name when it is the only top-level array the skill
         /// declares in its Outputs (prefab_find_instances' instances); automatic truncation keeps to the conventional names.
         /// </summary>
-        private static JArray FindPageArray(JToken result, SkillInfo skill, bool explicitPaging, out string propertyName)
+        private static JArray FindPageArray(JToken result, SkillInfo skill, EffectiveSkillPolicy policy, bool explicitPaging, out string propertyName)
         {
             propertyName = null;
             if (result is JArray array)
@@ -718,7 +762,7 @@ namespace UnitySkills
             if (!explicitPaging)
                 return null;
 
-            var declared = DeclaredTopLevelArrays(obj, skill);
+            var declared = DeclaredTopLevelArrays(obj, policy?.Outputs ?? skill?.Outputs);
             if (declared.Count != 1)
                 return null;
 
@@ -726,20 +770,20 @@ namespace UnitySkills
             return (JArray)declared[0].Value;
         }
 
-        private static List<JProperty> DeclaredTopLevelArrays(JObject result, SkillInfo skill) =>
+        private static List<JProperty> DeclaredTopLevelArrays(JObject result, string[] outputs) =>
             result.Properties()
                 .Where(property => property.Value is JArray &&
-                    skill?.Outputs != null &&
-                    skill.Outputs.Any(output => string.Equals(output, property.Name, StringComparison.OrdinalIgnoreCase)))
+                    outputs != null &&
+                    outputs.Any(output => string.Equals(output, property.Name, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
 
         /// <summary>
         /// Why explicit paging keys left a result whole: it declares no list, or several, so there is no one to page.
         /// Reported in the result instead of silently returning everything.
         /// </summary>
-        private static string DescribeUnpageableResult(JObject result, SkillInfo skill)
+        private static string DescribeUnpageableResult(JObject result, SkillInfo skill, EffectiveSkillPolicy policy)
         {
-            var lists = DeclaredTopLevelArrays(result, skill).Select(property => property.Name).ToList();
+            var lists = DeclaredTopLevelArrays(result, policy?.Outputs ?? skill?.Outputs).Select(property => property.Name).ToList();
             return lists.Count == 0
                 ? "Paging keys ignored: this result has no list to page."
                 : $"Paging keys ignored: this result has {lists.Count} lists ({string.Join(", ", lists)}), not one to page.";
@@ -797,18 +841,24 @@ namespace UnitySkills
 
         // internal: /skills/batch's dry-run uses this to structurally validate $ref paths against the referenced skill's declared outputs
         // (including the synthesized entityId).
-        internal static string[] GetEffectiveOutputs(SkillInfo skill)
+        internal static string[] GetEffectiveOutputs(SkillInfo skill) =>
+            GetEffectiveOutputs(skill?.Outputs);
+
+        internal static string[] GetEffectiveOutputs(EffectiveSkillPolicy policy) =>
+            GetEffectiveOutputs(policy?.Outputs);
+
+        internal static string[] GetEffectiveOutputs(string[] outputs)
         {
-            if (skill?.Outputs == null)
+            if (outputs == null)
                 return null;
 
-            if (!skill.Outputs.Any(output => string.Equals(output, "instanceId", StringComparison.OrdinalIgnoreCase)) ||
-                skill.Outputs.Any(output => string.Equals(output, EntityIdParameterName, StringComparison.OrdinalIgnoreCase)))
+            if (!outputs.Any(output => string.Equals(output, "instanceId", StringComparison.OrdinalIgnoreCase)) ||
+                outputs.Any(output => string.Equals(output, EntityIdParameterName, StringComparison.OrdinalIgnoreCase)))
             {
-                return skill.Outputs;
+                return outputs;
             }
 
-            return skill.Outputs
+            return outputs
                 .Concat(new[] { EntityIdParameterName })
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -826,14 +876,14 @@ namespace UnitySkills
                 .Replace("name / instanceId / path", "name / entityId / instanceId / path");
         }
 
-        private static object BuildManifest(IEnumerable<SkillInfo> skills, bool filtered, Dictionary<string, string> filters, string manifestType, bool summary = false, int wire = WireV1)
+        private static object BuildManifest(IEnumerable<SkillInfo> skills, bool filtered, Dictionary<string, string> filters, string manifestType, bool summary = false, int wire = WireV1, string actionFilter = null)
         {
             var skillArray = skills
                 .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
             if (wire == WireV2)
-                return BuildManifestV2(skillArray, filtered, filters, manifestType, summary);
+                return BuildManifestV2(skillArray, filtered, filters, manifestType, summary, actionFilter);
 
             return new
             {
@@ -856,36 +906,85 @@ namespace UnitySkills
                 // of every scoped query). See VisibleWorkflowTrackedSkills -- under the default profile it's the full set.
                 workflowTrackedSkills = VisibleWorkflowTrackedSkills(),
                 skills = summary
-                    ? skillArray.Select(s => (object)new
-                    {
-                        name = s.Name,
-                        description = GetEffectiveDescription(s),
-                        category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
-                        operation = FormatOperation(s.Operation),
-                        riskLevel = s.RiskLevel
-                    })
-                    : skillArray.Select(s => (object)new
-                    {
-                        name = s.Name,
-                        description = GetEffectiveDescription(s),
-                        category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
-                        operation = FormatOperation(s.Operation),
-                        tags = s.Tags,
-                        outputs = GetEffectiveOutputs(s),
-                        requiresInput = s.RequiresInput,
-                        readOnly = s.ReadOnly,
-                        tracksWorkflow = s.TracksWorkflow,
-                        mutatesScene = s.MutatesScene,
-                        mutatesAssets = s.MutatesAssets,
-                        mayTriggerReload = s.MayTriggerReload,
-                        mayEnterPlayMode = s.MayEnterPlayMode,
-                        supportsDryRun = s.SupportsDryRun,
-                        riskLevel = s.RiskLevel,
-                        requiresPackages = s.RequiresPackages,
-                        mode = SkillsModeManager.SkillModeToWire(s.Mode),
-                        approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
-                        parameters = BuildParameterSchema(s)
-                    })
+                    ? skillArray.Select(s => BuildSummaryEntryV1(s))
+                    : skillArray.Select(s => BuildFullEntryV1(s, actionFilter))
+            };
+        }
+
+        private static object BuildSummaryEntryV1(SkillInfo s)
+        {
+            if (s.HasActions)
+            {
+                return new
+                {
+                    name = s.Name,
+                    description = GetEffectiveDescription(s),
+                    category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
+                    operation = FormatOperation(s.Operation),
+                    riskLevel = s.RiskLevel,
+                    actions = SkillsSurfaceProfile.VisibleActions(s).Select(a => a.Action).ToArray()
+                };
+            }
+            return new
+            {
+                name = s.Name,
+                description = GetEffectiveDescription(s),
+                category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
+                operation = FormatOperation(s.Operation),
+                riskLevel = s.RiskLevel
+            };
+        }
+
+        private static object BuildFullEntryV1(SkillInfo s, string actionFilter)
+        {
+            if (s.HasActions)
+            {
+                return new
+                {
+                    name = s.Name,
+                    description = GetEffectiveDescription(s),
+                    category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
+                    operation = FormatOperation(s.Operation),
+                    tags = s.Tags,
+                    outputs = GetEffectiveOutputs(s),
+                    requiresInput = s.RequiresInput,
+                    readOnly = s.ReadOnly,
+                    tracksWorkflow = s.TracksWorkflow,
+                    mutatesScene = s.MutatesScene,
+                    mutatesAssets = s.MutatesAssets,
+                    mayTriggerReload = s.MayTriggerReload,
+                    mayEnterPlayMode = s.MayEnterPlayMode,
+                    supportsDryRun = s.SupportsDryRun,
+                    riskLevel = s.RiskLevel,
+                    requiresPackages = s.RequiresPackages,
+                    mode = SkillsModeManager.SkillModeToWire(s.Mode),
+                    approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
+                    parameters = BuildParameterSchema(s),
+                    sharedParams = BuildSharedParamsV2(s),
+                    actions = BuildActionsSchemaV2(s, actionFilter, includeBatchOutputs: false)
+                };
+            }
+            return new
+            {
+                name = s.Name,
+                description = GetEffectiveDescription(s),
+                category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
+                operation = FormatOperation(s.Operation),
+                tags = s.Tags,
+                outputs = GetEffectiveOutputs(s),
+                requiresInput = s.RequiresInput,
+                readOnly = s.ReadOnly,
+                tracksWorkflow = s.TracksWorkflow,
+                mutatesScene = s.MutatesScene,
+                mutatesAssets = s.MutatesAssets,
+                mayTriggerReload = s.MayTriggerReload,
+                mayEnterPlayMode = s.MayEnterPlayMode,
+                supportsDryRun = s.SupportsDryRun,
+                riskLevel = s.RiskLevel,
+                requiresPackages = s.RequiresPackages,
+                mode = SkillsModeManager.SkillModeToWire(s.Mode),
+                approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
+                parameters = BuildParameterSchema(s)
             };
         }
 
@@ -910,20 +1009,11 @@ namespace UnitySkills
         };
 
         /// <summary>
-        /// <c>?wire=v2</c> envelope. Every difference from v1 is a subtraction:
-        /// <list type="bullet">
-        /// <item>Four session-constant blocks (categories / operationTypes / reservedBodyParameters /
-        /// workflowTrackedSkills) give way to <c>metaUrl</c> -- fetch
-        /// <see cref="MetaEndpointPath"/> once, no need to pay for them on every scoped fetch;</item>
-        /// <item>Six impact booleans plus longRunning collapse into <c>flags</c>, listing only the ones that are true;</item>
-        /// <item><c>riskLevel</c> appears only at a non-default value, <c>supportsDryRun</c> appears only when false,
-        /// and <c>defaults</c> states what each omission means;</item>
-        /// <item>Null members disappear entirely (serialized with <c>_jsonSettingsV2</c>).</item>
-        /// </list>
-        /// <c>approvalBehavior</c> is deliberately kept on every entry: it's the one field an agent must know
-        /// before judging "will this call actually be allowed," and reverse-deriving it from mode + flags is exactly the guessing this payload exists to eliminate.
+        /// <c>?wire=v2</c> envelope. Single-action skills keep the exact flat v2 entry contract;
+        /// multi-action skills emit the action-grouped schema (<c>sharedParams</c> + <c>actions</c>), pruned by
+        /// surface profile and optionally narrowed to a single action via <c>?action=&lt;act&gt;</c>.
         /// </summary>
-        private static object BuildManifestV2(SkillInfo[] skillArray, bool filtered, Dictionary<string, string> filters, string manifestType, bool summary)
+        private static object BuildManifestV2(SkillInfo[] skillArray, bool filtered, Dictionary<string, string> filters, string manifestType, bool summary, string actionFilter = null)
         {
             return new
             {
@@ -942,45 +1032,234 @@ namespace UnitySkills
                 metaUrl = MetaEndpointPath,
                 defaults = BuildWireDefaults(),
                 skills = summary
-                    ? skillArray.Select(s => (object)new
-                    {
-                        name = s.Name,
-                        description = GetEffectiveDescription(s),
-                        category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
-                        operation = FormatOperation(s.Operation),
-                        // Even though v1's summary carries neither, flags and supportsDryRun still need to be carried here.
-                        // `defaults` appears in every v2 payload, and it states that "a flag's absence means false" --
-                        // so a summary entry missing them isn't read as "impact unknown", it's read as
-                        // "this skill changes nothing, and dry-run works fine." Omitting them here
-                        // would mean every summary entry asserts the exact opposite fact for 784 skills.
-                        // All v2 surfaces share one contract.
-                        flags = BuildSkillFlags(s),
-                        riskLevel = NonDefaultRiskLevel(s),
-                        supportsDryRun = s.SupportsDryRun ? (bool?)null : false
-                    })
-                    : skillArray.Select(s => (object)new
-                    {
-                        name = s.Name,
-                        description = GetEffectiveDescription(s),
-                        category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
-                        operation = FormatOperation(s.Operation),
-                        tags = s.Tags,
-                        outputs = GetEffectiveOutputs(s),
-                        requiresInput = s.RequiresInput,
-                        flags = BuildSkillFlags(s),
-                        riskLevel = NonDefaultRiskLevel(s),
-                        supportsDryRun = s.SupportsDryRun ? (bool?)null : false,
-                        requiresPackages = s.RequiresPackages,
-                        mode = SkillsModeManager.SkillModeToWire(s.Mode),
-                        approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
-                        parameters = BuildParameterSchema(s),
-                        doc = SkillModuleDocs.DocFor(s.Category)
-                    })
+                    ? skillArray.Select(s => BuildSummaryEntryV2(s))
+                    : skillArray.Select(s => BuildFullEntryV2(s, actionFilter))
             };
         }
 
-        private static string NonDefaultRiskLevel(SkillInfo s) =>
-            string.Equals(s.RiskLevel, DefaultRiskLevel, StringComparison.Ordinal) ? null : s.RiskLevel;
+        private static object BuildSummaryEntryV2(SkillInfo s)
+        {
+            if (s.HasActions)
+            {
+                return new
+                {
+                    name = s.Name,
+                    description = GetEffectiveDescription(s),
+                    category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
+                    operation = FormatOperation(s.Operation),
+                    actions = SkillsSurfaceProfile.VisibleActions(s).Select(a => a.Action).ToArray(),
+                    flags = BuildSkillFlags(s),
+                    riskLevel = NonDefaultRiskLevel(s),
+                    supportsDryRun = s.SupportsDryRun ? (bool?)null : false
+                };
+            }
+            return new
+            {
+                name = s.Name,
+                description = GetEffectiveDescription(s),
+                category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
+                operation = FormatOperation(s.Operation),
+                flags = BuildSkillFlags(s),
+                riskLevel = NonDefaultRiskLevel(s),
+                supportsDryRun = s.SupportsDryRun ? (bool?)null : false
+            };
+        }
+
+        private static object BuildFullEntryV2(SkillInfo s, string actionFilter)
+        {
+            if (s.HasActions)
+            {
+                return new
+                {
+                    name = s.Name,
+                    category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
+                    description = GetEffectiveDescription(s),
+                    tags = s.Tags,
+                    requiresPackages = s.RequiresPackages,
+                    doc = SkillModuleDocs.DocFor(s.Category),
+                    sharedParams = BuildSharedParamsV2(s),
+                    actions = BuildActionsSchemaV2(s, actionFilter)
+                };
+            }
+            return new
+            {
+                name = s.Name,
+                description = GetEffectiveDescription(s),
+                category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
+                operation = FormatOperation(s.Operation),
+                tags = s.Tags,
+                outputs = GetEffectiveOutputs(s),
+                requiresInput = s.RequiresInput,
+                flags = BuildSkillFlags(s),
+                riskLevel = NonDefaultRiskLevel(s),
+                supportsDryRun = s.SupportsDryRun ? (bool?)null : false,
+                requiresPackages = s.RequiresPackages,
+                mode = SkillsModeManager.SkillModeToWire(s.Mode),
+                approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
+                parameters = BuildParameterSchema(s),
+                doc = SkillModuleDocs.DocFor(s.Category)
+            };
+        }
+
+        private static Dictionary<string, object> BuildSharedParamsV2(SkillInfo s)
+        {
+            if (s?.SharedParams == null || s.SharedParams.Length == 0)
+                return null;
+
+            var dict = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var sp in s.SharedParams)
+            {
+                var idx = FindParameterIndex(s, sp);
+                if (idx >= 0)
+                {
+                    var p = s.Parameters[idx];
+                    dict[p.Name] = BuildCompactParamEntryV2(s, idx, p, forceArrayType: false);
+                }
+            }
+
+            if (ShouldExposeSyntheticEntityId(s) &&
+                dict.Keys.Any(k => string.Equals(k, "instanceId", StringComparison.OrdinalIgnoreCase)) &&
+                !dict.Keys.Any(k => string.Equals(k, EntityIdParameterName, StringComparison.OrdinalIgnoreCase)))
+            {
+                dict[EntityIdParameterName] = new { type = "string", desc = "Exact entityId (preferred when known)" };
+            }
+
+            return dict.Count > 0 ? dict : null;
+        }
+
+        private static Dictionary<string, object> BuildActionsSchemaV2(SkillInfo s, string actionFilter = null, string[] preferredOrder = null, bool includeBatchOutputs = true)
+        {
+            var visible = SkillsSurfaceProfile.VisibleActions(s);
+            IEnumerable<SkillActionInfo> selected = visible;
+            if (!string.IsNullOrWhiteSpace(actionFilter))
+            {
+                selected = visible.Where(a => string.Equals(a.Action, actionFilter, StringComparison.OrdinalIgnoreCase));
+            }
+            else if (preferredOrder != null && preferredOrder.Length > 0)
+            {
+                var orderRank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < preferredOrder.Length; i++)
+                    if (!orderRank.ContainsKey(preferredOrder[i]))
+                        orderRank[preferredOrder[i]] = i;
+                selected = visible
+                    .Select((a, idx) => (action: a, rank: orderRank.TryGetValue(a.Action, out var r) ? r : int.MaxValue, idx))
+                    .OrderBy(x => x.rank)
+                    .ThenBy(x => x.idx)
+                    .Select(x => x.action);
+            }
+
+            var sharedSet = s.SharedParams != null
+                ? new HashSet<string>(s.SharedParams, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var actions = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var a in selected)
+            {
+                var actionSchema = new
+                {
+                    desc = string.IsNullOrEmpty(a.Description) ? null : a.Description,
+                    op = FormatActionOperation(a.Operation),
+                    mode = a.Mode.ToString(),
+                    flags = BuildActionFlags(a),
+                    risk = NonDefaultRiskLevel(a.RiskLevel),
+                    supportsDryRun = a.SupportsDryRun ? (bool?)null : false,
+                    approvalBehavior = SkillsModeManager.ApprovalBehaviorForAction(a),
+                    required = a.RequiredParams != null && a.RequiredParams.Length > 0 ? a.RequiredParams : null,
+                    outputs = GetEffectiveOutputs(a.Outputs),
+                    requiresPackages = a.RequiresPackages != null && a.RequiresPackages.Length > 0 ? a.RequiresPackages : null,
+                    @params = BuildActionParamsV2(s, a, sharedSet)
+                };
+                if (includeBatchOutputs && a.SupportsBatchItems)
+                {
+                    // Serialize through the v2 settings first so null/default fields remain omitted.
+                    // V1 and non-batch actions retain the original anonymous schema unchanged.
+                    var batchSchema = JObject.FromObject(actionSchema, JsonSerializer.Create(_jsonSettingsV2));
+                    batchSchema["batchOutputs"] = new JArray("totalItems", "successCount", "failCount", "results");
+                    actions[a.Action] = batchSchema;
+                }
+                else
+                {
+                    actions[a.Action] = actionSchema;
+                }
+            }
+            return actions;
+        }
+
+        private static Dictionary<string, object> BuildActionParamsV2(SkillInfo s, SkillActionInfo a, HashSet<string> sharedSet)
+        {
+            var dict = new Dictionary<string, object>(StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void AddParam(string paramName, bool forceArray)
+            {
+                if (string.IsNullOrWhiteSpace(paramName) ||
+                    string.Equals(paramName, "action", StringComparison.OrdinalIgnoreCase) ||
+                    sharedSet.Contains(paramName) ||
+                    !seen.Add(paramName))
+                {
+                    return;
+                }
+                var idx = FindParameterIndex(s, paramName);
+                if (idx >= 0)
+                {
+                    var p = s.Parameters[idx];
+                    dict[p.Name] = BuildCompactParamEntryV2(s, idx, p, forceArray);
+                }
+            }
+
+            if (a.Params != null)
+            {
+                foreach (var pName in a.Params)
+                    AddParam(pName, a.SupportsBatchItems && string.Equals(pName, "items", StringComparison.OrdinalIgnoreCase));
+            }
+            if (a.RequiredParams != null)
+            {
+                foreach (var reqName in a.RequiredParams)
+                    AddParam(reqName, a.SupportsBatchItems && string.Equals(reqName, "items", StringComparison.OrdinalIgnoreCase));
+            }
+            if (a.SupportsBatchItems)
+                AddParam("items", forceArray: true);
+
+            return dict.Count > 0 ? dict : null;
+        }
+
+        private static object BuildCompactParamEntryV2(SkillInfo s, int paramIndex, ParameterInfo p, bool forceArrayType)
+        {
+            var type = forceArrayType ? "array" : GetJsonType(p.ParameterType);
+            var desc = GetParameterDescription(s, paramIndex);
+            object defaultVal = p.HasDefaultValue && p.DefaultValue != null ? p.DefaultValue : null;
+            return new
+            {
+                type,
+                desc,
+                @default = defaultVal
+            };
+        }
+
+        private static int FindParameterIndex(SkillInfo s, string paramName)
+        {
+            if (s?.Parameters == null || string.IsNullOrEmpty(paramName))
+                return -1;
+            for (int i = 0; i < s.Parameters.Length; i++)
+            {
+                if (string.Equals(s.Parameters[i].Name, paramName, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return -1;
+        }
+
+        private static string FormatActionOperation(SkillOperation op)
+        {
+            var parts = FormatOperation(op);
+            return parts == null ? null : string.Join("|", parts);
+        }
+
+        private static string NonDefaultRiskLevel(SkillInfo s) => NonDefaultRiskLevel(s?.RiskLevel);
+
+        private static string NonDefaultRiskLevel(string riskLevel) =>
+            string.IsNullOrEmpty(riskLevel) || string.Equals(riskLevel, DefaultRiskLevel, StringComparison.Ordinal)
+                ? null
+                : riskLevel;
 
         /// <summary>
         /// Replaces the six impact booleans plus longRunning in v2: lists only the flags that are set, in a fixed order to keep payload bytes stable.
@@ -996,6 +1275,34 @@ namespace UnitySkills
             if (s.MayTriggerReload) flags.Add("mayTriggerReload");
             if (s.MayEnterPlayMode) flags.Add("mayEnterPlayMode");
             if (s.LongRunning) flags.Add("longRunning");
+            return flags.Count > 0 ? flags.ToArray() : null;
+        }
+
+        private static string[] BuildActionFlags(SkillActionInfo a)
+        {
+            var flags = new List<string>(8);
+            if (a.ReadOnly) flags.Add("readOnly");
+            if (a.TracksWorkflow) flags.Add("tracksWorkflow");
+            if (a.MutatesScene) flags.Add("mutatesScene");
+            if (a.MutatesAssets) flags.Add("mutatesAssets");
+            if (a.MayTriggerReload) flags.Add("mayTriggerReload");
+            if (a.MayEnterPlayMode) flags.Add("mayEnterPlayMode");
+            if (a.LongRunning) flags.Add("longRunning");
+            if (a.SupportsBatchItems) flags.Add("batchItems");
+            return flags.Count > 0 ? flags.ToArray() : null;
+        }
+
+        private static string[] BuildPolicyFlags(EffectiveSkillPolicy p)
+        {
+            var flags = new List<string>(8);
+            if (p.ReadOnly) flags.Add("readOnly");
+            if (p.TracksWorkflow) flags.Add("tracksWorkflow");
+            if (p.MutatesScene) flags.Add("mutatesScene");
+            if (p.MutatesAssets) flags.Add("mutatesAssets");
+            if (p.MayTriggerReload) flags.Add("mayTriggerReload");
+            if (p.MayEnterPlayMode) flags.Add("mayEnterPlayMode");
+            if (p.LongRunning) flags.Add("longRunning");
+            if (p.SupportsBatchItems) flags.Add("batchItems");
             return flags.Count > 0 ? flags.ToArray() : null;
         }
 

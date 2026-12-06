@@ -126,13 +126,84 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// The authoritative exclusion check: every rule the profile enforces, all derived from
-        /// a single skill's own metadata. Every discovery surface and both gates call this one.
+        /// The authoritative exclusion check for a resolved <see cref="EffectiveSkillPolicy"/>.
+        /// Evaluates the action's own <see cref="EffectiveSkillPolicy.ReadOnly"/>,
+        /// <see cref="EffectiveSkillPolicy.MutatesScene"/>, category, and escape-hatch key
+        /// (<c>editor:execute_menu</c> / legacy <c>editor_execute_menu</c>).
+        /// </summary>
+        public static bool IsExcluded(EffectiveSkillPolicy policy)
+        {
+            if (policy == null) return false;
+            if (Current == SurfaceProfileKind.Full) return false;
+            if (policy.ReadOnly) return false;
+
+            if (IsAlwaysHiddenSkill(policy.PermissionKey) || IsAlwaysHiddenSkill(policy.SkillName))
+                return true;
+
+            var hidden = HiddenCategories(Current);
+            if (hidden != null && hidden.Contains(policy.Category))
+                return true;
+
+            return Current == SurfaceProfileKind.NoSceneAuthoring && policy.MutatesScene;
+        }
+
+        /// <summary>
+        /// Action-aware exclusion check: when <paramref name="policy"/> is non-null, evaluates the specific
+        /// action policy; otherwise falls back to <see cref="IsExcluded(SkillRouter.SkillInfo)"/>.
+        /// </summary>
+        internal static bool IsExcluded(SkillRouter.SkillInfo skill, EffectiveSkillPolicy policy)
+        {
+            if (policy != null) return IsExcluded(policy);
+            return IsExcluded(skill);
+        }
+
+        /// <summary>
+        /// The authoritative exclusion check for a skill entry as a whole.
+        /// For single-action skills, evaluates the skill's own metadata directly.
+        /// For multi-action skills, hides the skill ONLY when every declared action is excluded —
+        /// so under Guide / NoSceneAuthoring a skill with read-only actions remains visible with its write actions pruned.
         /// </summary>
         internal static bool IsExcluded(SkillRouter.SkillInfo skill)
         {
             if (skill == null) return false;
+            if (Current == SurfaceProfileKind.Full) return false;
+            if (skill.HasActions)
+            {
+                foreach (var action in skill.ActionList)
+                {
+                    if (!IsExcluded(skill, skill.ResolvePolicy(action)))
+                        return false;
+                }
+                return true;
+            }
             return IsExcludedCore(Current, skill.Name, skill.Category, skill.ReadOnly, skill.MutatesScene);
+        }
+
+        /// <summary>True when a specific action on a multi-action skill is hidden by the active surface profile.</summary>
+        internal static bool IsActionExcluded(SkillRouter.SkillInfo skill, SkillActionInfo action)
+        {
+            if (skill == null || action == null) return false;
+            return IsExcluded(skill, skill.ResolvePolicy(action));
+        }
+
+        /// <summary>
+        /// Actions of <paramref name="skill"/> exposed by the current surface profile, in declaration order.
+        /// Under <see cref="SurfaceProfileKind.Full"/> returns the cached <see cref="SkillRouter.SkillInfo.ActionList"/> with no allocation.
+        /// </summary>
+        internal static SkillActionInfo[] VisibleActions(SkillRouter.SkillInfo skill)
+        {
+            if (skill == null || !skill.HasActions)
+                return Array.Empty<SkillActionInfo>();
+            if (IsFull)
+                return skill.ActionList;
+
+            var visible = new List<SkillActionInfo>(skill.ActionList.Length);
+            foreach (var action in skill.ActionList)
+            {
+                if (!IsExcluded(skill, skill.ResolvePolicy(action)))
+                    visible.Add(action);
+            }
+            return visible.ToArray();
         }
 
         /// <summary>
@@ -311,15 +382,32 @@ namespace UnitySkills
         /// here, or its preview would start lying too.
         /// </summary>
         private static readonly Dictionary<string, SkillCategory[]> _carriedWriteSkills =
-            new Dictionary<string, SkillCategory[]>(StringComparer.Ordinal)
+            new Dictionary<string, SkillCategory[]>(StringComparer.OrdinalIgnoreCase)
             {
                 ["batch_execute"] = new[] { SkillCategory.GameObject, SkillCategory.Component, SkillCategory.Material },
                 ["batch_retry_failed"] = new[] { SkillCategory.GameObject, SkillCategory.Component, SkillCategory.Material },
+                ["batch_job:execute"] = new[] { SkillCategory.GameObject, SkillCategory.Component, SkillCategory.Material },
+                ["batch_job:retry_failed"] = new[] { SkillCategory.GameObject, SkillCategory.Component, SkillCategory.Material },
                 ["workflow_undo_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
                 ["workflow_redo_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
                 ["workflow_revert_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
                 ["workflow_session_undo"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
+                ["workflow:undo_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
+                ["workflow:redo_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
+                ["workflow:revert_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
+                ["workflow:session_undo"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
             };
+
+        /// <summary>Action-aware overload of <see cref="CarriedWritePreviewGate(string)"/>.</summary>
+        internal static object CarriedWritePreviewGate(string skillName, string action)
+        {
+            if (!string.IsNullOrEmpty(action))
+            {
+                var actionGate = CarriedWritePreviewGate($"{skillName}:{action}");
+                if (actionGate != null) return actionGate;
+            }
+            return CarriedWritePreviewGate(skillName);
+        }
 
         /// <summary>
         /// The payload-level warning a carried-write entry point's preview must attach: returns
@@ -496,9 +584,10 @@ namespace UnitySkills
         /// rules can already cover — every extra name here is extra maintenance burden that
         /// metadata alone can't carry.
         /// </summary>
-        private static readonly HashSet<string> _alwaysHiddenSkillNames = new HashSet<string>(StringComparer.Ordinal)
+        private static readonly HashSet<string> _alwaysHiddenSkillNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "editor_execute_menu",
+            "editor:execute_menu",
         };
 
         // ---- Hidden category sets ---------------------------------------------------------

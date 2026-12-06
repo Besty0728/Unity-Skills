@@ -109,6 +109,15 @@ namespace UnitySkills
         /// Blank and case-insensitively repeated intents are dropped; when only one remains, the single-intent response is returned unchanged.
         /// <paramref name="queryString"/> supplies topN / includeSchema / wire exactly as it does for <see cref="GetRecommendations"/>.
         /// </summary>
+        private sealed class MultiIntentRecommendationEntry
+        {
+            [JsonProperty(Order = 0)] public string intent;
+            [JsonProperty(Order = 1)] public string[] expandedKeywords;
+            [JsonProperty(Order = 2)] public int totalMatches;
+            [JsonProperty(Order = 3, NullValueHandling = NullValueHandling.Ignore)] public IReadOnlyList<AdvisoryRouter.RecommendedDoc> recommendedDocs;
+            [JsonProperty(Order = 4)] public List<RecommendationEntry> results;
+        }
+
         public static string GetRecommendationsMulti(IReadOnlyList<string> intents, string queryString)
         {
             Initialize();
@@ -121,11 +130,13 @@ namespace UnitySkills
             var perIntent = distinct.Select(intent =>
             {
                 var ranked = RankIntent(intent, options.TopN, context);
-                return new
+                var docs = SafeRecommendDocs(intent, topN: 2);
+                return new MultiIntentRecommendationEntry
                 {
-                    intent,
+                    intent = intent,
                     expandedKeywords = ranked.ExpandedKeywords,
                     totalMatches = ranked.TotalMatches,
+                    recommendedDocs = docs != null && docs.Count > 0 ? docs : null,
                     results = BuildRecommendationEntries(ranked, options, context)
                 };
             }).ToList();
@@ -167,6 +178,19 @@ namespace UnitySkills
             }, _jsonSettings);
         }
 
+        private static IReadOnlyList<AdvisoryRouter.RecommendedDoc> SafeRecommendDocs(string intent, int topN = 2)
+        {
+            try
+            {
+                return AdvisoryRouter.RecommendDocs(intent, topN);
+            }
+            catch (Exception ex)
+            {
+                SkillsLogger.LogVerbose($"AdvisoryRouter.RecommendDocs failed: {ex.Message}");
+                return null;
+            }
+        }
+
         private static string BuildSingleIntentRecommendations(string intent, string queryString)
         {
             var options = ReadRecommendOptions(queryString);
@@ -182,29 +206,21 @@ namespace UnitySkills
 
             var context = new RecommendContext();
             var ranked = RankIntent(intent, options.TopN, context);
-            var response = new
-            {
-                intent,
-                expandedKeywords = ranked.ExpandedKeywords,
-                topN = options.TopN,
-                includeSchema = options.IncludeSchema,
-                totalMatches = ranked.TotalMatches,
-                results = BuildRecommendationEntries(ranked, options, context)
-            };
+            var recommendedDocs = SafeRecommendDocs(intent, topN: 2);
+            bool hasDocs = recommendedDocs != null && recommendedDocs.Count > 0;
+            var entries = BuildRecommendationEntries(ranked, options, context);
 
             if (options.Wire == WireV2)
             {
                 // v2's recommend keeps the same envelope, only reshaping the per-skill schema, so it's described by the same
-                // `flags` / `defaults` contract as the manifest. Declared explicitly here rather than left implicit:
-                // a caller that requested v2 but silently got v1 would read a missing `flags` array as "no flags set" --
-                // treating a skill that mutates something as harmless -- and this echo exists to make that misreading impossible.
+                // `flags` / `defaults` contract as the manifest.
                 return JsonConvert.SerializeObject(new
                 {
-                    response.intent,
-                    response.expandedKeywords,
-                    response.topN,
-                    response.includeSchema,
-                    response.totalMatches,
+                    intent,
+                    expandedKeywords = ranked.ExpandedKeywords,
+                    topN = options.TopN,
+                    includeSchema = options.IncludeSchema,
+                    totalMatches = ranked.TotalMatches,
                     wire = "v2",
                     metaUrl = MetaEndpointPath,
                     defaults = BuildWireDefaults(),
@@ -212,29 +228,67 @@ namespace UnitySkills
                     // See SurfaceProfilePrunedHint for why a ranking-style endpoint must state this.
                     surfaceProfile = SkillsSurfaceProfile.IsFull ? null : SkillsSurfaceProfile.CurrentWire,
                     surfaceProfileHint = SkillsSurfaceProfile.IsFull ? null : SurfaceProfilePrunedHint,
-                    response.results
+                    recommendedDocs = hasDocs ? recommendedDocs : null,
+                    results = entries
                 }, _jsonSettingsV2);
             }
 
             // The scoring stage already skipped hidden skills, so a non-full profile silently shortens this ranking.
             // Same rationale as the chain envelope, and the same byte-stability branch: v1 serialization writes out null,
-            // so `full` must never touch these extra fields.
+            // so `full` without recommendedDocs must never touch extra fields.
             if (!SkillsSurfaceProfile.IsFull)
             {
+                if (hasDocs)
+                {
+                    return JsonConvert.SerializeObject(new
+                    {
+                        intent,
+                        expandedKeywords = ranked.ExpandedKeywords,
+                        topN = options.TopN,
+                        includeSchema = options.IncludeSchema,
+                        totalMatches = ranked.TotalMatches,
+                        surfaceProfile = SkillsSurfaceProfile.CurrentWire,
+                        surfaceProfileHint = SurfaceProfilePrunedHint,
+                        recommendedDocs,
+                        results = entries
+                    }, _jsonSettings);
+                }
                 return JsonConvert.SerializeObject(new
                 {
-                    response.intent,
-                    response.expandedKeywords,
-                    response.topN,
-                    response.includeSchema,
-                    response.totalMatches,
+                    intent,
+                    expandedKeywords = ranked.ExpandedKeywords,
+                    topN = options.TopN,
+                    includeSchema = options.IncludeSchema,
+                    totalMatches = ranked.TotalMatches,
                     surfaceProfile = SkillsSurfaceProfile.CurrentWire,
                     surfaceProfileHint = SurfaceProfilePrunedHint,
-                    response.results
+                    results = entries
                 }, _jsonSettings);
             }
 
-            return JsonConvert.SerializeObject(response, _jsonSettings);
+            if (hasDocs)
+            {
+                return JsonConvert.SerializeObject(new
+                {
+                    intent,
+                    expandedKeywords = ranked.ExpandedKeywords,
+                    topN = options.TopN,
+                    includeSchema = options.IncludeSchema,
+                    totalMatches = ranked.TotalMatches,
+                    recommendedDocs,
+                    results = entries
+                }, _jsonSettings);
+            }
+
+            return JsonConvert.SerializeObject(new
+            {
+                intent,
+                expandedKeywords = ranked.ExpandedKeywords,
+                topN = options.TopN,
+                includeSchema = options.IncludeSchema,
+                totalMatches = ranked.TotalMatches,
+                results = entries
+            }, _jsonSettings);
         }
 
         private readonly struct RecommendOptions
@@ -279,7 +333,7 @@ namespace UnitySkills
         {
             public string[] ExpandedKeywords;
             public int TotalMatches;
-            public List<(SkillInfo skill, int score, int semanticScore, List<string> matchedOn, SkillTelemetryService.RecommendationHealth health)> Top;
+            public List<(SkillInfo skill, int score, int semanticScore, List<string> matchedOn, SkillTelemetryService.RecommendationHealth health, string[] matchedActions)> Top;
         }
 
         private static RankedIntent RankIntent(string intent, int topN, RecommendContext context)
@@ -289,7 +343,7 @@ namespace UnitySkills
             var rawSet = new HashSet<string>(rawKeywords, StringComparer.OrdinalIgnoreCase);
             // Text-scoring vocabulary: no stopwords; operation verbs only as whole name tokens (handled inline below).
             var textKeywords = keywords.Where(k => !_intentStopwords.Contains(k)).ToArray();
-            var scored = new List<(SkillInfo skill, int score, int semanticScore, List<string> matchedOn, SkillTelemetryService.RecommendationHealth health)>();
+            var scored = new List<(SkillInfo skill, int score, int semanticScore, List<string> matchedOn, SkillTelemetryService.RecommendationHealth health, string[] matchedActions)>();
 
             // Precomputes operation and category matches (supports Chinese substrings)
             var matchedOps = ExtractOperations(rawKeywords);
@@ -349,6 +403,94 @@ namespace UnitySkills
                     }
                 }
 
+                // Multi-action scoring: index visible action names & descriptions and highlight top matching actions.
+                string[] matchedActions = null;
+                SkillActionInfo topMatchedAction = null;
+                if (s.HasActions)
+                {
+                    var visibleActions = SkillsSurfaceProfile.VisibleActions(s);
+                    var actionScores = new List<(SkillActionInfo action, int actionScore, int index, List<string> tags)>(visibleActions.Length);
+
+                    for (int ai = 0; ai < visibleActions.Length; ai++)
+                    {
+                        var a = visibleActions[ai];
+                        int aScore = 0;
+                        var aTags = new List<string>();
+                        var aTokens = a.ActionLower.Split('_');
+
+                        foreach (var kw in textKeywords)
+                        {
+                            bool raw = rawSet.Contains(kw);
+                            bool opVerb = _operationKeywords.ContainsKey(kw);
+                            if (Array.IndexOf(aTokens, kw) >= 0)
+                            {
+                                aScore += raw ? 3 : 1;
+                                aTags.Add($"action:{a.Action}:{kw}");
+                            }
+                            else if (!opVerb && a.ActionLower.Contains(kw))
+                            {
+                                aScore += 1;
+                                aTags.Add($"action~{a.Action}:{kw}");
+                            }
+                            if (!opVerb && kw.Length >= 4 && a.DescriptionLower.Contains(kw))
+                            {
+                                aScore += 1;
+                                aTags.Add($"actionDesc:{a.Action}:{kw}");
+                            }
+                        }
+
+                        if (matchedOps.Count > 0 && a.Operation != 0)
+                        {
+                            foreach (var op in matchedOps)
+                            {
+                                if (a.Operation.HasFlag(op))
+                                {
+                                    aScore += 2;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (genericRule && s.Category == SkillCategory.Component)
+                        {
+                            if ((genericAnyOp || matchedOps.Contains(SkillOperation.Modify)) && a.ActionLower == "set")
+                                aScore += 3;
+                            else if ((genericAnyOp || matchedOps.Contains(SkillOperation.Query)) && (a.ActionLower == "get" || a.ActionLower == "list"))
+                                aScore += 3;
+                            else if (matchedOps.Contains(SkillOperation.Create) && a.ActionLower == "add")
+                                aScore += 3;
+                        }
+
+                        if (aScore > 0)
+                        {
+                            if (readIntent != writeIntent)
+                            {
+                                if (readIntent && a.ReadOnly) aScore += 2;
+                                else if (writeIntent && !a.ReadOnly) aScore += 1;
+                            }
+                            actionScores.Add((a, aScore, ai, aTags));
+                        }
+                    }
+
+                    if (actionScores.Count > 0)
+                    {
+                        actionScores.Sort((x, y) =>
+                        {
+                            int cmp = y.actionScore.CompareTo(x.actionScore);
+                            return cmp != 0 ? cmp : x.index.CompareTo(y.index);
+                        });
+                        topMatchedAction = actionScores[0].action;
+                        matchedActions = actionScores.Take(3).Select(x => x.action.Action).ToArray();
+                        // Credit the best matching action's text score (without double-counting the operation bonus below).
+                        int bestActionBoost = actionScores[0].tags.Count > 0 ? actionScores[0].actionScore : 0;
+                        if (bestActionBoost > 0)
+                        {
+                            score += bestActionBoost;
+                            matchedOn.AddRange(actionScores[0].tags.Take(3));
+                        }
+                    }
+                }
+
                 if (genericRule && s.Category == SkillCategory.Component)
                 {
                     if ((genericAnyOp || matchedOps.Contains(SkillOperation.Modify)) && Array.IndexOf(_genericModifySkills, s.Name) >= 0 ||
@@ -384,7 +526,10 @@ namespace UnitySkills
                 {
                     foreach (var op in matchedOps)
                     {
-                        if (s.Operation.HasFlag(op))
+                        bool opMatched = s.HasActions
+                            ? SkillsSurfaceProfile.VisibleActions(s).Any(a => a.Operation.HasFlag(op))
+                            : s.Operation.HasFlag(op);
+                        if (opMatched)
                         {
                             score += 2;
                             matchedOn.Add($"operation:{op}");
@@ -397,10 +542,10 @@ namespace UnitySkills
                 {
                     // Only adjusts skills that already matched something. Applying the read-intent bonus to zero-score skills
                     // would pull every read-only skill in the registry into the results based on intent alone.
-                    score = ApplyIntentAlignment(s, score, readIntent, writeIntent, sampleIntent, context.PackageCache, matchedOn);
+                    score = ApplyIntentAlignment(s, topMatchedAction, score, readIntent, writeIntent, sampleIntent, context.PackageCache, matchedOn);
                     context.HealthBySkill.TryGetValue(s.Name, out var health);
                     var adjustedScore = Math.Max(1, score - (health?.Penalty ?? 0));
-                    scored.Add((s, adjustedScore, score, matchedOn, health));
+                    scored.Add((s, adjustedScore, score, matchedOn, health, matchedActions));
                 }
             }
 
@@ -443,6 +588,7 @@ namespace UnitySkills
             [JsonProperty(Order = 10)] public int telemetryPenalty;
             [JsonProperty(Order = 11)] public string[] warnings;
             [JsonProperty(Order = 12)] public object schema;
+            [JsonProperty(Order = 13, NullValueHandling = NullValueHandling.Ignore)] public string[] matchedActions;
         }
 
         /// <summary>
@@ -477,8 +623,11 @@ namespace UnitySkills
                     telemetryPenalty = x.health?.Penalty ?? 0,
                     warnings = x.health != null && x.health.Warnings.Length > 0 ? x.health.Warnings : null,
                     schema = options.IncludeSchema
-                        ? (options.Wire == WireV2 ? BuildSkillSchemaForRecommendV2(x.skill) : BuildSkillSchemaForRecommend(x.skill))
-                        : null
+                        ? (options.Wire == WireV2
+                            ? BuildSkillSchemaForRecommendV2(x.skill, x.matchedActions)
+                            : BuildSkillSchemaForRecommend(x.skill))
+                        : null,
+                    matchedActions = x.matchedActions
                 };
             }).ToList();
         }
@@ -524,6 +673,7 @@ namespace UnitySkills
         /// </summary>
         private static int ApplyIntentAlignment(
             SkillInfo skill,
+            SkillActionInfo topMatchedAction,
             int score,
             bool readIntent,
             bool writeIntent,
@@ -533,8 +683,10 @@ namespace UnitySkills
         {
             int delta = 0;
 
+            bool effectiveReadOnly = topMatchedAction != null ? topMatchedAction.ReadOnly : skill.ReadOnly;
+
             // readIntent != writeIntent means "exactly one holds," i.e. the unambiguous cases.
-            if (skill.ReadOnly && readIntent != writeIntent)
+            if (effectiveReadOnly && readIntent != writeIntent)
             {
                 if (readIntent)
                 {
@@ -588,13 +740,16 @@ namespace UnitySkills
         /// <paramref name="packageCache"/> is null, the "package list not ready" signal of <see cref="HasUninstalledPackage"/>).
         /// Every result is memoized in <paramref name="packageCache"/> for the rest of the request.
         /// </summary>
-        private static List<string> FindUninstalledPackages(SkillInfo skill, Dictionary<string, bool> packageCache)
+        private static List<string> FindUninstalledPackages(SkillInfo skill, Dictionary<string, bool> packageCache) =>
+            FindUninstalledPackages(skill?.RequiresPackages, packageCache);
+
+        private static List<string> FindUninstalledPackages(string[] requiredPackages, Dictionary<string, bool> packageCache)
         {
-            if (packageCache == null || skill.RequiresPackages == null || skill.RequiresPackages.Length == 0)
+            if (packageCache == null || requiredPackages == null || requiredPackages.Length == 0)
                 return null;
 
             List<string> missing = null;
-            foreach (var packageId in skill.RequiresPackages)
+            foreach (var packageId in requiredPackages)
             {
                 if (string.IsNullOrWhiteSpace(packageId))
                     continue;
@@ -641,20 +796,34 @@ namespace UnitySkills
         /// Note it outputs all seven flags, while v1 only carries three booleans (readOnly / mutatesScene / mutatesAssets) --
         /// strictly more information in fewer bytes; nothing v1 reported is lost.
         /// </summary>
-        private static object BuildSkillSchemaForRecommendV2(SkillInfo s) => new
+        private static object BuildSkillSchemaForRecommendV2(SkillInfo s, string[] matchedActions = null)
         {
-            parameters = BuildParameterSchema(s),
-            outputs = GetEffectiveOutputs(s),
-            requiresInput = s.RequiresInput,
-            tags = s.Tags,
-            operation = FormatOperation(s.Operation),
-            flags = BuildSkillFlags(s),
-            riskLevel = NonDefaultRiskLevel(s),
-            requiresPackages = s.RequiresPackages,
-            mode = SkillsModeManager.SkillModeToWire(s.Mode),
-            approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
-            doc = SkillModuleDocs.DocFor(s.Category),
-        };
+            if (s.HasActions)
+            {
+                return new
+                {
+                    tags = s.Tags,
+                    requiresPackages = s.RequiresPackages,
+                    doc = SkillModuleDocs.DocFor(s.Category),
+                    sharedParams = BuildSharedParamsV2(s),
+                    actions = BuildActionsSchemaV2(s, actionFilter: null, preferredOrder: matchedActions)
+                };
+            }
+            return new
+            {
+                parameters = BuildParameterSchema(s),
+                outputs = GetEffectiveOutputs(s),
+                requiresInput = s.RequiresInput,
+                tags = s.Tags,
+                operation = FormatOperation(s.Operation),
+                flags = BuildSkillFlags(s),
+                riskLevel = NonDefaultRiskLevel(s),
+                requiresPackages = s.RequiresPackages,
+                mode = SkillsModeManager.SkillModeToWire(s.Mode),
+                approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
+                doc = SkillModuleDocs.DocFor(s.Category),
+            };
+        }
 
         // ========== Skill dependency chain ==========
 

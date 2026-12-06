@@ -60,6 +60,31 @@ class Param:
 
 
 @dataclass
+class CodeAction:
+    action: str
+    line: int
+    description: str | None
+    operation: list[str]
+    mode: str
+    risk: str
+    flags: dict[str, bool]
+    params: list[str]
+    required_params: list[str]
+    outputs: list[str] | None
+    requires_input: list[str] = field(default_factory=list)
+    requires_packages: list[str] = field(default_factory=list)
+    supports_batch_items: bool = False
+    supports_dry_run: bool = True
+    has_description: bool = True
+    conditions: list[str] = field(default_factory=list)
+
+    @property
+    def never_in_semi(self) -> bool:
+        return ("Delete" in self.operation or self.flags.get("MayEnterPlayMode", False)
+                or self.flags.get("MayTriggerReload", False) or self.risk.lower() == "high")
+
+
+@dataclass
 class CodeSkill:
     name: str
     file: str
@@ -81,6 +106,16 @@ class CodeSkill:
     attribute_count: int = 1
     has_description: bool = True
     requires_input: list[str] = field(default_factory=list)
+    shared_params: list[str] = field(default_factory=list)
+    actions: list[CodeAction] = field(default_factory=list)
+
+    @property
+    def has_actions(self) -> bool:
+        return bool(self.actions)
+
+    @property
+    def actions_by_name(self) -> dict[str, CodeAction]:
+        return {a.action.lower(): a for a in self.actions if a.action and a.action != "<unresolved>"}
 
     @property
     def never_in_semi(self) -> bool:
@@ -98,6 +133,8 @@ class DocEntry:
     item_props: list[str] | None
     returns: list[str] | None
     param_defaults: list["DocDefault"] | None = None
+    action: str | None = None
+    from_h4: bool = False
 
 
 @dataclass
@@ -194,6 +231,19 @@ def match_close(skel: str, i: int, open_ch: str, close_ch: str) -> int:
         if ch == open_ch:
             depth += 1
         elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return k
+    return -1
+
+
+def match_open_back(skel: str, i: int, open_ch: str, close_ch: str) -> int:
+    depth = 0
+    for k in range(i, -1, -1):
+        ch = skel[k]
+        if ch == close_ch:
+            depth += 1
+        elif ch == open_ch:
             depth -= 1
             if depth == 0:
                 return k
@@ -360,6 +410,50 @@ def return_field_sets(nc_body: str, sk_body: str) -> set[str] | None:
     return fields
 
 
+def parse_skill_actions(
+    src: str, nc: str, sk: str, conds: list[list[str]], attr_spans: list[tuple[int, int]]
+) -> list[CodeAction]:
+    actions: list[CodeAction] = []
+    for span_start, span_end in attr_spans:
+        chunk = sk[span_start:span_end + 1]
+        for am in re.finditer(r"\bSkillAction\s*\(", chunk):
+            open_p = span_start + am.end() - 1
+            close_p = match_close(sk, open_p, "(", ")")
+            if close_p < 0:
+                continue
+            positional, named = parse_attribute_args(nc[open_p + 1:close_p], sk[open_p + 1:close_p])
+            action_name = literal_string(named.get("Action") or (positional[0] if positional else None))
+            line = src.count("\n", 0, span_start + am.start()) + 1
+            action_conds = conds[line - 1][:] if line - 1 < len(conds) else []
+            if action_name is None:
+                actions.append(CodeAction(
+                    action="<unresolved>", line=line, description=None, operation=[], mode="FullAuto",
+                    risk="low", flags={}, params=[], required_params=[], outputs=None,
+                    conditions=action_conds, has_description=False))
+                continue
+            desc_expr = named.get("Description") or (positional[1] if len(positional) > 1 else None)
+            description = literal_string(desc_expr)
+            flags = {f: "true" in named.get(f, "false") for f in (
+                "MutatesScene", "MutatesAssets", "MayTriggerReload", "MayEnterPlayMode",
+                "TracksWorkflow", "ReadOnly", "SkipAutoPresnapshot", "LongRunning")}
+            actions.append(CodeAction(
+                action=action_name, line=line, description=description,
+                operation=enum_values(named.get("Operation"), "SkillOperation"),
+                mode=(enum_values(named.get("Mode"), "SkillMode") or ["FullAuto"])[0],
+                risk=(literal_string(named.get("RiskLevel")) or "low"),
+                flags=flags,
+                params=string_list(named.get("Params")) or [],
+                required_params=string_list(named.get("RequiredParams")) or [],
+                outputs=string_list(named.get("Outputs")),
+                requires_input=string_list(named.get("RequiresInput")) or [],
+                requires_packages=string_list(named.get("RequiresPackages")) or [],
+                supports_batch_items="true" in named.get("SupportsBatchItems", "false"),
+                supports_dry_run="false" not in named.get("SupportsDryRun", "true"),
+                has_description=desc_expr is not None,
+                conditions=action_conds))
+    return actions
+
+
 def parse_skill_file(path: str, rel: str, all_classes: dict[str, dict[str, str]]) -> list[CodeSkill]:
     src = read_text(path)
     nc, sk = mask_source(src)
@@ -380,16 +474,39 @@ def parse_skill_file(path: str, rel: str, all_classes: dict[str, dict[str, str]]
         description_expr = named.get("Description") or (positional[1] if len(positional) > 1 else None)
         description = literal_string(description_expr)
 
-        k = close_i + 1
-        while k < len(sk) and sk[k] in " \t\r\n":
-            k += 1
-        k += 1 if sk[k:k + 1] == "]" else 0
+        # Collect all contiguous [...] attribute blocks attached to this method (both before and after [UnitySkill]).
+        attr_spans: list[tuple[int, int]] = []
+        p = m.start() - 1
+        while p >= 0 and sk[p] in " \t\r\n":
+            p -= 1
+        while p >= 0 and sk[p] == "]":
+            q = match_open_back(sk, p, "[", "]")
+            if q < 0:
+                break
+            attr_spans.insert(0, (q, p))
+            p = q - 1
+            while p >= 0 and sk[p] in " \t\r\n":
+                p -= 1
+
+        this_attr_end = match_close(sk, m.start(), "[", "]")
+        if this_attr_end < 0:
+            this_attr_end = close_i
+        attr_spans.append((m.start(), this_attr_end))
+
+        k = this_attr_end + 1
         while True:
             while k < len(sk) and sk[k] in " \t\r\n":
                 k += 1
             if sk[k:k + 1] != "[":
                 break
-            k = match_close(sk, k, "[", "]") + 1
+            end_b = match_close(sk, k, "[", "]")
+            if end_b < 0:
+                break
+            attr_spans.append((k, end_b))
+            k = end_b + 1
+
+        actions = parse_skill_actions(src, nc, sk, conds, attr_spans)
+
         paren = sk.find("(", k)
         head = sk[k:paren]
         method_m = re.search(r"(\w+)\s*(?:<[^>]*>)?\s*$", head)
@@ -424,6 +541,8 @@ def parse_skill_file(path: str, rel: str, all_classes: dict[str, dict[str, str]]
             outputs=string_list(named.get("Outputs")),
             required_params=string_list(named.get("RequiredParams")) or [],
             requires_input=string_list(named.get("RequiresInput")) or [],
+            shared_params=string_list(named.get("SharedParams")) or [],
+            actions=actions,
             method=method_m.group(1) if method_m else "", params=params, item_props=item_props,
             return_fields=return_field_sets(body_nc, body_sk) if body_sk else None,
             conditions=conds[line - 1][:] if line - 1 < len(conds) else [],
@@ -461,7 +580,13 @@ def load_code_skills(root: str, findings: list[Finding]) -> tuple[dict[str, Code
                     findings.append(Finding("error", "duplicate-skill-name",
                                             f"`{skill.name}` registered twice under the same #if state "
                                             f"(also {first.file}:{first.line})", f"{rel}:{skill.line}"))
-    counts = {"attributes": attribute_total, "skills": len(unique), "source_files": len(files)}
+    counts = {
+        "attributes": attribute_total,
+        "skills": len(unique),
+        "source_files": len(files),
+        "actions": sum(len(s.actions) for s in unique.values()),
+        "multi_action_skills": sum(1 for s in unique.values() if s.has_actions),
+    }
     return unique, counts, [os.path.relpath(p, root).replace(os.sep, "/") for p in files]
 
 
@@ -578,60 +703,93 @@ def clean_names(cell: str) -> list[str]:
     return names
 
 
+H3_SKILL_RE = re.compile(r"###\s+`?([a-z][a-z0-9_]*(?::[a-z][a-z0-9_]*)?)`?\s*$")
+H4_ACTION_RE = re.compile(r"####\s+`?(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)`?\s*$")
+
+
+def _parse_section_block(
+    section: list[tuple[int, str, bool]]
+) -> tuple[list[tuple[str, str]] | None, list[str] | None, list[str] | None, list[DocDefault] | None]:
+    params = item_props = returns = defaults = None
+    i = 0
+    while i < len(section):
+        _, line, fenced = section[i]
+        if fenced:
+            i += 1
+            continue
+        if params is None and line.lstrip().startswith("|") and "parameter" in line.split("|")[1].lower():
+            params = []
+            defaults = []
+            header = [c.strip().lower() for c in line.strip().strip("|").split("|")]
+            default_col = header.index("default") if "default" in header else None
+            i += 1
+            while i < len(section) and section[i][1].lstrip().startswith("|"):
+                cells = [c.strip() for c in section[i][1].strip().strip("|").split("|")]
+                if cells and not re.fullmatch(r"[-: ]+", cells[0]):
+                    ctype = cells[1].lower() if len(cells) > 1 else ""
+                    names = clean_names(cells[0])
+                    params += [(n, ctype) for n in names]
+                    cell = cells[default_col] if default_col is not None and default_col < len(cells) else None
+                    defaults += [DocDefault(n, cell, section[i][0], default_col, len(names) > 1) for n in names]
+                i += 1
+            continue
+        if re.match(r"\*\*Item properties\*\*", line):
+            j = i + 1
+            while j < len(section) and section[j][1].strip():
+                j += 1
+            tail = re.sub(r"^\s*\([^)]*\)", "", line[len("**Item properties**"):]).lstrip(": ")
+            if "`" in tail:
+                tail = re.sub(r"\(or\s+", ", (", re.sub(r"\((?!or\s)[^)]*\)", "", tail))
+                lead = re.match(r"\s*(?:\(?`[^`]+`\)?\s*(?:,|;|/|\band\b|\bor\b)?\s*)+", tail)
+                tokens = re.findall(r"`([^`]+)`", lead.group(0) if lead else "")
+            else:
+                tokens = re.findall(r"`([^`]+)`", " ".join(section[k][1] for k in range(i + 1, j)))
+            item_props = [n for chunk in tokens for n in clean_names("`" + chunk + "`")]
+        elif re.match(r"\*\*Returns\*\*", line):
+            block = line
+            j = i + 1
+            while j < len(section) and section[j][1].strip():
+                block += " " + section[j][1]
+                j += 1
+            returns = brace_fields(block)
+        i += 1
+    return params, item_props, returns, defaults
+
+
 def parse_doc_entries(path: str, module: str, rel: str) -> list[DocEntry]:
     lines = list(iter_lines(read_text(path)))
     starts = [i for i, (_, line, fenced) in enumerate(lines)
-              if not fenced and re.match(r"###\s+`?([a-z][a-z0-9_]*)`?\s*$", line)]
+              if not fenced and H3_SKILL_RE.match(line)]
     heading_idx = [i for i, (_, line, fenced) in enumerate(lines) if not fenced and re.match(r"#{1,3}\s", line)]
     entries = []
     for s in starts:
         end = next((h for h in heading_idx if h > s), len(lines))
         section = lines[s + 1:end]
-        name = re.match(r"###\s+`?([a-z][a-z0-9_]*)`?", lines[s][1]).group(1)
-        params = item_props = returns = defaults = None
-        i = 0
-        while i < len(section):
-            _, line, fenced = section[i]
-            if fenced:
-                i += 1
-                continue
-            if params is None and line.lstrip().startswith("|") and "parameter" in line.split("|")[1].lower():
-                params = []
-                defaults = []
-                header = [c.strip().lower() for c in line.strip().strip("|").split("|")]
-                default_col = header.index("default") if "default" in header else None
-                i += 1
-                while i < len(section) and section[i][1].lstrip().startswith("|"):
-                    cells = [c.strip() for c in section[i][1].strip().strip("|").split("|")]
-                    if cells and not re.fullmatch(r"[-: ]+", cells[0]):
-                        ctype = cells[1].lower() if len(cells) > 1 else ""
-                        names = clean_names(cells[0])
-                        params += [(n, ctype) for n in names]
-                        cell = cells[default_col] if default_col is not None and default_col < len(cells) else None
-                        defaults += [DocDefault(n, cell, section[i][0], default_col, len(names) > 1) for n in names]
-                    i += 1
-                continue
-            if re.match(r"\*\*Item properties\*\*", line):
-                j = i + 1
-                while j < len(section) and section[j][1].strip():
-                    j += 1
-                tail = re.sub(r"^\s*\([^)]*\)", "", line[len("**Item properties**"):]).lstrip(": ")
-                if "`" in tail:
-                    tail = re.sub(r"\(or\s+", ", (", re.sub(r"\((?!or\s)[^)]*\)", "", tail))
-                    lead = re.match(r"\s*(?:\(?`[^`]+`\)?\s*(?:,|;|/|\band\b|\bor\b)?\s*)+", tail)
-                    tokens = re.findall(r"`([^`]+)`", lead.group(0) if lead else "")
-                else:
-                    tokens = re.findall(r"`([^`]+)`", " ".join(section[k][1] for k in range(i + 1, j)))
-                item_props = [n for chunk in tokens for n in clean_names("`" + chunk + "`")]
-            elif re.match(r"\*\*Returns\*\*", line):
-                block = line
-                j = i + 1
-                while j < len(section) and section[j][1].strip():
-                    block += " " + section[j][1]
-                    j += 1
-                returns = brace_fields(block)
-            i += 1
+        raw_name = H3_SKILL_RE.match(lines[s][1]).group(1)
+        if ":" in raw_name:
+            name, action = raw_name.split(":", 1)
+            params, item_props, returns, defaults = _parse_section_block(section)
+            entries.append(DocEntry(name, module, rel, lines[s][0], params, item_props, returns, defaults, action=action))
+            continue
+
+        name = raw_name
+        h4_idx = [idx for idx, (_, line, fenced) in enumerate(section) if not fenced and re.match(r"####\s", line)]
+        top_section = section[:h4_idx[0]] if h4_idx else section
+        params, item_props, returns, defaults = _parse_section_block(top_section)
         entries.append(DocEntry(name, module, rel, lines[s][0], params, item_props, returns, defaults))
+
+        for pos, h_i in enumerate(h4_idx):
+            h_line_no, h_line, _ = section[h_i]
+            hm = H4_ACTION_RE.match(h_line)
+            if not hm:
+                continue
+            prefix, act_name = hm.group(1), hm.group(2)
+            target_skill = prefix or name
+            sub_end = h4_idx[pos + 1] if pos + 1 < len(h4_idx) else len(section)
+            sub_params, sub_item_props, sub_returns, sub_defaults = _parse_section_block(section[h_i + 1:sub_end])
+            entries.append(DocEntry(
+                target_skill, module, rel, h_line_no, sub_params, sub_item_props, sub_returns, sub_defaults,
+                action=act_name, from_h4=(prefix is None)))
     return entries
 
 
@@ -647,7 +805,7 @@ def section_lines(path: str, heading_re: str) -> list[tuple[int, str]]:
 
 
 def do_not_names(path: str) -> list[tuple[int, str]]:
-    """Skill names a DO NOT block claims do not exist (left of the arrow, next to 'does not exist')."""
+    """Skill (or skill:action) names a DO NOT block claims do not exist (left of the arrow, next to 'does not exist')."""
     names = []
     lines = list(iter_lines(read_text(path)))
     for idx, (_, line, fenced) in enumerate(lines):
@@ -660,7 +818,7 @@ def do_not_names(path: str) -> list[tuple[int, str]]:
             if not m:
                 continue
             left = re.split(r"→|->", text[:m.start()])[0]
-            names += [(no, n) for n in re.findall(r"`([a-z][a-z0-9_]*)`", left)]
+            names += [(no, n) for n in re.findall(r"`([a-z][a-z0-9_]*(?::[a-z][a-z0-9_]*)?)`", left)]
     return names
 
 
@@ -813,6 +971,7 @@ class Audit:
             "total": len(self.skills), "attributes": c["attributes"], "files": c["source_files"],
             "cats": len(real_categories), "docs": len(self.modules), "advisory": len(self.advisory),
             "rest": len(self.modules) - len(self.advisory),
+            "actions": c["actions"], "multi_action_skills": c["multi_action_skills"],
         }
         if not self.skills:
             self.add("error", "no-skills", "no [UnitySkill] found; scan path is wrong")
@@ -841,13 +1000,13 @@ class Audit:
             where = f"{s.file}:{s.line}"
             if not s.category or s.category == "Uncategorized":
                 self.add("error", "meta-category", f"`{s.name}` has no Category", where)
-            if not s.operation:
+            if not s.operation and not (s.has_actions and all(a.operation for a in s.actions)):
                 self.add("error", "meta-operation", f"`{s.name}` has no Operation", where)
             if not s.has_description:
                 self.add("warning", "meta-description", f"`{s.name}` has no description", where)
             if not s.tags:
                 self.add("info", "meta-tags", f"`{s.name}` has no Tags", where)
-            if not s.outputs:
+            if not s.outputs and not (s.has_actions and any(a.outputs for a in s.actions)):
                 self.add("info", "meta-outputs", f"`{s.name}` has no Outputs", where)
             if s.mode == "SemiAuto" and s.never_in_semi:
                 self.add("error", "mode-semantic-conflict",
@@ -860,6 +1019,62 @@ class Audit:
                 if missing:
                     self.add("warning", "outputs-vs-return",
                              f"`{s.name}` Outputs {missing} not in the returned object ({sorted(returned)})", where)
+            if s.has_actions:
+                self._check_skill_actions(s, where)
+
+    def _check_skill_actions(self, s: CodeSkill, where: str) -> None:
+        method_params = {p.name.lower() for p in s.params}
+        # Router synthesizes *EntityId twins for *InstanceId parameters.
+        synthetic_twins = {p[:-10] + "entityid" for p in method_params if p.endswith("instanceid")}
+        allowed_param_names = method_params | synthetic_twins
+        if "action" not in method_params:
+            self.add("error", "action-param-missing",
+                     f"`{s.name}` declares [SkillAction] but method `{s.method}` has no `action` parameter", where)
+        for sp in s.shared_params:
+            if sp.lower() not in allowed_param_names:
+                self.add("error", "shared-param-unknown",
+                         f"`{s.name}` SharedParams names `{sp}` which is not in C# method `{s.method}`", where)
+        seen_actions: dict[str, CodeAction] = {}
+        write_ops = {"Create", "Modify", "Delete"}
+        for a in s.actions:
+            awhere = f"{s.file}:{a.line}"
+            if a.action == "<unresolved>":
+                self.add("error", "unresolved-action-name",
+                         f"`{s.name}` has a [SkillAction] whose Action name is not a string literal", awhere)
+                continue
+            if not SKILL_NAME_RE.match(a.action):
+                self.add("error", "invalid-action-name",
+                         f"`{s.name}:{a.action}` action name is not lowercase snake_case", awhere)
+            key = a.action.lower()
+            prev = seen_actions.get(key)
+            if prev is not None and prev.conditions == a.conditions:
+                self.add("error", "duplicate-action-name",
+                         f"`{s.name}:{a.action}` declared twice under the same #if state (also {s.file}:{prev.line})", awhere)
+            else:
+                seen_actions[key] = a
+            if not a.operation:
+                self.add("error", "action-meta-operation", f"`{s.name}:{a.action}` has no Operation", awhere)
+            if not a.has_description:
+                self.add("warning", "action-meta-description", f"`{s.name}:{a.action}` has no description", awhere)
+            if not a.outputs and not s.outputs:
+                self.add("info", "action-meta-outputs", f"`{s.name}:{a.action}` has no Outputs", awhere)
+            if a.mode == "SemiAuto" and a.never_in_semi:
+                self.add("error", "mode-semantic-conflict",
+                         f"`{s.name}:{a.action}` is marked SemiAuto but matches the NeverInSemi rule "
+                         "(Delete / MayEnterPlayMode / MayTriggerReload / RiskLevel=high)", awhere)
+            if a.flags.get("ReadOnly") and (
+                a.flags.get("MutatesScene") or a.flags.get("MutatesAssets")
+                or a.flags.get("TracksWorkflow") or bool(set(a.operation) & write_ops)
+            ):
+                self.add("error", "action-readonly-conflict",
+                         f"`{s.name}:{a.action}` is ReadOnly=true but declares write flags or write Operation", awhere)
+            for pname in a.params + a.required_params:
+                if pname.lower() not in allowed_param_names:
+                    self.add("error", "action-param-unknown",
+                             f"`{s.name}:{a.action}` declares param `{pname}` not in C# method `{s.method}`", awhere)
+            if a.supports_batch_items and "items" not in method_params:
+                self.add("error", "action-batch-items-missing",
+                         f"`{s.name}:{a.action}` sets SupportsBatchItems=true but `{s.method}` has no `items` parameter", awhere)
 
     @staticmethod
     def is_routed(field_name: str, outputs: list[str]) -> bool:
@@ -911,24 +1126,38 @@ class Audit:
                 continue
             for path in doc_files(d):
                 rel = os.path.relpath(path, os.path.join(self.root, DOCS_DIR)).replace(os.sep, "/")
-                entries += parse_doc_entries(path, module, rel)
+                for entry in parse_doc_entries(path, module, rel):
+                    # Only treat plain #### subheadings as action entries when the enclosing skill declares [SkillAction].
+                    if entry.from_h4 and not (entry.name in self.skills and self.skills[entry.name].has_actions):
+                        continue
+                    entries.append(entry)
         return entries
 
     def check_ghosts_and_duplicates(self) -> None:
+        by_key: dict[tuple[str, str], list[DocEntry]] = defaultdict(list)
         by_name: dict[str, list[DocEntry]] = defaultdict(list)
         for e in self.entries:
-            by_name[e.name].append(e)
+            by_key[(e.name, e.action or "")].append(e)
+            if e.action is None:
+                by_name[e.name].append(e)
             if e.name not in self.skills:
                 self.add("error", "ghost-skill", f"`{e.name}` is documented but has no C# skill", f"{e.file}:{e.line}")
-        for name, group in sorted(by_name.items()):
+            elif e.action is not None:
+                skill = self.skills[e.name]
+                if not skill.has_actions or e.action.lower() not in skill.actions_by_name:
+                    self.add("error", "ghost-action",
+                             f"`{e.name}:{e.action}` is documented but has no [SkillAction] on `{e.name}`",
+                             f"{e.file}:{e.line}")
+        for (name, action), group in sorted(by_key.items()):
+            label = f"{name}:{action}" if action else name
             modules = {e.module for e in group}
             for module in sorted(modules):
                 same = [e for e in group if e.module == module]
                 if len(same) > 1:
                     where = ", ".join(f"{e.file}:{e.line}" for e in same)
-                    self.add("error", "duplicate-in-module", f"`{name}` defined {len(same)} times in {module}/", where)
-            if len(modules) > 1 and name not in self.reg.known_dupes:
-                self.add("warning", "duplicate-cross-module", f"`{name}` defined in {sorted(modules)}",
+                    self.add("error", "duplicate-in-module", f"`{label}` defined {len(same)} times in {module}/", where)
+            if len(modules) > 1 and label not in self.reg.known_dupes:
+                self.add("warning", "duplicate-cross-module", f"`{label}` defined in {sorted(modules)}",
                          ", ".join(f"{e.file}:{e.line}" for e in group))
         for name in sorted(self.reg.known_dupes):
             if len({e.module for e in by_name.get(name, [])}) < 2:
@@ -936,12 +1165,40 @@ class Audit:
         self.by_name = by_name
 
     def check_signatures(self) -> None:
+        files_with_action_subs = {(e.file, e.name) for e in self.entries if e.action is not None}
+        top_doc_params: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for e in self.entries:
+            if e.action is None and e.params:
+                top_doc_params[(e.file, e.name)].update(n.lower() for n, _ in e.params)
         for e in self.entries:
             skill = self.skills.get(e.name)
             if skill is None:
                 continue
             where = f"{e.file}:{e.line}"
             code_names = {p.name.lower(): p for p in skill.params}
+            if e.action is not None:
+                act = skill.actions_by_name.get(e.action.lower())
+                if act is None or e.params is None:
+                    continue
+                if act.params or act.required_params or skill.shared_params:
+                    action_specific = set(act.params) | set(act.required_params)
+                    allowed = action_specific | set(skill.shared_params) | {"action"}
+                    if act.supports_batch_items:
+                        allowed.add("items")
+                    top_params = top_doc_params.get((e.file, e.name), set())
+                    expected_doc = {p for p in action_specific if p.lower() not in top_params}
+                else:
+                    expected_doc = {p.name for p in skill.params if p.name.lower() != "action"}
+                    allowed = {p.name for p in skill.params}
+                doc_names = [n for n, _ in e.params]
+                self.compare_names(doc_names, allowed, skill, "param", where, locator_twin=True,
+                                   expected_required_doc=expected_doc, label=f"{skill.name}:{act.action}")
+                for n, dtype in e.params:
+                    p = code_names.get(n.lower())
+                    if p and self.type_mismatch(dtype, p.type):
+                        self.add("error", "param-type",
+                                 f"`{skill.name}:{act.action}` param `{n}` documented `{dtype}`, C# `{p.type}`", where)
+                continue
             is_batch = skill.item_props is not None and {p.name for p in skill.params} <= {"items"}
             if is_batch:
                 if e.item_props is not None:
@@ -950,8 +1207,14 @@ class Audit:
             if e.params is None:
                 continue
             doc_names = {n for n, _ in e.params}
-            self.compare_names(list(doc_names), {p.name for p in skill.params}, skill, "param", where,
-                               locator_twin=True)
+            if skill.has_actions and (e.file, e.name) in files_with_action_subs:
+                # Top-level table documents shared params while per-action subsections document action params.
+                expected_top = (set(skill.shared_params) | {"action"}) if skill.shared_params else set()
+                self.compare_names(list(doc_names), {p.name for p in skill.params}, skill, "param", where,
+                                   locator_twin=True, expected_required_doc=expected_top)
+            else:
+                self.compare_names(list(doc_names), {p.name for p in skill.params}, skill, "param", where,
+                                   locator_twin=True)
             for n, dtype in e.params:
                 p = code_names.get(n.lower())
                 if p and self.type_mismatch(dtype, p.type):
@@ -968,8 +1231,17 @@ class Audit:
                 continue
             if skill.item_props is not None and {p.name for p in skill.params} <= {"items"}:
                 continue
-            required = {n.lower() for n in skill.required_params + skill.requires_input}
+            act = skill.actions_by_name.get(e.action.lower()) if e.action is not None else None
+            if e.action is not None and act is None:
+                continue
+            required = {n.lower() for n in (
+                (act.required_params + act.requires_input) if act is not None
+                else (skill.required_params + skill.requires_input)
+            )}
+            if skill.has_actions:
+                required.add("action")
             code = {p.name.lower(): p for p in skill.params}
+            label = f"{skill.name}:{act.action}" if act is not None else skill.name
             by_line: dict[int, list[DocDefault]] = defaultdict(list)
             for d in e.param_defaults:
                 by_line[d.line].append(d)
@@ -1003,7 +1275,7 @@ class Audit:
                     names = ", ".join(f"`{d.name}`" for d, _, _ in judged)
                     listing = ", ".join(p.default for _, p, _ in judged)
                     self.add("error", "param-default",
-                             f"`{skill.name}` 合并行 {names} 文档默认值 `{members[0].cell}`，C# 默认值 `{listing}`", where)
+                             f"`{label}` 合并行 {names} 文档默认值 `{members[0].cell}`，C# 默认值 `{listing}`", where)
                     rendered = [render_code_default(p.default) for _, p, _ in judged]
                     if all(r is not None for r in rendered):
                         self.table_fixes.append((path, line, members[0].col, ", ".join(rendered)))
@@ -1012,7 +1284,7 @@ class Audit:
                 if len(values) > 1:
                     listing = ", ".join(f"`{d.name}` = {p.default}" for d, p, _ in judged)
                     self.add("error", "param-default-group",
-                             f"`{skill.name}` 合并行 {listing} 的 C# 默认值不一致，请拆成多行", where)
+                             f"`{label}` 合并行 {listing} 的 C# 默认值不一致，请拆成多行", where)
                     continue
                 compared += 1
                 d0, p0, value = judged[0]
@@ -1020,7 +1292,7 @@ class Audit:
                     continue
                 names = ", ".join(f"`{d.name}`" for d, _, _ in judged)
                 self.add("error", "param-default",
-                         f"`{skill.name}` 参数 {names} 文档默认值 `{members[0].cell}`，C# 默认值 `{p0.default}`", where)
+                         f"`{label}` 参数 {names} 文档默认值 `{members[0].cell}`，C# 默认值 `{p0.default}`", where)
                 rendered = render_code_default(p0.default)
                 if rendered is not None:
                     self.table_fixes.append((path, line, members[0].col, rendered))
@@ -1028,7 +1300,8 @@ class Audit:
                                        "skip_reasons": dict(skipped.most_common())}
 
     def compare_names(self, doc: list[str], code: set[str], skill: CodeSkill, kind: str, where: str,
-                      locator_twin: bool = False) -> None:
+                      locator_twin: bool = False, expected_required_doc: set[str] | None = None,
+                      label: str | None = None) -> None:
         code_l = {c.lower() for c in code}
         doc_l = {d.lower() for d in doc}
         extra_doc = []
@@ -1039,11 +1312,13 @@ class Audit:
             if locator_twin and d.lower().endswith("entityid") and d.lower().replace("entityid", "instanceid") in code_l:
                 continue
             extra_doc.append(d)
-        extra_code = sorted(c for c in code if c.lower() not in doc_l)
+        check_undoc = code if expected_required_doc is None else expected_required_doc
+        extra_code = sorted(c for c in check_undoc if c.lower() not in doc_l)
+        who = label or skill.name
         if extra_doc:
-            self.add("error", f"{kind}-doc-extra", f"`{skill.name}` documents {kind.replace('-', ' ')}s not in C#: {extra_doc}", where)
+            self.add("error", f"{kind}-doc-extra", f"`{who}` documents {kind.replace('-', ' ')}s not in C#: {extra_doc}", where)
         if extra_code:
-            self.add("warning", f"{kind}-undocumented", f"`{skill.name}` C# {kind.replace('-', ' ')}s not documented: {extra_code}", where)
+            self.add("warning", f"{kind}-undocumented", f"`{who}` C# {kind.replace('-', ' ')}s not documented: {extra_code}", where)
 
     @staticmethod
     def type_mismatch(doc: str, cs: str) -> bool:
@@ -1068,6 +1343,14 @@ class Audit:
                 continue
             where = f"{e.file}:{e.line}"
             doc = {f for f in e.returns if f not in GENERIC_FIELDS and not f.lower().endswith("entityid")}
+            if e.action is not None:
+                act = skill.actions_by_name.get(e.action.lower())
+                if act and act.outputs:
+                    declared = {o for o in act.outputs if not o.lower().endswith("entityid")} - GENERIC_FIELDS
+                    if declared - doc:
+                        self.add("warning", "returns-vs-outputs",
+                                 f"`{skill.name}:{act.action}` Outputs {sorted(declared - doc)} missing from documented Returns", where)
+                continue
             if skill.outputs:
                 declared = {o for o in skill.outputs if not o.lower().endswith("entityid")} - GENERIC_FIELDS
                 if declared - doc:
@@ -1086,7 +1369,13 @@ class Audit:
                 continue
             path = os.path.join(self.root, DOCS_DIR, module, MODULE_DOC)
             for no, name in do_not_names(path):
-                if name in self.skills:
+                if ":" in name:
+                    sname, aname = name.split(":", 1)
+                    s = self.skills.get(sname)
+                    if s and aname.lower() in s.actions_by_name:
+                        self.add("error", "do-not-real-action",
+                                 f"DO NOT block denies `{name}` but it exists in C#", f"{module}/{MODULE_DOC}:{no}")
+                elif name in self.skills:
                     self.add("error", "do-not-real-skill", f"DO NOT block denies `{name}` but it exists in C#",
                              f"{module}/{MODULE_DOC}:{no}")
 
@@ -1098,22 +1387,51 @@ class Audit:
             lines = section_lines(path, r"##\s+Skills Overview")
             if not lines:
                 continue
-            listed = {}
+            owned = self.module_skills(module)
+            owned_action_names = {
+                a.action for sname in owned if sname in self.skills for a in self.skills[sname].actions
+            }
+            listed: dict[str, int] = {}
+            listed_actions: dict[tuple[str, str], int] = {}
+            overview_tokens: set[str] = set()
             for no, line in lines:
                 if "**DO NOT**" in line:
                     break
+                for m in re.finditer(r"`([a-z][a-z0-9_]*):([a-z][a-z0-9_]*)`", line):
+                    sname, aname = m.group(1), m.group(2)
+                    # Ignore JSON key:value snippets like `truncated:true` unless the prefix is a registered skill.
+                    if sname in self.skills:
+                        listed.setdefault(sname, no)
+                        listed_actions.setdefault((sname, aname), no)
+                        overview_tokens.add(aname)
                 for n in re.findall(r"`([a-z][a-z0-9_]*)`", line):
-                    if SKILL_NAME_RE.match(n) and "_" in n:
+                    overview_tokens.add(n)
+                    if n in self.skills:
                         listed.setdefault(n, no)
-            owned = self.module_skills(module)
+                    elif SKILL_NAME_RE.match(n) and "_" in n and n not in owned_action_names:
+                        listed.setdefault(n, no)
             for n, no in sorted(listed.items()):
                 if n not in self.skills and not n.endswith("_"):
                     self.add("warning", "overview-unknown", f"Overview lists `{n}` which is not a C# skill", f"{module}/{MODULE_DOC}:{no}")
+            for (sname, aname), no in sorted(listed_actions.items()):
+                s = self.skills.get(sname)
+                if s and (not s.has_actions or aname.lower() not in s.actions_by_name):
+                    self.add("warning", "overview-unknown-action",
+                             f"Overview lists `{sname}:{aname}` which is not a C# [SkillAction]", f"{module}/{MODULE_DOC}:{no}")
             missing = sorted(owned - set(listed))
             if missing and owned:
                 self.add("info", "overview-missing",
                          f"{module}: {len(missing)} of {len(owned)} skills not in Skills Overview: {missing[:8]}"
                          + (" ..." if len(missing) > 8 else ""), f"{module}/{MODULE_DOC}")
+            for sname in sorted(owned):
+                s = self.skills.get(sname)
+                if not s or not s.has_actions:
+                    continue
+                missing_acts = sorted(a.action for a in s.actions if a.action != "<unresolved>" and a.action not in overview_tokens)
+                if missing_acts:
+                    self.add("info", "overview-missing-action",
+                             f"{module}: `{sname}` actions not in Skills Overview: {missing_acts[:8]}"
+                             + (" ..." if len(missing_acts) > 8 else ""), f"{module}/{MODULE_DOC}")
 
     def check_mode(self) -> None:
         for module in self.modules:
@@ -1126,11 +1444,24 @@ class Audit:
                 for clause in re.split(r"[;；。]|\.\s", line):
                     if "SemiAuto" not in clause or re.search(r"FullAuto|NeverInSemi|forbidden|FA\b", clause):
                         continue
+                    for sname, aname in re.findall(r"`([a-z][a-z0-9_]*):([a-z][a-z0-9_]*)`", clause):
+                        s = self.skills.get(sname)
+                        act = s.actions_by_name.get(aname.lower()) if s else None
+                        if act and act.mode != "SemiAuto":
+                            self.add("error", "mode-doc-vs-code",
+                                     f"`{sname}:{aname}` documented SemiAuto but C# Mode is {act.mode}",
+                                     f"{module}/{MODULE_DOC}:{no}")
                     for name in re.findall(r"`([a-z][a-z0-9_]*)`", clause):
                         s = self.skills.get(name)
-                        if s and s.mode != "SemiAuto":
-                            self.add("error", "mode-doc-vs-code",
-                                     f"`{name}` documented SemiAuto but C# Mode is {s.mode}", f"{module}/{MODULE_DOC}:{no}")
+                        if s:
+                            if s.has_actions:
+                                if s.mode != "SemiAuto" and not any(a.mode == "SemiAuto" for a in s.actions):
+                                    self.add("error", "mode-doc-vs-code",
+                                             f"`{name}` documented SemiAuto but no C# action has Mode SemiAuto",
+                                             f"{module}/{MODULE_DOC}:{no}")
+                            elif s.mode != "SemiAuto":
+                                self.add("error", "mode-doc-vs-code",
+                                         f"`{name}` documented SemiAuto but C# Mode is {s.mode}", f"{module}/{MODULE_DOC}:{no}")
 
     def check_pilots(self) -> None:
         docs_root = os.path.join(self.root, DOCS_DIR)
@@ -1139,7 +1470,7 @@ class Audit:
                 self.add("error", "pilot-missing", f"pilot module `{module}` has no docs directory")
                 continue
             owned = self.module_skills(module)
-            documented = {e.name for e in self.entries if e.module == module}
+            documented = {e.name for e in self.entries if e.module == module and e.action is None}
             if owned - documented:
                 self.add("error", "pilot-missing-skill", f"{module}: C# skills without a doc section: {sorted(owned - documented)}")
             if documented - owned:
@@ -1147,7 +1478,7 @@ class Audit:
             ref_dir = os.path.join(docs_root, module, "reference")
             ref_files = {os.path.splitext(f)[0] for f in os.listdir(ref_dir)} if os.path.isdir(ref_dir) else set()
             for stem in sorted(ref_files):
-                defs = [e.name for e in self.entries if e.file == f"{module}/reference/{stem}.md"]
+                defs = [e.name for e in self.entries if e.file == f"{module}/reference/{stem}.md" and e.action is None]
                 if defs != [stem]:
                     self.add("error", "pilot-reference-mismatch",
                              f"{module}/reference/{stem}.md defines {defs or 'nothing'}, expected exactly [{stem}]")
@@ -1407,13 +1738,36 @@ def build_audit(root: str, sync: bool = False, run_frontmatter: bool = True) -> 
     return audit, drifts
 
 
+def _collect_mode_buckets(audit: Audit) -> tuple[list[str], list[str]]:
+    semi: list[str] = []
+    nis: list[str] = []
+    for s in audit.skills.values():
+        if s.has_actions:
+            for a in s.actions:
+                if a.action == "<unresolved>":
+                    continue
+                key = f"{s.name}:{a.action}"
+                if a.mode == "SemiAuto":
+                    semi.append(key)
+                if a.never_in_semi:
+                    nis.append(key)
+        else:
+            if s.mode == "SemiAuto":
+                semi.append(s.name)
+            if s.never_in_semi:
+                nis.append(s.name)
+    return sorted(semi), sorted(nis)
+
+
 def render_text(audit: Audit, drifts: list[dict], sync: bool, show_all: bool, limit: int = 15) -> str:
     c = audit.counts
     out = ["UnitySkills inventory",
            f"  skills (unique): {c['total']}  ([UnitySkill] attributes: {c['attributes']}, "
-           f"#if/#else stubs deduped: {c['attributes'] - c['total']})",
-           f"  *Skills.cs files: {c['files']}   SkillCategory (excl. Uncategorized): {c['cats']}",
-           f"  module docs: {c['docs']}  (REST {c['rest']}, advisory {c['advisory']})"]
+           f"#if/#else stubs deduped: {c['attributes'] - c['total']})"]
+    if c.get("actions"):
+        out.append(f"  [SkillAction] actions: {c['actions']} across {c['multi_action_skills']} multi-action skill(s)")
+    out += [f"  *Skills.cs files: {c['files']}   SkillCategory (excl. Uncategorized): {c['cats']}",
+            f"  module docs: {c['docs']}  (REST {c['rest']}, advisory {c['advisory']})"]
     if "root_doc_bytes" in audit.stats:
         r = audit.stats["root_doc_bytes"]
         out.append(f"  root SKILL.md: {r['bytes']} / {r['budget']} bytes (margin {r['budget'] - r['bytes']})")
@@ -1431,8 +1785,7 @@ def render_text(audit: Audit, drifts: list[dict], sync: bool, show_all: bool, li
     if "links_checked" in audit.stats:
         out.append(f"  relative doc links checked: {audit.stats['links_checked']}")
     out.extend("  frontmatter: " + line for line in audit.stats.get("frontmatter", []))
-    nis = [s.name for s in audit.skills.values() if s.never_in_semi]
-    semi = [s.name for s in audit.skills.values() if s.mode == "SemiAuto"]
+    semi, nis = _collect_mode_buckets(audit)
     out.append(f"  Mode=SemiAuto: {len(semi)}   NeverInSemi (by metadata rule): {len(nis)}")
     out.append(f"  count anchors: " + (("synced " if sync else "DRIFT ") + f"{len(drifts)}" if drifts else "in sync"))
     grouped: dict[str, dict[str, list[Finding]]] = {s: defaultdict(list) for s in SEVERITIES}
@@ -1457,11 +1810,16 @@ def render_text(audit: Audit, drifts: list[dict], sync: bool, show_all: bool, li
 
 
 def to_json(audit: Audit, drifts: list[dict]) -> str:
+    semi, nis = _collect_mode_buckets(audit)
     return json.dumps({
         "counts": audit.counts, "stats": audit.stats, "count_drift": drifts,
         "advisory_modules": audit.advisory,
-        "semi_auto": sorted(s.name for s in audit.skills.values() if s.mode == "SemiAuto"),
-        "never_in_semi": sorted(s.name for s in audit.skills.values() if s.never_in_semi),
+        "actions_by_skill": {
+            s.name: [a.action for a in s.actions if a.action != "<unresolved>"]
+            for s in sorted(audit.skills.values(), key=lambda x: x.name) if s.has_actions
+        },
+        "semi_auto": semi,
+        "never_in_semi": nis,
         "findings": [f.__dict__ for f in audit.findings],
     }, ensure_ascii=False, indent=2)
 

@@ -26,42 +26,89 @@ namespace UnitySkills
             warnings = validation.Warnings.Count > 0 ? validation.Warnings.ToArray() : null
         };
 
+        private static List<SuggestedFix> BuildInvalidActionFixes(string skillName, List<object> semanticErrors)
+        {
+            if (semanticErrors == null || semanticErrors.Count == 0)
+                return null;
+
+            List<SuggestedFix> fixes = null;
+            foreach (var entry in semanticErrors)
+            {
+                if (!(entry is IDictionary<string, object> dict))
+                    continue;
+                if (!dict.TryGetValue("parameter", out var paramObj) ||
+                    !string.Equals(paramObj?.ToString(), "action", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!dict.TryGetValue("suggestions", out var sugObj) || !(sugObj is IEnumerable<string> suggestions))
+                    continue;
+
+                var received = dict.TryGetValue("received", out var recObj) ? recObj?.ToString() : null;
+                foreach (var suggestion in suggestions)
+                {
+                    fixes ??= new List<SuggestedFix>();
+                    fixes.Add(new SuggestedFix
+                    {
+                        action = "fix_param",
+                        skill = skillName,
+                        args = new Dictionary<string, string> { ["action"] = suggestion },
+                        reason = string.IsNullOrEmpty(received)
+                            ? $"Use action '{suggestion}'"
+                            : $"Did you mean action '{suggestion}' instead of '{received}'?"
+                    });
+                }
+            }
+            return fixes;
+        }
+
         /// <summary>
         /// The compact signature a failed execute carries: every effective parameter (the synthesized entityId included)
         /// with its type and required flag, plus the SkillParam note where one exists -- enough to rewrite the call
         /// without a separate schema or dryRun round trip.
         /// </summary>
-        private static object[] BuildParameterReport(SkillInfo skill)
+        private static object[] BuildParameterReport(SkillInfo skill, SkillActionInfo actionInfo = null)
         {
             var report = new List<object>(skill.Parameters.Length + 1);
             for (int i = 0; i < skill.Parameters.Length; i++)
             {
                 var p = skill.Parameters[i];
+                if (actionInfo != null &&
+                    !string.Equals(p.Name, "action", StringComparison.OrdinalIgnoreCase) &&
+                    !actionInfo.AllowedParameterSet.Contains(p.Name))
+                {
+                    continue;
+                }
+
                 var name = p.Name;
-                var type = GetJsonType(p.ParameterType);
-                var required = IsParameterRequired(skill, p);
+                var type = (actionInfo != null && actionInfo.SupportsBatchItems && string.Equals(p.Name, "items", StringComparison.OrdinalIgnoreCase))
+                    ? "array"
+                    : GetJsonType(p.ParameterType);
+                var required = actionInfo != null
+                    ? (string.Equals(p.Name, "action", StringComparison.OrdinalIgnoreCase) || IsParameterRequiredForAction(actionInfo, p))
+                    : IsParameterRequired(skill, p);
                 var description = GetParameterDescription(skill, i);
                 report.Add(description == null
                     ? (object)new { name, type, required }
                     : new { name, type, required, description });
             }
 
-            if (ShouldExposeSyntheticEntityId(skill))
+            if (ShouldExposeSyntheticEntityId(skill, actionInfo))
                 report.Add(new { name = EntityIdParameterName, type = "string", required = false });
 
             return report.ToArray();
         }
 
-        private static string BuildMissingPackageResponse(SkillInfo skill, string name, ParameterValidationResult validation, List<string> resolutionNotes)
+        private static string BuildMissingPackageResponse(SkillInfo skill, EffectiveSkillPolicy policy, string name, ParameterValidationResult validation, List<string> resolutionNotes)
         {
             var missing = validation.MissingPackages.ToArray();
+            var displayKey = policy?.PermissionKey ?? name;
+            var resolvedAction = validation.ResolvedAction;
             var fixes = new List<SuggestedFix> { SkillErrorResponse.AskUserBeforeInstall() };
             fixes.AddRange(missing.Select(packageId => new SuggestedFix
             {
                 action = "install_package",
                 skill = "package_install",
                 args = new Dictionary<string, string> { ["packageId"] = packageId },
-                reason = $"Install {packageId}, wait for the domain reload to finish, then retry {name}."
+                reason = $"Install {packageId}, wait for the domain reload to finish, then retry {displayKey}."
             }));
             fixes.Add(new SuggestedFix
             {
@@ -73,14 +120,14 @@ namespace UnitySkills
 
             return SkillErrorResponse.Build(
                 SkillErrorCode.MissingPackage,
-                $"Skill '{name}' requires package(s) that are not installed: {string.Join(", ", missing)}",
+                $"Skill '{displayKey}' requires package(s) that are not installed: {string.Join(", ", missing)}",
                 skill: name,
                 details: new
                 {
                     missingPackages = missing,
-                    allowedParams = GetEffectiveParameterNames(skill),
+                    allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
                     validation = BuildValidationBlock(validation),
-                    parameters = BuildParameterReport(skill)
+                    parameters = BuildParameterReport(skill, resolvedAction)
                 },
                 suggestedFixes: fixes,
                 relatedSkills: new List<string> { "package_install", "package_check" },
@@ -162,16 +209,17 @@ namespace UnitySkills
         /// so an additional note is attached here instead of a verdict -- see
         /// <see cref="SkillsSurfaceProfile.CarriedWritePreviewGate"/>.
         /// </summary>
-        private static object BuildAuthorizationPreview(SkillInfo skill)
+        private static object BuildAuthorizationPreview(SkillInfo skill, EffectiveSkillPolicy policy = null)
         {
-            var verdict = BuildModeAuthorizationPreview(skill);
+            var effectivePolicy = policy ?? skill.ResolvePolicy();
+            var verdict = BuildModeAuthorizationPreview(skill, effectivePolicy);
 
-            // Already rejected at the skill layer: the SURFACE_EXCLUDED block has already said everything the payload needs to say;
+            // Already rejected at the skill/action layer: the SURFACE_EXCLUDED block has already said everything the payload needs to say;
             // saying it twice would read as two different walls.
-            if (SkillsSurfaceProfile.IsExcluded(skill))
+            if (SkillsSurfaceProfile.IsExcluded(skill, effectivePolicy))
                 return verdict;
 
-            var payloadGate = SkillsSurfaceProfile.CarriedWritePreviewGate(skill.Name);
+            var payloadGate = SkillsSurfaceProfile.CarriedWritePreviewGate(skill.Name, effectivePolicy.Action);
             if (payloadGate == null)
                 return verdict;
 
@@ -186,17 +234,17 @@ namespace UnitySkills
         /// The metadata-only half of <see cref="BuildAuthorizationPreview"/>: first checks surface exclusion,
         /// then walks the mode/allowlist decision ladder in the same order as CheckAccess.
         /// </summary>
-        private static object BuildModeAuthorizationPreview(SkillInfo skill)
+        private static object BuildModeAuthorizationPreview(SkillInfo skill, EffectiveSkillPolicy policy)
         {
             var mode = SkillsModeManager.CurrentMode;
             var modeWire = SkillsModeManager.ModeToWire(mode);
-            bool allowlisted = SkillsModeManager.IsInAllowlist(skill.Name);
+            bool allowlisted = SkillsModeManager.IsInAllowlist(policy.SkillName, policy.Action);
 
             // First, consistent with the execute path: exclusion takes priority over Bypass and the allowlist,
             // so reporting allowed:true here for a skill that is "allowlisted but hidden"
             // would send the agent straight into a SURFACE_EXCLUDED it was just told it wouldn't hit.
             // The dry run itself is never blocked -- previewing an excluded skill is exactly how the agent learns "what the user needs to change."
-            if (SkillsSurfaceProfile.IsExcluded(skill))
+            if (SkillsSurfaceProfile.IsExcluded(skill, policy))
             {
                 return new
                 {
@@ -204,7 +252,7 @@ namespace UnitySkills
                     blockedBy = SkillErrorCode.SurfaceExcluded.ToWireString(),
                     currentMode = modeWire,
                     allowlisted,
-                    hint = BuildSurfaceExclusionHint(skill, forPreview: true),
+                    hint = BuildSurfaceExclusionHint(skill, policy, forPreview: true),
                     surfaceProfile = SkillsSurfaceProfile.CurrentWire,
                 };
             }
@@ -223,7 +271,7 @@ namespace UnitySkills
                 };
             }
 
-            if (SkillsModeManager.IsForbiddenInSemi(skill))
+            if (SkillsModeManager.IsForbiddenInSemi(policy))
             {
                 return new
                 {
@@ -231,11 +279,11 @@ namespace UnitySkills
                     blockedBy = SkillErrorCode.ModeForbidden.ToWireString(),
                     currentMode = modeWire,
                     allowlisted,
-                    hint = "Classified as never-in-semi (delete / play mode / domain reload / high risk). " + ModeForbiddenHint(skill.Name)
+                    hint = "Classified as never-in-semi (delete / play mode / domain reload / high risk). " + ModeForbiddenHint(policy.PermissionKey)
                 };
             }
 
-            if (mode == SkillsOperatingMode.Auto || skill.Mode == SkillMode.SemiAuto)
+            if (mode == SkillsOperatingMode.Auto || policy.Mode == SkillMode.SemiAuto)
             {
                 return new
                 {
@@ -307,13 +355,13 @@ namespace UnitySkills
 
         // Builds the sceneDiff payload for a successful ?diff=1 execution. A read-only skill just gets a note (nothing to diff);
         // everything else is delegated to SkillSceneDiff.Build. Fully isolated -- any failure degrades to {error:...}, and never disturbs the response envelope.
-        private static JToken BuildSceneDiff(bool captureDiff, SkillInfo skill, SkillSceneDiff.DiffCapture diffCapture, object result)
+        private static JToken BuildSceneDiff(bool captureDiff, EffectiveSkillPolicy policy, SkillSceneDiff.DiffCapture diffCapture, object result)
         {
             if (!captureDiff)
                 return null;
             try
             {
-                if (skill.ReadOnly)
+                if (policy.ReadOnly)
                     return new JObject { ["note"] = "read-only skill, no diff captured" };
                 return SkillSceneDiff.Build(diffCapture, result);
             }

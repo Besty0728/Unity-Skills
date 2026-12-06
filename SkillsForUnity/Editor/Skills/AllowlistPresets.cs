@@ -29,13 +29,13 @@ namespace UnitySkills
         /// <summary>
         /// Group B · Inspector assignment. These are FullAuto (approvalBehavior=grant, not forbidden):
         /// they already execute directly under Auto mode; adding them to the Allowlist mainly lets Approval mode skip granting them one by one.
+        /// Uses action-level permission keys (skill:action) for the consolidated component skill.
         /// </summary>
         public static readonly string[] InspectorSet =
         {
-            "component_add",
-            "component_set_property",
-            "component_set_property_batch",
-            "component_set_enabled",
+            "component:add",
+            "component:set",
+            "component:set_enabled",
         };
 
         /// <summary>

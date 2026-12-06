@@ -595,6 +595,137 @@ class ParamDefaultTests(unittest.TestCase):
             self.assertEqual((cells, files), (1, 1))
 
 
+class SkillActionTests(unittest.TestCase):
+    MULTI_SKILLS_CS = """namespace UnitySkills
+{
+    public static class WidgetSkills
+    {
+        [SkillAction("find", "Find widgets", Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto,
+            ReadOnly = true, Params = new[] { "pattern" }, Outputs = new[] { "count", "widgets" })]
+        [UnitySkill("widget", "Manage widgets", Category = SkillCategory.Scene,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Delete,
+            Tags = new[] { "widget" }, SharedParams = new[] { "name", "instanceId" })]
+        [SkillAction("create", "Create widget", Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            MutatesScene = true, TracksWorkflow = true, SupportsBatchItems = true,
+            Params = new[] { "kind" }, RequiredParams = new[] { "name" }, Outputs = new[] { "instanceId", "path" })]
+        [SkillAction("delete", "Delete widget", Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            MutatesScene = true, TracksWorkflow = true, RiskLevel = "high",
+            Outputs = new[] { "deleted" })]
+        public static object Execute(string action, string name = null, int instanceId = 0,
+            string pattern = null, string kind = "box", string items = null)
+        {
+            return new { success = true };
+        }
+    }
+}
+"""
+
+    WIDGET_MD = """# Widget
+
+See `GET /skills/schema?names=widget&wire=v2`.
+
+## Skills Overview
+`widget`: `find` (`SemiAuto`), `create`, `delete` (`FullAuto`).
+
+**DO NOT**:
+- `widget_move` does not exist -> use `widget`
+
+### widget
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `action` | string | Yes | - | action name |
+| `name` | string | No | null | widget name |
+| `instanceId` | int | No | 0 | id |
+
+#### find
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `pattern` | string | No | null | search pattern |
+
+**Returns**: `{success, count, widgets}`
+
+#### create
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `kind` | string | No | "box" | widget kind |
+| `items` | json string | No | null | batch items |
+
+**Returns**: `{success, instanceId, entityId, path}`
+
+#### delete
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `name` | string | No | null | widget name |
+
+**Returns**: `{success, deleted}`
+"""
+
+    def make_fixture(self, cs: str | None = None, md: str | None = None) -> Fixture:
+        f = Fixture()
+        f.files[f"{inv.SKILLS_DIR}/WidgetSkills.cs"] = self.MULTI_SKILLS_CS if cs is None else cs
+        f.files[f"{inv.DOCS_DIR}/scene/MODULE.md"] = self.WIDGET_MD if md is None else md
+        f.files[f"{inv.DOCS_DIR}/INDEX.md"] += "[scene](./scene/MODULE.md)\n"
+        return f
+
+    def test_valid_multi_action_skill_parses_cleanly_with_zero_errors(self):
+        audit = self.make_fixture().audit()
+        self.assertEqual(codes(audit, "error"), [], [f.message for f in audit.findings])
+        self.assertEqual(codes(audit, "warning"), [], [f.message for f in audit.findings])
+        s = audit.skills["widget"]
+        self.assertTrue(s.has_actions)
+        self.assertEqual(s.shared_params, ["name", "instanceId"])
+        self.assertEqual([a.action for a in s.actions], ["find", "create", "delete"])
+        self.assertEqual(audit.counts["actions"], 3)
+        self.assertEqual(audit.counts["multi_action_skills"], 1)
+        data = json.loads(inv.to_json(audit, []))
+        self.assertEqual(data["actions_by_skill"], {"widget": ["find", "create", "delete"]})
+        self.assertIn("widget:find", data["semi_auto"])
+        self.assertIn("widget:delete", data["never_in_semi"])
+
+    def test_action_metadata_conflicts_and_unknown_params_are_errors(self):
+        bad_cs = self.MULTI_SKILLS_CS.replace(
+            'Params = new[] { "kind" }', 'Params = new[] { "ghostParam" }'
+        ).replace(
+            'Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,',
+            'Operation = SkillOperation.Delete, Mode = SkillMode.SemiAuto,'
+        )
+        audit = self.make_fixture(cs=bad_cs).audit()
+        found = codes(audit, "error")
+        self.assertIn("action-param-unknown", found)
+        self.assertIn("mode-semantic-conflict", found)
+
+    def test_missing_action_parameter_and_readonly_conflict_are_errors(self):
+        bad_cs = self.MULTI_SKILLS_CS.replace("string action, ", "").replace(
+            "ReadOnly = true,", "ReadOnly = true, MutatesScene = true,"
+        )
+        audit = self.make_fixture(cs=bad_cs).audit()
+        found = codes(audit, "error")
+        self.assertIn("action-param-missing", found)
+        self.assertIn("action-readonly-conflict", found)
+
+    def test_ghost_action_and_wrong_action_mode_and_do_not_real_action(self):
+        bad_md = self.WIDGET_MD + "\n#### ghost_act\n\n| Parameter | Type | Required | Description |\n|---|---|---|---|\n"
+        bad_md += "\n`widget:delete` is `SemiAuto`.\n"
+        bad_md = bad_md.replace("`widget_move` does not exist", "`widget:find` does not exist")
+        audit = self.make_fixture(md=bad_md).audit()
+        found = codes(audit, "error")
+        self.assertIn("ghost-action", found)
+        self.assertIn("mode-doc-vs-code", found)
+        self.assertIn("do-not-real-action", found)
+
+    def test_action_param_doc_extra_and_output_warning(self):
+        bad_md = self.WIDGET_MD.replace("| `kind` | string | No | \"box\" | widget kind |",
+                                        "| `bogus` | string | No | \"box\" | bad |")
+        bad_md = bad_md.replace("**Returns**: `{success, count, widgets}`", "**Returns**: `{success, count}`")
+        audit = self.make_fixture(md=bad_md).audit()
+        self.assertIn("param-doc-extra", codes(audit, "error"))
+        self.assertIn("returns-vs-outputs", codes(audit, "warning"))
+
+
 class CliTests(unittest.TestCase):
     def test_json_output_and_exit_code(self):
         f = Fixture()

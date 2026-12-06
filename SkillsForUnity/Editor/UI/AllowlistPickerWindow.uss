@@ -1,18 +1,19 @@
 /* ===== Allowlist Picker Window ===== */
+/* Theme tokens (--color-*) and .is-hidden / .disclosure come from UnitySkillsWindow.uss, loaded first. */
 
 .picker-root {
     flex-grow: 1;
     flex-direction: column;
-    background-color: rgb(40, 40, 40);
+    background-color: var(--color-bg);
 }
 
 .picker-search-bar {
     flex-direction: row;
     align-items: center;
     padding: 6px 8px;
-    background-color: rgb(50, 50, 50);
+    background-color: var(--color-chrome-bg);
     border-bottom-width: 1px;
-    border-bottom-color: rgb(20, 20, 20);
+    border-bottom-color: var(--color-border-hard);
     flex-shrink: 0;
 }
 
@@ -21,6 +22,10 @@
     flex-direction: row;
     align-items: center;
     padding: 4px 8px;
+    background-color: var(--color-panel);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--color-card-border);
+    flex-shrink: 0;
 }
 
 .picker-search {
@@ -30,22 +35,22 @@
 .picker-scroll {
     flex-grow: 1;
     padding: 6px 8px;
-    background-color: rgb(40, 40, 40);
+    background-color: var(--color-bg);
 }
 
 .picker-footer {
     flex-direction: row;
     align-items: center;
     padding: 6px 8px;
-    background-color: rgb(50, 50, 50);
+    background-color: var(--color-chrome-bg);
     border-top-width: 1px;
-    border-top-color: rgb(20, 20, 20);
+    border-top-color: var(--color-border-hard);
     flex-shrink: 0;
 }
 
 .picker-summary {
     flex-grow: 1;
-    color: rgb(180, 180, 180);
+    color: var(--color-text-secondary);
     font-size: 11px;
 }
 
@@ -54,21 +59,32 @@
     height: 22px;
     padding: 0 12px;
     font-size: 11px;
+    background-color: var(--color-button-bg);
+    color: var(--color-text);
+    border-width: 1px;
+    border-color: var(--color-card-border);
+    border-radius: 4px;
+}
+
+.picker-btn:hover {
+    background-color: var(--color-button-hover);
 }
 
 .picker-btn--primary {
-    background-color: rgb(60, 100, 150);
-    color: rgb(220, 235, 255);
-    border-color: rgb(80, 130, 180);
+    background-color: var(--color-accent-dark);
+    color: var(--color-text-on-accent);
+    border-color: var(--color-accent-dark);
 }
 
 .picker-btn--primary:hover {
-    background-color: rgb(80, 120, 170);
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
 }
 
 .picker-btn--primary:disabled {
-    background-color: rgb(55, 55, 55);
-    color: rgb(120, 120, 120);
+    background-color: var(--color-button-bg);
+    color: var(--color-muted);
+    border-color: var(--color-card-border);
 }
 
 /* ----- Group foldout ----- */
@@ -79,7 +95,7 @@
 
 .picker-group-ops {
     flex-direction: row;
-    margin-bottom: 2px;
+    margin-bottom: 4px;
     margin-left: 14px;
 }
 
@@ -90,32 +106,130 @@
     font-size: 10px;
 }
 
-/* ----- Skill row ----- */
+/* ----- Skill & action rows ----- */
+
+.picker-skill-block {
+    flex-direction: column;
+    margin-bottom: 2px;
+}
 
 .picker-row {
     flex-direction: row;
     align-items: center;
-    margin-left: 18px;
+    margin-left: 16px;
     margin-bottom: 1px;
+    padding: 2px 4px;
+    border-radius: 3px;
+}
+
+.picker-row:hover {
+    background-color: var(--color-card-bg-hover);
+}
+
+.picker-row--parent {
+    margin-left: 8px;
+}
+
+.picker-chevron-btn {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin: 0 2px 0 0;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(0, 0, 0, 0);
+    border-width: 0;
 }
 
 .picker-row-name {
     flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
     font-size: 11px;
-    color: rgb(220, 220, 220);
+    color: var(--color-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.picker-row-name--clickable {
+    cursor: link;
+}
+
+.picker-row-sub {
+    flex-shrink: 0;
+    margin-left: 6px;
+    font-size: 10px;
+    color: var(--color-muted);
+}
+
+.picker-actions {
+    flex-direction: column;
+    margin-left: 28px;
+    margin-bottom: 3px;
+    padding-left: 8px;
+    border-left-width: 1px;
+    border-left-color: var(--color-card-border);
+}
+
+.picker-action-row {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 1px;
+    padding: 1px 4px;
+    border-radius: 3px;
+}
+
+.picker-action-row:hover {
+    background-color: var(--color-card-bg-hover);
 }
 
 .picker-row-risk {
+    flex-shrink: 0;
     font-size: 9px;
-    color: rgb(243, 128, 51);
     -unity-font-style: normal;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-width: 1px;
+    border-radius: 8px;
+    -unity-text-align: middle-center;
+}
+
+.picker-row-risk--read {
+    background-color: var(--color-tint-success);
+    border-color: var(--color-tint-success-border);
+    color: var(--color-success);
+}
+
+.picker-row-risk--write {
+    background-color: var(--color-tint-warning);
+    border-color: var(--color-tint-warning-border);
+    color: var(--color-warning);
+}
+
+.picker-row-risk--high {
+    background-color: var(--color-tint-error);
+    border-color: var(--color-tint-error-border);
+    color: var(--color-error);
+}
+
+.picker-row-allowed {
+    flex-shrink: 0;
+    font-size: 9px;
     margin-left: 4px;
+    padding: 1px 5px;
+    border-width: 1px;
+    border-radius: 8px;
+    background-color: var(--color-tint-accent);
+    border-color: var(--color-tint-accent-border);
+    color: var(--color-accent-text);
 }
 
 /* ----- Empty / no-match hint ----- */
 
 .picker-empty {
     -unity-font-style: italic;
-    color: rgb(160, 160, 160);
+    color: var(--color-muted);
     margin-top: 8px;
 }

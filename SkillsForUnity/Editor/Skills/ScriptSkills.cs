@@ -68,7 +68,7 @@ namespace UnitySkills
                 return new { error = $"Script already exists: {path}" };
 
             var warnings = new List<string>();
-            WriteNewScriptFile(path, scriptName, template, namespaceName, content, warnings);
+            var writtenSource = WriteNewScriptFile(path, scriptName, template, namespaceName, content, warnings);
             AssetDatabase.ImportAsset(path);
 
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(path);
@@ -79,7 +79,7 @@ namespace UnitySkills
             result["namespaceName"] = fromTemplate ? namespaceName : DeclaredNamespace(content);
             if (warnings.Count > 0)
                 result["warnings"] = warnings;
-            result["designReminder"] = "Before filling in gameplay logic, actively consider coupling, performance, and maintainability. Prefer clear responsibilities, explicit dependencies, avoid unnecessary Update-driven logic, and only introduce heavier patterns such as UniTask or global event systems when clearly justified.";
+            AttachSuggestedDocs(result, writtenSource);
             return result;
         }
 
@@ -310,6 +310,7 @@ namespace UnitySkills
             result["insertionScope"] = placement.Scope;
             if (placement.Warning != null)
                 result["warnings"] = new List<string> { placement.Warning };
+            AttachSuggestedDocs(result, string.Join("\n", lines));
             return result;
         }
 
@@ -627,6 +628,7 @@ namespace UnitySkills
 
             var result = CreateScriptMutationResult(scriptPath, "script_replace", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
             result["replacements"] = changes;
+            AttachSuggestedDocs(result, newContent);
             return result;
         }
 
@@ -806,7 +808,7 @@ namespace UnitySkills
                 })
                 .ToArray();
 
-            return new Dictionary<string, object>
+            var snapshot = new Dictionary<string, object>
             {
                 ["scriptPath"] = normalizedPath,
                 ["isCompiling"] = isCompiling,
@@ -819,6 +821,23 @@ namespace UnitySkills
                         ? "Fix the script based on the reported errors, then call script_get_compile_feedback again."
                         : "No compile errors were found for this script."
             };
+            if (diagnostics.Length > 0)
+            {
+                var suggested = AdvisoryRouter.SuggestDocsForConsoleErrors(diagnostics.Select(d => d.message));
+                if (suggested != null && suggested.Count > 0)
+                    snapshot["suggestedDocs"] = suggested;
+            }
+            return snapshot;
+        }
+
+        internal static void AttachSuggestedDocs(IDictionary<string, object> result, string source)
+        {
+            if (result == null || string.IsNullOrWhiteSpace(source))
+                return;
+
+            var suggested = AdvisoryRouter.SuggestDocsForScript(source);
+            if (suggested != null && suggested.Count > 0)
+                result["suggestedDocs"] = suggested;
         }
 
         private static IEnumerable<DebugSkills.LogEntryInfo> FindRelevantCompileErrors(string normalizedPath, string fileName, string className, int limit)

@@ -20,17 +20,52 @@ namespace UnitySkills
                 RawJson = json
             };
 
+            SkillActionInfo resolvedAction = null;
+            if (skill.HasActions)
+            {
+                if (!TryResolveActionParameter(skill, validation, out resolvedAction))
+                {
+                    validation.InvokeArgs = BuildDefaultInvokeArgs(skill.Parameters);
+                    return validation;
+                }
+                validation.ResolvedAction = resolvedAction;
+                validation.EffectivePolicy = skill.ResolvePolicy(resolvedAction);
+            }
+            else
+            {
+                validation.EffectivePolicy = skill.ResolvePolicy();
+            }
+
+            var policy = validation.EffectivePolicy;
             var ps = skill.Parameters;
-            NormalizeSyntheticEntityIdLocator(skill, validation);
-            CollectUnknownParameters(skill, validation);
+            NormalizeSyntheticEntityIdLocator(skill, resolvedAction, validation);
+            CollectUnknownParameters(skill, resolvedAction, validation);
+
+            bool hasBatchItems = ValidateBatchItemsIfPresent(skill, resolvedAction, validation);
+
             var invoke = new object[ps.Length];
             for (int i = 0; i < ps.Length; i++)
             {
                 var p = ps[i];
-                bool provided = validation.Args.TryGetValue(p.Name, StringComparison.OrdinalIgnoreCase, out var token);
-                bool required = IsParameterRequired(skill, p);
+                bool isActionParam = resolvedAction != null && string.Equals(p.Name, "action", StringComparison.OrdinalIgnoreCase);
 
-                if (provided)
+                if (resolvedAction != null && !isActionParam && !resolvedAction.AllowedParameterSet.Contains(p.Name))
+                {
+                    invoke[i] = GetParameterDefaultValue(p);
+                    continue;
+                }
+
+                bool provided = validation.Args.TryGetValue(p.Name, StringComparison.OrdinalIgnoreCase, out var token);
+                bool required = resolvedAction != null
+                    ? (isActionParam || (!hasBatchItems && IsParameterRequiredForAction(resolvedAction, p)))
+                    : IsParameterRequired(skill, p);
+
+                if (isActionParam)
+                {
+                    invoke[i] = resolvedAction.Action;
+                    provided = true;
+                }
+                else if (provided)
                 {
                     try
                     {
@@ -52,17 +87,15 @@ namespace UnitySkills
                 {
                     validation.MissingParams.Add(p.Name);
                 }
-                else if (p.HasDefaultValue)
-                {
-                    invoke[i] = p.DefaultValue;
-                }
                 else
                 {
-                    invoke[i] = null;
+                    invoke[i] = GetParameterDefaultValue(p);
                 }
 
                 var name = p.Name;
-                var type = GetJsonType(p.ParameterType);
+                var type = (resolvedAction != null && resolvedAction.SupportsBatchItems && string.Equals(p.Name, "items", StringComparison.OrdinalIgnoreCase))
+                    ? "array"
+                    : GetJsonType(p.ParameterType);
                 var defaultValue = p.HasDefaultValue ? p.DefaultValue?.ToString() : null;
                 var description = GetParameterDescription(skill, i);
                 validation.ParameterDetails.Add(description == null
@@ -72,7 +105,7 @@ namespace UnitySkills
 
             ValidateReservedBodyParameters(skill, validation);
 
-            if (ShouldExposeSyntheticEntityId(skill))
+            if (ShouldExposeSyntheticEntityId(skill, resolvedAction))
             {
                 validation.ParameterDetails.Add(new
                 {
@@ -86,9 +119,329 @@ namespace UnitySkills
             }
 
             validation.InvokeArgs = invoke;
-            ApplyRequiredPackages(skill, validation);
+            ApplyRequiredPackages(skill, policy, validation);
             SkillPlanningService.ApplySemanticValidation(skill, validation);
             return validation;
+        }
+
+        private static object GetParameterDefaultValue(ParameterInfo p)
+        {
+            if (p.HasDefaultValue)
+                return p.DefaultValue;
+            if (p.ParameterType.IsValueType && Nullable.GetUnderlyingType(p.ParameterType) == null)
+                return Activator.CreateInstance(p.ParameterType);
+            return null;
+        }
+
+        private static object[] BuildDefaultInvokeArgs(ParameterInfo[] parameters)
+        {
+            var invoke = new object[parameters.Length];
+            for (int i = 0; i < parameters.Length; i++)
+                invoke[i] = GetParameterDefaultValue(parameters[i]);
+            return invoke;
+        }
+
+        private static bool TryResolveActionParameter(SkillInfo skill, ParameterValidationResult validation, out SkillActionInfo resolvedAction)
+        {
+            resolvedAction = null;
+            var visibleActions = SkillsSurfaceProfile.VisibleActions(skill);
+            var allowedActions = visibleActions.Select(a => a.Action).ToArray();
+
+            if (!validation.Args.TryGetValue("action", StringComparison.OrdinalIgnoreCase, out var actionToken) ||
+                actionToken == null ||
+                actionToken.Type == JTokenType.Null)
+            {
+                validation.MissingParams.Add("action");
+                validation.AllowedActions = allowedActions;
+                AddActionParameterDetail(skill, validation, provided: false);
+                return false;
+            }
+
+            if (actionToken.Type != JTokenType.String)
+            {
+                validation.TypeErrors.Add(new
+                {
+                    parameter = "action",
+                    expectedType = "string",
+                    error = $"Parameter 'action' must be a string, got: {actionToken.ToString(Formatting.None)}"
+                });
+                validation.AllowedActions = allowedActions;
+                AddActionParameterDetail(skill, validation, provided: true);
+                return false;
+            }
+
+            var rawAction = actionToken.Value<string>()?.Trim();
+            if (string.IsNullOrEmpty(rawAction))
+            {
+                validation.MissingParams.Add("action");
+                validation.AllowedActions = allowedActions;
+                AddActionParameterDetail(skill, validation, provided: false);
+                return false;
+            }
+
+            if (skill.TryGetAction(rawAction, out resolvedAction))
+                return true;
+
+            var suggestions = SuggestActions(rawAction, allowedActions);
+            var entry = new Dictionary<string, object>
+            {
+                ["field"] = "action",
+                ["parameter"] = "action",
+                ["error"] = $"Invalid action '{rawAction}' for skill '{skill.Name}'. Allowed actions: {string.Join(", ", allowedActions)}",
+                ["received"] = rawAction,
+                ["allowedActions"] = allowedActions
+            };
+            if (suggestions.Length > 0)
+                entry["suggestions"] = suggestions;
+
+            validation.SemanticErrors.Add(entry);
+            validation.AllowedActions = allowedActions;
+            AddActionParameterDetail(skill, validation, provided: true);
+            return false;
+        }
+
+        private static void AddActionParameterDetail(SkillInfo skill, ParameterValidationResult validation, bool provided)
+        {
+            var actionIndex = Array.FindIndex(skill.Parameters, p => string.Equals(p.Name, "action", StringComparison.OrdinalIgnoreCase));
+            var description = actionIndex >= 0 ? GetParameterDescription(skill, actionIndex) : null;
+            validation.ParameterDetails.Add(description == null
+                ? (object)new { name = "action", type = "string", required = true, provided, defaultValue = (string)null }
+                : new { name = "action", type = "string", required = true, provided, defaultValue = (string)null, description });
+        }
+
+        private static string[] SuggestActions(string invalidAction, string[] allowedActions)
+        {
+            if (string.IsNullOrWhiteSpace(invalidAction) || allowedActions == null || allowedActions.Length == 0)
+                return Array.Empty<string>();
+
+            var fuzzy = allowedActions
+                .Select(act => new { Action = act, Distance = ComputeLevenshteinDistance(invalidAction, act) })
+                .Where(x =>
+                    x.Distance <= 3 ||
+                    x.Action.IndexOf(invalidAction, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    invalidAction.IndexOf(x.Action, StringComparison.OrdinalIgnoreCase) >= 0)
+                .OrderBy(x => x.Distance)
+                .ThenBy(x => x.Action, StringComparer.OrdinalIgnoreCase)
+                .Take(3)
+                .Select(x => x.Action)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (fuzzy.Length > 0)
+                return fuzzy;
+
+            var invalidTokens = invalidAction.ToLowerInvariant().Split(new[] { '_', '-', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (invalidTokens.Length == 0)
+                return fuzzy;
+
+            return allowedActions
+                .Where(act => act.ToLowerInvariant().Split('_').Any(t => Array.IndexOf(invalidTokens, t) >= 0))
+                .Select(act => new { Action = act, Distance = ComputeLevenshteinDistance(invalidAction, act) })
+                .OrderBy(x => x.Distance)
+                .ThenBy(x => x.Action, StringComparer.OrdinalIgnoreCase)
+                .Take(3)
+                .Select(x => x.Action)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+
+        /// <summary>
+        /// When a multi-action skill's resolved action sets <see cref="SkillActionAttribute.SupportsBatchItems"/> and
+        /// the request provides an <c>items</c> argument, validates each item against the action's allowed/required
+        /// parameter set and parameter types. Returns true when batch-items mode is active (so top-level action-required
+        /// parameters are skipped).
+        /// </summary>
+        private static bool ValidateBatchItemsIfPresent(SkillInfo skill, SkillActionInfo actionInfo, ParameterValidationResult validation)
+        {
+            if (actionInfo == null || !actionInfo.SupportsBatchItems || validation?.Args == null)
+                return false;
+
+            if (!validation.Args.TryGetValue("items", StringComparison.OrdinalIgnoreCase, out var itemsToken) ||
+                itemsToken == null ||
+                itemsToken.Type == JTokenType.Null)
+            {
+                return false;
+            }
+
+            if (itemsToken.Type == JTokenType.String && string.IsNullOrWhiteSpace(itemsToken.Value<string>()))
+                return false;
+
+            JArray itemsArray;
+            if (itemsToken is JArray nativeArray)
+            {
+                itemsArray = nativeArray;
+            }
+            else if (itemsToken.Type == JTokenType.String)
+            {
+                try
+                {
+                    var parsed = JToken.Parse(itemsToken.Value<string>());
+                    if (parsed is JArray parsedArray)
+                    {
+                        itemsArray = parsedArray;
+                    }
+                    else
+                    {
+                        validation.TypeErrors.Add(new
+                        {
+                            parameter = "items",
+                            expectedType = "array",
+                            error = $"Parameter 'items' must be a JSON array of objects, got: {parsed.Type}"
+                        });
+                        return true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    validation.SemanticErrors.Add(new Dictionary<string, object>
+                    {
+                        ["field"] = "items",
+                        ["parameter"] = "items",
+                        ["error"] = $"Failed to parse 'items' JSON array: {ex.Message}"
+                    });
+                    return true;
+                }
+            }
+            else
+            {
+                validation.TypeErrors.Add(new
+                {
+                    parameter = "items",
+                    expectedType = "array",
+                    error = $"Parameter 'items' must be an array, got: {itemsToken.Type}"
+                });
+                return true;
+            }
+
+            if (itemsArray.Count == 0)
+            {
+                validation.SemanticErrors.Add(new Dictionary<string, object>
+                {
+                    ["field"] = "items",
+                    ["parameter"] = "items",
+                    ["error"] = "Parameter 'items' must be a non-empty array."
+                });
+                return true;
+            }
+
+            var paramMap = new Dictionary<string, ParameterInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in skill.Parameters)
+                paramMap[p.Name] = p;
+
+            for (int i = 0; i < itemsArray.Count; i++)
+            {
+                // gameobject:delete also accepts the original batch shorthand of object names.
+                if (string.Equals(skill.Name, "gameobject", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(actionInfo.Action, "delete", StringComparison.OrdinalIgnoreCase) &&
+                    itemsArray[i].Type == JTokenType.String)
+                    continue;
+                if (!(itemsArray[i] is JObject itemObj))
+                {
+                    validation.TypeErrors.Add(new
+                    {
+                        parameter = $"items[{i}]",
+                        expectedType = "object",
+                        error = $"items[{i}] must be a JSON object, got: {itemsArray[i]?.Type}"
+                    });
+                    continue;
+                }
+
+                // 1. Unknown parameters in item
+                foreach (var prop in itemObj.Properties())
+                {
+                    if (actionInfo.ItemAllowedParameterSet.Contains(prop.Name))
+                        continue;
+
+                    var suggestions = SuggestParameters(actionInfo.PermissionKey, skill.Name, prop.Name, actionInfo.ItemParameterNames);
+                    var entry = new Dictionary<string, object>
+                    {
+                        ["parameter"] = $"items[{i}].{prop.Name}"
+                    };
+                    if (suggestions.Length > 0)
+                        entry["suggestions"] = suggestions;
+
+                    var hint = GetParameterHint(actionInfo.PermissionKey, skill.Name, prop.Name);
+                    if (!string.IsNullOrWhiteSpace(hint))
+                        entry["hint"] = hint;
+
+                    validation.UnknownParams.Add(entry);
+                }
+
+                // 2. Missing required parameters in item
+                if (actionInfo.RequiredParams != null)
+                {
+                    foreach (var req in actionInfo.RequiredParams)
+                    {
+                        if (string.IsNullOrWhiteSpace(req) ||
+                            string.Equals(req, "action", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(req, "items", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        if (!itemObj.TryGetValue(req, StringComparison.OrdinalIgnoreCase, out var reqToken) ||
+                            reqToken == null ||
+                            reqToken.Type == JTokenType.Null)
+                        {
+                            validation.MissingParams.Add($"items[{i}].{req}");
+                        }
+                    }
+                }
+
+                // 3. Type checks for known method parameters in item
+                foreach (var prop in itemObj.Properties())
+                {
+                    if (!actionInfo.ItemAllowedParameterSet.Contains(prop.Name))
+                        continue;
+                    if (!paramMap.TryGetValue(prop.Name, out var p))
+                        continue;
+
+                    var token = prop.Value;
+                    if (token == null || token.Type == JTokenType.Null)
+                    {
+                        if (p.ParameterType.IsValueType && Nullable.GetUnderlyingType(p.ParameterType) == null)
+                        {
+                            validation.TypeErrors.Add(new
+                            {
+                                parameter = $"items[{i}].{p.Name}",
+                                expectedType = GetJsonType(p.ParameterType),
+                                error = $"Cannot convert null to {p.ParameterType.Name}"
+                            });
+                        }
+                        continue;
+                    }
+
+                    if (p.ParameterType == typeof(string) && (token is JArray || token is JObject))
+                        continue;
+
+                    try
+                    {
+                        token.ToObject(p.ParameterType);
+                    }
+                    catch (Exception ex)
+                    {
+                        validation.TypeErrors.Add(new
+                        {
+                            parameter = $"items[{i}].{p.Name}",
+                            expectedType = GetJsonType(p.ParameterType),
+                            error = ex.Message
+                        });
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private static bool IsParameterRequiredForAction(SkillActionInfo actionInfo, ParameterInfo p)
+        {
+            if (ContainsParameter(actionInfo?.RequiredParams, p.Name))
+                return true;
+            if (p.HasDefaultValue)
+                return false;
+            if (p.ParameterType.IsValueType && Nullable.GetUnderlyingType(p.ParameterType) == null)
+                return true;
+            return false;
         }
 
         /// <summary>
@@ -155,15 +508,16 @@ namespace UnitySkills
         /// Same guard as recommend (<see cref="HasUninstalledPackage"/>): "don't know yet" must never read as "not installed".</item>
         /// </list>
         /// </summary>
-        private static void ApplyRequiredPackages(SkillInfo skill, ParameterValidationResult validation)
+        private static void ApplyRequiredPackages(SkillInfo skill, EffectiveSkillPolicy policy, ParameterValidationResult validation)
         {
-            if (skill.RequiresPackages == null || skill.RequiresPackages.Length == 0)
+            var requiredPackages = policy?.RequiresPackages ?? skill?.RequiresPackages;
+            if (requiredPackages == null || requiredPackages.Length == 0)
                 return;
 
             bool listReady = PackageManagerHelper.InstalledPackages != null;
             // IsPackageInstalled also answers from a direct registry lookup, so a package confirmed that way is settled
             // even before the list arrives; only a miss needs the list to be believed.
-            var missing = FindUninstalledPackages(skill, new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase));
+            var missing = FindUninstalledPackages(requiredPackages, new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase));
             if (missing == null)
                 return;
 
@@ -174,7 +528,7 @@ namespace UnitySkills
                 return;
             }
 
-            if (skill.ReadOnly)
+            if (policy?.ReadOnly ?? skill.ReadOnly)
             {
                 validation.Warnings.Add($"Required package(s) not installed: {string.Join(", ", missing)}. This read-only skill still runs and reports availability itself.");
                 return;
@@ -198,9 +552,9 @@ namespace UnitySkills
         /// a shared path or a bare name would hand the call to another same-name object. Runs inside ValidateParameters, so
         /// Execute, DryRun and Plan all reach the same verdict.
         /// </summary>
-        private static void NormalizeSyntheticEntityIdLocator(SkillInfo skill, ParameterValidationResult validation)
+        private static void NormalizeSyntheticEntityIdLocator(SkillInfo skill, SkillActionInfo actionInfo, ParameterValidationResult validation)
         {
-            if (!ShouldExposeSyntheticEntityId(skill) ||
+            if (!ShouldExposeSyntheticEntityId(skill, actionInfo) ||
                 validation?.Args == null ||
                 !validation.Args.TryGetValue(EntityIdParameterName, StringComparison.OrdinalIgnoreCase, out var token))
             {
@@ -308,7 +662,7 @@ namespace UnitySkills
                 candidates = pathMatches;
                 error = $"entityId {entityId} resolves to '{path}', a path {pathMatches.Count} objects share, and this Unity version has no " +
                         $"legacy instanceId, so {skill.Name} cannot be pointed at it alone. Rename or move it so its path is unique " +
-                        "(gameobject_rename takes entityId), then retry.";
+                        "(gameobject action=rename takes entityId), then retry.";
             }
             else
             {
@@ -336,20 +690,21 @@ namespace UnitySkills
             };
         }
 
-        private static void CollectUnknownParameters(SkillInfo skill, ParameterValidationResult validation)
+        private static void CollectUnknownParameters(SkillInfo skill, SkillActionInfo actionInfo, ParameterValidationResult validation)
         {
             if (validation?.Args == null)
                 return;
 
-            var allowed = skill.AllowedParameterSet;
-            var parameterNames = skill.ParameterNames;
+            var allowed = actionInfo?.AllowedParameterSet ?? skill.AllowedParameterSet;
+            var parameterNames = actionInfo?.EffectiveParameterNames ?? skill.ParameterNames;
+            var primaryKey = actionInfo?.PermissionKey ?? skill.Name;
 
             foreach (var property in validation.Args.Properties())
             {
                 if (allowed.Contains(property.Name))
                     continue;
 
-                var suggestions = SuggestParameters(skill.Name, property.Name, parameterNames);
+                var suggestions = SuggestParameters(primaryKey, skill.Name, property.Name, parameterNames);
                 var entry = new Dictionary<string, object>
                 {
                     ["parameter"] = property.Name
@@ -358,7 +713,7 @@ namespace UnitySkills
                 if (suggestions.Length > 0)
                     entry["suggestions"] = suggestions;
 
-                var hint = GetParameterHint(skill.Name, property.Name);
+                var hint = GetParameterHint(primaryKey, skill.Name, property.Name);
                 if (!string.IsNullOrWhiteSpace(hint))
                     entry["hint"] = hint;
 
@@ -426,9 +781,16 @@ namespace UnitySkills
             return fixes.Count > 0 ? fixes : null;
         }
 
-        private static string[] SuggestParameters(string skillName, string unknownParameter, string[] allowedParameterNames)
+        private static string[] SuggestParameters(string primaryKey, string fallbackSkillName, string unknownParameter, string[] allowedParameterNames)
         {
-            if (_commonParameterSuggestions.TryGetValue(skillName, out var skillSuggestions) &&
+            if (_commonParameterSuggestions.TryGetValue(primaryKey, out var primarySuggestions) &&
+                primarySuggestions.TryGetValue(unknownParameter, out var directPrimary) &&
+                directPrimary?.Length > 0)
+            {
+                return directPrimary;
+            }
+            if (!string.Equals(primaryKey, fallbackSkillName, StringComparison.OrdinalIgnoreCase) &&
+                _commonParameterSuggestions.TryGetValue(fallbackSkillName, out var skillSuggestions) &&
                 skillSuggestions.TryGetValue(unknownParameter, out var directSuggestions) &&
                 directSuggestions?.Length > 0)
             {
@@ -510,9 +872,15 @@ namespace UnitySkills
             return tokens;
         }
 
-        private static string GetParameterHint(string skillName, string parameterName)
+        private static string GetParameterHint(string primaryKey, string fallbackSkillName, string parameterName)
         {
-            if (_commonParameterHints.TryGetValue(skillName, out var hints) &&
+            if (_commonParameterHints.TryGetValue(primaryKey, out var primaryHints) &&
+                primaryHints.TryGetValue(parameterName, out var primaryHint))
+            {
+                return primaryHint;
+            }
+            if (!string.Equals(primaryKey, fallbackSkillName, StringComparison.OrdinalIgnoreCase) &&
+                _commonParameterHints.TryGetValue(fallbackSkillName, out var hints) &&
                 hints.TryGetValue(parameterName, out var hint))
             {
                 return hint;

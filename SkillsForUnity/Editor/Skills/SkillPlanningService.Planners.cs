@@ -47,175 +47,181 @@ namespace UnitySkills
             catch (Exception ex) { AddSemanticError(validation, "arguments", ex.Message); }
         }
 
+        // Partial registration hooks implemented by modular planner files (no reflection, no static-init ordering hazards).
+        static partial void RegisterGameObjectPlanners();
+        static partial void RegisterComponentPlanners();
+        static partial void RegisterMaterialPlanners();
+        static partial void RegisterPrefabPlanners();
+
+        private static void EnsurePlannersInitialized()
+        {
+            if (_plannersInitialized)
+                return;
+            _plannersInitialized = true;
+            RegisterGameObjectPlanners();
+            RegisterComponentPlanners();
+            RegisterMaterialPlanners();
+            RegisterPrefabPlanners();
+        }
+
         private static void ApplySemanticPlanner(
             SkillRouter.SkillInfo skill,
             SkillRouter.ParameterValidationResult validation,
             IDictionary<string, object> plan)
         {
-            if (UnitySkills.Internal.PrefabAssetEditor.OperationFields.ContainsKey(skill.Name) ||
-                (skill.Name.EndsWith("_batch", StringComparison.Ordinal) && UnitySkills.Internal.PrefabAssetEditor.OperationFields.ContainsKey(skill.Name.Substring(0, skill.Name.Length - 6))) ||
-                skill.Name == "prefab_edit_batch")
-                AnalyzePrefabAssetEditing(skill.Name, validation, plan);
+            // When a multi-action skill failed action resolution, skip planners so only the action error is reported.
+            if (skill.HasActions && validation?.ResolvedAction == null)
+                return;
 
-            if (SkillsHttpServer.IsRuntimeInvocationSkill(skill.Name))
-                AnalyzeRuntimeExecution(skill.Name, validation, plan);
+            var actionName = validation?.ResolvedAction?.Action;
+            var permissionKey = validation?.EffectivePolicy?.PermissionKey ?? skill.Name;
 
-            if (ParticleSkills.HasPlanner(skill.Name))
-                AnalyzeParticleSkill(skill, validation, plan);
-
-            switch (skill.Name)
+            if (TryGetPlanner(skill.Name, actionName, out var registeredHandler))
             {
-                case "camera_set_properties":
-                    AnalyzeEnumSetterParameter<CameraClearFlags>(validation, "clearFlags");
-                    break;
-                case "light_set_properties":
-                    AnalyzeEnumSetterParameter<LightShadows>(validation, "shadows");
-                    break;
-                case "light_create":
-                    AnalyzeRequiredEnumParameter<LightType>(validation, "lightType");
-                    AnalyzeRequiredEnumParameter<LightShadows>(validation, "shadows");
-                    break;
-                case "light_set_enabled_batch":
-                    AnalyzeLightSetEnabledBatch(validation);
-                    break;
-                case "gameobject_create":
-                    AnalyzeGameObjectCreate(validation, plan);
-                    break;
-                case "gameobject_create_batch":
-                    AnalyzeGameObjectCreateBatch(validation, plan);
-                    break;
-                case "gameobject_rename":
-                    AnalyzeGameObjectRename(validation, plan);
-                    break;
-                case "gameobject_rename_batch":
-                    AnalyzeGameObjectRenameBatch(validation, plan);
-                    break;
-                case "gameobject_delete":
-                    AnalyzeGameObjectDelete(validation, plan);
-                    break;
-                case "gameobject_delete_batch":
-                    AnalyzeGameObjectDeleteBatch(validation, plan);
-                    break;
-                case "gameobject_set_parent":
-                    AnalyzeGameObjectSetParent(validation, plan);
-                    break;
-                case "gameobject_set_parent_batch":
-                    AnalyzeGameObjectSetParentBatch(validation, plan);
-                    break;
-                case "component_add":
-                    AnalyzeComponentAdd(validation, plan);
-                    break;
-                case "component_add_batch":
-                    AnalyzeComponentAddBatch(validation, plan);
-                    break;
-                case "component_remove":
-                    AnalyzeComponentRemove(validation, plan);
-                    break;
-                case "component_remove_batch":
-                    AnalyzeComponentRemoveBatch(validation, plan);
-                    break;
-                case "component_set_property":
-                    AnalyzeComponentSetProperty(validation, plan);
-                    break;
-                case "component_set_property_batch":
-                    AnalyzeComponentSetPropertyBatch(validation, plan);
-                    break;
-                case "material_create":
-                    AnalyzeMaterialCreate(validation, plan);
-                    break;
-                case "material_create_batch":
-                    AnalyzeMaterialCreateBatch(validation, plan);
-                    break;
-                case "material_assign":
-                    AnalyzeMaterialAssign(validation, plan);
-                    break;
-                case "material_assign_batch":
-                    AnalyzeMaterialAssignBatch(validation, plan);
-                    break;
-                case "asset_import":
-                    AnalyzeAssetImport(validation, plan);
-                    break;
-                case "asset_import_batch":
-                    AnalyzeAssetImportBatch(validation, plan);
-                    break;
-                case "asset_delete":
-                    AnalyzeAssetDelete(validation, plan);
-                    break;
-                case "asset_delete_batch":
-                    AnalyzeAssetDeleteBatch(validation, plan);
-                    break;
-                case "asset_move":
-                    AnalyzeAssetMove(validation, plan);
-                    break;
-                case "asset_move_batch":
-                    AnalyzeAssetMoveBatch(validation, plan);
-                    break;
-                case "scene_create":
-                    AnalyzeSceneCreate(validation, plan);
-                    break;
-                case "scene_save":
-                    AnalyzeSceneSave(validation, plan);
-                    break;
-                case "scene_load":
-                    AnalyzeSceneLoad(validation, plan);
-                    break;
-                case "prefab_create":
-                    AnalyzePrefabCreate(validation, plan);
-                    break;
-                case "prefab_apply":
-                    AnalyzePrefabApply(validation, plan);
-                    break;
-                case "script_create":
-                    AnalyzeScriptCreate(validation, plan);
-                    break;
-                case "workflow_restore":
-                    AnalyzeWorkflowRestore(validation, plan);
-                    break;
-                case "workflow_undo_task":
-                    AnalyzeWorkflowUndoTask(validation, plan);
-                    break;
-                case "workflow_redo_task":
-                    AnalyzeWorkflowRedoTask(validation, plan);
-                    break;
-                case "workflow_session_undo":
-                    AnalyzeWorkflowSessionUndo(validation, plan);
-                    break;
-                case "timeline_add_audio_track":
-                case "timeline_add_animation_track":
-                case "timeline_add_activation_track":
-                case "timeline_add_control_track":
-                case "timeline_add_signal_track":
-                case "timeline_remove_track":
-                case "timeline_list_tracks":
-                case "timeline_add_clip":
-                case "timeline_set_duration":
-                case "timeline_play":
-                case "timeline_set_binding":
-                    AnalyzeTimelineSceneLocatorSkill(skill.Name, validation);
-                    break;
-                case "smart_scene_layout":
-                case "smart_align_to_ground":
-                case "smart_snap_to_grid":
-                case "smart_randomize_transform":
-                case "smart_replace_objects":
-                    AnalyzeRequiresEditorSelection(validation, minimumCount: 1, requireRectTransform: false);
-                    break;
-                case "smart_distribute":
-                    AnalyzeRequiresEditorSelection(validation, minimumCount: 3, requireRectTransform: false);
-                    break;
-                case "ui_align_selected":
-                    AnalyzeRequiresEditorSelection(validation, minimumCount: 2, requireRectTransform: true);
-                    break;
-                case "ui_distribute_selected":
-                    AnalyzeRequiresEditorSelection(validation, minimumCount: 3, requireRectTransform: true);
-                    break;
+                registeredHandler(validation, plan);
+            }
+            else
+            {
+                if (SkillsHttpServer.IsRuntimeInvocationSkill(permissionKey) ||
+                    SkillsHttpServer.IsRuntimeInvocationSkill(skill.Name))
+                    AnalyzeRuntimeExecution(permissionKey, validation, plan);
+
+                if (ParticleSkills.HasPlanner(permissionKey) || ParticleSkills.HasPlanner(skill.Name))
+                    AnalyzeParticleSkill(skill, validation, plan);
+
+                switch (skill.Name)
+                {
+                    case "camera_set_properties":
+                        AnalyzeEnumSetterParameter<CameraClearFlags>(validation, "clearFlags");
+                        break;
+                    case "light_set_properties":
+                        AnalyzeEnumSetterParameter<LightShadows>(validation, "shadows");
+                        break;
+                    case "light_create":
+                        AnalyzeRequiredEnumParameter<LightType>(validation, "lightType");
+                        AnalyzeRequiredEnumParameter<LightShadows>(validation, "shadows");
+                        break;
+                    case "light_set_enabled_batch":
+                        AnalyzeLightSetEnabledBatch(validation);
+                        break;
+                    case "asset_import":
+                        AnalyzeAssetImport(validation, plan);
+                        break;
+                    case "asset_import_batch":
+                        AnalyzeAssetImportBatch(validation, plan);
+                        break;
+                    case "asset_delete":
+                        AnalyzeAssetDelete(validation, plan);
+                        break;
+                    case "asset_delete_batch":
+                        AnalyzeAssetDeleteBatch(validation, plan);
+                        break;
+                    case "asset_move":
+                        AnalyzeAssetMove(validation, plan);
+                        break;
+                    case "asset_move_batch":
+                        AnalyzeAssetMoveBatch(validation, plan);
+                        break;
+                    case "scene_create":
+                        AnalyzeSceneCreate(validation, plan);
+                        break;
+                    case "scene_save":
+                        AnalyzeSceneSave(validation, plan);
+                        break;
+                    case "scene_load":
+                        AnalyzeSceneLoad(validation, plan);
+                        break;
+                    case "script_create":
+                        AnalyzeScriptCreate(validation, plan);
+                        break;
+                    case "workflow_restore":
+                        AnalyzeWorkflowRestore(validation, plan);
+                        break;
+                    case "workflow_undo_task":
+                        AnalyzeWorkflowUndoTask(validation, plan);
+                        break;
+                    case "workflow_redo_task":
+                        AnalyzeWorkflowRedoTask(validation, plan);
+                        break;
+                    case "workflow_session_undo":
+                        AnalyzeWorkflowSessionUndo(validation, plan);
+                        break;
+                    case "timeline_add_audio_track":
+                    case "timeline_add_animation_track":
+                    case "timeline_add_activation_track":
+                    case "timeline_add_control_track":
+                    case "timeline_add_signal_track":
+                    case "timeline_remove_track":
+                    case "timeline_list_tracks":
+                    case "timeline_add_clip":
+                    case "timeline_set_duration":
+                    case "timeline_play":
+                    case "timeline_set_binding":
+                        AnalyzeTimelineSceneLocatorSkill(skill.Name, validation);
+                        break;
+                    case "smart_scene_layout":
+                    case "smart_align_to_ground":
+                    case "smart_snap_to_grid":
+                    case "smart_randomize_transform":
+                    case "smart_replace_objects":
+                        AnalyzeRequiresEditorSelection(validation, minimumCount: 1, requireRectTransform: false);
+                        break;
+                    case "smart_distribute":
+                        AnalyzeRequiresEditorSelection(validation, minimumCount: 3, requireRectTransform: false);
+                        break;
+                    case "ui_align_selected":
+                        AnalyzeRequiresEditorSelection(validation, minimumCount: 2, requireRectTransform: true);
+                        break;
+                    case "ui_distribute_selected":
+                        AnalyzeRequiresEditorSelection(validation, minimumCount: 3, requireRectTransform: true);
+                        break;
+                }
             }
 
             // Must go last, not first: the per-skill analyzers above name the parameter that genuinely can't be resolved,
             // and this generic check actively yields when one of them already covers the same target (see TokenAlreadyReported).
             // If placed first, an empty request body would get both verdicts at once, since nothing would yet be reported to yield to.
-            ApplyRequiredInputGroups(skill, validation);
+            if (!skill.HasActions)
+                ApplyRequiredInputGroups(skill, validation);
+            else if (validation?.EffectivePolicy?.RequiresInput != null &&
+                     validation.EffectivePolicy.RequiresInput.Length > 0 &&
+                     !(validation.EffectivePolicy.SupportsBatchItems && HasBatchItemsArg(validation.Args)))
+                ApplyActionRequiredInputGroups(skill, validation.EffectivePolicy, validation);
+
             ApplyEntityIdLocatorChecks(skill, validation);
+        }
+
+        private static void ApplyActionRequiredInputGroups(
+            SkillRouter.SkillInfo skill,
+            EffectiveSkillPolicy policy,
+            SkillRouter.ParameterValidationResult validation)
+        {
+            if (skill == null || policy?.RequiresInput == null || validation?.Args == null)
+                return;
+
+            var allowed = policy.ActionInfo?.AllowedParameterSet ?? skill.AllowedParameterSet;
+            foreach (var token in policy.RequiresInput)
+            {
+                if (token == null || !_requiredInputGroups.TryGetValue(token, out var candidates))
+                    continue;
+
+                var accepted = candidates.Where(c => allowed != null && allowed.Contains(c)).ToArray();
+                if (accepted.Length == 0)
+                    continue;
+
+                if (accepted.Any(candidate => validation.MissingParams.Any(missing =>
+                        string.Equals(missing, candidate, StringComparison.OrdinalIgnoreCase))))
+                    continue;
+
+                if (accepted.Any(candidate => HasUsableArgument(validation.Args, candidate)))
+                    continue;
+
+                if (TokenAlreadyReported(validation, token, accepted))
+                    continue;
+
+                AddSemanticError(validation, RequiredInputGroupField(token),
+                    $"Provide one of: {string.Join(", ", accepted)}.");
+            }
         }
 
         /// <summary>

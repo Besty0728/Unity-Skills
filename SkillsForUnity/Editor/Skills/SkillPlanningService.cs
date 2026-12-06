@@ -11,6 +11,93 @@ namespace UnitySkills
 {
     internal static partial class SkillPlanningService
     {
+        /// <summary>
+        /// Semantic dryRun/plan handler signature registered under either <c>"skillName:action"</c>
+        /// or a skill-level fallback <c>"skillName"</c>.
+        /// </summary>
+        internal delegate void SemanticPlannerHandler(
+            SkillRouter.ParameterValidationResult validation,
+            IDictionary<string, object> plan);
+
+        private static readonly Dictionary<string, SemanticPlannerHandler> _registeredPlanners =
+            new Dictionary<string, SemanticPlannerHandler>(StringComparer.OrdinalIgnoreCase);
+        private static bool _plannersInitialized;
+
+        /// <summary>
+        /// Registers a semantic planner for a <c>"skillName:action"</c> key or a <c>"skillName"</c> fallback key.
+        /// Action-scoped keys take precedence over skill-level fallback keys during dispatch.
+        /// </summary>
+        internal static void RegisterPlanner(string key, SemanticPlannerHandler handler)
+        {
+            if (string.IsNullOrWhiteSpace(key) || handler == null)
+                return;
+            EnsurePlannersInitialized();
+            _registeredPlanners[key.Trim()] = handler;
+        }
+
+        /// <summary>
+        /// Convenience overload registering a semantic planner for <c>"skillName:action"</c>
+        /// (or <c>"skillName"</c> when <paramref name="action"/> is null/empty).
+        /// </summary>
+        internal static void RegisterPlanner(string skillName, string action, SemanticPlannerHandler handler)
+        {
+            if (string.IsNullOrWhiteSpace(skillName) || handler == null)
+                return;
+            var key = string.IsNullOrWhiteSpace(action)
+                ? skillName.Trim()
+                : $"{skillName.Trim()}:{action.Trim()}";
+            RegisterPlanner(key, handler);
+        }
+
+        /// <summary>Removes a registered planner key (primarily for unit tests).</summary>
+        internal static bool UnregisterPlanner(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+                return false;
+            EnsurePlannersInitialized();
+            return _registeredPlanners.Remove(key.Trim());
+        }
+
+        /// <summary>Returns true if a semantic planner is registered for the exact key ("skill:action" or "skill").</summary>
+        internal static bool HasRegisteredPlanner(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+                return false;
+            EnsurePlannersInitialized();
+            return _registeredPlanners.ContainsKey(key.Trim());
+        }
+
+        /// <summary>
+        /// Resolves the registered semantic planner for <paramref name="skillName"/> and optional <paramref name="action"/>:
+        /// exact <c>"skillName:action"</c> first, then <c>"skillName"</c> fallback.
+        /// </summary>
+        internal static bool TryGetPlanner(string skillName, string action, out SemanticPlannerHandler handler)
+        {
+            handler = null;
+            if (string.IsNullOrWhiteSpace(skillName))
+                return false;
+            EnsurePlannersInitialized();
+            if (!string.IsNullOrWhiteSpace(action) &&
+                _registeredPlanners.TryGetValue($"{skillName}:{action}", out handler))
+            {
+                return true;
+            }
+            return _registeredPlanners.TryGetValue(skillName, out handler);
+        }
+
+        /// <summary>True when <paramref name="args"/> supplies a non-null, non-empty <c>items</c> batch argument.</summary>
+        internal static bool HasBatchItemsArg(JObject args)
+        {
+            if (args == null || !args.TryGetValue("items", StringComparison.OrdinalIgnoreCase, out var token) ||
+                token == null || token.Type == JTokenType.Null)
+            {
+                return false;
+            }
+            if (token.Type == JTokenType.String)
+                return !string.IsNullOrWhiteSpace(token.Value<string>());
+            return true;
+        }
+
         public static void ApplySemanticValidation(SkillRouter.SkillInfo skill, SkillRouter.ParameterValidationResult validation)
         {
             if (skill == null || validation == null)
@@ -49,18 +136,19 @@ namespace UnitySkills
         /// </summary>
         public static Dictionary<string, object> BuildPlan(SkillRouter.SkillInfo skill, SkillRouter.ParameterValidationResult validation)
         {
+            var policy = validation?.EffectivePolicy ?? skill.ResolvePolicy();
             var plan = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
             {
                 ["status"] = "plan",
                 ["valid"] = validation?.Valid ?? false,
                 ["planLevel"] = "generic",
-                ["skill"] = BuildSkillDescriptor(skill),
+                ["skill"] = BuildSkillDescriptor(skill, policy),
                 ["parameters"] = validation?.ParameterDetails?.ToArray() ?? Array.Empty<object>(),
                 ["validation"] = BuildValidation(validation),
-                ["summary"] = BuildSummary(skill, validation, null),
-                ["steps"] = BuildGenericSteps(skill, validation?.Args).ToArray(),
-                ["changes"] = BuildGenericChanges(skill, validation?.Args),
-                ["workflow"] = BuildWorkflow(skill),
+                ["summary"] = BuildSummary(skill, policy, validation, null),
+                ["steps"] = BuildGenericSteps(skill, policy, validation?.Args).ToArray(),
+                ["changes"] = BuildGenericChanges(skill, policy, validation?.Args),
+                ["workflow"] = BuildWorkflow(policy),
                 ["note"] = "No execution performed"
             };
 
@@ -72,31 +160,39 @@ namespace UnitySkills
 
             plan["valid"] = validation?.Valid ?? false;
             plan["validation"] = BuildValidation(validation);
-            plan["summary"] = BuildSummary(skill, validation, plan);
+            plan["summary"] = BuildSummary(skill, policy, validation, plan);
             return plan;
         }
 
-        private static Dictionary<string, object> BuildSkillDescriptor(SkillRouter.SkillInfo skill)
+        private static Dictionary<string, object> BuildSkillDescriptor(SkillRouter.SkillInfo skill, EffectiveSkillPolicy policy)
         {
-            return new Dictionary<string, object>
+            var desc = new Dictionary<string, object>
             {
                 ["name"] = skill.Name,
-                ["description"] = skill.Description,
+                ["description"] = policy?.ActionInfo != null && !string.IsNullOrEmpty(policy.ActionInfo.Description)
+                    ? policy.ActionInfo.Description
+                    : skill.Description,
                 ["category"] = skill.Category != SkillCategory.Uncategorized ? skill.Category.ToString() : null,
-                ["operation"] = SkillRouter.FormatOperationForPlanning(skill.Operation),
+                ["operation"] = SkillRouter.FormatOperationForPlanning(policy.Operation),
                 ["tags"] = skill.Tags,
-                ["outputs"] = skill.Outputs,
-                ["requiresInput"] = skill.RequiresInput,
-                ["readOnly"] = skill.ReadOnly,
-                ["tracksWorkflow"] = skill.TracksWorkflow,
-                ["mutatesScene"] = skill.MutatesScene,
-                ["mutatesAssets"] = skill.MutatesAssets,
-                ["mayTriggerReload"] = skill.MayTriggerReload,
-                ["mayEnterPlayMode"] = skill.MayEnterPlayMode,
-                ["supportsDryRun"] = skill.SupportsDryRun,
-                ["riskLevel"] = skill.RiskLevel,
-                ["requiresPackages"] = skill.RequiresPackages
+                ["outputs"] = policy.Outputs,
+                ["requiresInput"] = policy.RequiresInput,
+                ["readOnly"] = policy.ReadOnly,
+                ["tracksWorkflow"] = policy.TracksWorkflow,
+                ["mutatesScene"] = policy.MutatesScene,
+                ["mutatesAssets"] = policy.MutatesAssets,
+                ["mayTriggerReload"] = policy.MayTriggerReload,
+                ["mayEnterPlayMode"] = policy.MayEnterPlayMode,
+                ["supportsDryRun"] = policy.SupportsDryRun,
+                ["riskLevel"] = policy.RiskLevel,
+                ["requiresPackages"] = policy.RequiresPackages
             };
+            if (!string.IsNullOrEmpty(policy.Action))
+            {
+                desc["action"] = policy.Action;
+                desc["permissionKey"] = policy.PermissionKey;
+            }
+            return desc;
         }
 
         private static Dictionary<string, object> BuildValidation(SkillRouter.ParameterValidationResult validation)
@@ -114,14 +210,15 @@ namespace UnitySkills
 
         private static Dictionary<string, object> BuildSummary(
             SkillRouter.SkillInfo skill,
+            EffectiveSkillPolicy policy,
             SkillRouter.ParameterValidationResult validation,
             IDictionary<string, object> plan)
         {
             var summary = new Dictionary<string, object>
             {
                 ["canExecute"] = validation?.Valid ?? false,
-                ["requiresConfirmation"] = RequiresConfirmation(skill),
-                ["message"] = BuildSummaryMessage(skill, validation)
+                ["requiresConfirmation"] = RequiresConfirmation(skill, policy),
+                ["message"] = BuildSummaryMessage(policy, validation)
             };
 
             if (plan != null && plan.TryGetValue("changes", out var changesObj) && changesObj is IDictionary<string, object> changes)
@@ -151,47 +248,49 @@ namespace UnitySkills
             return 0;
         }
 
-        private static string BuildSummaryMessage(SkillRouter.SkillInfo skill, SkillRouter.ParameterValidationResult validation)
+        private static string BuildSummaryMessage(EffectiveSkillPolicy policy, SkillRouter.ParameterValidationResult validation)
         {
+            var displayName = policy.PermissionKey;
             if (validation == null)
-                return $"Plan generated for {skill.Name}.";
+                return $"Plan generated for {displayName}.";
 
             if (!validation.Valid)
-                return $"Plan found blocking issues for {skill.Name}. Fix validation errors before executing.";
+                return $"Plan found blocking issues for {displayName}. Fix validation errors before executing.";
 
-            if (skill.ReadOnly)
-                return $"{skill.Name} is read-only. Execution is safe and does not require workflow rollback.";
+            if (policy.ReadOnly)
+                return $"{displayName} is read-only. Execution is safe and does not require workflow rollback.";
 
-            if (skill.TracksWorkflow)
-                return $"{skill.Name} can execute with workflow tracking and task-level rollback support.";
+            if (policy.TracksWorkflow)
+                return $"{displayName} can execute with workflow tracking and task-level rollback support.";
 
-            return $"{skill.Name} is ready to execute. Review predicted changes before applying.";
+            return $"{displayName} is ready to execute. Review predicted changes before applying.";
         }
 
-        private static bool RequiresConfirmation(SkillRouter.SkillInfo skill)
+        private static bool RequiresConfirmation(SkillRouter.SkillInfo skill, EffectiveSkillPolicy policy)
         {
-            return skill.Operation.HasFlag(SkillOperation.Delete)
+            return policy.Operation.HasFlag(SkillOperation.Delete)
+                || string.Equals(policy.RiskLevel, "high", StringComparison.OrdinalIgnoreCase)
                 || (skill.Tags?.Any(t => string.Equals(t, "batch", StringComparison.OrdinalIgnoreCase)) ?? false)
                 || skill.Category == SkillCategory.Asset
                 || skill.Category == SkillCategory.Cleaner;
         }
 
-        private static List<object> BuildGenericSteps(SkillRouter.SkillInfo skill, JObject args)
+        private static List<object> BuildGenericSteps(SkillRouter.SkillInfo skill, EffectiveSkillPolicy policy, JObject args)
         {
-            return new List<object>
+            var step = new Dictionary<string, object>
             {
-                new Dictionary<string, object>
-                {
-                    ["index"] = 1,
-                    ["skill"] = skill.Name,
-                    ["action"] = DescribeAction(skill.Operation),
-                    ["target"] = InferPrimaryTarget(args),
-                    ["note"] = "Generic plan derived from skill metadata."
-                }
+                ["index"] = 1,
+                ["skill"] = skill.Name,
+                ["action"] = DescribeAction(policy.Operation),
+                ["target"] = InferPrimaryTarget(args),
+                ["note"] = "Generic plan derived from skill metadata."
             };
+            if (!string.IsNullOrEmpty(policy.Action))
+                step["skillAction"] = policy.Action;
+            return new List<object> { step };
         }
 
-        private static Dictionary<string, object> BuildGenericChanges(SkillRouter.SkillInfo skill, JObject args)
+        private static Dictionary<string, object> BuildGenericChanges(SkillRouter.SkillInfo skill, EffectiveSkillPolicy policy, JObject args)
         {
             var create = new List<object>();
             var modify = new List<object>();
@@ -202,14 +301,14 @@ namespace UnitySkills
             {
                 ["target"] = target,
                 ["category"] = skill.Category.ToString(),
-                ["operation"] = DescribeAction(skill.Operation)
+                ["operation"] = DescribeAction(policy.Operation)
             };
 
-            if (skill.Operation.HasFlag(SkillOperation.Create))
+            if (policy.Operation.HasFlag(SkillOperation.Create))
                 create.Add(entry);
-            if (skill.Operation.HasFlag(SkillOperation.Modify))
+            if (policy.Operation.HasFlag(SkillOperation.Modify))
                 modify.Add(entry);
-            if (skill.Operation.HasFlag(SkillOperation.Delete))
+            if (policy.Operation.HasFlag(SkillOperation.Delete))
                 delete.Add(entry);
 
             return new Dictionary<string, object>
@@ -220,18 +319,18 @@ namespace UnitySkills
             };
         }
 
-        private static Dictionary<string, object> BuildWorkflow(SkillRouter.SkillInfo skill)
+        private static Dictionary<string, object> BuildWorkflow(EffectiveSkillPolicy policy)
         {
             return new Dictionary<string, object>
             {
-                ["tracksWorkflow"] = skill.TracksWorkflow,
-                ["rollbackScope"] = skill.TracksWorkflow ? "task" : "none",
-                ["predictedSnapshots"] = skill.TracksWorkflow
+                ["tracksWorkflow"] = policy.TracksWorkflow,
+                ["rollbackScope"] = policy.TracksWorkflow ? "task" : "none",
+                ["predictedSnapshots"] = policy.TracksWorkflow
                     ? new[]
                     {
-                        skill.Operation.HasFlag(SkillOperation.Create) ? "createdObjects" : null,
-                        skill.Operation.HasFlag(SkillOperation.Modify) ? "modifiedTargets" : null,
-                        skill.Operation.HasFlag(SkillOperation.Delete) ? "deletedTargets" : null
+                        policy.Operation.HasFlag(SkillOperation.Create) ? "createdObjects" : null,
+                        policy.Operation.HasFlag(SkillOperation.Modify) ? "modifiedTargets" : null,
+                        policy.Operation.HasFlag(SkillOperation.Delete) ? "deletedTargets" : null
                     }.Where(x => x != null).ToArray()
                     : Array.Empty<string>()
             };

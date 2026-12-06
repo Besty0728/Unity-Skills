@@ -41,7 +41,7 @@ namespace UnitySkills
             }
 
             bool autoStartedWorkflow = false;
-            var wrapWithUndoTransaction = !skill.ReadOnly && !_transactionlessSkills.Contains(name);
+            var wrapWithUndoTransaction = false;
             int undoGroup = -1;
             int workflowSnapshotCountBefore = WorkflowManager.CurrentTask?.snapshots?.Count ?? 0;
             // Name-resolution notes the finder records while this call runs (e.g. a substring match); attached to the response.
@@ -55,6 +55,8 @@ namespace UnitySkills
                 GameObjectFinder.DrainResolutionNotes();
                 var validation = ValidateParameters(skill, json);
                 resolutionNotes = MergeResolutionNotes(resolutionNotes);
+                var resolvedAction = validation.ResolvedAction;
+                var policy = validation.EffectivePolicy ?? skill.ResolvePolicy();
 
                 // A failed validation answers with the full correction report: the first failing bucket still picks the
                 // errorCode and message (same order as always), while details carries every bucket and the parameter list,
@@ -69,9 +71,9 @@ namespace UnitySkills
                         details: new
                         {
                             unknownParams = validation.UnknownParams.ToArray(),
-                            allowedParams = GetEffectiveParameterNames(skill),
+                            allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
                             validation = BuildValidationBlock(validation),
-                            parameters = BuildParameterReport(skill)
+                            parameters = BuildParameterReport(skill, resolvedAction)
                         },
                         suggestedFixes: fixes,
                         retryStrategy: SkillErrorResponse.RetryFixAndRetry,
@@ -80,17 +82,31 @@ namespace UnitySkills
 
                 if (validation.MissingParams.Count > 0)
                 {
-                    return SkillErrorResponse.Build(
-                        SkillErrorCode.MissingParam,
-                        $"Missing required parameter: {validation.MissingParams[0]}",
-                        skill: name,
-                        details: new
+                    var missingMessage = validation.AllowedActions != null &&
+                                         string.Equals(validation.MissingParams[0], "action", StringComparison.OrdinalIgnoreCase)
+                        ? $"Missing required parameter: action. Allowed actions: {string.Join(", ", validation.AllowedActions)}"
+                        : $"Missing required parameter: {validation.MissingParams[0]}";
+                    object missingDetails = validation.AllowedActions != null
+                        ? (object)new
                         {
                             missingParams = validation.MissingParams.ToArray(),
-                            allowedParams = GetEffectiveParameterNames(skill),
+                            allowedActions = validation.AllowedActions,
+                            allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
                             validation = BuildValidationBlock(validation),
-                            parameters = BuildParameterReport(skill)
-                        },
+                            parameters = BuildParameterReport(skill, resolvedAction)
+                        }
+                        : new
+                        {
+                            missingParams = validation.MissingParams.ToArray(),
+                            allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
+                            validation = BuildValidationBlock(validation),
+                            parameters = BuildParameterReport(skill, resolvedAction)
+                        };
+                    return SkillErrorResponse.Build(
+                        SkillErrorCode.MissingParam,
+                        missingMessage,
+                        skill: name,
+                        details: missingDetails,
                         retryStrategy: SkillErrorResponse.RetryFixAndRetry,
                         extra: ResolutionNotesExtra(resolutionNotes));
                 }
@@ -101,44 +117,74 @@ namespace UnitySkills
                     var message = SkillResultHelper.TryGetMemberValue(firstTypeError, "error", out var errorValue) && errorValue != null
                         ? errorValue.ToString()
                         : "Parameter type mismatch";
+                    object typeDetails = validation.AllowedActions != null
+                        ? (object)new
+                        {
+                            typeErrors = validation.TypeErrors.ToArray(),
+                            allowedActions = validation.AllowedActions,
+                            allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
+                            validation = BuildValidationBlock(validation),
+                            parameters = BuildParameterReport(skill, resolvedAction)
+                        }
+                        : new
+                        {
+                            typeErrors = validation.TypeErrors.ToArray(),
+                            allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
+                            validation = BuildValidationBlock(validation),
+                            parameters = BuildParameterReport(skill, resolvedAction)
+                        };
                     return SkillErrorResponse.Build(
                         SkillErrorCode.TypeMismatch,
                         message,
                         skill: name,
-                        details: new
-                        {
-                            typeErrors = validation.TypeErrors.ToArray(),
-                            allowedParams = GetEffectiveParameterNames(skill),
-                            validation = BuildValidationBlock(validation),
-                            parameters = BuildParameterReport(skill)
-                        },
+                        details: typeDetails,
                         retryStrategy: SkillErrorResponse.RetryFixAndRetry,
                         extra: ResolutionNotesExtra(resolutionNotes));
                 }
 
                 if (validation.SemanticErrors.Count > 0)
                 {
-                    return SkillErrorResponse.Build(
-                        SkillErrorCode.SemanticInvalid,
-                        ExtractValidationMessage(validation.SemanticErrors[0], "Semantic validation failed"),
-                        skill: name,
-                        details: new
+                    var actionFixes = BuildInvalidActionFixes(name, validation.SemanticErrors);
+                    object semanticDetails = validation.AllowedActions != null
+                        ? (object)new
+                        {
+                            semanticErrors = validation.SemanticErrors.ToArray(),
+                            allowedActions = validation.AllowedActions,
+                            warnings = validation.Warnings.Count > 0 ? validation.Warnings.ToArray() : null,
+                            allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
+                            validation = BuildValidationBlock(validation),
+                            parameters = BuildParameterReport(skill, resolvedAction)
+                        }
+                        : new
                         {
                             semanticErrors = validation.SemanticErrors.ToArray(),
                             warnings = validation.Warnings.Count > 0 ? validation.Warnings.ToArray() : null,
-                            allowedParams = GetEffectiveParameterNames(skill),
+                            allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
                             validation = BuildValidationBlock(validation),
-                            parameters = BuildParameterReport(skill)
-                        },
-                        retryStrategy: SkillErrorResponse.RetryFixAndRetry,
-                        extra: ResolutionNotesExtra(resolutionNotes));
+                            parameters = BuildParameterReport(skill, resolvedAction)
+                        };
+                    var semanticMessage = ExtractValidationMessage(validation.SemanticErrors[0], "Semantic validation failed");
+                    var classification = SkillErrorClassifier.Classify(semanticMessage);
+                    bool targetMissing = resolvedAction != null && classification.Code == SkillErrorCode.TargetNotFound;
+                    var extra = targetMissing
+                        ? SkillErrorResponse.WithTargetNotFoundInstance(SkillErrorCode.TargetNotFound, null, SkillErrorResponse.CurrentInstanceLabel())
+                        : null;
+                    return SkillErrorResponse.Build(
+                        targetMissing ? SkillErrorCode.TargetNotFound : SkillErrorCode.SemanticInvalid,
+                        semanticMessage,
+                        skill: name,
+                        details: semanticDetails,
+                        suggestedFixes: targetMissing ? classification.SuggestedFixes : actionFixes,
+                        relatedSkills: targetMissing ? classification.RelatedSkills : null,
+                        retryStrategy: targetMissing ? classification.RetryStrategy : SkillErrorResponse.RetryFixAndRetry,
+                        extra: WithResolutionNotes(extra, resolutionNotes));
                 }
 
                 // The surface profile gate. Must run *before* the permission gate -- this ordering is itself a contract:
                 // the permission tier answers "can this skill run," the profile answers "did the user even put it on the menu."
                 // Bypass mode and the allowlist are authorization, so they cannot lift an exclusion -- only the user switching the profile back to full can.
                 // If the profile gate ran second, Bypass could hand out a skill the panel marks hidden.
-                var surfaceGate = ApplySurfaceGate(skill, name);
+                var surfaceGate = ApplySurfaceGate(skill, policy, name);
                 if (surfaceGate != null)
                     return surfaceGate;
 
@@ -146,30 +192,30 @@ namespace UnitySkills
                 // skill never sends the agent off to install a package for a call it can never make; before the permission
                 // gate, so the user is never asked to approve a call that can only fail.
                 if (validation.MissingPackages.Count > 0)
-                    return BuildMissingPackageResponse(skill, name, validation, resolutionNotes);
+                    return BuildMissingPackageResponse(skill, policy, name, validation, resolutionNotes);
 
                 // The dryRun policy gate: after validation and the terminal surface / package verdicts (a token for a call
                 // that can never run is waste), before the permission gate (the user is never asked to approve a call that
                 // then bounces for a missing token, and a consumed token is not asked for again by the grant replay).
                 if (dryRunGate != null)
                 {
-                    var dryRunRequired = ApplyDryRunPolicyGate(skill, name, json, dryRunGate);
+                    var dryRunRequired = ApplyDryRunPolicyGate(skill, policy, name, json, dryRunGate);
                     if (dryRunRequired != null)
                         return dryRunRequired;
                 }
 
                 // The permission tier gate. Placed before the high-risk confirmation gate, so a skill that is both FullAuto and high-risk
                 // reports MODE_RESTRICTED first; the ConfirmationToken step only matters once the skill is already allowed to run.
-                var modeGate = ApplyModeGate(skill, name, validation);
+                var modeGate = ApplyModeGate(skill, policy, name, validation);
                 if (modeGate != null)
                     return modeGate;
 
                 // Confirmation gate: once ConfirmationTokenService.RequireConfirmation is enabled,
                 // a high-risk skill requires an explicit one-time token.
                 // Off by default -- enable it in Window > UnitySkills > Server > Settings.
-                if (ConfirmationTokenService.RequireConfirmation && ConfirmationTokenService.IsHighRisk(skill))
+                if (ConfirmationTokenService.RequireConfirmation && ConfirmationTokenService.IsHighRisk(policy))
                 {
-                    var gateResult = ApplyConfirmationGate(skill, name, json, validation);
+                    var gateResult = ApplyConfirmationGate(skill, policy, name, json, validation);
                     if (gateResult != null)
                         return gateResult;
                 }
@@ -177,30 +223,34 @@ namespace UnitySkills
                 var args = validation.Args;
                 var invoke = validation.InvokeArgs;
 
+                wrapWithUndoTransaction = !policy.ReadOnly
+                    && !_transactionlessSkills.Contains(policy.PermissionKey)
+                    && !_transactionlessSkills.Contains(name);
+
                 // Pre-capture for the semantic diff (?diff=1). A pure side-channel observer, positioned after the permission gates and before invoke;
                 // skipped for read-only skills (nothing to diff against). CaptureBefore fully isolates its own exceptions internally.
                 SkillSceneDiff.DiffCapture diffCapture = null;
-                if (captureDiff && !skill.ReadOnly)
+                if (captureDiff && !policy.ReadOnly)
                     diffCapture = SkillSceneDiff.CaptureBefore(args);
 
                 if (wrapWithUndoTransaction)
                 {
                     UnityEditor.Undo.IncrementCurrentGroup();
-                    UnityEditor.Undo.SetCurrentGroupName($"Skill: {name}");
+                    UnityEditor.Undo.SetCurrentGroupName($"Skill: {policy.PermissionKey}");
                     undoGroup = UnityEditor.Undo.GetCurrentGroup();
                 }
 
                 // ========== Automatic workflow recording ==========
-                if (skill.TracksWorkflow && !WorkflowManager.IsRecording)
+                if (policy.TracksWorkflow && !WorkflowManager.IsRecording)
                 {
-                    var desc = $"{name} - {(json?.Length > 80 ? json.Substring(0, 80) + "..." : json ?? "")}";
-                    WorkflowManager.BeginAutoTask(name, desc, DescribeWorkflowTarget(args));
+                    var desc = $"{policy.PermissionKey} - {(json?.Length > 80 ? json.Substring(0, 80) + "..." : json ?? "")}";
+                    WorkflowManager.BeginAutoTask(policy, desc, DescribeWorkflowTarget(args));
                     autoStartedWorkflow = true;
                 }
 
                 // Automatically snapshots the target objects *before* the skill executes, to support rollback.
                 // A skill that manages its own dedicated snapshot opts out via SkipAutoPresnapshot, to avoid a redundant generic backup.
-                if (WorkflowManager.IsRecording && !skill.SkipAutoPresnapshot)
+                if (WorkflowManager.IsRecording && !policy.SkipAutoPresnapshot)
                 {
                     TrySnapshotTargetsFromArgs(args);
                 }
@@ -306,7 +356,7 @@ namespace UnitySkills
                 // again, and those lookups describe the response, not what the skill resolved.
                 resolutionNotes = MergeResolutionNotes(resolutionNotes);
 
-                if (!skill.ReadOnly)
+                if (!policy.ReadOnly)
                     UnityEditor.Undo.FlushUndoRecordObjects();
 
                 if (SkillResultHelper.TryGetErrorContext(result, out var errorContext))
@@ -344,7 +394,7 @@ namespace UnitySkills
                 }
 
                 // The label waits for the task this call records. Only a call that got here succeeded: a failed one returned above.
-                if (skill.TracksWorkflow && TryReadCheckpointLabel(args, out var checkpointLabel))
+                if (policy.TracksWorkflow && TryReadCheckpointLabel(args, out var checkpointLabel))
                     WorkflowManager.SetPendingCheckpointLabel(checkpointLabel);
 
                 // ========== Automatic workflow wrap-up ==========
@@ -367,14 +417,14 @@ namespace UnitySkills
 
                     // A skill invoked over REST never passes through the usual menu/mouse event boundaries that advance Unity's undo stack.
                     // So explicitly move to the next group, so editor_undo/editor_redo act on the change that was just completed.
-                    if (!skill.ReadOnly)
+                    if (!policy.ReadOnly)
                         UnityEditor.Undo.IncrementCurrentGroup();
                 }
 
                 // Post-capture and comparison for the semantic diff (?diff=1). Attached to the success envelope as a top-level "sceneDiff";
                 // null on the default path, to keep output byte-for-byte unchanged. BuildSceneDiff already isolates its own exceptions --
                 // the diff can never break the response, and a skill that reported an error above never reaches this point anyway.
-                JToken sceneDiff = BuildSceneDiff(captureDiff, skill, diffCapture, result);
+                JToken sceneDiff = BuildSceneDiff(captureDiff, policy, diffCapture, result);
 
                 // Explicit paging keys page the response whatever verbose says; verbose only governs the automatic truncation.
                 bool explicitPaging = offset.HasValue || limit.HasValue;
@@ -383,11 +433,11 @@ namespace UnitySkills
                     // "Summary Mode" logic with pagination
                     var jsonResult = JToken.FromObject(result);
 
-                    var arr = FindPageArray(jsonResult, skill, explicitPaging, out var arrayProperty);
+                    var arr = FindPageArray(jsonResult, skill, policy, explicitPaging, out var arrayProperty);
                     if (arr == null && explicitPaging && jsonResult is JObject unpageable)
                     {
                         // Returning everything without a word would read as the page that was asked for.
-                        unpageable["pagingIgnored"] = DescribeUnpageableResult(unpageable, skill);
+                        unpageable["pagingIgnored"] = DescribeUnpageableResult(unpageable, skill, policy);
                         return SerializeSuccessResponse(unpageable, sceneDiff, resolutionNotes);
                     }
                     // Read once: a single main-thread EditorPrefs-backed property access, reused below as both the
@@ -572,105 +622,139 @@ namespace UnitySkills
             {
                 GameObjectFinder.DrainResolutionNotes();
                 var validation = ValidateParameters(skill, json);
+                var policy = validation.EffectivePolicy ?? skill.ResolvePolicy();
                 var planData = SkillPlanningService.BuildPlanData(skill, validation);
                 // Inside a /skills/batch dry run, what this step would create becomes nameable by the steps after it.
                 SkillPlanningService.RegisterPendingCreates(skill, validation, planData);
                 var resolutionNotes = MergeResolutionNotes(null);
-                var dryRunToken = issuePolicyToken && validation.Valid && DryRunGateApplies(skill)
-                    ? DryRunPolicyService.IssueToken(skill.Name, DryRunPolicyService.HashSkillArgs(skill, json))
+                var dryRunToken = issuePolicyToken && validation.Valid && DryRunGateApplies(skill, policy)
+                    ? DryRunPolicyService.IssueToken(policy.PermissionKey, DryRunPolicyService.HashSkillArgs(skill, json))
                     : null;
                 if (wire == WireV2)
                 {
-                    var flags = new List<string>();
-                    if (skill.ReadOnly) flags.Add("readOnly");
-                    if (skill.TracksWorkflow) flags.Add("tracksWorkflow");
-                    if (skill.MutatesScene) flags.Add("mutatesScene");
-                    if (skill.MutatesAssets) flags.Add("mutatesAssets");
-                    if (skill.MayTriggerReload) flags.Add("mayTriggerReload");
-                    if (skill.MayEnterPlayMode) flags.Add("mayEnterPlayMode");
-                    if (skill.LongRunning) flags.Add("longRunning");
+                    var flags = BuildPolicyFlags(policy) ?? Array.Empty<string>();
                     var compactParameters = validation.ParameterDetails
                         .Select(p => JObject.FromObject(p))
                         .Where(p => p.Value<bool?>("provided") == true || (p.Value<bool?>("required") == true && p.Value<bool?>("provided") != true))
                         .ToArray();
+                    object skillBlockV2 = policy.Action != null
+                        ? (object)new
+                        {
+                            name = skill.Name,
+                            action = policy.Action,
+                            permissionKey = policy.PermissionKey,
+                            category = skill.Category != SkillCategory.Uncategorized ? skill.Category.ToString() : null,
+                            operation = FormatOperation(policy.Operation),
+                            mode = SkillsModeManager.SkillModeToWire(policy.Mode),
+                            riskLevel = policy.RiskLevel,
+                            longRunning = policy.LongRunning,
+                            flags
+                        }
+                        : new
+                        {
+                            name = skill.Name,
+                            category = skill.Category != SkillCategory.Uncategorized ? skill.Category.ToString() : null,
+                            operation = FormatOperation(policy.Operation),
+                            mode = SkillsModeManager.SkillModeToWire(policy.Mode),
+                            riskLevel = policy.RiskLevel,
+                            longRunning = policy.LongRunning,
+                            flags
+                        };
                     return SerializeWithResolutionNotes(new
                     {
                         status = "dryRun",
                         wire = "v2",
                         valid = validation.Valid,
-                        skill = new
-                        {
-                            name = skill.Name,
-                            category = skill.Category != SkillCategory.Uncategorized ? skill.Category.ToString() : null,
-                            operation = FormatOperation(skill.Operation),
-                            mode = SkillsModeManager.SkillModeToWire(skill.Mode),
-                            riskLevel = skill.RiskLevel,
-                            longRunning = skill.LongRunning,
-                            flags = flags.ToArray()
-                        },
+                        skill = skillBlockV2,
                         parameters = compactParameters,
                         validation = BuildValidationBlock(validation),
                         impact = new
                         {
-                            readOnly = skill.ReadOnly,
-                            tracksWorkflow = skill.TracksWorkflow,
-                            operation = FormatOperation(skill.Operation),
-                            mutatesScene = skill.MutatesScene,
-                            mutatesAssets = skill.MutatesAssets,
-                            mayTriggerReload = skill.MayTriggerReload,
-                            mayEnterPlayMode = skill.MayEnterPlayMode,
-                            riskLevel = skill.RiskLevel
+                            readOnly = policy.ReadOnly,
+                            tracksWorkflow = policy.TracksWorkflow,
+                            operation = FormatOperation(policy.Operation),
+                            mutatesScene = policy.MutatesScene,
+                            mutatesAssets = policy.MutatesAssets,
+                            mayTriggerReload = policy.MayTriggerReload,
+                            mayEnterPlayMode = policy.MayEnterPlayMode,
+                            riskLevel = policy.RiskLevel
                         },
-                        authorization = BuildAuthorizationPreview(skill),
+                        authorization = BuildAuthorizationPreview(skill, policy),
                         steps = planData?["steps"],
                         changes = planData?["changes"],
                         note = DryRunV2Note(validation.Valid && planData == null)
                     }, resolutionNotes, dryRunToken);
                 }
-                return SerializeWithResolutionNotes(new
-                {
-                    status = "dryRun",
-                    valid = validation.Valid,
-                    skill = new
+                object skillBlockV1 = policy.Action != null
+                    ? (object)new
+                    {
+                        name = skill.Name,
+                        action = policy.Action,
+                        permissionKey = policy.PermissionKey,
+                        description = !string.IsNullOrEmpty(policy.ActionInfo?.Description) ? policy.ActionInfo.Description : GetEffectiveDescription(skill),
+                        category = skill.Category != SkillCategory.Uncategorized ? skill.Category.ToString() : null,
+                        operation = FormatOperation(policy.Operation),
+                        tags = skill.Tags,
+                        outputs = GetEffectiveOutputs(policy),
+                        requiresInput = policy.RequiresInput,
+                        readOnly = policy.ReadOnly,
+                        tracksWorkflow = policy.TracksWorkflow,
+                        mutatesScene = policy.MutatesScene,
+                        mutatesAssets = policy.MutatesAssets,
+                        mayTriggerReload = policy.MayTriggerReload,
+                        mayEnterPlayMode = policy.MayEnterPlayMode,
+                        supportsDryRun = policy.SupportsDryRun,
+                        longRunning = policy.LongRunning,
+                        riskLevel = policy.RiskLevel,
+                        requiresPackages = policy.RequiresPackages,
+                        mode = SkillsModeManager.SkillModeToWire(policy.Mode),
+                        approvalBehavior = SkillsModeManager.ApprovalBehaviorForPolicy(policy)
+                    }
+                    : new
                     {
                         name = skill.Name,
                         description = GetEffectiveDescription(skill),
                         category = skill.Category != SkillCategory.Uncategorized ? skill.Category.ToString() : null,
-                        operation = FormatOperation(skill.Operation),
+                        operation = FormatOperation(policy.Operation),
                         tags = skill.Tags,
-                        outputs = GetEffectiveOutputs(skill),
-                        requiresInput = skill.RequiresInput,
-                        readOnly = skill.ReadOnly,
-                        tracksWorkflow = skill.TracksWorkflow,
-                        mutatesScene = skill.MutatesScene,
-                        mutatesAssets = skill.MutatesAssets,
-                        mayTriggerReload = skill.MayTriggerReload,
-                        mayEnterPlayMode = skill.MayEnterPlayMode,
-                        supportsDryRun = skill.SupportsDryRun,
+                        outputs = GetEffectiveOutputs(policy),
+                        requiresInput = policy.RequiresInput,
+                        readOnly = policy.ReadOnly,
+                        tracksWorkflow = policy.TracksWorkflow,
+                        mutatesScene = policy.MutatesScene,
+                        mutatesAssets = policy.MutatesAssets,
+                        mayTriggerReload = policy.MayTriggerReload,
+                        mayEnterPlayMode = policy.MayEnterPlayMode,
+                        supportsDryRun = policy.SupportsDryRun,
                         // Always output, regardless of value. This flag used to exist only in ?wire=v2's sparse "flags" array,
                         // so the default surface (the v1 payload and this preview) never mentioned that the call about to be made
                         // would block the main thread (and the whole HTTP queue) for seconds. The preview is exactly the place that should say this:
                         // outputting it only when true would make "absent" ambiguous between "fast" and "old version," so both values are emitted.
-                        longRunning = skill.LongRunning,
-                        riskLevel = skill.RiskLevel,
-                        requiresPackages = skill.RequiresPackages,
-                        mode = SkillsModeManager.SkillModeToWire(skill.Mode),
-                        approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(skill)
-                    },
+                        longRunning = policy.LongRunning,
+                        riskLevel = policy.RiskLevel,
+                        requiresPackages = policy.RequiresPackages,
+                        mode = SkillsModeManager.SkillModeToWire(policy.Mode),
+                        approvalBehavior = SkillsModeManager.ApprovalBehaviorForPolicy(policy)
+                    };
+                return SerializeWithResolutionNotes(new
+                {
+                    status = "dryRun",
+                    valid = validation.Valid,
+                    skill = skillBlockV1,
                     parameters = validation.ParameterDetails,
                     validation = BuildValidationBlock(validation),
                     impact = new
                     {
-                        readOnly = skill.ReadOnly,
-                        tracksWorkflow = skill.TracksWorkflow,
-                        operation = FormatOperation(skill.Operation),
-                        mutatesScene = skill.MutatesScene,
-                        mutatesAssets = skill.MutatesAssets,
-                        mayTriggerReload = skill.MayTriggerReload,
-                        mayEnterPlayMode = skill.MayEnterPlayMode,
-                        riskLevel = skill.RiskLevel
+                        readOnly = policy.ReadOnly,
+                        tracksWorkflow = policy.TracksWorkflow,
+                        operation = FormatOperation(policy.Operation),
+                        mutatesScene = policy.MutatesScene,
+                        mutatesAssets = policy.MutatesAssets,
+                        mayTriggerReload = policy.MayTriggerReload,
+                        mayEnterPlayMode = policy.MayEnterPlayMode,
+                        riskLevel = policy.RiskLevel
                     },
-                    authorization = BuildAuthorizationPreview(skill),
+                    authorization = BuildAuthorizationPreview(skill, policy),
                     steps = planData?["steps"],
                     changes = planData?["changes"],
                     note = "No execution performed"
@@ -721,6 +805,7 @@ namespace UnitySkills
             {
                 GameObjectFinder.DrainResolutionNotes();
                 var validation = ValidateParameters(skill, json);
+                var policy = validation.EffectivePolicy ?? skill.ResolvePolicy();
                 var plan = SkillPlanningService.BuildPlan(skill, validation);
                 SkillPlanningService.RegisterPendingCreates(skill, validation, plan);
                 var resolutionNotes = MergeResolutionNotes(null);
@@ -733,9 +818,9 @@ namespace UnitySkills
                 // and the plan output is already the largest of the three preview payloads. The second branch covers the "carried-write" entry points,
                 // whose rejection is decided by a payload no preview has access to -- planning for a batch_execute
                 // a profile is going to reject is the same trap one level up.
-                if (SkillsSurfaceProfile.IsExcluded(skill) ||
-                    SkillsSurfaceProfile.CarriedWritePreviewGate(skill.Name) != null)
-                    plan["authorization"] = BuildAuthorizationPreview(skill);
+                if (SkillsSurfaceProfile.IsExcluded(skill, policy) ||
+                    SkillsSurfaceProfile.CarriedWritePreviewGate(skill.Name, policy.Action) != null)
+                    plan["authorization"] = BuildAuthorizationPreview(skill, policy);
 
                 if (resolutionNotes != null && resolutionNotes.Count > 0)
                     plan[ResolutionNotesKey] = resolutionNotes.ToArray();

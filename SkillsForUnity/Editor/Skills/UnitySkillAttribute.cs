@@ -160,6 +160,13 @@ namespace UnitySkills
         public string[] RequiresPackages { get; set; }
 
         /// <summary>
+        /// Parameter names shared across all <see cref="SkillActionAttribute"/> actions on this skill
+        /// (e.g. target locators such as <c>name</c>, <c>entityId</c>, <c>instanceId</c>, <c>path</c>).
+        /// Ignored for single-action skills that do not declare any <see cref="SkillActionAttribute"/>.
+        /// </summary>
+        public string[] SharedParams { get; set; }
+
+        /// <summary>
         /// The permission risk tier.
         /// SemiAuto = executes directly under all three operating modes; FullAuto = requires user
         /// authorization under Approval mode.
@@ -176,6 +183,151 @@ namespace UnitySkills
             Name = name;
             Description = description;
         }
+    }
+
+    /// <summary>
+    /// Declares one action on a multi-action <see cref="UnitySkillAttribute"/> method.
+    /// Each action carries its own operation, permission tier, risk flags, allowed/required parameters,
+    /// outputs, and optional package requirements so every router gate evaluates <c>skill:action</c>
+    /// at action granularity rather than coarse skill granularity.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+    public sealed class SkillActionAttribute : Attribute
+    {
+        /// <summary>snake_case action name (e.g. "create", "delete", "set_transform").</summary>
+        public string Action { get; }
+
+        /// <summary>Concise AI-facing description for this action.</summary>
+        public string Description { get; set; }
+
+        /// <summary>The CRUD / Execute / Analyze operation type this action performs.</summary>
+        public SkillOperation Operation { get; set; }
+
+        /// <summary>Permission tier for this action. Defaults to <see cref="SkillMode.FullAuto"/>.</summary>
+        public SkillMode Mode { get; set; } = SkillMode.FullAuto;
+
+        /// <summary>True when this action has no side effects (pure query/read-only).</summary>
+        public bool ReadOnly { get; set; }
+
+        /// <summary>True when this action should open an automatic workflow task for undo/rollback.</summary>
+        public bool TracksWorkflow { get; set; }
+
+        /// <summary>True when this action manages its own workflow snapshots and skips generic pre-snapshots.</summary>
+        public bool SkipAutoPresnapshot { get; set; }
+
+        /// <summary>True when this action modifies the scene hierarchy.</summary>
+        public bool MutatesScene { get; set; }
+
+        /// <summary>True when this action creates, modifies, or deletes on-disk assets.</summary>
+        public bool MutatesAssets { get; set; }
+
+        /// <summary>True when this action may trigger script compilation or a domain reload.</summary>
+        public bool MayTriggerReload { get; set; }
+
+        /// <summary>True when this action may enter or exit Play Mode.</summary>
+        public bool MayEnterPlayMode { get; set; }
+
+        /// <summary>False when a meaningful dry-run preview cannot be provided. Defaults to true.</summary>
+        public bool SupportsDryRun { get; set; } = true;
+
+        /// <summary>True when this action executes synchronously and may block the main thread for seconds.</summary>
+        public bool LongRunning { get; set; }
+
+        /// <summary>True when this action accepts an <c>items: [...]</c> batch array.</summary>
+        public bool SupportsBatchItems { get; set; }
+
+        /// <summary>Risk level: "low" (default), "medium", or "high".</summary>
+        public string RiskLevel { get; set; } = "low";
+
+        /// <summary>Action-specific allowed parameter names (excluding <c>SharedParams</c> and reserved body keys).</summary>
+        public string[] Params { get; set; }
+
+        /// <summary>Action-specific required parameter names (validated per-item when <c>items</c> is provided).</summary>
+        public string[] RequiredParams { get; set; }
+
+        /// <summary>Action-specific result fields.</summary>
+        public string[] Outputs { get; set; }
+
+        /// <summary>Optional semantic input requirements for this action (e.g. "gameObject").</summary>
+        public string[] RequiresInput { get; set; }
+
+        /// <summary>Optional per-action package dependencies (merged with skill-level <c>RequiresPackages</c>).</summary>
+        public string[] RequiresPackages { get; set; }
+
+        public SkillActionAttribute(string action, string description = null)
+        {
+            Action = action;
+            Description = description;
+        }
+    }
+
+    /// <summary>
+    /// Resolved runtime metadata for one <see cref="SkillActionAttribute"/> declared on a multi-action skill.
+    /// Exposed to the router, permission manager, surface profile, and Editor UI (allowlist picker / skills tab).
+    /// </summary>
+    public sealed class SkillActionInfo
+    {
+        public string SkillName { get; internal set; }
+        public string Action { get; internal set; }
+        public string PermissionKey => string.IsNullOrEmpty(Action) ? SkillName : $"{SkillName}:{Action}";
+        public string Description { get; internal set; }
+        public SkillOperation Operation { get; internal set; }
+        public SkillMode Mode { get; internal set; } = SkillMode.FullAuto;
+        public bool ReadOnly { get; internal set; }
+        public bool TracksWorkflow { get; internal set; }
+        public bool SkipAutoPresnapshot { get; internal set; }
+        public bool MutatesScene { get; internal set; }
+        public bool MutatesAssets { get; internal set; }
+        public bool MayTriggerReload { get; internal set; }
+        public bool MayEnterPlayMode { get; internal set; }
+        public bool SupportsDryRun { get; internal set; } = true;
+        public bool LongRunning { get; internal set; }
+        public bool SupportsBatchItems { get; internal set; }
+        public string RiskLevel { get; internal set; } = "low";
+        public string[] Params { get; internal set; }
+        public string[] RequiredParams { get; internal set; }
+        public string[] Outputs { get; internal set; }
+        public string[] RequiresInput { get; internal set; }
+        public string[] RequiresPackages { get; internal set; }
+
+        // Precomputed lookup state owned by SkillRouter
+        internal string ActionLower { get; set; }
+        internal string DescriptionLower { get; set; }
+        internal System.Collections.Generic.HashSet<string> AllowedParameterSet { get; set; }
+        internal System.Collections.Generic.HashSet<string> ItemAllowedParameterSet { get; set; }
+        internal string[] EffectiveParameterNames { get; set; }
+        internal string[] ItemParameterNames { get; set; }
+    }
+
+    /// <summary>
+    /// Resolved governance policy for a single skill invocation — either a single-action skill
+    /// (<see cref="Action"/> is null, <see cref="PermissionKey"/> is <see cref="SkillName"/>) or one
+    /// resolved <see cref="SkillActionInfo"/> (<see cref="PermissionKey"/> is <c>"skill:action"</c>).
+    /// Every execution gate evaluates this object rather than coarse skill-level flags.
+    /// </summary>
+    public sealed class EffectiveSkillPolicy
+    {
+        public string SkillName { get; internal set; }
+        public string Action { get; internal set; }
+        public string PermissionKey { get; internal set; }
+        public SkillCategory Category { get; internal set; }
+        public SkillOperation Operation { get; internal set; }
+        public SkillMode Mode { get; internal set; }
+        public bool ReadOnly { get; internal set; }
+        public bool TracksWorkflow { get; internal set; }
+        public bool SkipAutoPresnapshot { get; internal set; }
+        public bool MutatesScene { get; internal set; }
+        public bool MutatesAssets { get; internal set; }
+        public bool MayTriggerReload { get; internal set; }
+        public bool MayEnterPlayMode { get; internal set; }
+        public bool SupportsDryRun { get; internal set; }
+        public bool LongRunning { get; internal set; }
+        public bool SupportsBatchItems { get; internal set; }
+        public string RiskLevel { get; internal set; }
+        public string[] Outputs { get; internal set; }
+        public string[] RequiresInput { get; internal set; }
+        public string[] RequiresPackages { get; internal set; }
+        public SkillActionInfo ActionInfo { get; internal set; }
     }
 }
 

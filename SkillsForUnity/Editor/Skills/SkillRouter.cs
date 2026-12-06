@@ -32,6 +32,9 @@ namespace UnitySkills
             /// a planner that must refuse duplicate keys (the particle configs) scans this text instead.</summary>
             public string RawJson { get; set; }
             public object[] InvokeArgs { get; set; }
+            public SkillActionInfo ResolvedAction { get; set; }
+            public EffectiveSkillPolicy EffectivePolicy { get; set; }
+            public string[] AllowedActions { get; set; }
             public List<string> MissingParams { get; } = new List<string>();
             public List<object> UnknownParams { get; } = new List<object>();
             public List<object> TypeErrors { get; } = new List<object>();
@@ -77,6 +80,12 @@ namespace UnitySkills
             // Permission tier. Defaults to FullAuto, so an unannotated skill goes through the
             // Approval gate; SemiAuto only takes effect when explicitly declared via [UnitySkill(Mode=...)].
             public SkillMode Mode;
+            // Multi-action metadata (empty/null for single-action skills)
+            public string[] SharedParams;
+            public Dictionary<string, SkillActionInfo> Actions;
+            public SkillActionInfo[] ActionList;
+            public string[] DuplicateActions;
+            public bool HasActions => Actions != null && Actions.Count > 0;
             // Cached to avoid re-allocating on every Execute/DryRun
             public string[] ParameterNames;
             // SkillParamAttribute text, index-aligned with Parameters; null when no parameter carries one.
@@ -86,6 +95,88 @@ namespace UnitySkills
             public string NameLower;
             public string DescriptionLower;
             public string[] TagsLower;
+
+            public bool TryGetAction(string action, out SkillActionInfo actionInfo)
+            {
+                actionInfo = null;
+                return HasActions && !string.IsNullOrEmpty(action) && Actions.TryGetValue(action, out actionInfo);
+            }
+
+            public EffectiveSkillPolicy ResolvePolicy(SkillActionInfo actionInfo = null)
+            {
+                if (actionInfo == null)
+                {
+                    return new EffectiveSkillPolicy
+                    {
+                        SkillName = Name,
+                        Action = null,
+                        PermissionKey = Name,
+                        Category = Category,
+                        Operation = Operation,
+                        Mode = Mode,
+                        ReadOnly = ReadOnly,
+                        TracksWorkflow = TracksWorkflow,
+                        SkipAutoPresnapshot = SkipAutoPresnapshot,
+                        MutatesScene = MutatesScene,
+                        MutatesAssets = MutatesAssets,
+                        MayTriggerReload = MayTriggerReload,
+                        MayEnterPlayMode = MayEnterPlayMode,
+                        SupportsDryRun = SupportsDryRun,
+                        LongRunning = LongRunning,
+                        SupportsBatchItems = false,
+                        RiskLevel = RiskLevel ?? "low",
+                        Outputs = Outputs,
+                        RequiresInput = RequiresInput,
+                        RequiresPackages = RequiresPackages,
+                        ActionInfo = null
+                    };
+                }
+
+                return new EffectiveSkillPolicy
+                {
+                    SkillName = Name,
+                    Action = actionInfo.Action,
+                    PermissionKey = actionInfo.PermissionKey,
+                    Category = Category,
+                    Operation = actionInfo.Operation,
+                    Mode = actionInfo.Mode,
+                    ReadOnly = actionInfo.ReadOnly,
+                    TracksWorkflow = actionInfo.TracksWorkflow,
+                    SkipAutoPresnapshot = actionInfo.SkipAutoPresnapshot,
+                    MutatesScene = actionInfo.MutatesScene,
+                    MutatesAssets = actionInfo.MutatesAssets,
+                    MayTriggerReload = actionInfo.MayTriggerReload,
+                    MayEnterPlayMode = actionInfo.MayEnterPlayMode,
+                    SupportsDryRun = actionInfo.SupportsDryRun,
+                    LongRunning = actionInfo.LongRunning,
+                    SupportsBatchItems = actionInfo.SupportsBatchItems,
+                    RiskLevel = actionInfo.RiskLevel ?? "low",
+                    Outputs = actionInfo.Outputs != null && actionInfo.Outputs.Length > 0 ? actionInfo.Outputs : Outputs,
+                    RequiresInput = actionInfo.RequiresInput,
+                    RequiresPackages = MergeDistinctPackages(RequiresPackages, actionInfo.RequiresPackages),
+                    ActionInfo = actionInfo
+                };
+            }
+
+            public EffectiveSkillPolicy ResolvePolicy(string action)
+            {
+                if (TryGetAction(action, out var actionInfo))
+                    return ResolvePolicy(actionInfo);
+                return ResolvePolicy((SkillActionInfo)null);
+            }
+
+            private static string[] MergeDistinctPackages(string[] skillPackages, string[] actionPackages)
+            {
+                bool hasSkill = skillPackages != null && skillPackages.Length > 0;
+                bool hasAction = actionPackages != null && actionPackages.Length > 0;
+                if (!hasSkill && !hasAction) return null;
+                if (!hasSkill) return actionPackages;
+                if (!hasAction) return skillPackages;
+                return skillPackages.Concat(actionPackages)
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
         }
 
         private static volatile Dictionary<string, SkillInfo> _skills;
@@ -288,23 +379,39 @@ namespace UnitySkills
         {
             "component_invoke_method",
             "component_invoke_method_batch",
+            "component:invoke",
             "editor_run_scenario",
+            "play_scenario:run",
             "editor_undo",
             "editor_redo",
+            "editor:undo",
+            "editor:redo",
             "gameobject_create",
+            "gameobject:create",
             "history_undo",
             "history_redo",
             "workflow_undo_task",
             "workflow_redo_task",
             "workflow_revert_task",
             "workflow_restore",
-            "workflow_session_undo"
+            "workflow_session_undo",
+            "workflow:undo_task",
+            "workflow:redo_task",
+            "workflow:revert_task",
+            "workflow:restore",
+            "workflow:session_undo"
         };
 
         private static readonly Dictionary<string, Dictionary<string, string[]>> _commonParameterSuggestions =
             new Dictionary<string, Dictionary<string, string[]>>(StringComparer.OrdinalIgnoreCase)
         {
             ["gameobject_set_transform"] = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["x"] = new[] { "posX" },
+                ["y"] = new[] { "posY" },
+                ["z"] = new[] { "posZ" }
+            },
+            ["gameobject:set_transform"] = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
             {
                 ["x"] = new[] { "posX" },
                 ["y"] = new[] { "posY" },
@@ -509,9 +616,9 @@ namespace UnitySkills
             SkillCategory.UIToolkit, SkillCategory.Package, SkillCategory.Test, SkillCategory.Shader, SkillCategory.Texture,
         };
 
-        private static readonly string[] _genericModifySkills = { "component_set_property", "component_set_property_batch", "component_set_serialized_property" };
-        private static readonly string[] _genericQuerySkills = { "component_get_properties", "component_list", "component_get_serialized_properties" };
-        private static readonly string[] _genericCreateSkills = { "component_add", "component_add_batch" };
+        private static readonly string[] _genericModifySkills = { "component", "component_set_property", "component_set_property_batch", "component_set_serialized_property" };
+        private static readonly string[] _genericQuerySkills = { "component", "component_get_properties", "component_list", "component_get_serialized_properties" };
+        private static readonly string[] _genericCreateSkills = { "component", "component_add", "component_add_batch" };
         private static readonly string[] _scriptEditSkills = { "script_append", "script_replace", "script_find_in_file" };
         private static readonly HashSet<string> _scriptContentWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -530,7 +637,7 @@ namespace UnitySkills
         // Adding a new key here must also add it to _blankRejectingFilterKeys, or "?newKey=" silently becomes a no-op again.
         private static readonly HashSet<string> _recognizedFilterKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "category", "operation", "tags", "readonly", "q", "names", "summary", "includeSchema", "brief",
+            "category", "operation", "tags", "readonly", "q", "names", "action", "summary", "includeSchema", "brief",
             // Surface/wire-format selectors -- listed here so they aren't stripped, but they never narrow the skill set (see _surfaceSelectionKeys).
             "wire", "full"
         };
@@ -561,7 +668,7 @@ namespace UnitySkills
         // the error body, like any other cached response, must be byte-stable for the same query. Keep in sync with _recognizedFilterKeys.
         private static readonly string[] _blankRejectingFilterKeys =
         {
-            "category", "operation", "tags", "readonly", "q", "names", "summary", "includeSchema", "brief",
+            "category", "operation", "tags", "readonly", "q", "names", "action", "summary", "includeSchema", "brief",
             "wire", "full"
         };
 

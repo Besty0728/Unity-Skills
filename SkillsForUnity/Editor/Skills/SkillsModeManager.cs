@@ -246,19 +246,68 @@ namespace UnitySkills
 
         // ===== Public API: Allowlist =====
 
-        /// <summary>Returns true when <paramref name="skillName"/> is in the user's allowlist.</summary>
-        public static bool IsInAllowlist(string skillName)
+        /// <summary>Splits a permission key (<c>"skill:action"</c> or <c>"skill"</c>) into its base skill and nullable action.</summary>
+        internal static (string skill, string action) SplitPermissionKey(string permissionKey)
+        {
+            if (string.IsNullOrEmpty(permissionKey))
+                return (string.Empty, null);
+            int colon = permissionKey.IndexOf(':');
+            if (colon > 0 && colon < permissionKey.Length - 1)
+                return (permissionKey.Substring(0, colon), permissionKey.Substring(colon + 1));
+            return (permissionKey, null);
+        }
+
+        /// <summary>
+        /// Returns true when <paramref name="skillName"/> is allowlisted. If <paramref name="skillName"/> has the form
+        /// <c>"skill:action"</c>, matches the exact entry first and then falls back to the whole-skill wildcard <c>"skill"</c>.
+        /// </summary>
+        public static bool IsInAllowlist(string skillName) => IsInAllowlist(skillName, null);
+
+        /// <summary>
+        /// Returns true when the <c>(skillName, action)</c> pair is allowlisted: checks exact <c>"skill:action"</c> first,
+        /// then falls back to the whole-skill wildcard <c>"skill"</c>.
+        /// </summary>
+        public static bool IsInAllowlist(string skillName, string action)
         {
             if (string.IsNullOrWhiteSpace(skillName)) return false;
             EnsureAllowlistLoaded();
             lock (_allowlistLock)
             {
-                return _allowlist.Contains(skillName);
+                if (!string.IsNullOrWhiteSpace(action))
+                {
+                    if (_allowlist.Contains($"{skillName}:{action}"))
+                        return true;
+                    return _allowlist.Contains(skillName);
+                }
+
+                if (_allowlist.Contains(skillName))
+                    return true;
+
+                int colon = skillName.IndexOf(':');
+                if (colon > 0)
+                    return _allowlist.Contains(skillName.Substring(0, colon));
+
+                return false;
             }
         }
 
         /// <summary>
-        /// Adds a skill to the user's allowlist. Returns true if newly added, false if it already existed.
+        /// Returns true only when the exact <paramref name="permissionKey"/> (<c>"skill"</c> or <c>"skill:action"</c>)
+        /// is explicitly stored in the allowlist (without whole-skill wildcard fallback). Used by UI toggle controls.
+        /// </summary>
+        public static bool IsExactInAllowlist(string permissionKey)
+        {
+            if (string.IsNullOrWhiteSpace(permissionKey)) return false;
+            EnsureAllowlistLoaded();
+            lock (_allowlistLock)
+            {
+                return _allowlist.Contains(permissionKey);
+            }
+        }
+
+        /// <summary>
+        /// Adds a skill or <c>skill:action</c> permission key to the user's allowlist.
+        /// Returns true if newly added, false if it already existed.
         /// Logs the "allowlist_add" audit event on a successful add.
         /// </summary>
         public static bool AddToAllowlist(string skillName)
@@ -273,14 +322,30 @@ namespace UnitySkills
             }
             if (added)
             {
-                SkillsAuditLog.Append("allowlist_add", new { skill = skillName, source = "panel" });
+                var (baseSkill, actionName) = SplitPermissionKey(skillName);
+                SkillsAuditLog.Append("allowlist_add", new
+                {
+                    skill = baseSkill,
+                    action = actionName,
+                    permissionKey = skillName,
+                    source = "panel"
+                });
                 RaiseChanged();
             }
             return added;
         }
 
+        /// <summary>Adds a <c>skill:action</c> entry (or <c>skill</c> when <paramref name="action"/> is null/empty) to the allowlist.</summary>
+        public static bool AddToAllowlist(string skillName, string action)
+        {
+            if (string.IsNullOrWhiteSpace(skillName)) return false;
+            var key = string.IsNullOrWhiteSpace(action) ? skillName : $"{skillName}:{action}";
+            return AddToAllowlist(key);
+        }
+
         /// <summary>
-        /// Removes a skill from the user's allowlist. Returns true if it previously existed, false otherwise.
+        /// Removes a skill or <c>skill:action</c> permission key from the user's allowlist.
+        /// Returns true if it previously existed, false otherwise.
         /// Logs the "allowlist_remove" audit event on success.
         /// </summary>
         public static bool RemoveFromAllowlist(string skillName)
@@ -295,10 +360,25 @@ namespace UnitySkills
             }
             if (removed)
             {
-                SkillsAuditLog.Append("allowlist_remove", new { skill = skillName, source = "panel" });
+                var (baseSkill, actionName) = SplitPermissionKey(skillName);
+                SkillsAuditLog.Append("allowlist_remove", new
+                {
+                    skill = baseSkill,
+                    action = actionName,
+                    permissionKey = skillName,
+                    source = "panel"
+                });
                 RaiseChanged();
             }
             return removed;
+        }
+
+        /// <summary>Removes a <c>skill:action</c> entry (or <c>skill</c> when <paramref name="action"/> is null/empty) from the allowlist.</summary>
+        public static bool RemoveFromAllowlist(string skillName, string action)
+        {
+            if (string.IsNullOrWhiteSpace(skillName)) return false;
+            var key = string.IsNullOrWhiteSpace(action) ? skillName : $"{skillName}:{action}";
+            return RemoveFromAllowlist(key);
         }
 
         /// <summary>Clears the entire allowlist. Logs the "allowlist_clear" audit event only if it was non-empty.</summary>
@@ -322,14 +402,16 @@ namespace UnitySkills
         // ===== Public API: Authorization Lifecycle =====
 
         /// <summary>
-        /// Issues a new authorization request token, bound to (skillName, argsHash, channel, TTL).
+        /// Issues a new authorization request token, bound to (permissionKey, argsHash, channel, TTL).
+        /// For multi-action skills, <paramref name="permissionKey"/> has the form <c>"skill:action"</c>;
+        /// for single-action skills it is <c>"skill"</c>.
         /// The AI later replays this token via <see cref="TryGrant"/>. On the Panel channel, this token also
         /// appears in <see cref="PendingGrantRequests"/> for the panel side to approve/deny.
         ///
         /// The full argsJson is also cached on the entry for Plan B single-step execution replay.
         /// </summary>
         public static (string token, int ttlSeconds, ApprovalChannel channel)
-            IssueGrantRequest(string skillName, string argsJson)
+            IssueGrantRequest(string permissionKey, string argsJson)
         {
             CleanupExpired();
             EnforceCapacity();
@@ -339,7 +421,7 @@ namespace UnitySkills
             var entry = new GrantEntry
             {
                 Token = GenerateToken(),
-                SkillName = skillName ?? string.Empty,
+                SkillName = permissionKey ?? string.Empty,
                 ArgsHash = HashArgs(argsJson),
                 ArgsSummary = SummarizeArgs(argsJson),
                 ArgsJson = argsJson ?? string.Empty,
@@ -351,15 +433,28 @@ namespace UnitySkills
             };
             _grants[entry.Token] = entry;
 
+            var (baseSkill, actionName) = SplitPermissionKey(entry.SkillName);
             SkillsAuditLog.Append("mode_restricted_hit", new
             {
-                skill = entry.SkillName,
+                skill = baseSkill,
+                action = actionName,
+                permissionKey = entry.SkillName,
                 grantToken = entry.Token,
                 channel = ChannelToWire(channel),
                 argsSummary = entry.ArgsSummary,
             });
             RaiseChanged();
             return (entry.Token, DefaultGrantTtlSeconds, channel);
+        }
+
+        private static bool MatchesGrantSkillName(string entryPermissionKey, string requestedSkillOrKey)
+        {
+            if (string.IsNullOrEmpty(requestedSkillOrKey)) return false;
+            if (string.Equals(entryPermissionKey, requestedSkillOrKey, StringComparison.OrdinalIgnoreCase))
+                return true;
+            var (baseSkill, actionName) = SplitPermissionKey(entryPermissionKey);
+            return !string.IsNullOrEmpty(actionName) &&
+                   string.Equals(baseSkill, requestedSkillOrKey, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -387,7 +482,7 @@ namespace UnitySkills
                 RaiseChanged();
                 return GrantOutcome.Invalid;
             }
-            if (!string.Equals(entry.SkillName, skillName ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            if (!MatchesGrantSkillName(entry.SkillName, skillName))
                 return GrantOutcome.Invalid;
             if (!string.Equals(entry.ArgsHash, HashArgs(argsJson), StringComparison.Ordinal))
                 return GrantOutcome.Invalid;
@@ -398,9 +493,12 @@ namespace UnitySkills
             // Granted — free the token slot and audit. One-shot semantics: no longer written to the permanent allowlist.
             _grants.TryRemove(token, out _);
             int tokenAgeSec = (int)Math.Max(0, (DateTime.UtcNow - entry.IssuedAtUtc).TotalSeconds);
+            var (baseSkill, actionName) = SplitPermissionKey(entry.SkillName);
             SkillsAuditLog.Append("grant", new
             {
-                skill = entry.SkillName,
+                skill = baseSkill,
+                action = actionName,
+                permissionKey = entry.SkillName,
                 token,
                 channel = ChannelToWire(entry.Channel),
                 tokenAgeSec,
@@ -426,7 +524,15 @@ namespace UnitySkills
             }
             // One-shot: only mark it, don't write the allowlist, and don't remove the entry — the entry is only removed after a subsequent TryGrant succeeds.
             entry.ApprovedByPanel = true;
-            SkillsAuditLog.Append("approve", new { skill = entry.SkillName, token, source = "panel" });
+            var (baseSkill, actionName) = SplitPermissionKey(entry.SkillName);
+            SkillsAuditLog.Append("approve", new
+            {
+                skill = baseSkill,
+                action = actionName,
+                permissionKey = entry.SkillName,
+                token,
+                source = "panel"
+            });
             RaiseChanged();
             return true;
         }
@@ -436,7 +542,15 @@ namespace UnitySkills
         {
             if (string.IsNullOrWhiteSpace(token)) return false;
             if (!_grants.TryRemove(token, out var entry)) return false;
-            SkillsAuditLog.Append("deny", new { skill = entry.SkillName, token, source = "panel" });
+            var (baseSkill, actionName) = SplitPermissionKey(entry.SkillName);
+            SkillsAuditLog.Append("deny", new
+            {
+                skill = baseSkill,
+                action = actionName,
+                permissionKey = entry.SkillName,
+                token,
+                source = "panel"
+            });
             RaiseChanged();
             return true;
         }
@@ -464,55 +578,48 @@ namespace UnitySkills
         // ===== Internal (called by SkillRouter / SkillsHttpServer) =====
 
         /// <summary>
-        /// Determines whether a given skill may execute under the current operating mode + allowlist state.
-        /// The caller (SkillRouter) turns the result into an error response or proceeds with execution.
-        ///
-        /// Priority (checked in order):
-        /// 1. Bypass mode → Allowed
-        /// 2. One-shot bypass hit (grant Plan B re-entry) → Allowed
-        /// 3. Allowlist hit → Allowed (**takes priority over** <see cref="IsForbiddenInSemi"/>,
-        ///    implementing "user manually clears a high-risk block")
-        /// 4. IsForbiddenInSemi hit → Forbidden
-        /// 5. Auto mode → Allowed
-        /// 6. Approval mode + SemiAuto → Allowed
-        /// 7. Otherwise → NeedsGrant
+        /// Determines whether a resolved <see cref="EffectiveSkillPolicy"/> may execute under the current operating mode + allowlist state.
+        /// Evaluates one-shot bypass, allowlist (<c>skill:action</c> then <c>skill</c> wildcard), and NeverInSemi on <paramref name="policy"/>.
         /// </summary>
-        internal static AccessResult CheckAccess(SkillRouter.SkillInfo skill)
+        public static AccessResult CheckAccess(EffectiveSkillPolicy policy)
         {
-            if (skill == null) return AccessResult.Allowed;
+            if (policy == null) return AccessResult.Allowed;
             var mode = CurrentMode;
 
             if (mode == SkillsOperatingMode.Bypass)
                 return AccessResult.Allowed;
 
             // 2. One-shot bypass must precede IsForbiddenInSemi — otherwise grant Plan B re-entry would be blocked by the forbidden list.
-            if (ConsumeOneShotBypass(skill.Name))
+            if (ConsumeOneShotBypass(policy.PermissionKey))
                 return AccessResult.Allowed;
 
             // 3. Allowlist must precede IsForbiddenInSemi — the user's allowlist has the highest priority.
-            if (IsInAllowlist(skill.Name))
+            if (IsInAllowlist(policy.SkillName, policy.Action))
                 return AccessResult.Allowed;
 
-            if (IsForbiddenInSemi(skill))
+            if (IsForbiddenInSemi(policy))
                 return AccessResult.Forbidden;
 
             if (mode == SkillsOperatingMode.Auto)
                 return AccessResult.Allowed;
-            if (skill.Mode == SkillMode.SemiAuto) return AccessResult.Allowed;
+            if (policy.Mode == SkillMode.SemiAuto) return AccessResult.Allowed;
 
             return AccessResult.NeedsGrant;
         }
 
+        /// <summary>Backwards-compatible single-skill overload of <see cref="CheckAccess(EffectiveSkillPolicy)"/>.</summary>
+        internal static AccessResult CheckAccess(SkillRouter.SkillInfo skill)
+        {
+            if (skill == null) return AccessResult.Allowed;
+            return CheckAccess(skill.ResolvePolicy());
+        }
+
         /// <summary>
         /// Plan B single-step execution entry point (HTTP endpoint only): attempts to consume the grant token; on
-        /// success it returns the cached original argsJson and sets the ThreadStatic one-shot bypass token, so the
-        /// subsequent SkillRouter.Execute is hit by <see cref="ConsumeOneShotBypass"/> in <see cref="CheckAccess"/>
-        /// and let through once. Entry consumed and removed (as in <see cref="TryGrantDetailed"/>'s Granted branch).
+        /// success it returns the cached original argsJson and sets the ThreadStatic one-shot bypass token to the
+        /// entry's permissionKey (<c>skill:action</c> or <c>skill</c>), while returning the base skill name so
+        /// <c>SkillRouter.Execute(cachedSkill, cachedArgs)</c> dispatches directly.
         /// </summary>
-        /// <returns>
-        /// When <c>outcome</c> = Granted: <c>skillName</c> is the entry's canonical name, <c>cachedArgsJson</c> is
-        /// the original text cached at IssueGrantRequest time. For any other outcome both fields are null/empty.
-        /// </returns>
         internal static (GrantOutcome outcome, string skillName, string cachedArgsJson)
             TryGrantAndReturnArgs(string skillName, string token, string argsJson)
         {
@@ -525,7 +632,7 @@ namespace UnitySkills
                 RaiseChanged();
                 return (GrantOutcome.Invalid, null, null);
             }
-            if (!string.Equals(entry.SkillName, skillName ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            if (!MatchesGrantSkillName(entry.SkillName, skillName))
                 return (GrantOutcome.Invalid, null, null);
             if (!string.Equals(entry.ArgsHash, HashArgs(argsJson), StringComparison.Ordinal))
                 return (GrantOutcome.Invalid, null, null);
@@ -533,30 +640,33 @@ namespace UnitySkills
             if (entry.Channel == ApprovalChannel.Panel && !entry.ApprovedByPanel)
                 return (GrantOutcome.PendingApproval, null, null);
 
-            // Granted — consume the entry, set one-shot, audit. Semantically equivalent to TryGrantDetailed's Granted branch.
+            // Granted — consume the entry, set one-shot on the full permissionKey, audit.
             _grants.TryRemove(token, out _);
             entry.OneShotConsumed = true;
             SetOneShotBypass(entry.SkillName);
             int tokenAgeSec = (int)Math.Max(0, (DateTime.UtcNow - entry.IssuedAtUtc).TotalSeconds);
+            var (baseSkill, actionName) = SplitPermissionKey(entry.SkillName);
             SkillsAuditLog.Append("grant", new
             {
-                skill = entry.SkillName,
+                skill = baseSkill,
+                action = actionName,
+                permissionKey = entry.SkillName,
                 token,
                 channel = ChannelToWire(entry.Channel),
                 tokenAgeSec,
                 oneShot = true,
             });
             RaiseChanged();
-            return (GrantOutcome.Granted, entry.SkillName, entry.ArgsJson);
+            return (GrantOutcome.Granted, baseSkill, entry.ArgsJson);
         }
 
         /// <summary>
         /// Consumes the current thread's one-shot bypass token. On a hit (<c>_currentOneShotSkill</c> equals
-        /// <paramref name="skillName"/>, case-insensitive, within its lifetime window), clears it and returns true;
+        /// <paramref name="permissionKey"/>, case-insensitive, within its lifetime window), clears it and returns true;
         /// otherwise returns false. An expired token is discarded outright with a warning — it can only come from
         /// a path that missed <see cref="ClearOneShotBypass"/>, and honoring it would silently bypass the Approval gate.
         /// </summary>
-        internal static bool ConsumeOneShotBypass(string skillName)
+        internal static bool ConsumeOneShotBypass(string permissionKey)
         {
             var current = _currentOneShotSkill;
             if (string.IsNullOrEmpty(current)) return false;
@@ -570,30 +680,22 @@ namespace UnitySkills
                 return false;
             }
 
-            if (string.IsNullOrEmpty(skillName)) return false;
-            if (!string.Equals(current, skillName, StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.IsNullOrEmpty(permissionKey)) return false;
+            if (!string.Equals(current, permissionKey, StringComparison.OrdinalIgnoreCase)) return false;
             ClearOneShotBypass();
             return true;
         }
 
-        private static void SetOneShotBypass(string skillName)
+        private static void SetOneShotBypass(string permissionKey)
         {
-            _currentOneShotSkill = skillName;
+            _currentOneShotSkill = permissionKey;
             _oneShotDeadlineUtc = DateTime.UtcNow + OneShotLifetime;
         }
 
         /// <summary>
         /// Unconditionally clears the current thread's one-shot bypass token. **The setter must call this in a
-        /// finally block**: the consumption point <see cref="CheckAccess"/> sits after SkillRouter.Execute's four
-        /// parameter checks (UnknownParam / MissingParam / TypeMismatch / SemanticInvalid); an early return from any
-        /// of them skips it. The token is ThreadStatic, and grant/ordinary requests share the Unity main thread, so
-        /// a leftover token lets the next same-named skill request — with different arguments — pass silently
-        /// (audit only records grantSource="auto", untraceable).
-        ///
-        /// A stronger binding would upgrade the token to (skillName, argsHash) and compare it against this
-        /// request's args at the consumption point; but the consumption point only has SkillInfo — args would need
-        /// a change to SkillRouter.ApplyModeGate → CheckAccess's call signature (out of scope here). For now, "the
-        /// setter unconditionally clears + the <see cref="OneShotLifetime"/> lifetime window" seals the leak.
+        /// finally block**: the consumption point <see cref="CheckAccess(EffectiveSkillPolicy)"/> sits after
+        /// SkillRouter.Execute's four parameter checks (UnknownParam / MissingParam / TypeMismatch / SemanticInvalid).
         /// </summary>
         public static void ClearOneShotBypass()
         {
@@ -602,14 +704,29 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Returns true when this skill must be blocked in any non-Bypass mode. The decision is driven purely by metadata.
-        ///
-        /// The _explicitNeverList fallback was removed (no longer hit) — metadata now fully covers every
-        /// NeverInSemi skill (each one triggered by the 4 rules below, none relying on a list fallback).
-        ///
-        /// Note: <see cref="CheckAccess"/> **skips this check** on an IsInAllowlist hit, letting the user manually
-        /// clear an otherwise blocked high-risk skill.
+        /// Returns true when the resolved <see cref="EffectiveSkillPolicy"/> must be blocked in any non-Bypass mode
+        /// unless allowlisted. Driven purely by metadata (Delete / MayEnterPlayMode / MayTriggerReload / RiskLevel="high").
         /// </summary>
+        public static bool IsForbiddenInSemi(EffectiveSkillPolicy policy)
+        {
+            if (policy == null) return false;
+            return policy.Operation.HasFlag(SkillOperation.Delete)
+                || policy.MayEnterPlayMode
+                || policy.MayTriggerReload
+                || string.Equals(policy.RiskLevel, "high", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Returns true when a specific <see cref="SkillActionInfo"/> is classified as never-in-semi.</summary>
+        public static bool IsForbiddenInSemi(SkillActionInfo action)
+        {
+            if (action == null) return false;
+            return action.Operation.HasFlag(SkillOperation.Delete)
+                || action.MayEnterPlayMode
+                || action.MayTriggerReload
+                || string.Equals(action.RiskLevel, "high", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Backwards-compatible single-skill overload of <see cref="IsForbiddenInSemi(EffectiveSkillPolicy)"/>.</summary>
         internal static bool IsForbiddenInSemi(SkillRouter.SkillInfo s)
         {
             if (s == null) return false;
@@ -629,17 +746,25 @@ namespace UnitySkills
         internal static string SkillModeToWire(SkillMode mode) =>
             mode == SkillMode.SemiAuto ? "semi" : "full";
 
+        /// <summary>Default approval-mode behavior ("forbid"|"grant"|"allow") for a resolved <see cref="EffectiveSkillPolicy"/>.</summary>
+        public static string ApprovalBehaviorForPolicy(EffectiveSkillPolicy policy)
+        {
+            if (policy == null) return "allow";
+            if (IsForbiddenInSemi(policy)) return "forbid";
+            return policy.Mode == SkillMode.SemiAuto ? "allow" : "grant";
+        }
+
+        /// <summary>Default approval-mode behavior ("forbid"|"grant"|"allow") for a <see cref="SkillActionInfo"/>.</summary>
+        public static string ApprovalBehaviorForAction(SkillActionInfo action)
+        {
+            if (action == null) return "allow";
+            if (IsForbiddenInSemi(action)) return "forbid";
+            return action.Mode == SkillMode.SemiAuto ? "allow" : "grant";
+        }
+
         /// <summary>
         /// The wire string for a skill's default behavior under <see cref="SkillsOperatingMode.Approval"/> mode,
-        /// ignoring the user allowlist and one-shot bypass state. Used by the /skills listing so callers can
-        /// determine the authorization requirement without re-deriving the rules from <c>mode</c>.
-        ///
-        /// Mapping (consistent with the Approval branch of <see cref="CheckAccess"/>):
-        /// <list type="bullet">
-        /// <item><c>"forbid"</c> — <see cref="IsForbiddenInSemi"/> is true; callable only in Bypass mode (or via an allowlist override).</item>
-        /// <item><c>"grant"</c> — a FullAuto skill that isn't blocked; requires <c>/permission/grant</c> before execution.</item>
-        /// <item><c>"allow"</c> — a SemiAuto skill that isn't blocked; executes directly in Approval mode.</item>
-        /// </list>
+        /// ignoring the user allowlist and one-shot bypass state.
         /// </summary>
         internal static string ApprovalBehaviorForSkill(SkillRouter.SkillInfo skill)
         {

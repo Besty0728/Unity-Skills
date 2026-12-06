@@ -1,4 +1,6 @@
-﻿using UnityEngine;
+﻿using System;
+using System.Collections.Generic;
+using UnityEngine;
 using UnityEditor;
 using System.Linq;
 using Newtonsoft.Json;
@@ -112,7 +114,71 @@ namespace UnitySkills
             var page = ConsoleLogHistoryService.ReadPage(targetMask, filter, limit, collapse, fromUtc, toUtc, groupId, cursor, includeStackTrace, captureStart);
             if (!string.IsNullOrEmpty(page.errorParameter))
                 return SkillParamUtil.InvalidValueError(cursor, page.errorParameter, new[] { "a cursor returned by console_get_logs" });
+            var suggestedDocs = SuggestDocsForLogs(page.logs);
+            if (suggestedDocs.Count > 0)
+            {
+                return new
+                {
+                    page.count,
+                    page.logs,
+                    source = capturing ? "capture_session" : "history",
+                    page.cursor,
+                    page.nextCursor,
+                    page.totalMatched,
+                    page.hasMore,
+                    page.complete,
+                    page.dropped,
+                    page.coverage,
+                    suggestedDocs
+                };
+            }
             return new { page.count, page.logs, source = capturing ? "capture_session" : "history", page.cursor, page.nextCursor, page.totalMatched, page.hasMore, page.complete, page.dropped, page.coverage };
+        }
+
+        internal static IReadOnlyList<AdvisoryRouter.RecommendedDoc> SuggestDocsForLogs(IEnumerable<object> logs)
+        {
+            if (logs == null)
+                return Array.Empty<AdvisoryRouter.RecommendedDoc>();
+
+            List<string> errorMessages = null;
+            foreach (var entry in logs)
+            {
+                if (entry == null)
+                    continue;
+
+                string entryType;
+                string message;
+                if (entry is ConsoleLogHistoryService.ConsoleLogHistoryRecord rec)
+                {
+                    entryType = rec.type;
+                    message = rec.message;
+                }
+                else
+                {
+                    var t = entry.GetType();
+                    entryType = t.GetProperty("type")?.GetValue(entry) as string;
+                    message = t.GetProperty("message")?.GetValue(entry) as string;
+                }
+
+                if (string.IsNullOrEmpty(message))
+                    continue;
+
+                if (!string.IsNullOrEmpty(entryType) && !IsErrorLikeLogType(entryType))
+                    continue;
+
+                (errorMessages ??= new List<string>()).Add(message);
+            }
+
+            return errorMessages == null
+                ? Array.Empty<AdvisoryRouter.RecommendedDoc>()
+                : AdvisoryRouter.SuggestDocsForConsoleErrors(errorMessages);
+        }
+
+        private static bool IsErrorLikeLogType(string logType)
+        {
+            return string.Equals(logType, "Error", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(logType, "Exception", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(logType, "Assert", StringComparison.OrdinalIgnoreCase);
         }
 
         [UnitySkill("console_clear", "Clear the Unity console",
