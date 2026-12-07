@@ -423,7 +423,7 @@ namespace UnitySkills
         }
 
         private static void AnalyzeComponentSet(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan,
-            IReadOnlyDictionary<(int componentId, string arrayPath), int> plannedArraySizes = null)
+            IReadOnlyDictionary<(string componentEntityId, string arrayPath), int> plannedArraySizes = null)
         {
             var args = validation.Args;
             var componentType = GetStringArg(args, "componentType");
@@ -491,7 +491,7 @@ namespace UnitySkills
                 {
                     bool createdByEarlierResize = false;
                     if (plannedArraySizes != null && TryGetDirectArrayElement(effectiveProp, out var arrayPath, out var elementIndex) &&
-                        plannedArraySizes.TryGetValue((liveComp.GetInstanceID(), arrayPath), out var plannedSize))
+                        plannedArraySizes.TryGetValue((UnityObjectIdUtility.GetEntityId(liveComp), arrayPath), out var plannedSize))
                     {
                         if (elementIndex >= plannedSize)
                         {
@@ -626,7 +626,7 @@ namespace UnitySkills
             if (ctx == null) return;
 
             var modifies = new List<object>();
-            var plannedArraySizes = new Dictionary<(int componentId, string arrayPath), int>();
+            var plannedArraySizes = new Dictionary<(string componentEntityId, string arrayPath), int>();
             for (int i = 0; i < ctx.Items.Count; i++)
             {
                 var item = ctx.GetItem(i);
@@ -670,7 +670,7 @@ namespace UnitySkills
             return true;
         }
 
-        private static void RecordPlannedArrayResize(JObject item, IDictionary<(int componentId, string arrayPath), int> sizes)
+        private static void RecordPlannedArrayResize(JObject item, IDictionary<(string componentEntityId, string arrayPath), int> sizes)
         {
             const string suffix = ".Array.size";
             var propertyPath = GetStringArg(item, "propertyPath");
@@ -690,8 +690,9 @@ namespace UnitySkills
             var property = SerializedPropertySkillUtility.FindProperty(serialized, path);
             if (property == null || property.propertyType != SerializedPropertyType.ArraySize ||
                 !property.propertyPath.EndsWith(suffix, StringComparison.Ordinal)) return;
-            sizes[(component.GetInstanceID(), path.Substring(0, path.Length - suffix.Length))] = size;
-            sizes[(component.GetInstanceID(), property.propertyPath.Substring(0, property.propertyPath.Length - suffix.Length))] = size;
+            var componentEntityId = UnityObjectIdUtility.GetEntityId(component);
+            sizes[(componentEntityId, path.Substring(0, path.Length - suffix.Length))] = size;
+            sizes[(componentEntityId, property.propertyPath.Substring(0, property.propertyPath.Length - suffix.Length))] = size;
         }
 
         // ===================== copy =====================

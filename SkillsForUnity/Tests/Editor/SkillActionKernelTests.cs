@@ -315,7 +315,7 @@ namespace UnitySkills.Tests
             {
                 var go = new GameObject(name);
                 WorkflowManager.SnapshotCreatedGameObject(go);
-                return new { success = true, action, name, instanceId = go.GetInstanceID() };
+                return new { success = true, action, name, instanceId = UnityObjectIdUtility.GetObjectId(go) };
             }
             return new { success = true, action, name, primitiveType, count, label, items };
         }
