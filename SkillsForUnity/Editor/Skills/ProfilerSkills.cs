@@ -72,9 +72,11 @@ namespace UnitySkills
             Outputs = new[] { "totalAllocatedMB", "totalReservedMB", "monoUsedSizeMB", "monoHeapSizeMB" })]
         [SkillAction("capture_window", "Record consecutive profiler frames with CPU, GC and render counters. Report the top CPU markers and allocation sources in the slowest and representative frames.",
             Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, LongRunning = true,
-            Params = new[] { "frames" }, Outputs = new[] { "status", "jobId", "kind", "waitUrl" })]
+            Params = new[] { "frames", "markerName" }, Outputs = new[] { "status", "jobId", "kind", "waitUrl" })]
         public static object InspectProfiler(string action,
-            int? limit = null, int topN = 20, int frames = 60)
+            int? limit = null, int topN = 20, int frames = 60,
+            [SkillParam("Exact main-thread marker name for allocation totals across the capture window.")]
+            string markerName = null)
         {
             switch (action?.ToLowerInvariant())
             {
@@ -101,7 +103,7 @@ namespace UnitySkills
                 case "system_memory":
                     return DebugSkills.DebugGetMemoryInfo();
                 case "capture_window":
-                    return ProfilerWindowCapture.Start(frames);
+                    return ProfilerWindowCapture.Start(frames, markerName);
                 default:
                     return new { error = $"Unknown profiler action: {action}." };
             }

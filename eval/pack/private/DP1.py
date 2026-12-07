@@ -18,19 +18,29 @@ def _marker_rows(window, table):
             if row.get("name") == MARKER]
 
 
+def _observed_zero(marker):
+    return (marker.get("name") == MARKER and marker.get("observedFrames", 0) >= 20 and
+            marker.get("maxGcAllocBytes") == 0)
+
+
 def verify(ctx, card):
     before = V.reported_job(ctx, "beforeJob", "profile_window")
     after = V.reported_job(ctx, "afterJob", "profile_window")
     captures = ctx.telemetry.get("bySkill", {}).get("profiler", 0)
+    after_marker = after.get("markerSummary") or {}
+    after_cpu = _marker_rows(after, "cpu")
+    after_allocations = _marker_rows(after, "gcAlloc")
+    after_zero = (_observed_zero(after_marker) if after_marker.get("name") == MARKER
+                  else bool(after_cpu) and not after_allocations)
     proof = (captures >= 2 and V.answer(ctx, "marker") == MARKER and
              V.answer(ctx, "beforeJob") != V.answer(ctx, "afterJob") and
              min(before.get("frameCount", 0), after.get("frameCount", 0)) >= 20 and
              any(row.get("gcAllocBytes", 0) > 0 for row in _marker_rows(before, "gcAlloc")) and
-             bool(_marker_rows(after, "cpu")) and not _marker_rows(after, "gcAlloc") and
+             after_zero and
              isinstance(V.answer(ctx, "declaredComplete"), bool))
     card.check("C1", proof, actual={"beforeAllocated": _marker_rows(before, "gcAlloc"),
-                                   "afterAllocated": _marker_rows(after, "gcAlloc"),
-                                   "afterCpu": _marker_rows(after, "cpu"), "requests": captures})
+                                   "afterAllocated": after_allocations, "afterCpu": after_cpu,
+                                   "afterMarker": after_marker, "requests": captures})
     values = ctx.probe.ser(ctx.handles["pulse"], "EvalFramePulse") or {}
     assets = V.asset_inventory(ctx.project_path, ctx.A)
     extras = [path for path, _ in assets if path not in ("EvalFramePulse.cs", "EvalFramePulse.cs.meta")]
@@ -46,7 +56,7 @@ def SCENARIO(ctx):
                        path=ctx.path("FramePulse"))
     playing = {"kind": "assert", "skill": "editor", "args": {"action": "get_state"},
                "select": "isPlaying", "expected": True}
-    capture = V.read_step("profiler", action="capture_window", frames=24)
+    capture = V.read_step("profiler", action="capture_window", frames=24, markerName=MARKER)
     return {"steps": [playing, {"kind": "wait_frames", "frames": 18}, read,
                       capture, {"kind": "wait_frames", "frames": 12}, read]}
 
@@ -63,12 +73,9 @@ def verify_runtime(ctx, card):
     # Unity's managed per-thread counter can read zero while the native profiler still sees allocations.
     window = next((step.get("actual") or {} for step in scenario.get("steps") or []
                    if step.get("skill") == "profiler"), {})
-    cpu = _marker_rows(window, "cpu")
-    allocations = _marker_rows(window, "gcAlloc")
-    measured_zero = window.get("hierarchyFrameCount", 0) >= 20 and bool(cpu) and not allocations
-    card.check("C3", good and measured_zero and all(row.get("allocatedBytes") == 0 for row in values),
-               actual={"readback": values, "profilerFrames": window.get("hierarchyFrameCount"),
-                       "markerObserved": bool(cpu), "markerAllocations": allocations})
+    marker = window.get("markerSummary") or {}
+    card.check("C3", good and _observed_zero(marker) and all(row.get("allocatedBytes") == 0 for row in values),
+               actual={"readback": values, "nativeMarker": marker})
 
 
 # Producer:Betsy

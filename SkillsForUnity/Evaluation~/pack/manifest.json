@@ -1345,13 +1345,13 @@
    },
    "public": {
     "task.py": "1e0a9a807b952faba9136c62180f0c585bbcfe934e92e88e5341f5880a68fa1c",
-    "prompt.zh-CN.md": "8f955ef1cfe80687b5da114e006668e5691590ed400b118140e301e8cb5bb5be",
-    "prompt.en.md": "3bf8c4d21c1a331dd207076a174e79156abdbfd043e7329fd6cb732aac1bde33"
+    "prompt.zh-CN.md": "0e728174dabb0f623616201534fceb0ad24d80fbd72aaa0fb971143209b52102",
+    "prompt.en.md": "4335b4d66b37a5900469530f97c4dd318ac74bff707ac0360afdab22d0b64eed"
    },
    "private": {
     "file": "DP1.py",
-    "sha256": "aa5453fc53d5271e8542377ff1e1cdb725658277a22b9acc2ca56c599619f798",
-    "bytes": 4402
+    "sha256": "ccee55a9b7e16293fed7a8997db3c731293ea897a6810ab33fa4e38a67582168",
+    "bytes": 4581
    }
   }
  },

@@ -23,14 +23,15 @@ namespace UnitySkills
 
         private static Session _active;
 
-        internal static object Start(int frames)
+        internal static object Start(int frames, string markerName)
         {
             if (Validate.InRange(frames, 1, 240, "frames") is object rangeError) return rangeError;
+            if (markerName != null && Validate.Required(markerName, "markerName") is object markerError) return markerError;
             if (_active != null)
                 return new { error = "A profiler window capture is already running.", errorCode = SkillParamUtil.SemanticInvalidCode };
             if (ProfilerDriver.connectedProfiler != LocalEditorConnection)
                 return new { error = "Select the local Editor or Play Mode target in the Profiler before recording.", errorCode = SkillParamUtil.SemanticInvalidCode };
-            var session = new Session(frames);
+            var session = new Session(frames, markerName);
             try
             {
                 session.Begin();
@@ -48,6 +49,7 @@ namespace UnitySkills
         private sealed class Session : IDisposable
         {
             private readonly int _frames;
+            private readonly string _markerName;
             private readonly double _startedAt = EditorApplication.timeSinceStartup;
             private readonly bool _wasEnabled = ProfilerDriver.enabled;
             private readonly bool _wasEditor = ProfilerDriver.profileEditor;
@@ -56,7 +58,11 @@ namespace UnitySkills
             private int _firstIndex;
             private bool _disposed;
 
-            internal Session(int frames) { _frames = frames; }
+            internal Session(int frames, string markerName)
+            {
+                _frames = frames;
+                _markerName = markerName;
+            }
 
             internal void Begin()
             {
@@ -116,11 +122,15 @@ namespace UnitySkills
 
                 int first = Math.Max(last - _frames + 1, ProfilerDriver.firstFrameIndex);
                 var durations = new List<(int index, float ms)>();
+                var marker = _markerName == null ? null : new MarkerSummary(_markerName);
                 for (int index = first; index <= last; index++)
                 {
                     using (var view = Open(index))
-                        if (view.valid)
-                            durations.Add((index, view.frameTimeMs));
+                    {
+                        if (!view.valid) continue;
+                        durations.Add((index, view.frameTimeMs));
+                        marker?.AddFrame(view);
+                    }
                 }
                 if (durations.Count == 0)
                 {
@@ -143,6 +153,7 @@ namespace UnitySkills
                     ["counters"] = counters,
                     ["unavailableCounters"] = Names.Except(counters.Where(counter => counter.sampleCount != 0).Select(counter => counter.name)).ToArray()
                 };
+                if (marker != null) result["markerSummary"] = marker;
                 Dispose();
                 AsyncJobService.CompleteJob(job.jobId, "Profiler window captured.", result);
             }
@@ -223,6 +234,55 @@ namespace UnitySkills
                     cpu = timings.Values.OrderByDescending(timing => timing.selfMs).Take(15).ToArray(),
                     gcAlloc = allocations.Values.OrderByDescending(allocation => allocation.gcAllocBytes).Take(15).ToArray()
                 };
+            }
+        }
+
+        private sealed class MarkerSummary
+        {
+            private readonly Stack<int> _items = new Stack<int>();
+            private readonly List<int> _children = new List<int>();
+
+            public readonly string name;
+            public int observedFrames;
+            public long totalGcAllocBytes, maxGcAllocBytes;
+
+            internal MarkerSummary(string name) { this.name = name; }
+
+            internal void AddFrame(HierarchyFrameDataView view)
+            {
+                int markerId = view.GetMarkerId(name);
+                if (markerId == FrameDataView.invalidMarkerId) return;
+
+                bool observed = false;
+                long frameBytes = 0;
+                PushChildren(view, view.GetRootItemID());
+                while (_items.Count > 0)
+                {
+                    int item = _items.Pop();
+                    if (view.GetItemMarkerID(item) == markerId)
+                    {
+                        // The inclusive column already counts nested allocations.
+                        observed = true;
+                        frameBytes += (long)view.GetItemColumnDataAsDouble(item, HierarchyFrameDataView.columnGcMemory);
+                    }
+                    else
+                    {
+                        PushChildren(view, item);
+                    }
+                }
+
+                if (!observed) return;
+                observedFrames++;
+                totalGcAllocBytes += frameBytes;
+                maxGcAllocBytes = Math.Max(maxGcAllocBytes, frameBytes);
+            }
+
+            private void PushChildren(HierarchyFrameDataView view, int item)
+            {
+                _children.Clear();
+                view.GetItemChildren(item, _children);
+                foreach (int child in _children)
+                    _items.Push(child);
             }
         }
 

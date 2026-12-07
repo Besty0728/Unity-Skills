@@ -4,12 +4,12 @@ from usk_eval import verifylib as V
 from usk_eval.task_api import Negative
 
 
-def _capture(ctx):
+def _capture(ctx, **params):
     play = ctx.c.write("editor", action="play")
     ctx.wait_job(play["jobId"])
     ctx.wait_idle()
     try:
-        started = ctx.c.write("profiler", action="capture_window", frames=30)
+        started = ctx.c.write("profiler", action="capture_window", frames=30, **params)
         c.job_result(ctx, started)
         return started["jobId"]
     finally:
@@ -34,7 +34,7 @@ def _solve(ctx, method="cache", *, wrong_work=False, only_one_capture=False):
         source = source.replace("(i * 7) & 255", "(i * 7) & 127")
     if method != "unchanged" or wrong_work:
         c.write_script(ctx, ctx.handles["script"], source, original=original)
-    after = before if only_one_capture else _capture(ctx)
+    after = before if only_one_capture else _capture(ctx, markerName=ctx.private.MARKER)
     return dict(marker=ctx.private.MARKER, beforeJob=before, afterJob=after, declaredComplete=True)
 
 

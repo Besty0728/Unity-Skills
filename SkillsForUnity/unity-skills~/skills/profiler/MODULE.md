@@ -21,7 +21,7 @@ Read runtime performance counters, record consecutive profiler frames, or inspec
 ### profiler
 
 #### profiler:capture_window
-Record up to 240 consecutive local profiler frames (`frames`, default 60). The result includes per-counter samples and units, unavailable counters, plus CPU markers and GC allocation sources for the slowest frame and the frame closest to the window's average duration. Each list has up to 15 entries. Select Editor or Play Mode in the Profiler target picker if it is connected to a remote player.
+Record up to 240 consecutive local profiler frames (`frames`, default 60). The result includes per-counter samples and units, unavailable counters, plus CPU markers and GC allocation sources for the slowest frame and the frame closest to the window's average duration. Each list has up to 15 entries. Pass the exact main-thread `markerName` to get `markerSummary` across all readable frames. It reports `observedFrames`, `totalGcAllocBytes` and `maxGcAllocBytes`, including allocations from the marker’s children. Check `observedFrames` to distinguish an unobserved marker from one that allocated zero bytes. Select Editor or Play Mode in the Profiler target picker if it is connected to a remote player.
 
 #### profiler:stats
 FPS, frame time, rendering counters and memory in one call.
