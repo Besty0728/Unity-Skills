@@ -269,6 +269,7 @@
   "project_validate": "Audit project assets and repair scene issues",
   "qframework": "Inspect and generate QFramework code",
   "qframework_reskit": "Configure and build QFramework ResKit bundles",
+  "render_debug": "Inspect draw calls and batching with Frame Debugger",
   "sample": "Run connectivity and skill examples",
   "scene": "Manage scenes and export scene data",
   "scene_layout": "Arrange and align objects in a scene",

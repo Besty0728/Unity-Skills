@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?style=for-the-badge&logo=unity" alt="Unity">
-  <img src="https://img.shields.io/badge/Skills-67-green?style=for-the-badge" alt="Skills">
+  <img src="https://img.shields.io/badge/Skills-68-green?style=for-the-badge" alt="Skills">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-orange?style=for-the-badge" alt="License"></a>
   <a href="README_CN.md"><img src="https://img.shields.io/badge/README-中文-blue?style=for-the-badge" alt="中文"></a>
 </p>
@@ -84,7 +84,7 @@ This project is a deep refactoring and feature extension based on the excellent 
 
 ## 🚀 Core Features
 
-- 🛠️ **67 REST Skills Toolkit**: 58 source files across 55 categories, plus 39 advisory design modules, with Batch operations.
+- 🛠️ **68 REST Skills Toolkit**: 59 source files across 55 categories, plus 39 advisory design modules, with Batch operations.
 - ⚡ **UnityCLI Support**: Bind UnityCLI to cold-start the bound project — no need to launch Unity Hub.
 - 🔐 **Three-Tier Permission Modes**: Approval / Auto / Bypass with dual approval channels, aligned with Claude Code permission modes.
 - 🤖 **6 Major IDEs Native Support**: Claude Code / Antigravity / Codex / Cursor / OpenCode / Kimi Code — one-click install and use.
@@ -240,7 +240,7 @@ If you're using other tools that support Skills, install according to the Skills
 ---
 
 <details>
-<summary><b>📦 Skills Category Overview (67)</b></summary>
+<summary><b>📦 Skills Category Overview (68)</b></summary>
 
 | Category | Count | Core Functions |
 | :--- | :---: | :--- |
@@ -289,7 +289,7 @@ If you're using other tools that support Skills, install according to the Skills
 | **Model** | 0 | Model import settings/Mesh info/Material mapping/Animation/Skeleton/Batch |
 | **NavMesh** | 1 | Bake/Path calculation/Agent/Obstacle/Sampling/Area cost |
 | **Optimization** | 1 | Texture compression/Mesh compression/Audio compression/Scene analysis/Static flags/LOD/Duplicate materials/Overdraw |
-| **Profiler** | 1 | FPS/Memory/Texture/Mesh/Material/Audio/Rendering stats/Object count/AssetBundle |
+| **Profiler** | 2 | FPS/Memory/Texture/Mesh/Material/Audio/Rendering stats/Object count/AssetBundle |
 | **Scene** | 1 | Multi-scene load/Unload/Activate/Screenshot/Context/Dependency analysis/Report export |
 | **ScriptableObject** | 1 | Create/Read-Write/Serialized-property path write (nested/array/reference)/Batch set/Delete/Find/JSON import-export |
 | **Smart** | 1 | Scene SQL query/Spatial query/Auto layout/Snap to ground/Grid snap/Randomize/Replace |
@@ -345,7 +345,7 @@ Each task temporarily adds assets under `Assets/__UnitySkillsEval/` and the runn
 │   ├── Evaluation~/                # Evaluation set: run_eval.py runner, usk_eval/, pack/ (manifest + 41 tasks)
 │   └── Editor/
 │       ├── Locales/                # Decoupled JSON Localization Assets (en.json, zh-CN.json, ru.json)
-│       ├── Skills/                 # Core Skill Logic (58 *Skills.cs files → 55 SkillCategory categories, 67 Skills)
+│       ├── Skills/                 # Core Skill Logic (59 *Skills.cs files → 55 SkillCategory categories, 68 Skills)
 │       │   ├── SkillsHttpServer.cs # HTTP Server Core (Producer-Consumer)
 │       │   ├── SkillRouter.cs      # Request Routing & Reflection-based Skill Discovery
 │       │   ├── WorkflowManager.cs  # Persistent Workflow (Task/Session/Snapshot)
@@ -353,7 +353,7 @@ Each task temporarily adds assets under `Assets/__UnitySkillsEval/` and the runn
 │       │   ├── GameObjectFinder.cs # Unified GO Finder (name/entityId/instanceId/path)
 │       │   ├── BatchExecutor.cs    # Generic Batch Processing Framework
 │       │   ├── Localization.cs     # Multi-Language Localization Engine
-│       │   └── ...                 # 67 Skills source code
+│       │   └── ...                 # 68 Skills source code
 │       └── UI/                     # UI Toolkit Windows & Controllers
 │           ├── UnitySkillsWindow.{cs,uxml,uss} # Main Dashboard Window
 │           ├── UnityCliWindow.{cs,uxml,uss}    # Unity CLI Configuration Panel

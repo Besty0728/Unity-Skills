@@ -269,6 +269,7 @@
   "project_validate": "检查项目资源并修复场景问题",
   "qframework": "检查和生成 QFramework 代码",
   "qframework_reskit": "配置和构建 QFramework ResKit 资源包",
+  "render_debug": "检查绘制调用和批处理原因",
   "sample": "运行连接和技能示例",
   "scene": "管理场景并导出数据",
   "scene_layout": "排列和对齐场景对象",

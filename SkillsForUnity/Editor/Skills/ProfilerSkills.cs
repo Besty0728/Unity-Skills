@@ -70,8 +70,11 @@ namespace UnitySkills
         [SkillAction("system_memory", "Get memory usage information",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Outputs = new[] { "totalAllocatedMB", "totalReservedMB", "monoUsedSizeMB", "monoHeapSizeMB" })]
+        [SkillAction("capture_window", "Record consecutive profiler frames with CPU, GC and render counters. Report the top CPU markers and allocation sources in the slowest and representative frames.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, LongRunning = true,
+            Params = new[] { "frames" }, Outputs = new[] { "status", "jobId", "kind", "waitUrl" })]
         public static object InspectProfiler(string action,
-            int? limit = null, int topN = 20)
+            int? limit = null, int topN = 20, int frames = 60)
         {
             switch (action?.ToLowerInvariant())
             {
@@ -97,6 +100,8 @@ namespace UnitySkills
                     return ProfilerGetAudioMemory(limit ?? 50);
                 case "system_memory":
                     return DebugSkills.DebugGetMemoryInfo();
+                case "capture_window":
+                    return ProfilerWindowCapture.Start(frames);
                 default:
                     return new { error = $"Unknown profiler action: {action}." };
             }

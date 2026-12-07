@@ -1,6 +1,6 @@
 # Unity Profiler Skills
 
-Instant, read-only snapshots of runtime performance and memory. Parameters come from the schema (`GET /skills/schema?category=Profiler&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+Read runtime performance counters, record consecutive profiler frames, or inspect a local Frame Debugger capture. Get parameters from `GET /skills/schema?category=Profiler&wire=v2`. [REST usage](../../SKILL.md)
 
 ## When to use
 - Checking frame rate, draw calls or batches at this moment
@@ -9,16 +9,19 @@ Instant, read-only snapshots of runtime performance and memory. Parameters come 
 
 ## Rules
 - Every skill is `SemiAuto` and read-only: it runs in every mode without a grant.
-- Snapshots only. For continuous recording use the Unity Profiler window.
+- `capture_window` and `inspect_frame` return jobs. Poll their `waitUrl` for results.
 
 ## Routing
-- Scene-level performance hints → `scene_performance_hints` (`perception` module).
-- Asset or scene optimisation → `optimization` module.
+- Scene-level performance hints → `scene_query:performance_hints`.
+- Asset or scene optimisation → `project_optimize`.
 - Memory overview from the debug side → `profiler:system_memory` (`debug` module).
 
 ## Skills
 
 ### profiler
+
+#### profiler:capture_window
+Record up to 240 consecutive local profiler frames (`frames`, default 60). The result includes per-counter samples and units, unavailable counters, plus CPU markers and GC allocation sources for the slowest frame and the frame closest to the window's average duration. Each list has up to 15 entries. Select Editor or Play Mode in the Profiler target picker if it is connected to a remote player.
 
 #### profiler:stats
 FPS, frame time, rendering counters and memory in one call.
@@ -101,3 +104,8 @@ Loaded AssetBundles.
 **DO NOT** (common hallucinations):
 - `profiler_start`, `profiler_stop` and `profiler_record` do not exist: these skills are snapshots, not recording controls.
 - `profiler_analyze` and `profiler_get_fps` do not exist: use `profiler:stats` for FPS, batches and draw calls, or `profiler:memory_audit` for heap sizes.
+
+### render_debug
+
+#### render_debug:inspect_frame
+Capture one Game View frame on a graphics device with multithreaded rendering. The result groups draw calls by pass, shader and material when Unity exposes them. `batchBreaks` includes Unity's batching break reason and any available object paths. `renderPassCountSource` identifies native render-target events or observed draw-pass transitions. `detailsTruncated` indicates incomplete detail and `drawCallCountIsLowerBound` qualifies incomplete totals. Capture restores the debugger and any Play Mode pause it applied.
