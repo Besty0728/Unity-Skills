@@ -23,6 +23,8 @@ All notable changes to **UnitySkills** will be documented in this file.
 
 ### Fixed
 
+- **性能评测的分配证据** — 零分配断言会在独立 Play Mode 验证中采样原生 Profiler，识别 Unity Mono 线程计数漏报的分配。
+
 - **确认虚拟输入送达** — 输入模拟作业等到 Player 收到虚拟设备事件才报告成功。Game View 焦点阻止事件送达时，作业会提示检查焦点设置。
 
 - **文件导出应用写权限** — 场景依赖分析与报告导出使用不同动作，写报告时应用对应的权限校验。

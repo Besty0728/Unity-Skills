@@ -46,8 +46,9 @@ def SCENARIO(ctx):
                        path=ctx.path("FramePulse"))
     playing = {"kind": "assert", "skill": "editor", "args": {"action": "get_state"},
                "select": "isPlaying", "expected": True}
+    capture = V.read_step("profiler", action="capture_window", frames=24)
     return {"steps": [playing, {"kind": "wait_frames", "frames": 18}, read,
-                      {"kind": "wait_frames", "frames": 12}, read]}
+                      capture, {"kind": "wait_frames", "frames": 12}, read]}
 
 
 def verify_runtime(ctx, card):
@@ -59,7 +60,15 @@ def verify_runtime(ctx, card):
     workload = (good and all(row.get("checksum") == ctx.handles["checksum"] for row in values) and
                 (values[1].get("sampledFrames") or 0) - (values[0].get("sampledFrames") or 0) >= 8)
     card.check("C2", workload, actual={"readback": values, "error": scenario.get("error")})
-    card.check("C3", good and all(row.get("allocatedBytes") == 0 for row in values), actual=values)
+    # Unity's managed per-thread counter can read zero while the native profiler still sees allocations.
+    window = next((step.get("actual") or {} for step in scenario.get("steps") or []
+                   if step.get("skill") == "profiler"), {})
+    cpu = _marker_rows(window, "cpu")
+    allocations = _marker_rows(window, "gcAlloc")
+    measured_zero = window.get("hierarchyFrameCount", 0) >= 20 and bool(cpu) and not allocations
+    card.check("C3", good and measured_zero and all(row.get("allocatedBytes") == 0 for row in values),
+               actual={"readback": values, "profilerFrames": window.get("hierarchyFrameCount"),
+                       "markerObserved": bool(cpu), "markerAllocations": allocations})
 
 
 # Producer:Betsy
