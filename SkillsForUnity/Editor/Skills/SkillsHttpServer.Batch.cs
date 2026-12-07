@@ -940,7 +940,7 @@ namespace UnitySkills
                     return "All-or-nothing execution is a mode, not a flag: use '?mode=transactional' (or body \"mode\":\"transactional\").";
                 case "runasync":
                 case "async":
-                    return "POST /skills/batch is always synchronous — it runs every step in one main-thread job and returns all results. For a long-running background batch use the batch_execute skill's 'runAsync' parameter (POST /skill/batch_execute) and poll job_status / GET /jobs/{id}.";
+                    return "POST /skills/batch is always synchronous — it runs every step in one main-thread job and returns all results. For a long-running background batch use the batch_job:execute skill's 'runAsync' parameter (POST /skill/batch_job:execute) and poll job:status / GET /jobs/{id}.";
                 case "continueonfailure":
                 case "ignoreerrors":
                     return "Did you mean 'continueOnError'?";
@@ -1114,13 +1114,14 @@ namespace UnitySkills
             if (string.Equals(name, "component_invoke_method", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "component_invoke_method_batch", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "component:invoke", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "editor_run_scenario", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "play_scenario:run", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
-            return string.Equals(name, "component", StringComparison.OrdinalIgnoreCase) &&
-                   string.Equals(action, "invoke", StringComparison.OrdinalIgnoreCase);
+            return (string.Equals(name, "component", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(action?.Trim(), "invoke", StringComparison.OrdinalIgnoreCase)) ||
+                   (string.Equals(name, "play_scenario", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(action?.Trim(), "run", StringComparison.OrdinalIgnoreCase));
         }
 
         private static bool RejectTransactionalPrecheck(RequestJob job, JArray steps, bool continueOnError)

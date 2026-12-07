@@ -85,7 +85,7 @@ namespace UnitySkills
             ["time"] = system.time
         };
 
-        /// <summary>The handful of Main values that identify what a system does; the full module comes from particle_get_module.</summary>
+        /// <summary>The handful of Main values that identify what a system does; the full module comes from particle (action='get_module').</summary>
         internal static JObject MainSummary(ParticleBinding binding)
         {
             var summaryFields = new[]

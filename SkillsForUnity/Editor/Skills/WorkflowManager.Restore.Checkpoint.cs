@@ -143,7 +143,7 @@ namespace UnitySkills
             if (!TryResolveRestorePosition(to, callerAgent, out long resolved))
             {
                 var notFound = RestoreRefused(SkillErrorCode.NotFound,
-                    $"Checkpoint or step not found: {to}. Use a c<n> id, an s<n> step, 'last' or a checkpoint label from workflow_list.");
+                    $"Checkpoint or step not found: {to}. Use a c<n> id, an s<n> step, 'last' or a checkpoint label from workflow:list.");
                 notFound.recentCheckpoints = RecentCheckpointNames();
                 return notFound;
             }

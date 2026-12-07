@@ -865,37 +865,57 @@ namespace UnitySkills
                 if (!_outputIndex.TryGetValue(field, out var fieldProducers))
                     continue;
 
-                foreach (var s in fieldProducers)
+                foreach (var skill in fieldProducers)
                 {
-                    // _outputIndex is a complete index over the entire registry, so filtering happens here rather than at build time:
-                    // naming a skill the current profile hides would send the agent down a chain whose first step answers
-                    // SURFACE_EXCLUDED. An excluded producer is skipped entirely -- its RequiresInput fields
-                    // are not enqueued either, because a step that can't run can't be part of the plan.
-                    if (SkillsSurfaceProfile.IsExcluded(s))
+                    if (SkillsSurfaceProfile.IsExcluded(skill))
                         continue;
 
-                    producers.Add(new
+                    if (skill.HasActions)
                     {
-                        skill = s.Name,
-                        description = GetEffectiveDescription(s),
-                        category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
-                        depth,
-                        producesField = field,
-                        outputs = GetEffectiveOutputs(s),
-                        requiresInput = s.RequiresInput
-                    });
-
-                    // Enqueues the RequiresInput fields, for use at the next depth level
-                    if (depth < maxDepth && s.RequiresInput != null)
-                    {
-                        foreach (var req in s.RequiresInput)
+                        foreach (var action in SkillsSurfaceProfile.VisibleActions(skill))
                         {
-                            if (!visited.Contains(req))
+                            if (!ContainsParameter(action.Outputs, field))
+                                continue;
+
+                            producers.Add(new
                             {
-                                visited.Add(req);
-                                queue.Enqueue((req, depth + 1));
-                            }
+                                skill = skill.Name,
+                                action = action.Action,
+                                description = action.Description,
+                                category = skill.Category != SkillCategory.Uncategorized ? skill.Category.ToString() : null,
+                                depth,
+                                producesField = field,
+                                outputs = action.Outputs,
+                                requiresInput = action.RequiresInput
+                            });
+                            EnqueueInputs(action.RequiresInput);
                         }
+                    }
+                    else
+                    {
+                        producers.Add(new
+                        {
+                            skill = skill.Name,
+                            description = GetEffectiveDescription(skill),
+                            category = skill.Category != SkillCategory.Uncategorized ? skill.Category.ToString() : null,
+                            depth,
+                            producesField = field,
+                            outputs = GetEffectiveOutputs(skill),
+                            requiresInput = skill.RequiresInput
+                        });
+                        EnqueueInputs(skill.RequiresInput);
+                    }
+                }
+
+                void EnqueueInputs(string[] inputs)
+                {
+                    if (depth >= maxDepth || inputs == null)
+                        return;
+
+                    foreach (var input in inputs)
+                    {
+                        if (visited.Add(input))
+                            queue.Enqueue((input, depth + 1));
                     }
                 }
             }

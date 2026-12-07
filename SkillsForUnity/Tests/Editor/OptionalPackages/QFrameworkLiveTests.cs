@@ -14,7 +14,7 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class QFrameworkSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "qframework_get_uikit_settings";
+        protected override string ProbeSkill => "qframework:uikit_settings";
 
         private JObject _originalUIKitSettings;
         private JObject _originalResKitOptions;
@@ -23,9 +23,9 @@ namespace UnitySkills.Tests.OptionalPackages
         [SetUp]
         public void CaptureQFrameworkSettings()
         {
-            _originalUIKitSettings = Ok(Run("qframework_get_uikit_settings", new JObject()));
-            _originalResKitOptions = Ok(Run("qframework_get_reskit_build_options", new JObject()));
-            _originalEditorLocale = Ok(Run("qframework_get_status", new JObject()))["editorLocaleIsCN"].Value<bool>();
+            _originalUIKitSettings = Ok(Run("qframework", new JObject { ["action"] = "uikit_settings" }));
+            _originalResKitOptions = Ok(Run("qframework_reskit", new JObject { ["action"] = "options" }));
+            _originalEditorLocale = Ok(Run("qframework", new JObject { ["action"] = "check" }))["editorLocaleIsCN"].Value<bool>();
         }
 
         [TearDown]
@@ -33,26 +33,26 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             // Values are re-extracted as plain strings/bools (not the original JToken instances) so restoring
             // never fights Json.NET over a token that already belongs to the captured JObject.
-            Run("qframework_set_uikit_settings", new JObject
-            {
+            Run("qframework", new JObject
+            { ["action"] = "set_uikit_settings",
                 ["namespaceName"] = _originalUIKitSettings["namespaceName"]?.ToString(),
                 ["uiScriptDir"] = _originalUIKitSettings["uiScriptDir"]?.ToString(),
                 ["uiPrefabDir"] = _originalUIKitSettings["uiPrefabDir"]?.ToString(),
                 ["assemblyNamesToSearch"] = _originalUIKitSettings["assemblyNamesToSearch"]?.ToString(Formatting.None),
             });
-            Run("qframework_set_reskit_build_options", new JObject
-            {
+            Run("qframework_reskit", new JObject
+            { ["action"] = "set_options",
                 ["simulationMode"] = _originalResKitOptions["simulationMode"]?.Value<bool>(),
                 ["appendHash"] = _originalResKitOptions["appendHash"]?.Value<bool>(),
                 ["autoGenerateClass"] = _originalResKitOptions["autoGenerateClass"]?.Value<bool>(),
             });
-            Run("qframework_set_editor_locale", new JObject { ["isCN"] = _originalEditorLocale });
+            Run("qframework", new JObject { ["action"] = "set_editor_locale", ["isCN"] = _originalEditorLocale });
         }
 
         [Test]
         public void GetStatus_ReportsToolkitsInstalled()
         {
-            var status = Ok(Run("qframework_get_status", new JObject()));
+            var status = Ok(Run("qframework", new JObject { ["action"] = "check" }));
             Assert.That(status["installed"]?.Value<bool>(), Is.True, status.ToString());
             Assert.That(status["installKind"]?.ToString(), Is.EqualTo("toolkits"), status.ToString());
         }
@@ -60,8 +60,8 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void SetUIKitSettings_RoundTripsAndReadsBack()
         {
-            var result = Ok(Run("qframework_set_uikit_settings", new JObject
-            {
+            var result = Ok(Run("qframework", new JObject
+            { ["action"] = "set_uikit_settings",
                 ["namespaceName"] = "R6OptProbe.Generated",
                 ["uiScriptDir"] = "/R6Scripts/UI",
                 ["uiPrefabDir"] = "/R6Art/UIPrefab",
@@ -73,7 +73,7 @@ namespace UnitySkills.Tests.OptionalPackages
             }), result.ToString());
             Assert.That(result["namespaceName"]?.ToString(), Is.EqualTo("R6OptProbe.Generated"));
 
-            var readBack = Ok(Run("qframework_get_uikit_settings", new JObject()));
+            var readBack = Ok(Run("qframework", new JObject { ["action"] = "uikit_settings" }));
             Assert.That(readBack["namespaceName"]?.ToString(), Is.EqualTo("R6OptProbe.Generated"), readBack.ToString());
             Assert.That(readBack["uiScriptDir"]?.ToString(), Is.EqualTo("/R6Scripts/UI"));
             Assert.That(readBack["uiPrefabDir"]?.ToString(), Is.EqualTo("/R6Art/UIPrefab"));
@@ -83,10 +83,10 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void SetUIKitSettings_PartialUpdate_OnlyChangesRequestedField()
         {
-            var result = Ok(Run("qframework_set_uikit_settings", new JObject { ["namespaceName"] = "R6OnlyNamespace" }));
+            var result = Ok(Run("qframework", new JObject { ["action"] = "set_uikit_settings", ["namespaceName"] = "R6OnlyNamespace" }));
             Assert.That(result["changed"]?.Values<string>(), Is.EquivalentTo(new[] { "namespaceName" }), result.ToString());
 
-            var after = Ok(Run("qframework_get_uikit_settings", new JObject()));
+            var after = Ok(Run("qframework", new JObject { ["action"] = "uikit_settings" }));
             Assert.That(after["namespaceName"]?.ToString(), Is.EqualTo("R6OnlyNamespace"));
             Assert.That(after["uiScriptDir"]?.ToString(), Is.EqualTo(_originalUIKitSettings["uiScriptDir"]?.ToString()));
             Assert.That(after["uiPrefabDir"]?.ToString(), Is.EqualTo(_originalUIKitSettings["uiPrefabDir"]?.ToString()));
@@ -95,12 +95,12 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void SetUIKitSettings_MalformedAssemblyNamesJson_IsRejected()
         {
-            var result = Run("qframework_set_uikit_settings", new JObject { ["assemblyNamesToSearch"] = "not-json" });
+            var result = Run("qframework", new JObject { ["action"] = "set_uikit_settings", ["assemblyNamesToSearch"] = "not-json" });
             Assert.That(result["status"]?.ToString(), Is.EqualTo("error"), result.ToString());
             Assert.That(result["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), result.ToString());
             Assert.That(result["error"]?.ToString(), Does.Contain("assemblyNamesToSearch"));
 
-            var after = Ok(Run("qframework_get_uikit_settings", new JObject()));
+            var after = Ok(Run("qframework", new JObject { ["action"] = "uikit_settings" }));
             Assert.That(after["namespaceName"]?.ToString(), Is.EqualTo(_originalUIKitSettings["namespaceName"]?.ToString()),
                 "Malformed JSON must be rejected before any field is written.");
         }
@@ -112,8 +112,8 @@ namespace UnitySkills.Tests.OptionalPackages
             bool newAppend = !_originalResKitOptions["appendHash"].Value<bool>();
             bool newAuto = !_originalResKitOptions["autoGenerateClass"].Value<bool>();
 
-            var result = Ok(Run("qframework_set_reskit_build_options", new JObject
-            {
+            var result = Ok(Run("qframework_reskit", new JObject
+            { ["action"] = "set_options",
                 ["simulationMode"] = newSim, ["appendHash"] = newAppend, ["autoGenerateClass"] = newAuto,
             }));
             Assert.That(result["changed"]?.Values<string>(), Is.EquivalentTo(new[]
@@ -124,7 +124,7 @@ namespace UnitySkills.Tests.OptionalPackages
             Assert.That(result["appendHash"]?.Value<bool>(), Is.EqualTo(newAppend));
             Assert.That(result["autoGenerateClass"]?.Value<bool>(), Is.EqualTo(newAuto));
 
-            var after = Ok(Run("qframework_get_reskit_build_options", new JObject()));
+            var after = Ok(Run("qframework_reskit", new JObject { ["action"] = "options" }));
             Assert.That(after["simulationMode"]?.Value<bool>(), Is.EqualTo(newSim));
             Assert.That(after["appendHash"]?.Value<bool>(), Is.EqualTo(newAppend));
             Assert.That(after["autoGenerateClass"]?.Value<bool>(), Is.EqualTo(newAuto));
@@ -135,14 +135,14 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             bool flipped = !_originalEditorLocale;
 
-            var result = Ok(Run("qframework_set_editor_locale", new JObject { ["isCN"] = flipped }));
+            var result = Ok(Run("qframework", new JObject { ["action"] = "set_editor_locale", ["isCN"] = flipped }));
             Assert.That(result["changed"]?.Value<bool>(), Is.True, result.ToString());
             Assert.That(result["isCN"]?.Value<bool>(), Is.EqualTo(flipped), result.ToString());
 
-            var afterStatus = Ok(Run("qframework_get_status", new JObject()));
+            var afterStatus = Ok(Run("qframework", new JObject { ["action"] = "check" }));
             Assert.That(afterStatus["editorLocaleIsCN"]?.Value<bool>(), Is.EqualTo(flipped), afterStatus.ToString());
 
-            var noOp = Ok(Run("qframework_set_editor_locale", new JObject { ["isCN"] = flipped }));
+            var noOp = Ok(Run("qframework", new JObject { ["action"] = "set_editor_locale", ["isCN"] = flipped }));
             Assert.That(noOp["changed"]?.Value<bool>(), Is.False, "Setting the same value again must be a no-op.");
         }
 
@@ -151,8 +151,8 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             EnsureProbeFolder();
 
-            var result = Ok(Run("qframework_preview_architecture_code", new JObject
-            {
+            var result = Ok(Run("qframework", new JObject
+            { ["action"] = "preview_code",
                 ["codeType"] = "Model", ["inputName"] = "R6TestModel", ["namespaceName"] = "R6OptProbe", ["outputRoot"] = ProbeFolder,
             }));
             Assert.That(result["isValid"]?.Value<bool>(), Is.True, result.ToString());

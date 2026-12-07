@@ -6,7 +6,7 @@ type: reference
 
 # DOTween Pitfalls
 
-Sub-doc of [dotween-design](./MODULE.md). Every item is a real production bug. Format: ❌ wrong → ✅ right, with WHY.
+Sub-doc of [dotween-design](MODULE.md). Every item is a real production bug. Format: ❌ wrong → ✅ right, with WHY.
 
 ---
 
@@ -330,13 +330,13 @@ Most callbacks are `TweenCallback` (no args). Some (`OnWaypointChange`, `OnTarge
 
 ### 22. Addressables-instantiated tween target + bundle release race
 
-Covered in [INTEGRATION.md](./INTEGRATION.md). Always `SetLink` or await tween before `Addressables.ReleaseInstance`.
+Covered in [INTEGRATION.md](INTEGRATION.md). Always `SetLink` or await tween before `Addressables.ReleaseInstance`.
 
 ---
 
 ### 23. Netcode — tween state diverges across clients
 
-Covered in [INTEGRATION.md](./INTEGRATION.md). Use `UpdateType.Manual` driven by server tick, or reconstruct tween on each client from synced parameters.
+Covered in [INTEGRATION.md](INTEGRATION.md). Use `UpdateType.Manual` driven by server tick, or reconstruct tween on each client from synced parameters.
 
 ---
 

@@ -91,7 +91,7 @@ namespace UnitySkills
             }
         }
 
-        /// <summary>The wire value reported on /health, /permission/status and unity_diagnose.</summary>
+        /// <summary>The wire value reported on /health, /permission/status and debug:diagnose.</summary>
         public static string CurrentWire => ToWire(Current);
 
         public static string ToWire(DryRunPolicy policy)

@@ -162,7 +162,7 @@ namespace UnitySkills.Tests.Core
         {
             var assetPath = CreateBoolProbeAsset();
 
-            var json = ToJson(ScriptableObjectSkills.ScriptableObjectSetBatch(assetPath, "{\"flag\":\"treu\",\"count\":\"4\"}"));
+            var json = ToJson(ScriptableObjectSkills.ManageScriptableObject("set", assetPath: assetPath, fields: "{\"flag\":\"treu\",\"count\":\"4\"}"));
 
             Assert.That(json["failed"]?.Value<int>(), Is.EqualTo(1), json.ToString(Formatting.None));
             Assert.That(json["fieldsSet"]?.Value<int>(), Is.EqualTo(1), "The other key is still set.");
@@ -178,7 +178,7 @@ namespace UnitySkills.Tests.Core
         {
             var assetPath = CreateBoolProbeAsset();
 
-            var json = ToJson(ScriptableObjectSkills.ScriptableObjectSetBatch(assetPath, "{\"flag\":"));
+            var json = ToJson(ScriptableObjectSkills.ManageScriptableObject("set", assetPath: assetPath, fields: "{\"flag\":"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), json.ToString(Formatting.None));
             Assert.That(json["parameter"]?.ToString(), Is.EqualTo("fields"));
@@ -189,7 +189,7 @@ namespace UnitySkills.Tests.Core
         {
             var assetPath = CreateBoolProbeAsset();
 
-            var json = ToJson(ScriptableObjectSkills.ScriptableObjectSet(assetPath, "flag", "enabled"));
+            var json = ToJson(ScriptableObjectSkills.ManageScriptableObject("set", assetPath: assetPath, fieldName: "flag", value: "enabled"));
 
             Assert.That(json["error"]?.ToString(), Does.StartWith("Invalid value"), json.ToString(Formatting.None));
             Assert.That(AssetDatabase.LoadAssetAtPath<BoolProbeAsset>(assetPath).flag, Is.True);

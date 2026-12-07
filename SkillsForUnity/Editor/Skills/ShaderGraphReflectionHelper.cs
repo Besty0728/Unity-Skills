@@ -156,7 +156,7 @@ namespace UnitySkills
             {
                 if (!TryResolveTemplateFilePath(templateNameOrPath, out var resolvedTemplateFilePath))
                 {
-                    error = $"Template not found: {templateNameOrPath}. Call shadergraph_list_templates for valid names.";
+                    error = $"Template not found: {templateNameOrPath}. Call shadergraph:inspect for valid names.";
                     return null;
                 }
 
@@ -179,7 +179,7 @@ namespace UnitySkills
 
             if (templates.Length == 0)
             {
-                error = $"Template '{templateNameOrPath}' not found. Call shadergraph_list_templates for valid names.";
+                error = $"Template '{templateNameOrPath}' not found. Call shadergraph:inspect for valid names.";
                 return null;
             }
 
@@ -842,7 +842,7 @@ namespace UnitySkills
             var descriptor = ShaderGraphNodeRegistry.Find(nodeType);
             if (descriptor == null)
             {
-                error = $"Unsupported nodeType '{nodeType}'. Use shadergraph_list_supported_nodes to inspect supported values.";
+                error = $"Unsupported nodeType '{nodeType}'. Use shadergraph:inspect to inspect supported values.";
                 return false;
             }
 
@@ -891,7 +891,7 @@ namespace UnitySkills
             var node = FindGraphNode(graph, nodeId);
             if (node == null)
             {
-                error = $"Node '{nodeId}' was not found. Node IDs come from shadergraph_get_structure; re-read it after topology edits.";
+                error = $"Node '{nodeId}' was not found. Node IDs come from shadergraph:inspect; re-read it after topology edits.";
                 return false;
             }
 

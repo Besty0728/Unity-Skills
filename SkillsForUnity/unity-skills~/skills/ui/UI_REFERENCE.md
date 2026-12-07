@@ -1,129 +1,83 @@
 # UGUI Reference
 
-Extended UGUI examples and element and property details. The entry [MODULE.md](MODULE.md) keeps routing and core rules; per-skill parameters are in `reference/<skill_name>.md`.
+Extended UGUI examples and element and property details for the unified `ui` skill. The entry [MODULE.md](MODULE.md) keeps routing, action summary, and core rules; exact per-action parameters come from `GET /skills/schema?names=ui&action=<act>&wire=v2`.
 
 ## Efficient Menu Example
 
 ```
-curl -s "http://localhost:<port>/skill/ui_create_canvas?expectProject=<project>" -d '{"name":"MainMenu"}'
-curl -s "http://localhost:<port>/skill/ui_create_panel?expectProject=<project>" -d '{"name":"MenuPanel","parent":"MainMenu","a":0.65}'
-curl -s "http://localhost:<port>/skill/ui_set_rect?expectProject=<project>" -d '{"name":"MenuPanel","width":300,"height":200}'
-curl -s "http://localhost:<port>/skill/ui_create_batch?expectProject=<project>" -d '{"items":"[{\"type\":\"Button\",\"name\":\"StartBtn\",\"parent\":\"MenuPanel\",\"text\":\"Start\",\"width\":220,\"height\":44},{\"type\":\"Button\",\"name\":\"QuitBtn\",\"parent\":\"MenuPanel\",\"text\":\"Quit\",\"width\":220,\"height\":44}]"}'
-curl -s "http://localhost:<port>/skill/ui_layout_children?expectProject=<project>" -d '{"name":"MenuPanel","layoutType":"Vertical","spacing":12}'
+curl -s "http://localhost:<port>/skill/ui?expectProject=<project>" -d '{"action":"create","type":"canvas","name":"MainMenu"}'
+curl -s "http://localhost:<port>/skill/ui?expectProject=<project>" -d '{"action":"create","type":"panel","name":"MenuPanel","parent":"MainMenu","a":0.65}'
+curl -s "http://localhost:<port>/skill/ui?expectProject=<project>" -d '{"action":"set_layout","name":"MenuPanel","preset":"MiddleCenter","width":300,"height":200,"layoutType":"Vertical","spacing":12}'
+curl -s "http://localhost:<port>/skill/ui?expectProject=<project>" -d '{"action":"create","items":"[{\"type\":\"button\",\"name\":\"StartBtn\",\"parent\":\"MenuPanel\",\"text\":\"Start\",\"width\":220,\"height\":44},{\"type\":\"button\",\"name\":\"QuitBtn\",\"parent\":\"MenuPanel\",\"text\":\"Quit\",\"width\":220,\"height\":44}]"}'
 ```
 
 ## TextMeshPro Support
 
-UI creation auto-detects TextMeshPro:
-- With TMP installed: uses `TextMeshProUGUI`
-- Without TMP: falls back to legacy `UnityEngine.UI.Text`
+UI creation and `configure` auto-detect TextMeshPro:
+- With TMP installed: uses `TextMeshProUGUI`, `TMP_InputField`, and `TMP_Dropdown`
+- Without TMP: falls back to legacy `UnityEngine.UI.Text`, `InputField`, and `Dropdown`
 
-## Extended Create Skills
+## Extended Create Types (`action:"create"`)
 
-### Dropdown
-
-| Parameter | Description |
-|-----------|-------------|
-| `name` | Dropdown name |
-| `parent` | Parent object |
-| `options` | Comma-separated options |
-| `width/height` | Rect size |
-
-### ScrollView
+### Dropdown (`type:"dropdown"`)
 
 | Parameter | Description |
 |-----------|-------------|
-| `name` | ScrollView name |
-| `parent` | Parent object |
-| `width/height` | Size |
-| `horizontal` | Enable horizontal scroll |
-| `vertical` | Enable vertical scroll |
-| `movementType` | `Unrestricted`, `Elastic`, `Clamped` |
+| `name` | Dropdown name (default `"Dropdown"`) |
+| `parent` / `parentEntityId` | Parent object |
+| `options` | Comma-separated options (default `"Option A, Option B, Option C"`) |
+| `width` / `height` | Rect size (default `160` x `30`) |
 
-### RawImage
+### ScrollView (`type:"scrollview"`)
 
 | Parameter | Description |
 |-----------|-------------|
-| `name` | Element name |
-| `parent` | Parent object |
-| `texturePath` | Texture asset path |
-| `width/height` | Size |
+| `name` | ScrollView name (default `"ScrollView"`) |
+| `parent` / `parentEntityId` | Parent object |
+| `width` / `height` | Size (default `300` x `200`) |
+| `horizontal` / `vertical` | Scroll axes (default `false` / `true`) |
+| `movementType` | `Unrestricted`, `Elastic` (default), or `Clamped` |
 
-### Scrollbar
+### RawImage (`type:"rawimage"`)
 
 | Parameter | Description |
 |-----------|-------------|
-| `name` | Element name |
-| `parent` | Parent object |
-| `direction` | `LeftToRight`, `RightToLeft`, `BottomToTop`, `TopToBottom` |
-| `value` | Initial value |
-| `size` | Handle size |
+| `name` | Element name (default `"RawImage"`) |
+| `parent` / `parentEntityId` | Parent object |
+| `texturePath` | Texture asset path (fails before creation if missing) |
+| `width` / `height` | Size (default `100` x `100`) |
+
+### Scrollbar (`type:"scrollbar"`)
+
+| Parameter | Description |
+|-----------|-------------|
+| `name` | Element name (default `"Scrollbar"`) |
+| `parent` / `parentEntityId` | Parent object |
+| `direction` | `LeftToRight`, `RightToLeft`, `BottomToTop` (default), or `TopToBottom` |
+| `value` | Initial value (default `0`) |
+| `size` | Handle size (default `0.2`) |
 | `numberOfSteps` | `0` for continuous |
 
-## Property Skills
+## Layout & Visual Components (`action:"add_layout"`)
 
-**ui_set_image**
+- **LayoutElement** (`kind:"layoutElement"`): `minWidth`, `minHeight`, `preferredWidth`, `preferredHeight`, `flexibleWidth`, `flexibleHeight`, `ignoreLayout`, `layoutPriority`
+- **CanvasGroup** (`kind:"canvasGroup"`): `alpha` (0–1), `interactable`, `blocksRaycasts`, `ignoreParentGroups`
+- **Mask / RectMask2D** (`kind:"mask"` or `"rectMask2D"`): `maskType` (`Mask` or `RectMask2D`), `showMaskGraphic`
+- **Outline / Shadow** (`kind:"outline"` or `"shadow"`): `effectType` (`Outline` or `Shadow`), `r/g/b/a`, `distanceX`, `distanceY`, `useGraphicAlpha`
+- **LayoutGroup** (`kind:"vertical"` / `"horizontal"` / `"grid"`): `spacing`, `paddingLeft/Right/Top/Bottom`, `gridColumns`, `cellSizeX/Y`, `childAlignment`, `controlChildWidth/Height`, `childForceExpandWidth/Height`
 
-Useful fields:
-- `type`: `Simple`, `Sliced`, `Tiled`, `Filled`
-- `fillMethod`: `Radial360`, `Radial180`, `Radial90`, `Horizontal`, `Vertical`
-- `fillAmount`
-- `fillClockwise`
-- `preserveAspect`
-- `spritePath`
+## Property Configuration (`action:"configure"`)
 
-**ui_add_layout_element**
+- **Text**: `text` (auto-detects TMP or legacy `Text`)
+- **Image**: `type` (`Simple`, `Sliced`, `Tiled`, `Filled`), `fillMethod` (`Horizontal`, `Vertical`, `Radial90`, `Radial180`, `Radial360`), `fillAmount`, `fillClockwise`, `fillOrigin`, `preserveAspect`, `spritePath`, `pixelsPerUnitMultiplier`
+- **Selectable**: `transition` (`None`, `ColorTint`, `SpriteSwap`, `Animation`), `interactable`, `navigationMode` (`None`, `Horizontal`, `Vertical`, `Automatic`, `Explicit`), `normalR/G/B/A`, `highlightedR/G/B/A`, `pressedR/G/B/A`, `disabledR/G/B/A`, `colorMultiplier`, `fadeDuration`
+- **RectTransform**: `preset`, `setPivot`, `setPosition`, `anchorMinX/Y`, `anchorMaxX/Y`, `pivotX/Y`, `anchoredPosX/Y/Z`, `sizeDeltaX/Y`, `offsetMinX/Y`, `offsetMaxX/Y`, `localPosX/Y/Z`, `localRotX/Y/Z`, `localScaleX/Y/Z`, `width`, `height`
 
-Useful fields:
-- `minWidth`, `minHeight`
-- `preferredWidth`, `preferredHeight`
-- `flexibleWidth`, `flexibleHeight`
-- `ignoreLayout`
-- `layoutPriority`
-
-**ui_add_canvas_group**
-
-Useful fields:
-- `alpha`
-- `interactable`
-- `blocksRaycasts`
-- `ignoreParentGroups`
-
-**ui_add_mask**
-
-Useful fields:
-- `maskType`: `Mask` or `RectMask2D`
-- `showMaskGraphic`
-
-**ui_add_outline**
-
-Useful fields:
-- `effectType`: `Shadow` or `Outline` (case-insensitive); any other value is rejected
-- `r/g/b/a`
-- `distanceX`, `distanceY`
-- `useGraphicAlpha`
-
-**ui_configure_selectable**
-
-Useful fields:
-- `transition`
-- `interactable`
-- `navigationMode`
-- `normalR/G/B/A`
-- `highlightedR/G/B/A`
-- `pressedR/G/B/A`
-- `disabledR/G/B/A`
-- `colorMultiplier`
-- `fadeDuration`
-
-Each of the four ColorBlock states takes an optional alpha (`normalA`, `highlightedA`, `pressedA`, `disabledA`) alongside its RGB channels — useful for a `disabledA` fade without restating the colour. **Every channel is independent and omitting one keeps the block's current value**, so `pressedA=0.5` alone dims the pressed state and leaves its hue untouched; you never have to resend all four numbers to change one.
-
-Any single channel is enough to trigger the write. (Earlier versions tested only the four `*R` channels, so a call passing nothing but `normalG` was silently dropped along with the rest of the block — if you remember working around that, the workaround is no longer needed.) `transition` and `navigationMode` are parsed before anything is applied: an unknown value rejects the whole call with `SEMANTIC_INVALID` + `validValues` rather than committing the colours from the same call.
+Each of the four ColorBlock states accepts independent 0–1 RGBA channels (`normalA`, `highlightedA`, `pressedA`, `disabledA`). Omitted channels keep their current value, so `pressedA:0.5` dims the pressed state without altering its hue. All enums (`transition`, `navigationMode`, `type`, `fillMethod`, `preset`) and asset paths (`spritePath`) are validated before the first write; a rejected call leaves every property untouched.
 
 ## Best Practices
 
-1. Create the Canvas before child controls.
-2. Use panels to separate logical UI groups.
-3. Use meaningful names for later scripting access.
-4. Prefer layout groups and anchors over manual pixel nudging when building reusable UI.
-5. For 3D or VR-facing UI, convert the Canvas after creation rather than hand-building a world-space hierarchy from scratch.
+1. Create the Canvas before child controls, and group related controls in panels.
+2. Use `action:"create"` with `items` when spawning multiple controls, and `action:"configure"` with `items` for bulk RectTransform updates.
+3. Prefer `set_layout` (`layoutType` and `preset`) over manual pixel nudging for reusable responsive screens.
+4. For 3D or VR-facing UI, build the Canvas first and convert it for XR rather than hand-wiring a world-space hierarchy from scratch.

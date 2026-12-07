@@ -12,7 +12,7 @@ namespace UnitySkills
         internal const int FindAllMaxLimit = 500;
         internal const int MaxBatchItems = 100;
 
-        // ===================== particle_get_capabilities =====================
+        // ===================== particle:capabilities =====================
 
         internal static object CapabilitiesCore(string module)
         {
@@ -26,7 +26,7 @@ namespace UnitySkills
                 {
                     return Error(CodeSemantic, Codec.UnknownKeyMessage(wanted, "module", registry.Modules.Select(candidate => candidate.Id)),
                         parameter: "module",
-                        fixes: new object[] { Fix("fix_param", "particle_get_capabilities", "Omit module to list every module, or pass one of the listed ids.") });
+                        fixes: new object[] { Fix("fix_param", "particle", "Omit module to list every module, or pass one of the listed ids.", new { action = "capabilities" }) });
                 }
                 modules = new[] { match };
             }
@@ -184,14 +184,14 @@ namespace UnitySkills
 
         private static object DescribePayloads() => new Dictionary<string, object>
         {
-            ["particle_configure.configJson"] = "{\"schemaVersion\": 1, \"system\"?: {field: value}, \"modules\"?: {moduleId: {field: value}}} (at least one field)",
-            ["particle_create.configJson"] = "same shape as particle_configure, optional; may be empty",
-            ["particle_add_system.configJson"] = "same shape as particle_configure, optional; may be empty",
-            ["particle_set_renderer.configJson"] = "{\"schemaVersion\": 1, \"renderer\": {field: value}} (at least one field)",
-            ["particle_set_bursts.burstsJson"] = "[Burst, ...] the complete list, at most " + MaxBursts + "; [] clears it",
-            ["particle_set_sub_emitters.subEmittersJson"] = "[SubEmitter, ...] the complete list, at most " + MaxSubEmitters + "; [] clears it",
-            ["particle_analyze.thresholdsJson"] = "{maxParticlesPerSystem?, totalMaxParticles?, maxSystems?, maxLights? (integers >= 1), minStartSize?, maxStartSize?, minStartLifetime?, maxStartLifetime?, maxEmissionRate? (numbers > 0)}; omitted keys keep their defaults",
-            ["batchItems"] = "items is a JSON array of objects carrying each single skill's parameters; unknown item keys are rejected"
+            ["particle:configure.configJson"] = "{\"schemaVersion\": 1, \"system\"?: {field: value}, \"modules\"?: {moduleId: {field: value}}} (at least one field)",
+            ["particle:create.configJson"] = "same shape as particle:configure, optional; may be empty",
+            ["particle:add_system.configJson"] = "same shape as particle:configure, optional; may be empty",
+            ["particle:set_renderer.configJson"] = "{\"schemaVersion\": 1, \"renderer\": {field: value}} (at least one field)",
+            ["particle:set_bursts.burstsJson"] = "[Burst, ...] the complete list, at most " + MaxBursts + "; [] clears it",
+            ["particle:set_sub_emitters.subEmittersJson"] = "[SubEmitter, ...] the complete list, at most " + MaxSubEmitters + "; [] clears it",
+            ["particle:analyze.thresholdsJson"] = "{maxParticlesPerSystem?, totalMaxParticles?, maxSystems?, maxLights? (integers >= 1), minStartSize?, maxStartSize?, minStartLifetime?, maxStartLifetime?, maxEmissionRate? (numbers > 0)}; omitted keys keep their defaults",
+            ["batchItems"] = "items is a JSON array of objects carrying each action's parameters; unknown item keys are rejected"
         };
 
         private static object DescribeValueTypes() => new Dictionary<string, object>
@@ -228,7 +228,7 @@ namespace UnitySkills
             ["SubEmitter"] = "{\"system\": {entityId|name|path|instanceId} of a ParticleSystem in the parent's scene (or a path/name string), \"type\": Birth|Collision|Death|Trigger|Manual, \"properties\"?: [InheritColor|InheritSize|InheritRotation|InheritLifetime|InheritDuration] ([] inherits nothing), \"emitProbability\"?: 1 (0-1)}; readback adds missing:true for a broken reference"
         };
 
-        // ===================== particle_find_all =====================
+        // ===================== particle:find =====================
 
         internal static object FindAllCore(Locator root, bool includeInactive, int limit, int offset)
         {
@@ -298,7 +298,7 @@ namespace UnitySkills
             };
         }
 
-        // ===================== particle_get_info / _batch =====================
+        // ===================== particle:get_info (single and items batch) =====================
 
         internal static object GetInfoCore(Locator locator, bool includeModules)
         {
@@ -343,13 +343,13 @@ namespace UnitySkills
                 ["modules"] = modules,
                 ["renderer"] = renderer,
                 ["burstCount"] = binding.System.emission.burstCount,
-                ["detail"] = includeModules ? "full" : "summary; pass includeModules=true or use particle_get_module for every field"
+                ["detail"] = includeModules ? "full" : "summary; pass includeModules=true or use particle (action='get_module') for every field"
             };
         }
 
         internal static object GetInfoBatchCore(string items)
         {
-            return ParticleSkills.RunBatch<BatchParticleInfoItem>(items, "particle_get_info_batch", BatchItemKeys.Info, atomic: false,
+            return ParticleSkills.RunBatch<BatchParticleInfoItem>(items, "particle:get_info", BatchItemKeys.Info, atomic: false,
                 prepare: (item, prep) =>
                 {
                     prep.Target = item.Locator.Describe();
@@ -358,7 +358,7 @@ namespace UnitySkills
                 describe: item => item.Locator.Describe());
         }
 
-        // ===================== particle_get_module / renderer / bursts =====================
+        // ===================== particle:get_module / get_renderer / get_bursts =====================
 
         internal static object GetModuleCore(Locator locator, string moduleId)
         {

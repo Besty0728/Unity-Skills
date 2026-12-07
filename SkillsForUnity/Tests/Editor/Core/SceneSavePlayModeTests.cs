@@ -46,7 +46,9 @@ namespace UnitySkills.Tests.Core
             var json = ToJson(SceneSkills.SceneSave(scenePath));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), json.ToString(Formatting.None));
-            Assert.That(json["suggestedFixes"]?[0]?["skill"]?.ToString(), Is.EqualTo("editor_stop"), json.ToString(Formatting.None));
+            Assert.That(json["suggestedFixes"]?[0]?["skill"]?.ToString(), Is.EqualTo("editor"), json.ToString(Formatting.None));
+            Assert.That(json["suggestedFixes"]?[0]?["args"]?["action"]?.ToString(), Is.EqualTo("stop"));
+            Assert.That(SkillRouter.HasSkill(json["suggestedFixes"]?[0]?["skill"]?.ToString()), Is.True);
             Assert.That(File.Exists(scenePath), Is.False);
             Assert.That(AssetDatabase.IsValidFolder(TempRoot), Is.False);
         }
@@ -59,7 +61,9 @@ namespace UnitySkills.Tests.Core
             var json = ToJson(SceneSkills.SceneUnload("AnyScene"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), json.ToString(Formatting.None));
-            Assert.That(json["suggestedFixes"]?[0]?["skill"]?.ToString(), Is.EqualTo("editor_stop"), json.ToString(Formatting.None));
+            Assert.That(json["suggestedFixes"]?[0]?["skill"]?.ToString(), Is.EqualTo("editor"), json.ToString(Formatting.None));
+            Assert.That(json["suggestedFixes"]?[0]?["args"]?["action"]?.ToString(), Is.EqualTo("stop"));
+            Assert.That(SkillRouter.HasSkill(json["suggestedFixes"]?[0]?["skill"]?.ToString()), Is.True);
         }
 
         // ---------- helpers ----------

@@ -139,7 +139,7 @@ namespace UnitySkills
             errorCode = "MISSING_PACKAGE",
             requiredPackage = RequiredPackageDisplay,
             docs = DocsUrl,
-            hint = "Call qframework_get_status first — it is the only skill in this module that works without QFramework installed."
+            hint = "Call qframework:check first — it is the only skill in this module that works without QFramework installed."
         };
 
         private static bool TryParseCodeType(Type enumType, string value, out object parsed, out object error)
@@ -154,7 +154,7 @@ namespace UnitySkills
                     error = $"Unknown codeType '{value}'.",
                     errorCode = "SEMANTIC_INVALID",
                     available = names,
-                    hint = "Use qframework_list_architecture_code_types to see the available values."
+                    hint = "Use qframework:list_code_types to see the available values."
                 };
                 return false;
             }
@@ -331,13 +331,154 @@ namespace UnitySkills
         // A. Environment (1 skill) -- qframework_get_status also works when the package is missing
         // ==================================================================================
 
-        [UnitySkill("qframework_get_status",
-            "Report QFramework installation status — install kind (Toolkits vs single-file core-only vs none), detected assemblies, package version, editor locale (LocaleKitEditor.IsCN), and ResKit simulation mode. Runs with or without QFramework installed — call this first.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Query,
-            Tags = new[] { "qframework", "status", "installed", "check", "environment" },
-            Outputs = new[] { "installed", "installKind", "assemblies", "version", "editorLocaleIsCN", "simulationMode" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("qframework", "Inspect installed QFramework code, generate architecture and UI scripts, and configure UIKit.",
+            Category = SkillCategory.QFramework, Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify,
+            Tags = new[] { "qframework", "architecture", "uikit", "codegen" })]
+        [SkillAction("check", "Report QFramework installation status — install kind (Toolkits vs single-file core-only vs none), detected assemblies, package version, editor locale (LocaleKitEditor.IsCN), and ResKit simulation mode. Runs with or without QFramework installed — call this first.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "installed", "installKind", "assemblies", "version", "editorLocaleIsCN", "simulationMode" })]
+        [SkillAction("list_code_types", "List QFramework ArchitectureCodeType values (Architecture/System/Model/Command/Utility/Query) with whether each supports interface generation and its Architecture registration method name.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "types" })]
+        [SkillAction("preview_code", "Preview the QFramework architecture-layer code (Architecture/System/Model/Command/Utility/Query) that ArchitectureCodeGenerator.CreatePreview would generate for a name, without writing any file.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "codeType", "inputName", "namespaceName", "outputRoot", "generateInterface" },
+            RequiredParams = new[] { "codeType", "inputName", "namespaceName", "outputRoot" },
+            Outputs = new[] { "isValid", "error", "codeType", "className", "namespaceName", "assetPath", "code" })]
+        [SkillAction("codegen_layer", "Generate QFramework architecture-layer code (Architecture/System/Model/Command/Utility/Query) to disk via ArchitectureCodeGenerator.CreatePreview + Generate. Refuses to overwrite an existing file at the target path.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "medium",
+            Params = new[] { "codeType", "inputName", "namespaceName", "outputRoot", "generateInterface" },
+            RequiredParams = new[] { "codeType", "inputName", "namespaceName", "outputRoot" },
+            Outputs = new[] { "success", "error", "assetPath", "codeType", "className" })]
+        [SkillAction("codegen_batch", "Generate multiple QFramework architecture-layer code files in one request. items: JSON array of {codeType, name, namespaceName, outputRoot, generateInterface}.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "medium", Params = new[] { "items" }, RequiredParams = new[] { "items" },
+            Outputs = new[] { "totalItems", "successCount", "failCount", "results" })]
+        [SkillAction("codegen_controller", "Generate the bound-view code for a GameObject's QFramework ViewController component via CodeGenKit.Generate(IBindGroup). This writes the .cs/.Designer.cs files immediately and returns before compilation — a [DidReloadScripts] callback (after the next domain reload) later adds the compiled component to the GameObject. Poll script:analyze before reading the GameObject.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "medium", Params = new[] { "name", "instanceId", "path", "tag", "componentType", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "pendingCompile", "error", "expectedScriptPath", "expectedDesignerScriptPath", "className", "namespaceName", "scriptsFolder" })]
+        [SkillAction("codegen_ui", "Generate QFramework UIKit panel + Designer code for a UI prefab via UICodeGenerator.DoCreateCode. The target must already be a regular Prefab asset — QFramework silently no-ops for anything else (Model prefabs, missing assets, non-prefabs), so this skill pre-validates and reports a real error instead.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
+            MayTriggerReload = true, RiskLevel = "medium", Params = new[] { "prefabPath" },
+            RequiredParams = new[] { "prefabPath" },
+            Outputs = new[] { "pendingCompile", "error", "expectedScriptPath", "expectedDesignerPath", "prefabPath", "uiScriptDir", "uiPrefabDir", "namespaceName" })]
+        [SkillAction("uikit_settings", "Read QFramework UIKit project settings (Assets/QFrameworkData/ProjectConfig/ProjectConfig.json) — default namespace, UI script/prefab output directories, and the assembly names UICodeGenerator searches for bind types.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "namespaceName", "uiScriptDir", "uiPrefabDir", "assemblyNamesToSearch", "isDefaultNamespace" })]
+        [SkillAction("set_uikit_settings", "Write QFramework UIKit project settings and persist to Assets/QFrameworkData/ProjectConfig/ProjectConfig.json. Only the parameters you pass are changed; assemblyNamesToSearch replaces the whole list, so assemblies not passed are dropped.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
+            Params = new[] { "namespaceName", "uiScriptDir", "uiPrefabDir", "assemblyNamesToSearch" },
+            Outputs = new[] { "changed", "namespaceName", "uiScriptDir", "uiPrefabDir", "assemblyNamesToSearch", "isDefaultNamespace" })]
+        [SkillAction("scan_architecture", "Scan loaded assemblies (excluding QFramework's own assemblies and system assemblies) for non-abstract types implementing QFramework's architecture roles — IArchitecture, ISystem, IModel, ICommand/ICommand<T>, IQuery<T>, IController. Read-only type metadata inspection; does not enter Play Mode.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "architectures", "systems", "models", "commands", "queries", "controllers", "totalCount" })]
+        [SkillAction("api_doc", "Search QFramework's built-in API documentation attributes (ClassAPIAttribute/MethodAPIAttribute/PropertyAPIAttribute + APIDescriptionCN/EN + APIExampleCode) across loaded assemblies. Optional search/groupName/className filters; results are capped by limit to avoid huge payloads.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "search", "groupName", "className", "limit" },
+            Outputs = new[] { "count", "truncated", "classes" })]
+        [SkillAction("set_editor_locale", "Set QFramework's editor UI locale via LocaleKitEditor.IsCN (backed by EditorPrefs key EDITOR_CN). Affects QFramework's own editor windows (ResKit, UIKit, etc), not runtime localization.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, Params = new[] { "isCN" },
+            RequiredParams = new[] { "isCN" }, Outputs = new[] { "isCN", "changed" })]
+        [SkillAction("set_language_defines", "Replace the QFramework LocaleKit LanguageDefineConfig.LanguageDefines list (Assets/QFrameworkData/LocaleKit/Resources/LanguageDefineConfig.asset). languages: JSON array of QFramework.Language enum names (mirrors UnityEngine.SystemLanguage, e.g. English, ChineseSimplified). Creates the asset if it does not exist yet.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
+            Params = new[] { "languages" }, RequiredParams = new[] { "languages" },
+            Outputs = new[] { "error", "languages", "assetPath" })]
+        public static object ManageQFramework(string action,
+            string codeType = null, string inputName = null, string namespaceName = null, string outputRoot = null,
+            bool generateInterface = false, string items = null, string name = null, int instanceId = 0,
+            string path = null, string tag = null, string componentType = null, string entityId = null,
+            string prefabPath = null, string uiScriptDir = null, string uiPrefabDir = null,
+            string assemblyNamesToSearch = null, string search = null, string groupName = null,
+            string className = null, int limit = 50, bool? isCN = null, string languages = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "check":
+                    return GetStatus();
+                case "list_code_types":
+                    return ListArchitectureCodeTypes();
+                case "preview_code":
+                    return PreviewArchitectureCode(codeType, inputName, namespaceName, outputRoot, generateInterface);
+                case "codegen_layer":
+                    return GenerateArchitectureCode(codeType, inputName, namespaceName, outputRoot, generateInterface);
+                case "codegen_batch":
+                    return GenerateArchitectureCodeBatch(items);
+                case "codegen_controller":
+                    return GenerateViewControllerCode(name, instanceId, path, tag, componentType, entityId);
+                case "codegen_ui":
+                    return GenerateUIPanelCode(prefabPath);
+                case "uikit_settings":
+                    return GetUIKitSettings();
+                case "set_uikit_settings":
+                    return SetUIKitSettings(namespaceName, uiScriptDir, uiPrefabDir, assemblyNamesToSearch);
+                case "scan_architecture":
+                    return ScanArchitecture();
+                case "api_doc":
+                    return QueryApiDocs(search, groupName, className, limit);
+                case "set_editor_locale":
+                    return SetEditorLocale(isCN.GetValueOrDefault());
+                case "set_language_defines":
+                    return SetLanguageDefines(languages);
+                default:
+                    return new { error = $"Unknown qframework action: {action}." };
+            }
+        }
+
+        [UnitySkill("qframework_reskit", "Inspect and change ResKit marks or build options and run bundle builds.",
+            Category = SkillCategory.QFramework, Operation = SkillOperation.Modify | SkillOperation.Query | SkillOperation.Create | SkillOperation.Delete,
+            Tags = new[] { "qframework", "reskit", "assetbundle", "build", "marks" })]
+        [SkillAction("mark", "Mark or unmark a project folder as a QFramework ResKit AssetBundle via ResKitAssetsMenu.MarkAB. MarkAB itself toggles — this skill checks the current state first so calling it repeatedly with the same 'marked' value is a no-op.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true,
+            Params = new[] { "folderPath", "marked" }, RequiredParams = new[] { "folderPath" },
+            Outputs = new[] { "path", "marked", "assetBundleName", "changed" })]
+        [SkillAction("mark_batch", "Mark or unmark multiple project folders as QFramework ResKit AssetBundles in one request. items: JSON array of {folderPath, marked}.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, Params = new[] { "items" },
+            RequiredParams = new[] { "items" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" })]
+        [SkillAction("status", "List all AssetBundle names registered in AssetDatabase together with the asset paths assigned to each. Includes any AssetBundle name, not only ones created via QFramework's ResKitAssetsMenu.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "assetBundles" })]
+        [SkillAction("options", "Read QFramework ResKit build-time options: SimulationMode (ResKitEditorAPI.SimulationMode), and the two AssetBundle-build EditorPrefs toggles — append hash to bundle names, auto-generate the resource-name constant class.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "simulationMode", "appendHash", "autoGenerateClass" })]
+        [SkillAction("set_options", "Set QFramework ResKit build-time options. simulationMode goes through ResKitEditorAPI.SimulationMode; appendHash/autoGenerateClass have no public setter in QFramework and are written directly to the EditorPrefs keys ResKitView itself reads (ResKitView.KEY_APPEND_HASH / KEY_AUTOGENERATE_CLASS) — the only write path QFramework exposes for them.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true,
+            Params = new[] { "simulationMode", "appendHash", "autoGenerateClass" },
+            Outputs = new[] { "changed", "simulationMode", "appendHash", "autoGenerateClass" })]
+        [SkillAction("build", "Build AssetBundles for a build target via QFramework.BuildScript.BuildAssetBundles. The output directory is fixed by QFramework to AssetBundles/<platform> at the project root, mirrored into StreamingAssets/AssetBundles/<platform> — not configurable through this skill. BLOCKS the Editor main thread for the duration of the build.",
+            Operation = SkillOperation.Create, TracksWorkflow = false, MutatesAssets = true, SupportsDryRun = false,
+            LongRunning = true, RiskLevel = "high", Params = new[] { "buildTarget" },
+            Outputs = new[] { "success", "error", "buildTarget", "outputDir", "streamingAssetsDir", "elapsedSeconds" })]
+        [SkillAction("clear", "Delete all built QFramework ResKit AssetBundle output via ResKitEditorAPI.ForceClearAssetBundles — removes the AssetBundles/ folder at the project root and StreamingAssets/AssetBundles. Not reversible.",
+            Operation = SkillOperation.Delete, TracksWorkflow = false, MutatesAssets = true, RiskLevel = "high",
+            Outputs = new[] { "success", "error", "clearedDirs" })]
+        public static object ManageResKit(string action,
+            string folderPath = null, bool marked = true, string items = null, bool? simulationMode = null,
+            bool? appendHash = null, bool? autoGenerateClass = null, string buildTarget = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "mark":
+                    return MarkAssetBundle(folderPath, marked);
+                case "mark_batch":
+                    return MarkAssetBundleBatch(items);
+                case "status":
+                    return ListAssetBundleMarks();
+                case "options":
+                    return GetResKitBuildOptions();
+                case "set_options":
+                    return SetResKitBuildOptions(simulationMode, appendHash, autoGenerateClass);
+                case "build":
+                    return BuildAssetBundles(buildTarget);
+                case "clear":
+                    return ClearAssetBundles();
+                default:
+                    return new { error = $"Unknown qframework_reskit action: {action}." };
+            }
+        }
+
         public static object GetStatus()
         {
             bool installed = QType(CoreArchitectureTypeName) != null;
@@ -388,13 +529,6 @@ namespace UnitySkills
         // B. Architecture-layer code generation (4 skills, CodeGenKit/Editor/Architecture)
         // ==================================================================================
 
-        [UnitySkill("qframework_list_architecture_code_types",
-            "List QFramework ArchitectureCodeType values (Architecture/System/Model/Command/Utility/Query) with whether each supports interface generation and its Architecture registration method name.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Query,
-            Tags = new[] { "qframework", "architecture", "codegen", "types" },
-            Outputs = new[] { "count", "types" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ListArchitectureCodeTypes()
         {
             var generatorType = QType("QFramework.ArchitectureCodeGenerator");
@@ -421,14 +555,6 @@ namespace UnitySkills
             return new { count = types.Count, types };
         }
 
-        [UnitySkill("qframework_preview_architecture_code",
-            "Preview the QFramework architecture-layer code (Architecture/System/Model/Command/Utility/Query) that ArchitectureCodeGenerator.CreatePreview would generate for a name, without writing any file.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Query,
-            Tags = new[] { "qframework", "architecture", "codegen", "preview" },
-            Outputs = new[] { "isValid", "error", "codeType", "className", "namespaceName", "assetPath", "code" },
-            RequiresInput = new[] { "codeType", "inputName", "namespaceName", "outputRoot" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PreviewArchitectureCode(string codeType, string inputName, string namespaceName, string outputRoot, bool generateInterface = false)
         {
             if (Validate.Required(codeType, "codeType") is object codeTypeErr) return codeTypeErr;
@@ -461,13 +587,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("qframework_generate_architecture_code",
-            "Generate QFramework architecture-layer code (Architecture/System/Model/Command/Utility/Query) to disk via ArchitectureCodeGenerator.CreatePreview + Generate. Refuses to overwrite an existing file at the target path.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Create,
-            Tags = new[] { "qframework", "architecture", "codegen", "generate" },
-            Outputs = new[] { "success", "error", "assetPath", "codeType", "className" },
-            RequiresInput = new[] { "codeType", "inputName", "namespaceName", "outputRoot" },
-            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "medium")]
         public static object GenerateArchitectureCode(string codeType, string inputName, string namespaceName, string outputRoot, bool generateInterface = false)
         {
             if (Validate.Required(codeType, "codeType") is object codeTypeErr) return codeTypeErr;
@@ -543,13 +662,6 @@ namespace UnitySkills
             public bool generateInterface { get; set; }
         }
 
-        [UnitySkill("qframework_generate_architecture_code_batch",
-            "Generate multiple QFramework architecture-layer code files in one request. items: JSON array of {codeType, name, namespaceName, outputRoot, generateInterface}.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Create,
-            Tags = new[] { "qframework", "architecture", "codegen", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "medium")]
         public static object GenerateArchitectureCodeBatch(string items)
         {
             if (Validate.RequiredJsonArray(items, "items") is object err) return err;
@@ -567,13 +679,6 @@ namespace UnitySkills
         // C. View/panel code generation (2 skills, two phases: write files -> wait for compile -> backfill on domain reload)
         // ==================================================================================
 
-        [UnitySkill("qframework_generate_view_controller_code",
-            "Generate the bound-view code for a GameObject's QFramework ViewController component via CodeGenKit.Generate(IBindGroup). This writes the .cs/.Designer.cs files immediately and returns before compilation — a [DidReloadScripts] callback (after the next domain reload) later adds the compiled component to the GameObject. Poll script_get_compile_feedback before reading the GameObject.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Create,
-            Tags = new[] { "qframework", "codegen", "viewcontroller", "bind" },
-            Outputs = new[] { "pendingCompile", "error", "expectedScriptPath", "expectedDesignerScriptPath", "className", "namespaceName", "scriptsFolder" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "medium")]
         public static object GenerateViewControllerCode(string name = null, int instanceId = 0, string path = null, string tag = null, string componentType = null, string entityId = null)
         {
             var viewControllerType = QType("QFramework.ViewController");
@@ -660,18 +765,10 @@ namespace UnitySkills
                 className,
                 namespaceName,
                 scriptsFolder,
-                note = "CodeGenKit writes the .cs/.Designer.cs files synchronously, then a [DidReloadScripts] callback (fires after the next domain reload) adds the compiled component to the GameObject and copies the ViewController's settings onto it. Re-inspect the GameObject or poll script_get_compile_feedback after compilation finishes."
+                note = "CodeGenKit writes the .cs/.Designer.cs files synchronously, then a [DidReloadScripts] callback (fires after the next domain reload) adds the compiled component to the GameObject and copies the ViewController's settings onto it. Re-inspect the GameObject or poll script:analyze after compilation finishes."
             };
         }
 
-        [UnitySkill("qframework_generate_ui_panel_code",
-            "Generate QFramework UIKit panel + Designer code for a UI prefab via UICodeGenerator.DoCreateCode. The target must already be a regular Prefab asset — QFramework silently no-ops for anything else (Model prefabs, missing assets, non-prefabs), so this skill pre-validates and reports a real error instead.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Create,
-            Tags = new[] { "qframework", "uikit", "codegen", "panel", "prefab" },
-            Outputs = new[] { "pendingCompile", "error", "expectedScriptPath", "expectedDesignerPath", "prefabPath", "uiScriptDir", "uiPrefabDir", "namespaceName" },
-            RequiresInput = new[] { "prefabPath" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesAssets = true, MayTriggerReload = true, RiskLevel = "medium")]
         public static object GenerateUIPanelCode(string prefabPath)
         {
             if (Validate.Required(prefabPath, "prefabPath") is object requiredErr) return requiredErr;
@@ -784,13 +881,6 @@ namespace UnitySkills
         // D. UIKit project settings (2 skills, Assets/QFrameworkData/ProjectConfig/ProjectConfig.json)
         // ==================================================================================
 
-        [UnitySkill("qframework_get_uikit_settings",
-            "Read QFramework UIKit project settings (Assets/QFrameworkData/ProjectConfig/ProjectConfig.json) — default namespace, UI script/prefab output directories, and the assembly names UICodeGenerator searches for bind types.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Query,
-            Tags = new[] { "qframework", "uikit", "settings", "config" },
-            Outputs = new[] { "namespaceName", "uiScriptDir", "uiPrefabDir", "assemblyNamesToSearch", "isDefaultNamespace" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetUIKitSettings()
         {
             var settingsType = QType("QFramework.UIKitSettingData");
@@ -810,12 +900,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("qframework_set_uikit_settings",
-            "Write QFramework UIKit project settings and persist to Assets/QFrameworkData/ProjectConfig/ProjectConfig.json. Only the parameters you pass are changed; assemblyNamesToSearch replaces the whole list, so assemblies not passed are dropped.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Modify,
-            Tags = new[] { "qframework", "uikit", "settings", "config", "write" },
-            Outputs = new[] { "changed", "namespaceName", "uiScriptDir", "uiPrefabDir", "assemblyNamesToSearch", "isDefaultNamespace" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true)]
         public static object SetUIKitSettings(string namespaceName = null, string uiScriptDir = null, string uiPrefabDir = null, string assemblyNamesToSearch = null)
         {
             var settingsType = QType("QFramework.UIKitSettingData");
@@ -887,13 +971,6 @@ namespace UnitySkills
         // E. ResKit AssetBundle marking (3 skills)
         // ==================================================================================
 
-        [UnitySkill("qframework_mark_asset_bundle",
-            "Mark or unmark a project folder as a QFramework ResKit AssetBundle via ResKitAssetsMenu.MarkAB. MarkAB itself toggles — this skill checks the current state first so calling it repeatedly with the same 'marked' value is a no-op.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Modify,
-            Tags = new[] { "qframework", "reskit", "assetbundle", "mark" },
-            Outputs = new[] { "path", "marked", "assetBundleName", "changed" },
-            RequiresInput = new[] { "folderPath" },
-            TracksWorkflow = true, MutatesAssets = true)]
         public static object MarkAssetBundle(string folderPath, bool marked = true)
         {
             if (Validate.SafePathExists(folderPath, "folderPath") is object err) return err;
@@ -932,13 +1009,6 @@ namespace UnitySkills
             public bool marked { get; set; } = true;
         }
 
-        [UnitySkill("qframework_mark_asset_bundle_batch",
-            "Mark or unmark multiple project folders as QFramework ResKit AssetBundles in one request. items: JSON array of {folderPath, marked}.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Modify,
-            Tags = new[] { "qframework", "reskit", "assetbundle", "mark", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesAssets = true)]
         public static object MarkAssetBundleBatch(string items)
         {
             if (Validate.RequiredJsonArray(items, "items") is object err) return err;
@@ -952,13 +1022,6 @@ namespace UnitySkills
             }, item => item.folderPath);
         }
 
-        [UnitySkill("qframework_list_asset_bundle_marks",
-            "List all AssetBundle names registered in AssetDatabase together with the asset paths assigned to each. Includes any AssetBundle name, not only ones created via QFramework's ResKitAssetsMenu.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Query,
-            Tags = new[] { "qframework", "reskit", "assetbundle", "list" },
-            Outputs = new[] { "count", "assetBundles" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ListAssetBundleMarks()
         {
             var menuType = QType("QFramework.ResKitAssetsMenu");
@@ -983,13 +1046,6 @@ namespace UnitySkills
         // F. ResKit build options (2 skills, EditorPrefs + ResKitEditorAPI.SimulationMode)
         // ==================================================================================
 
-        [UnitySkill("qframework_get_reskit_build_options",
-            "Read QFramework ResKit build-time options: SimulationMode (ResKitEditorAPI.SimulationMode), and the two AssetBundle-build EditorPrefs toggles — append hash to bundle names, auto-generate the resource-name constant class.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Query,
-            Tags = new[] { "qframework", "reskit", "assetbundle", "settings", "build" },
-            Outputs = new[] { "simulationMode", "appendHash", "autoGenerateClass" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetResKitBuildOptions()
         {
             var apiType = QType("QFramework.ResKitEditorAPI");
@@ -1004,12 +1060,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("qframework_set_reskit_build_options",
-            "Set QFramework ResKit build-time options. simulationMode goes through ResKitEditorAPI.SimulationMode; appendHash/autoGenerateClass have no public setter in QFramework and are written directly to the EditorPrefs keys ResKitView itself reads (ResKitView.KEY_APPEND_HASH / KEY_AUTOGENERATE_CLASS) — the only write path QFramework exposes for them.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Modify,
-            Tags = new[] { "qframework", "reskit", "assetbundle", "settings", "build", "write" },
-            Outputs = new[] { "changed", "simulationMode", "appendHash", "autoGenerateClass" },
-            TracksWorkflow = true)]
         public static object SetResKitBuildOptions(bool? simulationMode = null, bool? appendHash = null, bool? autoGenerateClass = null)
         {
             var apiType = QType("QFramework.ResKitEditorAPI");
@@ -1066,13 +1116,6 @@ namespace UnitySkills
         // G. AssetBundle build/clean (2 skills)
         // ==================================================================================
 
-        [UnitySkill("qframework_build_asset_bundles",
-            "Build AssetBundles for a build target via QFramework.BuildScript.BuildAssetBundles. The output directory is fixed by QFramework to AssetBundles/<platform> at the project root, mirrored into StreamingAssets/AssetBundles/<platform> — not configurable through this skill. BLOCKS the Editor main thread for the duration of the build.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Create,
-            Tags = new[] { "qframework", "reskit", "assetbundle", "build" },
-            Outputs = new[] { "success", "error", "buildTarget", "outputDir", "streamingAssetsDir", "elapsedSeconds" },
-            TracksWorkflow = false,
-            MutatesAssets = true, SupportsDryRun = false, RiskLevel = "high", LongRunning = true)]
         public static object BuildAssetBundles(string buildTarget = null)
         {
             var buildScriptType = QType("QFramework.BuildScript");
@@ -1156,12 +1199,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("qframework_clear_asset_bundles",
-            "Delete all built QFramework ResKit AssetBundle output via ResKitEditorAPI.ForceClearAssetBundles — removes the AssetBundles/ folder at the project root and StreamingAssets/AssetBundles. Not reversible.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Delete,
-            Tags = new[] { "qframework", "reskit", "assetbundle", "clear", "delete" },
-            Outputs = new[] { "success", "error", "clearedDirs" },
-            TracksWorkflow = false, MutatesAssets = true, RiskLevel = "high")]
         public static object ClearAssetBundles()
         {
             var apiType = QType("QFramework.ResKitEditorAPI");
@@ -1206,13 +1243,6 @@ namespace UnitySkills
                    type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == openGenericInterface);
         }
 
-        [UnitySkill("qframework_scan_architecture",
-            "Scan loaded assemblies (excluding QFramework's own assemblies and system assemblies) for non-abstract types implementing QFramework's architecture roles — IArchitecture, ISystem, IModel, ICommand/ICommand<T>, IQuery<T>, IController. Read-only type metadata inspection; does not enter Play Mode.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Query,
-            Tags = new[] { "qframework", "architecture", "scan", "reflection" },
-            Outputs = new[] { "architectures", "systems", "models", "commands", "queries", "controllers", "totalCount" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ScanArchitecture()
         {
             var iArchitecture = QType("QFramework.IArchitecture");
@@ -1306,13 +1336,6 @@ namespace UnitySkills
             return new ApiMemberInfo { name = name, kind = kind, descriptionCN = descCN, descriptionEN = descEN, exampleCode = example };
         }
 
-        [UnitySkill("qframework_query_api_docs",
-            "Search QFramework's built-in API documentation attributes (ClassAPIAttribute/MethodAPIAttribute/PropertyAPIAttribute + APIDescriptionCN/EN + APIExampleCode) across loaded assemblies. Optional search/groupName/className filters; results are capped by limit to avoid huge payloads.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Query,
-            Tags = new[] { "qframework", "api", "docs", "reflection", "search" },
-            Outputs = new[] { "count", "truncated", "classes" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object QueryApiDocs(string search = null, string groupName = null, string className = null, int limit = 50)
         {
             var classAttrType = QType("QFramework.ClassAPIAttribute");
@@ -1397,13 +1420,6 @@ namespace UnitySkills
         // I. LocaleKit (2 skills)
         // ==================================================================================
 
-        [UnitySkill("qframework_set_editor_locale",
-            "Set QFramework's editor UI locale via LocaleKitEditor.IsCN (backed by EditorPrefs key EDITOR_CN). Affects QFramework's own editor windows (ResKit, UIKit, etc), not runtime localization.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Modify,
-            Tags = new[] { "qframework", "locale", "editor", "language" },
-            Outputs = new[] { "isCN", "changed" },
-            RequiresInput = new[] { "isCN" },
-            TracksWorkflow = true)]
         public static object SetEditorLocale(bool isCN)
         {
             var localeType = QType("QFramework.LocaleKitEditor");
@@ -1427,13 +1443,6 @@ namespace UnitySkills
             return new { isCN = InstanceGet(propObj, "Value") is bool now && now, changed };
         }
 
-        [UnitySkill("qframework_set_language_defines",
-            "Replace the QFramework LocaleKit LanguageDefineConfig.LanguageDefines list (Assets/QFrameworkData/LocaleKit/Resources/LanguageDefineConfig.asset). languages: JSON array of QFramework.Language enum names (mirrors UnityEngine.SystemLanguage, e.g. English, ChineseSimplified). Creates the asset if it does not exist yet.",
-            Category = SkillCategory.QFramework, Operation = SkillOperation.Modify,
-            Tags = new[] { "qframework", "locale", "language", "config" },
-            Outputs = new[] { "error", "languages", "assetPath" },
-            RequiresInput = new[] { "languages" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true)]
         public static object SetLanguageDefines(string languages)
         {
             if (Validate.RequiredJsonArray(languages, "languages") is object requiredErr) return requiredErr;

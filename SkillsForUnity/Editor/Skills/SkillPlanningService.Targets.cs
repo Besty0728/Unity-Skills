@@ -261,21 +261,31 @@ namespace UnitySkills
                 }
             }
 
-            if (!predictedObject && CreatesNamedSceneObject(skill))
-                RegisterUnplannedCreate(pending, skill, validation.Args);
+            var policy = validation.EffectivePolicy;
+            var parameters = policy?.ActionInfo?.EffectiveParameterNames ?? skill?.ParameterNames;
+            if (!predictedObject && CreatesNamedSceneObject(policy, parameters))
+                RegisterUnplannedCreate(pending, parameters, validation.Args);
         }
 
         /// <summary>
-        /// A scene create whose <c>name</c> names the GameObject it makes (light_create, camera_create, ui_create_*, ...):
-        /// Create and MutatesScene, a <c>name</c> parameter, and none of the instanceId / path / entityId locators a skill
-        /// acting on an existing object declares beside its <c>name</c> (component_add). Asset creators do not mutate the scene.
+        /// A scene create whose <c>name</c> names the GameObject it makes. Shared locators can be
+        /// present on the skill for its other actions, so check locators declared on the resolved
+        /// action itself and input requirements for an existing target.
         /// </summary>
-        private static bool CreatesNamedSceneObject(SkillRouter.SkillInfo skill)
+        private static bool CreatesNamedSceneObject(EffectiveSkillPolicy policy, string[] parameters)
         {
-            var parameters = skill?.ParameterNames;
-            return parameters != null && skill.Operation.HasFlag(SkillOperation.Create) && skill.MutatesScene &&
-                parameters.Contains("name") &&
-                !parameters.Contains("instanceId") && !parameters.Contains("path") && !parameters.Contains("entityId");
+            if (parameters == null || policy == null || !policy.Operation.HasFlag(SkillOperation.Create) ||
+                !policy.MutatesScene || !parameters.Contains("name"))
+                return false;
+
+            if (policy.ActionInfo != null)
+            {
+                if (policy.RequiresInput?.Contains("gameObject") == true)
+                    return false;
+                parameters = policy.ActionInfo.Params ?? Array.Empty<string>();
+            }
+
+            return !parameters.Contains("instanceId") && !parameters.Contains("path") && !parameters.Contains("entityId");
         }
 
         /// <summary>
@@ -283,19 +293,20 @@ namespace UnitySkills
         /// the scene root; a given parent that resolves (live or pending) puts it under that parent. Otherwise where it lands
         /// is the skill's own choice (a UI element without a parent goes under a Canvas), so only its name is registered.
         /// </summary>
-        private static void RegisterUnplannedCreate(PendingObjectSet pending, SkillRouter.SkillInfo skill, JObject args)
+        private static void RegisterUnplannedCreate(PendingObjectSet pending, string[] parameters, JObject args)
         {
             var name = GetStringArg(args, "name");
             if (string.IsNullOrWhiteSpace(name))
                 return;
 
-            if (!skill.ParameterNames.Any(parameter => parameter.StartsWith("parent", StringComparison.Ordinal)))
+            if (!parameters.Any(parameter => parameter.StartsWith("parent", StringComparison.Ordinal)) ||
+                string.Equals(GetStringArg(args, "type"), "canvas", StringComparison.OrdinalIgnoreCase))
             {
                 pending.Register(name, name);
                 return;
             }
 
-            // The parent* locator family, or the single "parent" name of ui_create_* / probuilder_create_shape / xr_add_teleport_anchor.
+            // Accept the parent locator family or the single "parent" alias.
             var parentName = GetStringArg(args, "parentName", "parent");
             var parentPath = GetStringArg(args, "parentPath");
             int parentInstanceId = GetIntArg(args, "parentInstanceId");

@@ -355,17 +355,17 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Schema_RequiresInputMatchingStringParameter_IsRequired()
         {
-            var schema = JObject.Parse(SkillRouter.GetSchema());
-            AssertSchemaParameterRequired(schema, "job_status", "jobId");
-            AssertSchemaParameterRequired(schema, "batch_preview_set_property", "componentType");
-            AssertSchemaParameterRequired(schema, "batch_preview_set_property", "propertyName");
-            AssertSchemaParameterRequired(schema, "batch_preview_replace_material", "materialPath");
-            AssertSchemaParameterRequired(schema, "workflow_plan", "skillsJson");
+            var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=job,batch_job,workflow,addressables&wire=v2"));
+            AssertSchemaParameterRequired(schema, "job:status", "jobId");
+            AssertSchemaParameterRequired(schema, "batch_job:preview_set_property", "componentType");
+            AssertSchemaParameterRequired(schema, "batch_job:preview_set_property", "propertyName");
+            AssertSchemaParameterRequired(schema, "batch_job:preview_replace_material", "materialPath");
+            AssertSchemaParameterRequired(schema, "workflow:plan", "skillsJson");
             // Was previously published as required:false, while the method body rejects both "omitted" and
             // "empty string" — the schema and actual behavior contradict each other on this skill's only parameter.
-            AssertSchemaParameterRequired(schema, "addressables_group_create", "groupName");
+            AssertSchemaParameterRequired(schema, "addressables:create_group", "groupName");
 
-            var dryRun = JObject.Parse(SkillRouter.DryRun("batch_preview_set_property", "{}"));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("batch_job", "{\"action\":\"preview_set_property\"}"));
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.False);
             Assert.That(dryRun["validation"]?["missingParams"]?.Values<string>(),
                 Is.EquivalentTo(new[] { "componentType", "propertyName" }));
@@ -373,9 +373,10 @@ namespace UnitySkills.Tests.Core
 
         private static void AssertSchemaParameterRequired(JObject schema, string skillName, string parameterName)
         {
-            var skill = schema["skills"]?.FirstOrDefault(s => s["name"]?.Value<string>() == skillName);
-            var parameter = skill?["parameters"]?.FirstOrDefault(p => p["name"]?.Value<string>() == parameterName);
-            Assert.That(parameter?["required"]?.Value<bool>(), Is.True,
+            var key = skillName.Split(':');
+            var skill = schema["skills"]?.FirstOrDefault(s => s["name"]?.Value<string>() == key[0]);
+            var required = skill?["actions"]?[key[1]]?["required"]?.Values<string>();
+            Assert.That(required, Does.Contain(parameterName),
                 $"{skillName}.{parameterName} should be required in the generated schema");
         }
 

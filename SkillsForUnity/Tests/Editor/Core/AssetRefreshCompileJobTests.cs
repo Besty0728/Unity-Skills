@@ -128,19 +128,20 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Outputs_AreReturnedByTheirBranch_AndTheSkillStaysAllowedOutsideBypass()
         {
-            Assert.That(SkillRouter.TryGetSkill("asset_refresh", out var skill), Is.True);
+            Assert.That(SkillRouter.TryGetSkill("asset", out var skill), Is.True);
+            Assert.That(skill.TryGetAction("refresh", out var refresh), Is.True);
 
             var quiet = Refresh();
             AssetSkills.RefreshOverrideForTests = () => ScriptDomainImportCapture.Record(new[] { "Assets/Scripts/Spin.cs" });
             var compiling = Refresh();
 
             // jobId/waitUrl are advertised but only exist once a refresh starts a compile.
-            Assert.That(skill.Outputs, Is.SubsetOf(quiet.Keys.Union(compiling.Keys)));
-            Assert.That(skill.Outputs, Is.SubsetOf(compiling.Keys));
+            Assert.That(refresh.Outputs, Is.SubsetOf(quiet.Keys.Union(compiling.Keys)));
+            Assert.That(refresh.Outputs, Is.SubsetOf(compiling.Keys));
             Assert.That(quiet.Keys, Does.Not.Contain("jobId").And.Not.Contain("waitUrl"));
-            Assert.That(skill.MayTriggerReload, Is.False,
-                "MayTriggerReload would make asset_refresh MODE_FORBIDDEN in auto and approval modes.");
-            Assert.That(SkillsModeManager.IsForbiddenInSemi(skill), Is.False);
+            Assert.That(refresh.MayTriggerReload, Is.False,
+                "MayTriggerReload would make asset:refresh MODE_FORBIDDEN in auto and approval modes.");
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(refresh), Is.False);
         }
 
         [Test]
@@ -403,7 +404,7 @@ namespace UnitySkills.Tests.Core
 
         private Dictionary<string, object> Refresh()
         {
-            var result = (Dictionary<string, object>)AssetSkills.AssetRefresh();
+            var result = (Dictionary<string, object>)AssetSkills.ManageAsset("refresh");
             if (result.TryGetValue("jobId", out var jobId))
                 _jobIds.Add((string)jobId);
             return result;

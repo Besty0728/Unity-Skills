@@ -144,7 +144,7 @@ namespace UnitySkills.Tests.Core
             var assetPath = TempRoot + "/Probe.asset";
             AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<EventProbeAsset>(), assetPath);
 
-            var json = JObject.Parse(JsonConvert.SerializeObject(ScriptableObjectSkills.ScriptableObjectGetSerializedProperties(assetPath)));
+            var json = JObject.Parse(JsonConvert.SerializeObject(ScriptableObjectSkills.ManageScriptableObject("get", assetPath: assetPath, serialized: true)));
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That((string)Entry((JArray)json["properties"], "m_Script")["referenceState"], Is.EqualTo("assigned"));
@@ -245,8 +245,8 @@ namespace UnitySkills.Tests.Core
             var assetPath = TempRoot + "/Hidden.asset";
             AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<EventProbeAsset>(), assetPath);
 
-            var visible = PathsOf(ScriptableObjectSkills.ScriptableObjectGetSerializedProperties(assetPath));
-            var everything = PathsOf(ScriptableObjectSkills.ScriptableObjectGetSerializedProperties(assetPath, includeHidden: true));
+            var visible = PathsOf(ScriptableObjectSkills.ManageScriptableObject("get", assetPath: assetPath, serialized: true));
+            var everything = PathsOf(ScriptableObjectSkills.ManageScriptableObject("get", assetPath: assetPath, serialized: true, includeHidden: true));
 
             Assert.That(visible, Does.Not.Contain("m_ObjectHideFlags"), "The default listing is what the Inspector shows.");
             Assert.That(visible, Does.Contain("hits"));
@@ -278,7 +278,7 @@ namespace UnitySkills.Tests.Core
         }
 
         [TestCase("component", "get")]
-        [TestCase("scriptableobject_get_serialized_properties", null)]
+        [TestCase("scriptable_object", "get")]
         [TestCase("prefab", "get_serialized")]
         [TestCase("prefab", "list_components")]
         public void EveryReader_OffersIncludeHidden_WithANote(string skill, string actionName)

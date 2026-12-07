@@ -31,24 +31,133 @@ namespace UnitySkills
             RecoverStalePlaymodeStepJobs();
         }
 
-        [UnitySkill("editor_run_scenario", "Run persisted invoke/read/assert/wait_frames/wait_seconds/wait_condition steps through SkillRouter; executionMode defaults to play. Return an async job with actual/expected evidence and restore owned Play Mode/background settings.",
+        [UnitySkill("editor", "Inspect editor state or selection, control Play Mode, and read the persistent change journal.",
+            Category = SkillCategory.Editor, Operation = SkillOperation.Query | SkillOperation.Execute,
+            Tags = new[] { "editor", "selection", "playmode", "undo", "journal" })]
+        [SkillAction("get_state", "Get current editor state, including domainReload timing (restartRecommended: reloads have slowed down and only restarting Unity resets them).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "isPlaying", "isPaused", "isCompiling", "unityVersion", "domainReload" })]
+        [SkillAction("play", "Enter play mode. Warning: any unsaved scene changes made during Play mode will be lost when exiting.",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, SupportsDryRun = false, RiskLevel = "medium",
+            Outputs = new[] { "mode", "jobId" })]
+        [SkillAction("stop", "Exit play mode. Warning: any scene changes made during Play mode will be lost.",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, SupportsDryRun = false,
+            Outputs = new[] { "mode" })]
+        [SkillAction("pause", "Pause/unpause play mode",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, SupportsDryRun = false,
+            Outputs = new[] { "paused" })]
+        [SkillAction("step", "Advance Play Mode forward by N frames (1-100, default 1) using EditorApplication.Step; Unity automatically enters paused state as part of stepping. Requires Play Mode to already be active (call editor:play or play_scenario:play_capture first). Runs as an async job because each Step() call is only confirmed on a later Editor tick (verified via Time.frameCount before issuing the next one) rather than synchronously - poll job:status/job:wait with the returned jobId. The completed job's result contains framesCompleted, frameCount and isPaused.",
+            Operation = SkillOperation.Execute, SupportsDryRun = false, RiskLevel = "low", Params = new[] { "frames" },
+            Outputs = new[] { "jobId", "framesRequested" })]
+        [SkillAction("inspect_playmode", "Inspect a GameObject's live runtime state: transform (position/rotation/scale), activeSelf/activeInHierarchy, and optionally one component's public fields and properties. Works during Play Mode (including while paused) and also in Edit Mode, where it returns editor-time values - check the isPlaying/isPaused flags in the response to know which. Combine with editor:step to assert state changes frame by frame.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "name", "instanceId", "path", "componentType", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "transform", "activeSelf", "isPlaying", "isPaused", "component" })]
+        [SkillAction("selection", "Get currently selected objects",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "objects", "instanceId" })]
+        [SkillAction("select", "Select a GameObject",
+            Operation = SkillOperation.Execute, Params = new[] { "name", "instanceId", "path", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "selected" })]
+        [SkillAction("undo", "Undo the last action (single step). For multiple undo steps use workflow:history_undo(steps=N). For workflow-level undo use workflow:undo_task.",
+            Operation = SkillOperation.Execute, MutatesScene = true, Outputs = new[] { "message" })]
+        [SkillAction("redo", "Redo the last undone action (single step). For multiple redo steps use workflow:history_redo(steps=N).",
+            Operation = SkillOperation.Execute, MutatesScene = true, Outputs = new[] { "message" })]
+        [SkillAction("context", "Get full editor context - selected GameObjects, selected assets, active scene, focused window. Use this to get current selection without searching.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "includeComponents", "includeChildren" },
+            Outputs = new[] { "selectedGameObjects", "selectedAssets", "activeScene", "focusedWindow" })]
+        [SkillAction("change_journal", "Read the persistent editor-change journal instead of parsing .unity YAML. Use after the user edited the project while the AI was away, after external file changes, or after asking the user to make manual Editor changes. Returns scene structure/property summaries and imported/deleted/moved asset paths newer than 'since'. Omit since (or pass 0) for retained history, then pass the returned cursor on the next call. types: all/scene/file/undo/lifecycle (comma-separated). source: all/editor/manual/rest. dropped is true when since is older than the retained window (500 entries); rebuild context with scene_query:context or scene:diff.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "since", "types", "source", "limit" },
+            Outputs = new[] { "hasChanges", "cursor", "oldestSeq", "dropped", "truncated", "changes" })]
+        [SkillAction("execute_menu", "Execute a Unity menu item",
+            Operation = SkillOperation.Execute, MutatesScene = true, MayTriggerReload = true,
+            Params = new[] { "menuPath" }, RequiredParams = new[] { "menuPath" }, Outputs = new[] { "executed" })]
+        [SkillAction("tags", "Get all available tags",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Outputs = new[] { "tags" })]
+        [SkillAction("layers", "Get all available layers",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Outputs = new[] { "layers" })]
+        public static object ManageEditor(string action,
+            int frames = 1, string name = null, int instanceId = 0, string path = null, string componentType = null,
+            string entityId = null, bool includeComponents = false, bool includeChildren = false, long since = 0,
+            string types = null, string source = "all", int limit = 100, string menuPath = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "get_state":
+                    return EditorGetState();
+                case "play":
+                    return EditorPlay();
+                case "stop":
+                    return EditorStop();
+                case "pause":
+                    return EditorPause();
+                case "step":
+                    return EditorPlaymodeStep(frames);
+                case "inspect_playmode":
+                    return EditorPlaymodeInspect(name, instanceId, path, componentType, entityId);
+                case "selection":
+                    return EditorGetSelection();
+                case "select":
+                    return EditorSelect(name, instanceId, path, entityId);
+                case "undo":
+                    return EditorUndo();
+                case "redo":
+                    return EditorRedo();
+                case "context":
+                    return EditorGetContext(includeComponents, includeChildren);
+                case "change_journal":
+                    return EditorGetChanges(since, types, source, limit);
+                case "execute_menu":
+                    return EditorExecuteMenu(menuPath);
+                case "tags":
+                    return EditorGetTags();
+                case "layers":
+                    return EditorGetLayers();
+                default:
+                    return new { error = $"Unknown editor action: {action}." };
+            }
+        }
+
+        [UnitySkill("play_scenario", "Run a runtime scenario with assertions or capture a fixed Play Mode observation window as an async job.",
             Category = SkillCategory.Editor, Operation = SkillOperation.Execute | SkillOperation.Analyze,
-            Tags = new[] { "scenario", "runtime", "assert", "test", "job" }, Outputs = new[] { "jobId", "kind", "waitUrl" },
-            RequiredParams = new[] { "steps" }, RiskLevel = "high", MutatesScene = true, MutatesAssets = true, MayEnterPlayMode = true, MayTriggerReload = true, SupportsDryRun = true)]
+            Tags = new[] { "play", "runtime", "assert", "capture", "job" })]
+        [SkillAction("run", "Run persisted invoke/read/assert/wait_frames/wait_seconds/wait_condition steps through SkillRouter; executionMode defaults to play. Return an async job with actual/expected evidence and restore owned Play Mode/background settings.",
+            Operation = SkillOperation.Execute | SkillOperation.Analyze, MutatesScene = true, MutatesAssets = true,
+            MayTriggerReload = true, MayEnterPlayMode = true, RiskLevel = "high",
+            Params = new[] { "steps", "executionMode", "timeoutSeconds" }, RequiredParams = new[] { "steps" },
+            Outputs = new[] { "jobId", "kind", "waitUrl" })]
+        [SkillAction("play_capture", "Enter Play Mode, observe runtime errors for a fixed duration, optionally capture the Game View, then exit and return a job report.",
+            Operation = SkillOperation.Execute | SkillOperation.Analyze, MayEnterPlayMode = true, SupportsDryRun = false,
+            RiskLevel = "medium",
+            Params = new[] { "durationSeconds", "captureScreenshot", "screenshotFilename", "maxErrors" },
+            Outputs = new[] { "jobId", "kind", "durationSeconds", "captureScreenshot" })]
+        public static object ManagePlayScenario(string action,
+            string steps = null, string executionMode = "play", int timeoutSeconds = 60, int durationSeconds = 10,
+            bool captureScreenshot = false, string screenshotFilename = null, int maxErrors = 50)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "run":
+                    return EditorRunScenario(steps, executionMode, timeoutSeconds);
+                case "play_capture":
+                    return EditorPlayCapture(durationSeconds, captureScreenshot, screenshotFilename, maxErrors);
+                default:
+                    return new { error = $"Unknown play_scenario action: {action}." };
+            }
+        }
+
         public static object EditorRunScenario(string steps, string executionMode = "play", int timeoutSeconds = 60)
         {
             return RuntimeScenarioService.Start(steps, executionMode, timeoutSeconds);
         }
 
-        [UnitySkill("editor_play", "Enter play mode. Warning: any unsaved scene changes made during Play mode will be lost when exiting.",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute,
-            Tags = new[] { "play", "runtime", "test" },
-            Outputs = new[] { "mode", "jobId" },
-            MayEnterPlayMode = true, RiskLevel = "medium", SupportsDryRun = false)]
         public static object EditorPlay()
         {
             if (EditorApplication.isPlaying)
-                return new { error = "Already in play mode: call editor_stop first, or continue with the running session." };
+                return new { error = "Already in play mode: call editor:stop first, or continue with the running session." };
 
             var job = AsyncJobService.CreateJob(
                 "playmode", "entering_play_mode", "Entering Play Mode.", false);
@@ -56,36 +165,21 @@ namespace UnitySkills
             return new { success = true, mode = "playing", jobId = job.jobId };
         }
 
-        [UnitySkill("editor_play_capture", "Enter Play Mode, observe runtime errors for a fixed duration, optionally capture the Game View, then exit and return a job report.",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute | SkillOperation.Analyze,
-            Tags = new[] { "play", "runtime", "observe", "errors", "screenshot", "test", "job" },
-            Outputs = new[] { "jobId", "kind", "durationSeconds", "captureScreenshot" },
-            MayEnterPlayMode = true, RiskLevel = "medium", SupportsDryRun = false)]
         public static object EditorPlayCapture(int durationSeconds = 10, bool captureScreenshot = false,
             string screenshotFilename = null, int maxErrors = 50)
         {
             return PlayCaptureService.Start(durationSeconds, captureScreenshot, screenshotFilename, maxErrors);
         }
 
-        [UnitySkill("editor_stop", "Exit play mode. Warning: any scene changes made during Play mode will be lost.",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute,
-            Tags = new[] { "stop", "runtime", "exit" },
-            Outputs = new[] { "mode" },
-            MayEnterPlayMode = true, SupportsDryRun = false)]
         public static object EditorStop()
         {
             if (!IsPlaying)
-                return new { error = "Not in play mode: nothing to stop. Call editor_play to enter Play Mode." };
+                return new { error = "Not in play mode: nothing to stop. Call editor:play to enter Play Mode." };
 
             SetPlaying(false);
             return new { success = true, mode = "stopped" };
         }
 
-        [UnitySkill("editor_pause", "Pause/unpause play mode",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute,
-            Tags = new[] { "pause", "resume", "toggle" },
-            Outputs = new[] { "paused" },
-            MayEnterPlayMode = true, SupportsDryRun = false)]
         public static object EditorPause()
         {
             EditorApplication.isPaused = !EditorApplication.isPaused;
@@ -95,26 +189,21 @@ namespace UnitySkills
         private const string PlaymodeStepJobKind = "playmode_step";
         private const int PlaymodeStepTimeoutSeconds = 10;
 
-        [UnitySkill("editor_playmode_step", "Advance Play Mode forward by N frames (1-100, default 1) using EditorApplication.Step; Unity automatically enters paused state as part of stepping. Requires Play Mode to already be active (call editor_play or editor_play_capture first). Runs as an async job because each Step() call is only confirmed on a later Editor tick (verified via Time.frameCount before issuing the next one) rather than synchronously - poll job_status/job_wait with the returned jobId. The completed job's result contains framesCompleted, frameCount and isPaused.",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute,
-            Tags = new[] { "play", "step", "frame", "runtime", "debug", "job" },
-            Outputs = new[] { "jobId", "framesRequested", "framesCompleted", "frameCount", "isPaused" },
-            RiskLevel = "low", SupportsDryRun = false)]
         public static object EditorPlaymodeStep(int frames = 1)
         {
             if (!EditorApplication.isPlaying)
                 return new
                 {
                     error = "Not in Play Mode. Frame stepping only works while Play Mode is already active.",
-                    hint = "Call editor_play or editor_play_capture first, then retry editor_playmode_step.",
-                    suggestedSkills = new[] { "editor_play", "editor_play_capture" }
+                    hint = "Call editor:play or play_scenario:play_capture first, then retry editor:step.",
+                    suggestedSkills = new[] { "editor:play", "play_scenario:play_capture" }
                 };
 
             var activeJob = BatchPersistence.ListJobs(100).FirstOrDefault(job =>
                 job != null && string.Equals(job.kind, PlaymodeStepJobKind, StringComparison.OrdinalIgnoreCase) &&
                 job.status != "completed" && job.status != "failed" && job.status != "cancelled");
             if (activeJob != null)
-                return new { error = $"Another frame-step job is already active: {activeJob.jobId} ({activeJob.currentStage ?? activeJob.status}). Poll job_status with that jobId and wait for it to finish before stepping again." };
+                return new { error = $"Another frame-step job is already active: {activeJob.jobId} ({activeJob.currentStage ?? activeJob.status}). Poll job:status with that jobId and wait for it to finish before stepping again." };
 
             var clampedFrames = Mathf.Clamp(frames, 1, 100);
             var startFrame = Time.frameCount;
@@ -235,7 +324,7 @@ namespace UnitySkills
         /// Step jobs are advanced by a dynamically subscribed <see cref="EditorApplication.update"/> handler
         /// (see <see cref="EditorPlaymodeStep"/>), and that subscription doesn't survive a domain reload. So any
         /// job left running before the reload is unconditionally marked as failed, giving callers polling
-        /// job_status a terminal state instead of an indefinite hang.
+        /// job:status a terminal state instead of an indefinite hang.
         /// </summary>
         private static void RecoverStalePlaymodeStepJobs()
         {
@@ -258,13 +347,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("editor_playmode_inspect", "Inspect a GameObject's live runtime state: transform (position/rotation/scale), activeSelf/activeInHierarchy, and optionally one component's public fields and properties. Works during Play Mode (including while paused) and also in Edit Mode, where it returns editor-time values - check the isPlaying/isPaused flags in the response to know which. Combine with editor_playmode_step to assert state changes frame by frame.",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Query,
-            Tags = new[] { "play", "runtime", "inspect", "state", "component", "debug" },
-            Outputs = new[] { "gameObject", "transform", "activeSelf", "isPlaying", "isPaused", "component" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EditorPlaymodeInspect(string name = null, int instanceId = 0, string path = null, string componentType = null, string entityId = null)
         {
             var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
@@ -297,11 +379,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("editor_select", "Select a GameObject",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute,
-            Tags = new[] { "select", "focus", "highlight" },
-            Outputs = new[] { "selected" },
-            RequiresInput = new[] { "gameObject" })]
         public static object EditorSelect(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
@@ -313,12 +390,6 @@ namespace UnitySkills
             return new { success = true, selected = go.name };
         }
 
-        [UnitySkill("editor_get_selection", "Get currently selected objects",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Query,
-            Tags = new[] { "selection", "current", "active" },
-            Outputs = new[] { "count", "objects", "instanceId" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EditorGetSelection()
         {
             var selected = Selection.gameObjects.Select(go => new
@@ -331,11 +402,6 @@ namespace UnitySkills
             return new { count = selected.Length, objects = selected };
         }
 
-        [UnitySkill("editor_undo", "Undo the last action (single step). For multiple undo steps use history_undo(steps=N). For workflow-level undo use workflow_undo_task.",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute,
-            Tags = new[] { "undo", "revert", "history" },
-            Outputs = new[] { "message" },
-            MutatesScene = true)]
         public static object EditorUndo()
         {
             Undo.FlushUndoRecordObjects();
@@ -345,11 +411,6 @@ namespace UnitySkills
             return new { success = true, message = "Undo performed" };
         }
 
-        [UnitySkill("editor_redo", "Redo the last undone action (single step). For multiple redo steps use history_redo(steps=N).",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute,
-            Tags = new[] { "redo", "restore", "history" },
-            Outputs = new[] { "message" },
-            MutatesScene = true)]
         public static object EditorRedo()
         {
             Undo.FlushUndoRecordObjects();
@@ -359,12 +420,6 @@ namespace UnitySkills
             return new { success = true, message = "Redo performed" };
         }
 
-        [UnitySkill("editor_get_state", "Get current editor state, including domainReload timing (restartRecommended: reloads have slowed down and only restarting Unity resets them).",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Query,
-            Tags = new[] { "state", "status", "info" },
-            Outputs = new[] { "isPlaying", "isPaused", "isCompiling", "unityVersion", "domainReload" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EditorGetState()
         {
             return new
@@ -379,29 +434,11 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("editor_get_changes", "Read the persistent editor-change journal instead of parsing .unity YAML. Use after the user edited the project while the AI was away, after external file changes, or after asking the user to make manual Editor changes. Returns scene structure/property summaries and imported/deleted/moved asset paths newer than 'since'. Omit since (or pass 0) for retained history, then pass the returned cursor on the next call. types: all/scene/file/undo/lifecycle (comma-separated). source: all/editor/manual/rest. dropped is true when since is older than the retained window (500 entries); rebuild context with scene_context or scene_diff.",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Query,
-            Tags = new[] { "changes", "observe", "journal", "scene", "files", "cursor" },
-            Outputs = new[] { "hasChanges", "cursor", "oldestSeq", "dropped", "truncated", "changes" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EditorGetChanges(long since = 0, string types = null, string source = "all", int limit = 100)
         {
             return EditorChangeTrackerService.ReadChanges(since, types, source, limit);
         }
 
-        [UnitySkill("editor_execute_menu", "Execute a Unity menu item",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Execute,
-            Tags = new[] { "menu", "command", "action" },
-            Outputs = new[] { "executed" },
-            // This skill can execute any menu item — including GameObject/Create and Edit/Delete —
-            // so even though it never touches a GameObject itself, it must declare that it can mutate
-            // the Hierarchy. Same reasoning for the reload flag: "Assets/Reimport All" and "Assets/Refresh"
-            // are both menu items, and the transactional batch preflight relies on this flag to reject
-            // calls that would wipe the undo stack via a domain reload, breaking the rollback guarantee.
-            MutatesScene = true,
-            MayTriggerReload = true,
-            RequiresInput = new[] { "menuPath" })]
         public static object EditorExecuteMenu(string menuPath)
         {
             var result = EditorApplication.ExecuteMenuItem(menuPath);
@@ -411,23 +448,11 @@ namespace UnitySkills
             return new { success = true, executed = menuPath };
         }
 
-        [UnitySkill("editor_get_tags", "Get all available tags",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Query,
-            Tags = new[] { "tags", "list", "config" },
-            Outputs = new[] { "tags" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EditorGetTags()
         {
             return new { tags = InternalEditorUtility.tags };
         }
 
-        [UnitySkill("editor_get_layers", "Get all available layers",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Query,
-            Tags = new[] { "layers", "list", "config" },
-            Outputs = new[] { "layers" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EditorGetLayers()
         {
             var layers = Enumerable.Range(0, 32)
@@ -438,12 +463,6 @@ namespace UnitySkills
             return new { layers };
         }
 
-        [UnitySkill("editor_get_context", "Get full editor context - selected GameObjects, selected assets, active scene, focused window. Use this to get current selection without searching.",
-            Category = SkillCategory.Editor, Operation = SkillOperation.Query,
-            Tags = new[] { "context", "selection", "workspace", "overview" },
-            Outputs = new[] { "selectedGameObjects", "selectedAssets", "activeScene", "focusedWindow" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EditorGetContext(bool includeComponents = false, bool includeChildren = false)
         {
             // 1. GameObjects selected in the Hierarchy

@@ -122,7 +122,7 @@ namespace UnitySkills.Tests.Core
         {
             var args = ListenerArgs(targetObjectName: Twin, methodName: nameof(EventProbe.Ping), targetComponentName: nameof(EventProbe));
 
-            var response = JObject.Parse(SkillRouter.Execute("event_add_listener", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("unity_event", ActionArgs(args.ToString(Formatting.None), "add")));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(NotesOf(response), Has.Some.Contains("matches 2 objects"), response.ToString(Formatting.None));
@@ -196,7 +196,7 @@ namespace UnitySkills.Tests.Core
                 methodName: nameof(EventProbe.TakeObject), argType: "object");
             args["objectArgName"] = Twin;
 
-            var response = JObject.Parse(SkillRouter.Execute("event_add_listener", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("unity_event", ActionArgs(args.ToString(Formatting.None), "add")));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(NotesOf(response), Has.Some.Contains("matches 2 objects"), response.ToString(Formatting.None));
@@ -443,7 +443,7 @@ namespace UnitySkills.Tests.Core
                     break;
             }
 
-            var response = JObject.Parse(SkillRouter.Execute("event_add_listener", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("unity_event", ActionArgs(args.ToString(Formatting.None), "add")));
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
 
             _emitter.onFire.Invoke();
@@ -613,6 +613,13 @@ namespace UnitySkills.Tests.Core
         private static int LegacyId(Object obj) => UnityObjectIdUtility.GetObjectId(obj);
 
         private static string Id(Object obj) => UnityObjectIdUtility.GetEntityId(obj);
+
+        private static string ActionArgs(string json, string action)
+        {
+            var args = JObject.Parse(json);
+            args["action"] = action;
+            return args.ToString(Formatting.None);
+        }
 
         private static JObject ToJson(object result) => JObject.Parse(JsonConvert.SerializeObject(result));
     }

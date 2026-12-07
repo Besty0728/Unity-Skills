@@ -86,8 +86,8 @@ namespace UnitySkills.Tests.Core
                 var cam = go.GetComponent<Camera>();
                 cam.backgroundColor = new Color(0.1f, 0.2f, 0.3f, 1f);
 
-                var payload = Payload("camera_set_properties",
-                    "{\"name\":\"__cam_bga__\",\"bgA\":0.25}");
+                var payload = Payload("camera",
+                    "{\"action\":\"configure\",\"name\":\"__cam_bga__\",\"bgA\":0.25}");
 
                 Assert.That(cam.backgroundColor.a, Is.EqualTo(0.25f).Within(0.001f),
                     "bgA must reach the camera — an alpha-less setter cannot express a transparent clear colour.");
@@ -117,14 +117,15 @@ namespace UnitySkills.Tests.Core
             {
                 GameObjectFinder.InvalidateCache();
 
-                var payload = Payload("camera_set_properties",
-                    "{\"name\":\"__cam_echo__\",\"fieldOfView\":42,\"clearFlags\":\"Depth\"}");
+                var payload = Payload("camera",
+                    "{\"action\":\"configure\",\"name\":\"__cam_echo__\",\"fieldOfView\":42,\"clearFlags\":\"Depth\"}");
 
                 // The declared Outputs are the contract an agent plans against; if the response is missing any
                 // of them, the caller gets pushed into calling a second skill just to get a value it should
                 // have already had.
-                Assert.That(SkillRouter.TryGetSkill("camera_set_properties", out var info), Is.True);
-                var missing = info.Outputs.Where(key => payload[key] == null).ToArray();
+                Assert.That(SkillRouter.TryGetSkill("camera", out var info), Is.True);
+                Assert.That(info.TryGetAction("configure", out var actionInfo), Is.True);
+                var missing = actionInfo.Outputs.Where(key => payload[key] == null).ToArray();
                 Assert.That(missing, Is.Empty,
                     $"Response is missing declared outputs: {string.Join(", ", missing)}");
 
@@ -151,7 +152,7 @@ namespace UnitySkills.Tests.Core
             {
                 GameObjectFinder.InvalidateCache();
 
-                var payload = Payload("camera_set_properties", "{\"name\":\"__cam_noop__\"}");
+                var payload = Payload("camera", "{\"action\":\"configure\",\"name\":\"__cam_noop__\"}");
 
                 Assert.That(StringArray(payload["applied"]), Is.Empty,
                     "A call naming no properties applied none of them.");
@@ -178,8 +179,8 @@ namespace UnitySkills.Tests.Core
                 light.type = LightType.Point;
                 light.color = new Color(1f, 1f, 1f, 1f);
 
-                var payload = Payload("light_set_properties",
-                    "{\"name\":\"__light_a__\",\"a\":0.5}");
+                var payload = Payload("light",
+                    "{\"action\":\"configure\",\"name\":\"__light_a__\",\"a\":0.5}");
 
                 Assert.That(light.color.a, Is.EqualTo(0.5f).Within(0.001f));
                 Assert.That(light.color.r, Is.EqualTo(1f).Within(0.001f),
@@ -211,8 +212,8 @@ namespace UnitySkills.Tests.Core
                 var light = go.GetComponent<Light>();
                 light.type = LightType.Directional;
 
-                var payload = Payload("light_set_properties",
-                    "{\"name\":\"__light_dir__\",\"range\":50,\"intensity\":2}");
+                var payload = Payload("light",
+                    "{\"action\":\"configure\",\"name\":\"__light_dir__\",\"range\":50,\"intensity\":2}");
 
                 var applied = StringArray(payload["applied"]);
                 var skipped = StringArray(payload["skipped"]);
@@ -243,8 +244,8 @@ namespace UnitySkills.Tests.Core
                 var light = go.GetComponent<Light>();
                 light.type = LightType.Point;
 
-                var payload = Payload("light_set_properties",
-                    "{\"name\":\"__light_point__\",\"range\":50}");
+                var payload = Payload("light",
+                    "{\"action\":\"configure\",\"name\":\"__light_point__\",\"range\":50}");
 
                 Assert.That(StringArray(payload["applied"]), Does.Contain("range"));
                 Assert.That(StringArray(payload["skipped"]), Is.Empty);
@@ -266,8 +267,8 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
                 go.GetComponent<Light>().type = LightType.Point;
 
-                var payload = Payload("light_set_properties",
-                    "{\"name\":\"__light_spotless__\",\"spotAngle\":45}");
+                var payload = Payload("light",
+                    "{\"action\":\"configure\",\"name\":\"__light_spotless__\",\"spotAngle\":45}");
 
                 Assert.That(StringArray(payload["skipped"]).Any(s => s.StartsWith("spotAngle", StringComparison.Ordinal)),
                     Is.True, "Only Spot lights have a cone angle; sending one elsewhere must be reported.");
@@ -279,42 +280,27 @@ namespace UnitySkills.Tests.Core
             }
         }
 
-        // ---------- light_get_properties alias ----------
+        // ---------- light:get_info ----------
 
-        /// <summary>
-        /// The setter is called <c>light_set_properties</c>, so a caller would naturally reach for
-        /// <c>light_get_properties</c> as the read side. This alias must be a true alias — matching metadata,
-        /// matching payload. A drifted alias is worse than no alias, because both names show up in the
-        /// manifest with nothing indicating which one is authoritative.
-        /// </summary>
         [Test]
-        public void LightGetProperties_IsATrueAliasOfLightGetInfo()
+        public void LightGetInfo_ReturnsAllDeclaredOutputs()
         {
-            Assume.That(SkillRouter.HasSkill("light_get_info"), Is.True);
-            Assert.That(SkillRouter.HasSkill("light_get_properties"), Is.True,
-                "light_get_properties is the name callers reach for once the setter is light_set_properties.");
+            Assert.That(SkillRouter.TryGetSkill("light", out var info), Is.True);
+            Assert.That(info.TryGetAction("get_info", out var getInfoAction), Is.True);
+            Assert.That(getInfoAction.ReadOnly, Is.True);
+            Assert.That(info.Category, Is.EqualTo(SkillCategory.Light));
 
-            Assert.That(SkillRouter.TryGetSkill("light_get_info", out var info), Is.True);
-            Assert.That(SkillRouter.TryGetSkill("light_get_properties", out var alias), Is.True);
-
-            Assert.That(alias.Outputs, Is.EqualTo(info.Outputs),
-                "An alias reporting different outputs is a different skill wearing the same description.");
-            Assert.That(alias.ReadOnly, Is.EqualTo(info.ReadOnly));
-            Assert.That(alias.Category, Is.EqualTo(info.Category));
-            Assert.That(alias.RequiresInput, Is.EqualTo(info.RequiresInput));
-
-            var go = new GameObject("__light_alias__", typeof(Light));
+            var go = new GameObject("__light_info__", typeof(Light));
             try
             {
                 GameObjectFinder.InvalidateCache();
                 go.GetComponent<Light>().intensity = 3.5f;
 
-                var viaInfo = Payload("light_get_info", "{\"name\":\"__light_alias__\"}");
-                var viaAlias = Payload("light_get_properties", "{\"name\":\"__light_alias__\"}");
-
-                Assert.That(JToken.DeepEquals(viaAlias, viaInfo), Is.True,
-                    $"The alias returned a different payload.\ninfo ={viaInfo.ToString(Formatting.None)}" +
-                    $"\nalias={viaAlias.ToString(Formatting.None)}");
+                var viaInfo = Payload("light", "{\"action\":\"get_info\",\"name\":\"__light_info__\"}");
+                var missing = getInfoAction.Outputs.Where(key => viaInfo[key] == null).ToArray();
+                Assert.That(missing, Is.Empty,
+                    $"Response is missing declared outputs: {string.Join(", ", missing)}");
+                Assert.That(viaInfo["intensity"]?.Value<float>(), Is.EqualTo(3.5f).Within(0.001f));
             }
             finally
             {
@@ -335,7 +321,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_EmptyBodyOnGameObjectTargetSkill_ReportsSemanticErrorOnTarget()
         {
-            var dry = JObject.Parse(SkillRouter.DryRun("camera_set_properties", "{}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("camera", "{\"action\":\"configure\"}"));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False,
                 "An empty body names no camera; saying valid:true sends the agent into an execute that cannot work.");
@@ -356,8 +342,8 @@ namespace UnitySkills.Tests.Core
         public void DryRun_BodyNamingATarget_IsValid()
         {
             // Without this, the assertion above could easily be satisfied by an implementation that just rejects every request body.
-            var dry = JObject.Parse(SkillRouter.DryRun("camera_set_properties",
-                "{\"name\":\"__anything__\",\"fieldOfView\":42}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("camera",
+                "{\"action\":\"configure\",\"name\":\"__anything__\",\"fieldOfView\":42}"));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.True,
                 $"A body naming a target must validate — the group check is about absence, not existence: " +
@@ -372,7 +358,7 @@ namespace UnitySkills.Tests.Core
             // Agents often send {"instanceId": 0} verbatim from a template. The locator layer treats 0 as "not
             // supplied", and group validation must do the same, or this defense gets bypassed by exactly the
             // most common placeholder value.
-            var dry = JObject.Parse(SkillRouter.DryRun("camera_set_properties", "{\"instanceId\":0}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("camera", "{\"action\":\"configure\",\"instanceId\":0}"));
 
             var semantic = dry["validation"]?["semanticErrors"] as JArray;
             Assert.That(semantic?.Any(e => e["field"]?.ToString() == "target"), Is.True,
@@ -382,7 +368,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_BlankName_CountsAsNoTarget()
         {
-            var dry = JObject.Parse(SkillRouter.DryRun("camera_set_properties", "{\"name\":\"\"}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("camera", "{\"action\":\"configure\",\"name\":\"\"}"));
 
             var semantic = dry["validation"]?["semanticErrors"] as JArray;
             Assert.That(semantic?.Any(e => e["field"]?.ToString() == "target"), Is.True,
@@ -398,33 +384,42 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_EveryGameObjectTargetSkill_RejectsAnEmptyBodyUnderSomeField()
         {
-            var candidates = SkillRouter.GetAllSkillsSnapshotUnfiltered()
-                .Where(s => s.RequiresInput != null &&
-                            s.RequiresInput.Any(t => string.Equals(t, "gameObject", StringComparison.OrdinalIgnoreCase)))
-                .Where(s => s.SupportsDryRun)
-                // Only include skills accepting `items` (all *_batch) or skills that use a custom locator
-                // parameter name that this group word list can't satisfy; the planner deliberately skips those
-                // rather than making them uncallable, so they're likewise out of scope here.
-                .Where(s => s.AllowedParameterSet != null &&
-                            new[] { "name", "path", "instanceId", "entityId" }.Any(p => s.AllowedParameterSet.Contains(p)))
-                .ToArray();
-
-            // A lower bound rather than an exact count: the registry shifts with installed optional packages,
-            // and asserting equality here would go red for the wrong reason. The lower bound catches the case
-            // where the sweep's scope has quietly shrunk to a handful of skills — once the locator-parameter
-            // word list stops intersecting these skills' parameters, they'd all fall out of `candidates`, and
-            // the assertion below would sail through on a near-empty set.
-            Assume.That(candidates, Is.Not.Empty, "No gameObject-target skills found; the sweep would be empty.");
-            Assert.That(candidates.Length, Is.GreaterThanOrEqualTo(20),
-                $"Only {candidates.Length} skills qualified for the sweep. Around 90 declare " +
-                "RequiresInput \"gameObject\", so a set this small means the locator-parameter " +
-                "intersection broke and the check below is no longer covering anything.");
-
-            var permissive = candidates.Where(s =>
+            var candidates = new System.Collections.Generic.List<(string Skill, string Action)>();
+            foreach (var s in SkillRouter.GetAllSkillsSnapshotUnfiltered())
             {
-                var dry = JObject.Parse(SkillRouter.DryRun(s.Name, "{}"));
+                if (!s.SupportsDryRun) continue;
+                if (s.HasActions)
+                {
+                    foreach (var a in s.ActionList)
+                    {
+                        if (a.RequiresInput != null &&
+                            a.RequiresInput.Any(t => string.Equals(t, "gameObject", StringComparison.OrdinalIgnoreCase)) &&
+                            a.AllowedParameterSet != null &&
+                            new[] { "name", "path", "instanceId", "entityId" }.Any(p => a.AllowedParameterSet.Contains(p)))
+                        {
+                            candidates.Add((s.Name, a.Action));
+                        }
+                    }
+                }
+                else if (s.RequiresInput != null &&
+                         s.RequiresInput.Any(t => string.Equals(t, "gameObject", StringComparison.OrdinalIgnoreCase)) &&
+                         s.AllowedParameterSet != null &&
+                         new[] { "name", "path", "instanceId", "entityId" }.Any(p => s.AllowedParameterSet.Contains(p)))
+                {
+                    candidates.Add((s.Name, null));
+                }
+            }
+
+            Assert.That(candidates.Count, Is.GreaterThanOrEqualTo(20),
+                $"Only {candidates.Count} skill/action targets qualified for the sweep.");
+
+            var permissive = candidates.Where(c =>
+            {
+                var body = c.Action == null ? "{}" : $"{{\"action\":\"{c.Action}\"}}";
+                var dry = JObject.Parse(SkillRouter.DryRun(c.Skill, body));
                 return dry["valid"]?.Value<bool>() == true;
-            }).Select(s => s.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+            }).Select(c => c.Action == null ? c.Skill : $"{c.Skill}:{c.Action}")
+              .OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
             Assert.That(permissive, Is.Empty,
                 "These skills need a target but call an empty body valid, so an agent is told to " +
@@ -433,16 +428,16 @@ namespace UnitySkills.Tests.Core
 
         // ---------- dryRun: enum analyzers ----------
 
-        [TestCase("camera_set_properties", "clearFlags", "NoSuchFlag")]
-        [TestCase("camera_set_properties", "clearFlags", "99")]
-        [TestCase("light_set_properties", "shadows", "NoSuchShadow")]
-        [TestCase("light_set_properties", "shadows", "99")]
-        public void DryRun_IllegalEnumValue_IsInvalidBeforeExecution(string skill, string parameter, string value)
+        [TestCase("camera", "configure", "clearFlags", "NoSuchFlag")]
+        [TestCase("camera", "configure", "clearFlags", "99")]
+        [TestCase("light", "configure", "shadows", "NoSuchShadow")]
+        [TestCase("light", "configure", "shadows", "99")]
+        public void DryRun_IllegalEnumValue_IsInvalidBeforeExecution(string skill, string action, string parameter, string value)
         {
-            Assume.That(SkillRouter.HasSkill(skill), Is.True);
+            Assert.That(SkillRouter.HasSkill(skill), Is.True);
 
             var dry = JObject.Parse(SkillRouter.DryRun(skill,
-                "{\"name\":\"__probe__\",\"" + parameter + "\":\"" + value + "\"}"));
+                "{\"action\":\"" + action + "\",\"name\":\"__probe__\",\"" + parameter + "\":\"" + value + "\"}"));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False,
                 $"dryRun is where an agent looks before committing; {parameter}='{value}' must fail there too, " +
@@ -453,15 +448,15 @@ namespace UnitySkills.Tests.Core
                 $"The error must be attributed to '{parameter}': {dry.ToString(Formatting.None)}");
         }
 
-        [TestCase("camera_set_properties", "clearFlags", "Depth")]
-        [TestCase("camera_set_properties", "clearFlags", "skybox")]
-        [TestCase("light_set_properties", "shadows", "Soft")]
-        public void DryRun_LegalEnumValue_IsValid(string skill, string parameter, string value)
+        [TestCase("camera", "configure", "clearFlags", "Depth")]
+        [TestCase("camera", "configure", "clearFlags", "skybox")]
+        [TestCase("light", "configure", "shadows", "Soft")]
+        public void DryRun_LegalEnumValue_IsValid(string skill, string action, string parameter, string value)
         {
-            Assume.That(SkillRouter.HasSkill(skill), Is.True);
+            Assert.That(SkillRouter.HasSkill(skill), Is.True);
 
             var dry = JObject.Parse(SkillRouter.DryRun(skill,
-                "{\"name\":\"__probe__\",\"" + parameter + "\":\"" + value + "\"}"));
+                "{\"action\":\"" + action + "\",\"name\":\"__probe__\",\"" + parameter + "\":\"" + value + "\"}"));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.True,
                 $"{parameter}='{value}' is a legal value (case-insensitively): {dry.ToString(Formatting.None)}");
@@ -476,10 +471,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_AddingALegalEnum_LeavesValidationAndPlanBlocksUnchanged()
         {
-            var withoutEnum = JObject.Parse(SkillRouter.DryRun("camera_set_properties",
-                "{\"name\":\"__probe__\",\"fieldOfView\":42}"));
-            var withLegalEnum = JObject.Parse(SkillRouter.DryRun("camera_set_properties",
-                "{\"name\":\"__probe__\",\"fieldOfView\":42,\"clearFlags\":\"Depth\"}"));
+            var withoutEnum = JObject.Parse(SkillRouter.DryRun("camera",
+                "{\"action\":\"configure\",\"name\":\"__probe__\",\"fieldOfView\":42}"));
+            var withLegalEnum = JObject.Parse(SkillRouter.DryRun("camera",
+                "{\"action\":\"configure\",\"name\":\"__probe__\",\"fieldOfView\":42,\"clearFlags\":\"Depth\"}"));
 
             foreach (var block in new[] { "validation", "steps", "changes" })
             {
@@ -496,9 +491,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_IsDeterministic_ForTheSameBody()
         {
-            const string body = "{\"name\":\"__probe__\",\"clearFlags\":\"Depth\",\"fieldOfView\":42}";
-            Assert.That(SkillRouter.DryRun("camera_set_properties", body),
-                Is.EqualTo(SkillRouter.DryRun("camera_set_properties", body)),
+            const string body = "{\"action\":\"configure\",\"name\":\"__probe__\",\"clearFlags\":\"Depth\",\"fieldOfView\":42}";
+            Assert.That(SkillRouter.DryRun("camera", body),
+                Is.EqualTo(SkillRouter.DryRun("camera", body)),
                 "Two identical previews must be byte-identical, or the agent cannot cache one.");
         }
 
@@ -527,8 +522,8 @@ namespace UnitySkills.Tests.Core
                 colors.normalColor = new Color(0.5f, 0.5f, 0.5f, 1f);
                 button.colors = colors;
 
-                var response = JObject.Parse(SkillRouter.Execute("ui_configure_selectable",
-                    "{\"name\":\"__sel_channel__\",\"" + parameter + "\":0.25}"));
+                var response = JObject.Parse(SkillRouter.Execute("ui",
+                    "{\"action\":\"configure\",\"name\":\"__sel_channel__\",\"" + parameter + "\":0.25}"));
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
 
                 var after = button.colors.normalColor;
@@ -556,8 +551,8 @@ namespace UnitySkills.Tests.Core
             {
                 var button = go.GetComponent<Button>();
 
-                var response = JObject.Parse(SkillRouter.Execute("ui_configure_selectable",
-                    "{\"name\":\"__sel_alpha__\",\"" + parameter + "\":0.4}"));
+                var response = JObject.Parse(SkillRouter.Execute("ui",
+                    "{\"action\":\"configure\",\"name\":\"__sel_alpha__\",\"" + parameter + "\":0.4}"));
 
                 Assert.That(response["errorCode"], Is.Null,
                     $"{parameter} must be an accepted parameter — a ColorBlock with three writable " +
@@ -589,8 +584,8 @@ namespace UnitySkills.Tests.Core
                 button.colors = colors;
                 var pressedBefore = button.colors.pressedColor;
 
-                var response = JObject.Parse(SkillRouter.Execute("ui_configure_selectable",
-                    "{\"name\":\"__sel_preserve__\",\"normalA\":0.9}"));
+                var response = JObject.Parse(SkillRouter.Execute("ui",
+                    "{\"action\":\"configure\",\"name\":\"__sel_preserve__\",\"normalA\":0.9}"));
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
 
                 Assert.That(button.colors.pressedColor, Is.EqualTo(pressedBefore),
@@ -615,8 +610,8 @@ namespace UnitySkills.Tests.Core
                 button.colors = colors;
                 bool interactableBefore = button.interactable;
 
-                var response = JObject.Parse(SkillRouter.Execute("ui_configure_selectable",
-                    "{\"name\":\"__sel_reject__\",\"transition\":\"NoSuchTransition\"," +
+                var response = JObject.Parse(SkillRouter.Execute("ui",
+                    "{\"action\":\"configure\",\"name\":\"__sel_reject__\",\"transition\":\"NoSuchTransition\"," +
                     "\"interactable\":false,\"normalA\":0.1}"));
 
                 Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"),
@@ -635,7 +630,7 @@ namespace UnitySkills.Tests.Core
 
         private static GameObject NewButton(string name)
         {
-            Assume.That(SkillRouter.HasSkill("ui_configure_selectable"), Is.True);
+            Assert.That(SkillRouter.TryGetSkill("ui", out var uiSkill) && uiSkill.TryGetAction("configure", out _), Is.True);
 
             // Selectable needs a RectTransform, and Button itself provides Selectable. Nothing is rendered
             // here, so no Canvas parent is needed.

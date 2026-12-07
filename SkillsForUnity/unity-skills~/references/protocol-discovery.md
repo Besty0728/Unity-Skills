@@ -21,10 +21,10 @@
 
 | Layer | Endpoint | Size | Use when |
 |---|---|---|---|
-| directory | `GET /skills` | ~23 KB | Names by category only, to locate a module. `?full=1` is the complete listing (~853 KB). |
+| directory | `GET /skills` | Smallest | Names by category only, to locate a module. |
 | category | `GET /skills/schema?category=<Category>&wire=v2` | ~20–21 KB for GameObject / Component (v1 ~36–37 KB) | The task stays in one or two areas. |
 | summary | `GET /skills?summary=1` | ~220 KB | Exploratory or cross-module work, when the cheaper layers left you unsure. |
-| full schema | `GET /skills/schema` | ~853 KB (v2 ~658 KB) | Rare: many modules' signatures at once. |
+| full schema | `GET /skills/schema?wire=v2` | Under 200 KB for built-in skills | Exact signatures and policies across all modules. |
 
 All layers are server-cached with ETag / `304`; send `Accept-Encoding: gzip`. The sizes were measured on the 873-skill build and grow with the skill count and parameter notes.
 
@@ -40,7 +40,12 @@ All layers are server-cached with ETag / `304`; send `Accept-Encoding: gzip`. Th
 - Every v2 response carries a **`defaults`** block (`{"riskLevel":"low","supportsDryRun":true}`) and a `metaUrl`; take the rule from the payload.
 - A v2 dryRun keeps every verdict field (`valid`, `validation`, `impact`, `authorization`, `steps`, `changes`) and slims the echo: `skill` shrinks to name, category, operation, mode, riskLevel, longRunning and flags, and `parameters` lists only what you sent plus required parameters still missing. Its `note` says what `valid:true` proves: no validation errors (`warnings` never block); for a skill without a semantic planner it adds that the target was not looked up, so `valid:true` does not prove the object exists.
 - On `/skills/batch`, a dry run returns v2 step payloads; executed steps return the skills' own results either way.
-- Measured savings: about 52–55% on category schemas, 26% on the full schema, 14% on recommend, 91% on `/skills/meta`.
+
+### Full v2 schema
+
+The unfiltered `GET /skills/schema?wire=v2` adds `actionPolicies` at the top level. Each grouped action's `policy` indexes that array for its mode, flags, requirements and approval behavior. Its `params` indexes the skill's `actionParameters` array. Each row is `[name, type]` or `[name, type, default]`. `sharedParams` still applies to every action. `required` and `outputs` stay on the action, and the top-level `batchOutputs` applies when its policy has the `batchItems` flag.
+
+Use `names=` or `category=` for inline action policies and parameter descriptions. Add `action=` when you need just one action.
 
 ## Session constants: `GET /skills/meta`
 

@@ -474,20 +474,22 @@ namespace UnitySkills
         {
             Code = SkillErrorCode.MissingPackage,
             RetryStrategy = SkillErrorResponse.RetryInstallAndRetry,
-            RelatedSkills = new List<string> { "package_install", "package_list" },
+            RelatedSkills = new List<string> { "package:install", "package:list" },
             SuggestedFixes = new List<SuggestedFix>
             {
                 SkillErrorResponse.AskUserBeforeInstall(),
                 new SuggestedFix
                 {
                     action = "install_package",
-                    skill = "package_install",
+                    skill = "package",
+                    args = new { action = "install" },
                     reason = "The error names the missing package — install it, wait for the domain reload, then retry."
                 },
                 new SuggestedFix
                 {
                     action = "retry",
-                    skill = "package_list",
+                    skill = "package",
+                    args = new { action = "list" },
                     reason = "Confirm what is actually installed before assuming the package id."
                 },
             },
@@ -533,13 +535,14 @@ namespace UnitySkills
 
             if (ContainsAny(text, AssetMarkers))
             {
-                classification.RelatedSkills = new List<string> { "asset_find", "asset_get_info" };
+                classification.RelatedSkills = new List<string> { "asset:find", "asset:get_info" };
                 classification.SuggestedFixes = new List<SuggestedFix>
                 {
                     new SuggestedFix
                     {
                         action = "find_target",
-                        skill = "asset_find",
+                        skill = "asset",
+                        args = new { action = "find" },
                         reason = "Resolve the real project path first — asset paths are case-sensitive and must start with Assets/ or Packages/."
                     },
                 };
@@ -550,20 +553,21 @@ namespace UnitySkills
             // hunting through the hierarchy for something that only ever exists in the job table.
             if (text.Contains("job"))
             {
-                classification.RelatedSkills = new List<string> { "job_list", "job_status" };
+                classification.RelatedSkills = new List<string> { "job:list", "job:status" };
                 classification.SuggestedFixes = new List<SuggestedFix>
                 {
                     new SuggestedFix
                     {
                         action = "find_target",
-                        skill = "job_list",
+                        skill = "job",
+                        args = new { action = "list" },
                         reason = "List the jobs this session still knows about — ids do not survive a domain reload."
                     },
                 };
                 return classification;
             }
 
-            classification.RelatedSkills = new List<string> { "gameobject", "scene_get_hierarchy" };
+            classification.RelatedSkills = new List<string> { "gameobject", "scene:get_hierarchy" };
             classification.SuggestedFixes = new List<SuggestedFix>
             {
                 new SuggestedFix
@@ -576,7 +580,8 @@ namespace UnitySkills
                 new SuggestedFix
                 {
                     action = "find_target",
-                    skill = "scene_get_hierarchy",
+                    skill = "scene",
+                    args = new { action = "get_hierarchy" },
                     reason = "If the name is a guess, list the hierarchy and pick the exact path."
                 },
             };

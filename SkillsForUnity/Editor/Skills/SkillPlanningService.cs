@@ -453,12 +453,14 @@ namespace UnitySkills
             // rather than "materialPath", which those skills don't accept at all.
             ["gameObject|path"] = new[] { "name", "path", "instanceId", "entityId" },
             ["assetPath"] = new[] { "assetPath" },
-            ["component"] = new[] { "componentType", "componentName" },
+            ["component"] = new[] { "componentType" },
             // The two entries below are each declared by only one skill, yet are still mapped: written alongside
             // that skill's token (2026-08-23) - not guesswork; without the mapping the token would read like a contract
             // that enforces nothing, exactly why these two skills used to dryRun an empty body as valid.
             // find_objects_by_name: `name` is the documented alias of `nameContains`.
             ["nameContains|name"] = new[] { "nameContains", "name" },
+            ["scriptPath|pattern"] = new[] { "scriptPath", "pattern" },
+            ["shaderNameOrPath|shaderPath"] = new[] { "shaderNameOrPath", "shaderPath" },
             // behavior_blackboard_list: accepts either a graph asset path *or* an agent locator. entityId belongs here
             // (the skill declares it next to name + path + instanceId) - omitting it would stack another "provide one of
             // ..." on top of an entityId that simply failed to resolve. find_objects_by_name above omits entityId for the
@@ -508,11 +510,8 @@ namespace UnitySkills
             // "targetName..." locates the member being added/removed - neither is the generic name/path/instanceId/entityId shape.
             ["groupName|groupInstanceId|groupPath|groupEntityId"] = new[] { "groupName", "groupInstanceId", "groupPath", "groupEntityId" },
             ["targetName|targetInstanceId|targetPath|targetEntityId"] = new[] { "targetName", "targetInstanceId", "targetPath", "targetEntityId" },
-            // event_add_listener / event_set_listener: the listener's target GameObject is named by any one of these. The name
-            // parameter differs per skill, hence one key each; an entityId or path tells same-name objects apart, so none of the
-            // four can be wire-required (a literal RequiresInput entry would make it so).
-            ["targetObjectName|targetEntityId|targetInstanceId|targetPath"] = new[] { "targetObjectName", "targetEntityId", "targetInstanceId", "targetPath" },
-            ["targetName|targetEntityId|targetInstanceId|targetPath"] = new[] { "targetName", "targetEntityId", "targetInstanceId", "targetPath" },
+            // Both listener actions accept either name alias or an exact target locator.
+            ["targetObjectName|targetName|targetEntityId|targetInstanceId|targetPath"] = new[] { "targetObjectName", "targetName", "targetEntityId", "targetInstanceId", "targetPath" },
             // timeline_set_binding: the object to bind, by name or by entityId; either one is enough, so neither is wire-required.
             ["bindingObjectName|bindingEntityId"] = new[] { "bindingObjectName", "bindingEntityId" },
         };

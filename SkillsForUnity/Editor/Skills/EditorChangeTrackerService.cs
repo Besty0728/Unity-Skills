@@ -14,7 +14,7 @@ using UnitySkills.Internal;
 namespace UnitySkills
 {
     /// <summary>
-    /// The persisted, bounded editor-change log behind editor_get_changes. It continuously observes scene structure,
+    /// The persisted, bounded editor-change log behind editor:change_journal. It continuously observes scene structure,
     /// serialized properties, and imported files, with no need to start a recording session. Entries are stored under Library:
     /// that lets them survive domain reloads while staying out of version control and the user's Assets folder.
     ///

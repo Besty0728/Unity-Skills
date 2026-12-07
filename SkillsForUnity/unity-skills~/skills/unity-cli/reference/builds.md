@@ -2,7 +2,7 @@
 
 `cliBuild` is **off by default**. When the user enables it, choose the build path from the installed CLI version, the Unity Editor version, the target platform and whether a Build Profile exists.
 
-**Never build while the Editor is alive.** beta9–15: the CLI refuses a project that is open in an Editor. **Since beta16, `build --target` builds *through* the open Editor and switches its active build target** (`viaRunningEditor: true`); `--timeout` and Ctrl+C only stop the wait. Run the liveness triage in [gate-and-lifecycle.md](./gate-and-lifecycle.md) first. If the Editor is alive or you are unsure, do not call `build`; use REST.
+**Never build while the Editor is alive.** beta9–15: the CLI refuses a project that is open in an Editor. **Since beta16, `build --target` builds *through* the open Editor and switches its active build target** (`viaRunningEditor: true`); `--timeout` and Ctrl+C only stop the wait. Run the liveness triage in [gate-and-lifecycle.md](gate-and-lifecycle.md) first. If the Editor is alive or you are unsure, do not call `build`; use REST.
 
 Discover valid values instead of guessing: `<cliPath> build --list-targets` and `<cliPath> build --list-profiles` only list and exit. `--create-profile` writes an asset and is not used.
 

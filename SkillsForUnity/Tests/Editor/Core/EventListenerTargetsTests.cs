@@ -206,10 +206,10 @@ namespace UnitySkills.Tests.Core
                 ["methodName"] = nameof(EventProbe.TakeObject), ["argType"] = "object", ["objectArgPath"] = "LeftRoot/Twin"
             };
 
-            var dryRun = JObject.Parse(SkillRouter.DryRun("event_add_listener", args.ToString(Formatting.None)));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("unity_event", ActionArgs(args.ToString(Formatting.None), "add")));
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.True, dryRun.ToString(Formatting.None));
 
-            var response = JObject.Parse(SkillRouter.Execute("event_add_listener", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("unity_event", ActionArgs(args.ToString(Formatting.None), "add")));
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(_emitter.onFire.GetPersistentTarget(0), Is.EqualTo(_right));
             Assert.That(ObjectArgument(0), Is.EqualTo(_left.gameObject));
@@ -227,10 +227,10 @@ namespace UnitySkills.Tests.Core
                     ["targetComponentName"] = nameof(EventProbe), ["methodName"] = nameof(EventProbe.Ping), [locator.Item1] = locator.Item2
                 };
 
-                var dryRun = JObject.Parse(SkillRouter.DryRun("event_add_listener", args.ToString(Formatting.None)));
+                var dryRun = JObject.Parse(SkillRouter.DryRun("unity_event", ActionArgs(args.ToString(Formatting.None), "add")));
                 Assert.That(dryRun["valid"]?.Value<bool>(), Is.True, $"{locator.Item1}: {dryRun.ToString(Formatting.None)}");
 
-                var response = JObject.Parse(SkillRouter.Execute("event_add_listener", args.ToString(Formatting.None)));
+                var response = JObject.Parse(SkillRouter.Execute("unity_event", ActionArgs(args.ToString(Formatting.None), "add")));
                 Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), $"{locator.Item1}: {response.ToString(Formatting.None)}");
             }
 
@@ -248,7 +248,7 @@ namespace UnitySkills.Tests.Core
                 ["targetComponentName"] = nameof(EventProbe), ["methodName"] = nameof(EventProbe.Ping), ["targetEntityId"] = Id(_right)
             };
 
-            var response = JObject.Parse(SkillRouter.Execute("event_set_listener", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("unity_event", ActionArgs(args.ToString(Formatting.None), "set")));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(_emitter.onFire.GetPersistentTarget(0), Is.EqualTo(_right));
@@ -263,9 +263,9 @@ namespace UnitySkills.Tests.Core
                 ["targetComponentName"] = nameof(EventProbe), ["methodName"] = nameof(EventProbe.Ping)
             }.ToString(Formatting.None);
 
-            var dryRun = JObject.Parse(SkillRouter.DryRun("event_add_listener", json));
-            var plan = JObject.Parse(SkillRouter.Plan("event_add_listener", json));
-            var response = JObject.Parse(SkillRouter.Execute("event_add_listener", json));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("unity_event", ActionArgs(json, "add")));
+            var plan = JObject.Parse(SkillRouter.Plan("unity_event", ActionArgs(json, "add")));
+            var response = JObject.Parse(SkillRouter.Execute("unity_event", ActionArgs(json, "add")));
 
             foreach (var preview in new[] { dryRun, plan })
             {
@@ -285,7 +285,7 @@ namespace UnitySkills.Tests.Core
         {
             var locators = new System.Collections.Generic.List<(string, JToken)>
             {
-                ("targetObjectName", Twin), ("targetEntityId", Id(_left)), ("targetPath", "LeftRoot/Twin")
+                ("targetObjectName", Twin), ("targetName", Twin), ("targetEntityId", Id(_left)), ("targetPath", "LeftRoot/Twin")
             };
             if (UnityObjectIdUtility.GetObjectId(_left.gameObject) != 0)
                 locators.Add(("targetInstanceId", UnityObjectIdUtility.GetObjectId(_left.gameObject)));
@@ -298,7 +298,7 @@ namespace UnitySkills.Tests.Core
                     ["targetComponentName"] = nameof(EventProbe), ["methodName"] = nameof(EventProbe.Ping), [key] = value
                 };
 
-                var dryRun = JObject.Parse(SkillRouter.DryRun("event_add_listener", args.ToString(Formatting.None)));
+                var dryRun = JObject.Parse(SkillRouter.DryRun("unity_event", ActionArgs(args.ToString(Formatting.None), "add")));
                 Assert.That(dryRun["valid"]?.Value<bool>(), Is.True, $"{key}: {dryRun.ToString(Formatting.None)}");
             }
         }
@@ -308,7 +308,7 @@ namespace UnitySkills.Tests.Core
         {
             var locators = new System.Collections.Generic.List<(string, JToken)>
             {
-                ("targetName", Twin), ("targetEntityId", Id(_left)), ("targetPath", "LeftRoot/Twin")
+                ("targetName", Twin), ("targetObjectName", Twin), ("targetEntityId", Id(_left)), ("targetPath", "LeftRoot/Twin")
             };
             if (UnityObjectIdUtility.GetObjectId(_left.gameObject) != 0)
                 locators.Add(("targetInstanceId", UnityObjectIdUtility.GetObjectId(_left.gameObject)));
@@ -322,11 +322,11 @@ namespace UnitySkills.Tests.Core
             {
                 var args = (JObject)baseArgs.DeepClone();
                 args[key] = value;
-                var dryRun = JObject.Parse(SkillRouter.DryRun("event_set_listener", args.ToString(Formatting.None)));
+                var dryRun = JObject.Parse(SkillRouter.DryRun("unity_event", ActionArgs(args.ToString(Formatting.None), "set")));
                 Assert.That(dryRun["valid"]?.Value<bool>(), Is.True, $"{key}: {dryRun.ToString(Formatting.None)}");
             }
 
-            var none = JObject.Parse(SkillRouter.DryRun("event_set_listener", baseArgs.ToString(Formatting.None)));
+            var none = JObject.Parse(SkillRouter.DryRun("unity_event", ActionArgs(baseArgs.ToString(Formatting.None), "set")));
             Assert.That(none["valid"]?.Value<bool>(), Is.False, none.ToString(Formatting.None));
             Assert.That(none["validation"]?["semanticErrors"]?[0]?["error"]?.ToString(), Does.Contain("Provide one of").And.Contain("targetName"));
         }
@@ -345,7 +345,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void AddListener_AnEmptyBodyIsStillRefusedByDryRun()
         {
-            var dryRun = JObject.Parse(SkillRouter.DryRun("event_add_listener", "{}"));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("unity_event", ActionArgs("{}", "add")));
 
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.False, dryRun.ToString(Formatting.None));
         }
@@ -353,8 +353,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void AddListener_Metadata_DeclaresWhatItReturns()
         {
-            Assert.That(SkillRouter.TryGetSkill("event_add_listener", out var info), Is.True);
-            Assert.That(info.Outputs, Is.SupersetOf(new[] { "message", "index", "mode", "target", "targetEntityId", "targetPath", "method", "argType" }));
+            Assert.That(SkillRouter.TryGetSkill("unity_event", out var info), Is.True);
+            Assert.That(info.TryGetAction("add", out var action), Is.True);
+            Assert.That(action.Outputs, Is.SupersetOf(new[] { "message", "index", "mode", "target", "targetEntityId", "targetPath", "method", "argType" }));
             Assert.That(info.ParameterNames, Is.SupersetOf(new[]
             {
                 "targetInstanceId", "targetEntityId", "targetPath",
@@ -492,7 +493,7 @@ namespace UnitySkills.Tests.Core
             UnityEventTools.AddPersistentListener(_emitter.onFire, _right.Ping);
             var args = new JObject { ["name"] = Emitter, ["componentName"] = nameof(EventProbe), ["eventName"] = "onFire" };
 
-            var response = JObject.Parse(SkillRouter.Execute("event_get_listeners", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("unity_event", ActionArgs(args.ToString(Formatting.None), "list")));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             var listener = response["result"]["listeners"][0];
@@ -559,6 +560,13 @@ namespace UnitySkills.Tests.Core
         }
 
         private static string Id(Object obj) => UnityObjectIdUtility.GetEntityId(obj);
+
+        private static string ActionArgs(string json, string action)
+        {
+            var args = JObject.Parse(json);
+            args["action"] = action;
+            return args.ToString(Formatting.None);
+        }
 
         private static JObject ToJson(object result) => JObject.Parse(JsonConvert.SerializeObject(result));
     }

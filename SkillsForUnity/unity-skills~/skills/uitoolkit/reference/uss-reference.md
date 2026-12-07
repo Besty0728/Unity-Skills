@@ -406,9 +406,9 @@ Design tokens, reusable layout and component patterns, and visual effects in USS
 
 ## End-to-End Example
 
-1. `uitk_create_panel_settings` with `savePath`, `scaleMode` `ScaleWithScreenSize`, `referenceResolutionX` 1920 and `referenceResolutionY` 1080.
-2. `uitk_create_uss` with the `:root` tokens (`--color-primary`, `--color-bg`, and so on) and the rules `.page`, `.navbar` and `.card-grid`.
-3. `uitk_create_uxml` with `<Style src="Features.uss" />` and a `VisualElement` tree that uses those classes.
-4. `uitk_create_document` with `name`, `uxmlPath` and `panelSettingsPath`.
+1. `uitoolkit_document` (`action:"panel_settings"`, `mode:"create"`) with `savePath`, `scaleMode` `ScaleWithScreenSize`, `referenceResolutionX` 1920 and `referenceResolutionY` 1080.
+2. `uitoolkit` (`action:"file_write"`, `type:"uss"`) with the `:root` tokens (`--color-primary`, `--color-bg`, and so on) and the rules `.page`, `.navbar` and `.card-grid`.
+3. `uitoolkit` (`action:"file_write"`, `type:"uxml"`) with `<Style src="Features.uss" />` and a `VisualElement` tree that uses those classes.
+4. `uitoolkit_document` (`action:"create"`) with `name`, `uxmlPath` and `panelSettingsPath`.
 
-Each step is one `POST /skill/<name>?expectProject=<project>` call; the entry [MODULE.md](../MODULE.md) shows the body format.
+Each step is one `POST /skill/<name>?expectProject=<project>` call; the entry [MODULE.md](../MODULE.md) lists all actions.

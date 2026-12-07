@@ -6,7 +6,7 @@ type: reference
 
 # UniTask Pitfalls
 
-Sub-doc of [unitask-design](./MODULE.md). Every item below is a real pattern that breaks in production. Read this before reviewing a PR that touches async code.
+Sub-doc of [unitask-design](MODULE.md). Every item below is a real pattern that breaks in production. Read this before reviewing a PR that touches async code.
 
 Format: ❌ wrong → ✅ right, with a short WHY.
 
@@ -26,7 +26,7 @@ await t;
 await t; // ✅ Preserve memoizes the source
 ```
 
-**Why**: `UniTask` is a struct wrapping `(IUniTaskSource, token)`. After the first await, the source is returned to a pool and the token is stale. Source: [UniTask.cs:34-113](./BASICS.md#struct-trap-single-await-semantics).
+**Why**: `UniTask` is a struct wrapping `(IUniTaskSource, token)`. After the first await, the source is returned to a pool and the token is stale. Source: [UniTask.cs:34-113](BASICS.md#struct-trap-single-await-semantics).
 
 ---
 
@@ -76,7 +76,7 @@ async UniTask Outer(CancellationToken ct)
 }
 ```
 
-**Why**: UniTask does NOT auto-propagate cancellation. See [CANCELLATION.md](./CANCELLATION.md).
+**Why**: UniTask does NOT auto-propagate cancellation. See [CANCELLATION.md](CANCELLATION.md).
 
 ---
 
@@ -200,7 +200,7 @@ IEnumerator Legacy()
 }
 ```
 
-**Why**: UniTask is not `IEnumerator` — must be adapted. See [CONVERSION.md](./CONVERSION.md).
+**Why**: UniTask is not `IEnumerator` — must be adapted. See [CONVERSION.md](CONVERSION.md).
 
 ---
 

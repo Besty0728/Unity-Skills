@@ -12,7 +12,7 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class XRSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "xr_check_setup";
+        protected override string ProbeSkill => "xr:check";
 
         private static GameObject NewCube(string name)
         {
@@ -27,7 +27,7 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             NewCube("R6Cube");
 
-            var result = Ok(Run("xr_add_grab_interactable", new JObject { ["name"] = "R6Cube" }));
+            var result = Ok(Run("xr_component", new JObject { ["action"] = "add_grab_interactable", ["name"] = "R6Cube" }));
             Assert.That(result["movementType"]?.ToString(), Is.EqualTo("VelocityTracking"), result.ToString());
 
             var go = Find("R6Cube");
@@ -43,8 +43,8 @@ namespace UnitySkills.Tests.OptionalPackages
             var go = NewCube("R6Cube");
 
             // ParseVector3 requires exactly three comma-separated numbers; "1,2" only has two.
-            AssertSemanticInvalid(Run("xr_add_grab_interactable", new JObject
-            {
+            AssertSemanticInvalid(Run("xr_component", new JObject
+            { ["action"] = "add_grab_interactable",
                 ["name"] = "R6Cube", ["attachTransformOffset"] = "1,2",
             }), "attachTransformOffset");
 
@@ -58,8 +58,8 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             var go = NewCube("R6Cube");
 
-            AssertSemanticInvalid(Run("xr_add_grab_interactable", new JObject
-            {
+            AssertSemanticInvalid(Run("xr_component", new JObject
+            { ["action"] = "add_grab_interactable",
                 ["name"] = "R6Cube", ["movementType"] = "Bogus",
             }), "movementType");
 
@@ -72,8 +72,8 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             var go = NewCube("R6Cube");
 
-            var result = Ok(Run("xr_add_grab_interactable", new JObject
-            {
+            var result = Ok(Run("xr_component", new JObject
+            { ["action"] = "add_grab_interactable",
                 ["name"] = "R6Cube", ["attachTransformOffset"] = "0,0.1,0",
             }));
             Assert.That(result["movementType"]?.ToString(), Is.EqualTo("VelocityTracking"), result.ToString());
@@ -94,10 +94,10 @@ namespace UnitySkills.Tests.OptionalPackages
         public void ConfigureInteractable_ModifiesAndReadsBack()
         {
             var go = NewCube("R6Cube");
-            Ok(Run("xr_add_grab_interactable", new JObject { ["name"] = "R6Cube" }));
+            Ok(Run("xr_component", new JObject { ["action"] = "add_grab_interactable", ["name"] = "R6Cube" }));
 
-            var result = Ok(Run("xr_configure_interactable", new JObject
-            {
+            var result = Ok(Run("xr_component", new JObject
+            { ["action"] = "configure",
                 ["name"] = "R6Cube", ["movementType"] = "Kinematic", ["throwOnDetach"] = false, ["smoothPosition"] = false,
             }));
             Assert.That(result["changedProperties"]?.Values<string>(), Does.Contain("movementType"), result.ToString());
@@ -112,12 +112,12 @@ namespace UnitySkills.Tests.OptionalPackages
         public void ConfigureInteractionLayers_UndefinedLayerName_IsRejectedBeforeAnyWrite()
         {
             var go = NewCube("R6Cube");
-            Ok(Run("xr_add_simple_interactable", new JObject { ["name"] = "R6Cube" }));
+            Ok(Run("xr_component", new JObject { ["action"] = "add_simple_interactable", ["name"] = "R6Cube" }));
             var comp = ComponentNamed(go, "XRSimpleInteractable");
             var before = (int)Member(Member(comp, "interactionLayers"), "value");
 
-            AssertSemanticInvalid(Run("xr_configure_interaction_layers", new JObject
-            {
+            AssertSemanticInvalid(Run("xr", new JObject
+            { ["action"] = "interaction_layers",
                 ["name"] = "R6Cube", ["layers"] = "R6TotallyUndefinedLayer", ["isInteractor"] = false,
             }), "layers");
 
@@ -132,11 +132,11 @@ namespace UnitySkills.Tests.OptionalPackages
             // XRReflectionHelper used Convert.ChangeType, which threw, so every write was dropped (reported as
             // success before round6, as "Could not write" after the first round6 fix).
             var go = NewCube("R6Cube");
-            Ok(Run("xr_add_simple_interactable", new JObject { ["name"] = "R6Cube" }));
+            Ok(Run("xr_component", new JObject { ["action"] = "add_simple_interactable", ["name"] = "R6Cube" }));
             var comp = ComponentNamed(go, "XRSimpleInteractable");
 
-            Ok(Run("xr_configure_interaction_layers", new JObject
-            {
+            Ok(Run("xr", new JObject
+            { ["action"] = "interaction_layers",
                 ["name"] = "R6Cube", ["layers"] = "5", ["isInteractor"] = false,
             }));
             Assert.That((int)Member(Member(comp, "interactionLayers"), "value"), Is.EqualTo(5));
@@ -147,19 +147,19 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             NewCube("R6CubeA");
             NewCube("R6CubeB");
-            Ok(Run("xr_add_simple_interactable", new JObject { ["name"] = "R6CubeA" }));
-            Ok(Run("xr_add_simple_interactable", new JObject { ["name"] = "R6CubeB" }));
+            Ok(Run("xr_component", new JObject { ["action"] = "add_simple_interactable", ["name"] = "R6CubeA" }));
+            Ok(Run("xr_component", new JObject { ["action"] = "add_simple_interactable", ["name"] = "R6CubeB" }));
 
-            var result = Ok(Run("xr_list_interactables", new JObject()));
+            var result = Ok(Run("xr_component", new JObject { ["action"] = "list_interactables" }));
             Assert.That(result["count"]?.Value<int>(), Is.EqualTo(2), result.ToString());
         }
 
         [Test]
         public void GetSceneReport_CountsCreatedRig()
         {
-            Ok(Run("xr_setup_rig", new JObject()));
+            Ok(Run("xr", new JObject { ["action"] = "setup_rig" }));
 
-            var result = Ok(Run("xr_get_scene_report", new JObject()));
+            var result = Ok(Run("xr", new JObject { ["action"] = "get_info" }));
             Assert.That(result["summary"]?["origins"]?.Value<int>(), Is.EqualTo(1), result.ToString());
             Assert.That(result["summary"]?["interactionManagers"]?.Value<int>(), Is.EqualTo(1), result.ToString());
         }
@@ -170,7 +170,7 @@ namespace UnitySkills.Tests.OptionalPackages
             var first = NewCube("R6Twin");
             var second = NewCube("R6Twin");
 
-            Ok(Run("xr_add_simple_interactable", new JObject { ["entityId"] = UnityObjectIdUtility.GetEntityId(second) }));
+            Ok(Run("xr_component", new JObject { ["action"] = "add_simple_interactable", ["entityId"] = UnityObjectIdUtility.GetEntityId(second) }));
 
             Assert.That(ComponentNamed(second, "XRSimpleInteractable"), Is.Not.Null);
             Assert.That(ComponentNamed(first, "XRSimpleInteractable"), Is.Null);
@@ -183,7 +183,7 @@ namespace UnitySkills.Tests.OptionalPackages
             // there is none); an entityId alone names a target too and must not take that fallback.
             var host = NewCube("R6TurnHost");
 
-            var result = Ok(Run("xr_setup_turn_provider", new JObject { ["entityId"] = UnityObjectIdUtility.GetEntityId(host) }));
+            var result = Ok(Run("xr", new JObject { ["action"] = "setup_turn_provider", ["entityId"] = UnityObjectIdUtility.GetEntityId(host) }));
 
             Assert.That(ComponentNamed(host, result["providerType"]?.ToString()), Is.Not.Null, result.ToString());
         }

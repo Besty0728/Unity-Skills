@@ -17,7 +17,7 @@ public interface IBindableProperty<T> : IReadonlyBindableProperty<T>
     void SetValueWithoutEvent(T newValue);
 }
 ```
-Source: `QFramework.cs:690-703`. Note that `IReadonlyBindableProperty<T>` inherits `IEasyEvent`. A BindableProperty is essentially "a value plus an EasyEvent", so it can take part in `OrEvent` composition like any `IEasyEvent` (see [EVENT_TOOLS.md](./EVENT_TOOLS.md)).
+Source: `QFramework.cs:690-703`. Note that `IReadonlyBindableProperty<T>` inherits `IEasyEvent`. A BindableProperty is essentially "a value plus an EasyEvent", so it can take part in `OrEvent` composition like any `IEasyEvent` (see [EVENT_TOOLS.md](EVENT_TOOLS.md)).
 
 Key points of the `BindableProperty<T>` implementation (`QFramework.cs:705-760`):
 
@@ -62,7 +62,7 @@ The author's own words (`Doc.md:8595`): **"Although the author does not yet know
 
 ## 4. Query: the Q in CQRS
 
-`IQuery<TResult>` (`QFramework.cs:342`, see the interface list in [LAYERS.md](./LAYERS.md)) is used with `AbstractQuery<T>` (`QFramework.cs:348-360`). `Do()` forwards to `protected abstract T OnDo()`:
+`IQuery<TResult>` (`QFramework.cs:342`, see the interface list in [LAYERS.md](LAYERS.md)) is used with `AbstractQuery<T>` (`QFramework.cs:348-360`). `Do()` forwards to `protected abstract T OnDo()`:
 
 ```csharp
 // Doc.md:2627-2634, a query combining multiple Models
@@ -79,4 +79,4 @@ mAllPersonCount = this.SendQuery(new SchoolAllPersonCountQuery());
 
 **Query is an optional concept** (`Doc.md:2666`). When the query logic is not heavy, writing it directly in the Controller's presentation logic is enough. Extract it into a Query object to centralize it when the query combines several Models, needs data transformation, or the logic spreads out as the project grows.
 
-For the CQRS split itself (Command for create/update/delete, Query for reads, and the server-sync rule), see section 4 of [LAYERS.md](./LAYERS.md).
+For the CQRS split itself (Command for create/update/delete, Query for reads, and the server-sync rule), see section 4 of [LAYERS.md](LAYERS.md).

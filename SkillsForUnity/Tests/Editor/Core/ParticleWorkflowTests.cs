@@ -37,7 +37,7 @@ namespace UnitySkills.Tests.Core
         });
 
         private static JObject Full(ParticleSystem system) =>
-            Json(ParticleSkills.ParticleGetInfo(entityId: Id(system.gameObject), includeModules: true));
+            Json(ParticleSkills.Particle(action: "get_info", entityId: Id(system.gameObject), includeModules: true));
 
         /// <summary>
         /// The configuration without what legitimately changes on its own: object ids, playback, and the random seed
@@ -60,9 +60,9 @@ namespace UnitySkills.Tests.Core
         private static void ApplyEverything(ParticleSystem system, Material material)
         {
             var target = Id(system.gameObject);
-            AssertSuccess(Json(ParticleSkills.ParticleConfigure(entityId: target, configJson: RichConfig)));
-            AssertSuccess(Json(ParticleSkills.ParticleSetBursts(entityId: target, burstsJson: "[{\"time\":0.5,\"count\":{\"mode\":\"TwoConstants\",\"min\":3,\"max\":6},\"cycleCount\":2,\"repeatInterval\":0.25}]")));
-            AssertSuccess(Json(ParticleSkills.ParticleSetRenderer(entityId: target, configJson: RendererConfig(new JObject
+            AssertSuccess(Json(ParticleSkills.Particle(action: "configure", entityId: target, configJson: RichConfig)));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_bursts", entityId: target, burstsJson: "[{\"time\":0.5,\"count\":{\"mode\":\"TwoConstants\",\"min\":3,\"max\":6},\"cycleCount\":2,\"repeatInterval\":0.25}]")));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_renderer", entityId: target, configJson: RendererConfig(new JObject
             {
                 ["material"] = AssetDatabase.GetAssetPath(material),
                 ["renderMode"] = "Stretch",
@@ -76,7 +76,7 @@ namespace UnitySkills.Tests.Core
             var system = MakeSystem("UndoRedoFx");
             var before = Full(system);
             Undo.IncrementCurrentGroup();
-            AssertSuccess(Json(ParticleSkills.ParticleConfigure(entityId: Id(system.gameObject), configJson: RichConfig)));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "configure", entityId: Id(system.gameObject), configJson: RichConfig)));
             var after = Full(system);
             Undo.IncrementCurrentGroup();
 
@@ -149,7 +149,7 @@ namespace UnitySkills.Tests.Core
         public void WorkflowUndoRedo_OfACreate_RemovesAndRebuildsTheConfiguredObject()
         {
             WorkflowManager.BeginTask("particle-create", "test");
-            var created = Json(ParticleSkills.ParticleCreate(name: "WorkflowCreated", configJson: RichConfig));
+            var created = Json(ParticleSkills.Particle(action: "create", name: "WorkflowCreated", configJson: RichConfig));
             AssertSuccess(created);
             WorkflowManager.EndTask();
             var taskId = WorkflowManager.History.tasks.Last().id;
@@ -173,7 +173,7 @@ namespace UnitySkills.Tests.Core
         {
             var host = new GameObject("WorkflowHost");
             WorkflowManager.BeginTask("particle-add", "test");
-            AssertSuccess(Json(ParticleSkills.ParticleAddSystem(entityId: Id(host), configJson: Config(new JObject { ["main"] = new JObject { ["duration"] = 1.5 } }))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "add_system", entityId: Id(host), configJson: Config(new JObject { ["main"] = new JObject { ["duration"] = 1.5 } }))));
             WorkflowManager.EndTask();
             var taskId = WorkflowManager.History.tasks.Last().id;
 

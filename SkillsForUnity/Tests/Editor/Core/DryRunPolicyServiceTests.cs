@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -153,53 +154,72 @@ namespace UnitySkills.Tests.Core
             AssertGated(Skill(), false, true, "plain write (not challenged)");
         }
 
+        private static IEnumerable<(SkillRouter.SkillInfo Skill, EffectiveSkillPolicy Policy)> RegisteredPolicies()
+        {
+            foreach (var skill in SkillRouter.GetAllSkillsSnapshotUnfiltered())
+            {
+                if (!skill.HasActions)
+                    yield return (skill, skill.ResolvePolicy());
+                else
+                    foreach (var action in skill.ActionList)
+                        yield return (skill, skill.ResolvePolicy(action));
+            }
+        }
+
+        private static bool ConsumesPreviewToken(SkillRouter.SkillInfo skill, EffectiveSkillPolicy policy) =>
+            policy.ActionInfo?.AllowedParameterSet.Contains("confirmToken") ??
+            skill.ParameterNames.Contains("confirmToken", StringComparer.OrdinalIgnoreCase);
+
         [Test]
         public void Registry_HighRiskIsASubsetOfAllWrites_AndCoversEveryConfirmationHighRiskWrite()
         {
-            var skills = SkillRouter.GetAllSkillsSnapshotUnfiltered();
             int highRisk = 0, allWrites = 0;
-            foreach (var skill in skills)
+            foreach (var (skill, policy) in RegisteredPolicies())
             {
-                bool gatedHigh = DryRunPolicyService.IsGated(skill, DryRunPolicy.HighRisk);
-                bool gatedAll = DryRunPolicyService.IsGated(skill, DryRunPolicy.AllWrites);
+                bool gatedHigh = DryRunPolicyService.IsGated(skill, policy, DryRunPolicy.HighRisk);
+                bool gatedAll = DryRunPolicyService.IsGated(skill, policy, DryRunPolicy.AllWrites);
                 if (gatedHigh) highRisk++;
                 if (gatedAll) allWrites++;
                 if (gatedHigh)
-                    Assert.That(gatedAll, Is.True, skill.Name + ": highRisk must be a subset of allWrites");
-                if (skill.ReadOnly)
-                    Assert.That(gatedAll, Is.False, skill.Name + ": read-only skills are never gated");
-                if (!skill.ReadOnly && skill.SupportsDryRun && !skill.ParameterNames.Contains("confirmToken") &&
-                    ConfirmationTokenService.IsHighRisk(skill))
-                    Assert.That(gatedHigh, Is.True, skill.Name + ": every confirmation-high-risk write is in highRisk");
+                    Assert.That(gatedAll, Is.True, policy.PermissionKey + ": highRisk must be a subset of allWrites");
+                if (policy.ReadOnly)
+                    Assert.That(gatedAll, Is.False, policy.PermissionKey + ": read-only actions are never gated");
+                if (!policy.ReadOnly && policy.SupportsDryRun && !ConsumesPreviewToken(skill, policy) &&
+                    ConfirmationTokenService.IsHighRisk(policy))
+                    Assert.That(gatedHigh, Is.True, policy.PermissionKey + ": every confirmation-high-risk write is in highRisk");
             }
             Assert.That(highRisk, Is.GreaterThan(0));
             Assert.That(allWrites, Is.GreaterThan(highRisk));
         }
 
         [Test]
-        public void Registry_SkillsThatCannotDryRun_AreNeverGated()
+        public void Registry_ActionsThatCannotDryRun_AreNeverGated()
         {
-            var noDryRun = SkillRouter.GetAllSkillsSnapshotUnfiltered().Where(s => !s.SupportsDryRun).ToList();
-            Assert.That(noDryRun.Select(s => s.Name), Does.Contain("editor_play"), "Registry probe: editor_play declares SupportsDryRun=false.");
-            Assert.That(noDryRun.Any(s => !s.ReadOnly && SkillsModeManager.IsForbiddenInSemi(s)), Is.True,
-                "At least one of them would otherwise be gated by highRisk, so this check is not vacuous.");
+            Assert.That(SkillRouter.TryResolvePermissionKey("editor:play", out var editor, out var play), Is.True);
+            var playPolicy = editor.ResolvePolicy(play);
+            Assert.That(playPolicy.SupportsDryRun, Is.False);
+            Assert.That(playPolicy.MayEnterPlayMode, Is.True);
+            Assert.That(playPolicy.ReadOnly, Is.False);
 
-            foreach (var skill in noDryRun)
+            foreach (var (skill, policy) in RegisteredPolicies().Where(entry => !entry.Policy.SupportsDryRun))
             {
-                Assert.That(DryRunPolicyService.IsGated(skill, DryRunPolicy.HighRisk), Is.False, skill.Name);
-                Assert.That(DryRunPolicyService.IsGated(skill, DryRunPolicy.AllWrites), Is.False, skill.Name);
+                Assert.That(DryRunPolicyService.IsGated(skill, policy, DryRunPolicy.HighRisk), Is.False, policy.PermissionKey);
+                Assert.That(DryRunPolicyService.IsGated(skill, policy, DryRunPolicy.AllWrites), Is.False, policy.PermissionKey);
             }
         }
 
         [Test]
-        public void Registry_SkillsWithTheirOwnConfirmToken_AreNeverGated()
+        public void Registry_ActionsWithTheirOwnConfirmToken_AreNeverGated()
         {
-            var own = SkillRouter.GetAllSkillsSnapshotUnfiltered()
-                .Where(s => s.ParameterNames.Any(p => string.Equals(p, "confirmToken", StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-            Assert.That(own.Select(s => s.Name), Is.SupersetOf(new[] { "batch_execute", "cleaner_delete_assets" }));
-            foreach (var skill in own)
-                Assert.That(DryRunPolicyService.IsGated(skill, DryRunPolicy.AllWrites), Is.False, skill.Name);
+            var own = RegisteredPolicies().Where(entry => ConsumesPreviewToken(entry.Skill, entry.Policy)).ToArray();
+            Assert.That(own.Select(entry => entry.Policy.PermissionKey),
+                Is.SupersetOf(new[] { "batch_job:execute", "project_validate:delete_assets" }));
+            foreach (var (skill, policy) in own)
+                Assert.That(DryRunPolicyService.IsGated(skill, policy, DryRunPolicy.AllWrites), Is.False, policy.PermissionKey);
+
+            Assert.That(SkillRouter.TryResolvePermissionKey("project_validate:check_empty_folders", out var validation, out var delete), Is.True);
+            Assert.That(DryRunPolicyService.IsGated(validation, validation.ResolvePolicy(delete), DryRunPolicy.AllWrites),
+                Is.True, "A sibling write must not inherit delete_assets' confirmToken exemption.");
         }
 
         // ---------- canonical hashes ----------
@@ -238,11 +258,11 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void HashSkillArgs_KeepsAReservedNameTheSkillDeclaresItself()
         {
-            var skill = Registered("asset_reimport_batch");
-            Assert.That(skill.ParameterNames, Does.Contain("limit"), "Probe precondition: asset_reimport_batch declares its own limit.");
+            var skill = Registered("asset_import");
+            Assert.That(skill.ParameterNames, Does.Contain("limit"), "Probe precondition: asset_import:reimport declares its own limit.");
 
-            Assert.That(DryRunPolicyService.HashSkillArgs(skill, "{\"searchFilter\":\"x\",\"limit\":1}"),
-                Is.Not.EqualTo(DryRunPolicyService.HashSkillArgs(skill, "{\"searchFilter\":\"x\",\"limit\":2}")),
+            Assert.That(DryRunPolicyService.HashSkillArgs(skill, "{\"action\":\"reimport\",\"searchFilter\":\"x\",\"limit\":1}"),
+                Is.Not.EqualTo(DryRunPolicyService.HashSkillArgs(skill, "{\"action\":\"reimport\",\"searchFilter\":\"x\",\"limit\":2}")),
                 "limit changes how many assets this skill reimports, so it must be part of the binding.");
         }
 

@@ -45,7 +45,7 @@ namespace UnitySkills.Tests.Core
         {
             var v2 = ByName("?full=1&wire=v2");
 
-            Assert.That(v2["ui_create_canvas"]["doc"]?.ToString(), Is.EqualTo("skills/ui/MODULE.md"));
+            Assert.That(v2["ui"]["doc"]?.ToString(), Is.EqualTo("skills/ui/MODULE.md"));
             Assert.That(v2["prefab"]["doc"]?.ToString(), Is.EqualTo("skills/prefab/MODULE.md"));
             Assert.That(v2["gameobject"].ContainsKey("doc"), Is.False,
                 "未登记的 category 不该输出 doc 键。");

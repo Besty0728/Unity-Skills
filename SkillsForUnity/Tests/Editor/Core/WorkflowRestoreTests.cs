@@ -61,7 +61,7 @@ namespace UnitySkills.Tests.Core
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WfA"), ("x", 0f)));
                 Call("gameobject", Args(("action", "create"), ("name", "WfC")));
-                Call("workflow_checkpoint", Args(("label", "cp1")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "cp1")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WfA"), ("posX", 5f)));
                 Call("gameobject", Args(("action", "create"), ("name", "WfB")));
                 Call("gameobject", Args(("action", "delete"), ("name", "WfC")));
@@ -82,7 +82,7 @@ namespace UnitySkills.Tests.Core
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WfG"), ("x", 0f)));
                 Call("gameobject", Args(("action", "create"), ("name", "WfGC")));
-                Call("workflow_checkpoint", Args(("label", "guardCp")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "guardCp")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WfG"), ("posX", 5f)));
                 Call("gameobject", Args(("action", "create"), ("name", "WfGB")));
                 Call("gameobject", Args(("action", "delete"), ("name", "WfGC")));
@@ -105,7 +105,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WfX"), ("x", 1f)));
-                Call("workflow_checkpoint", Args(("label", "beforeDelete")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "beforeDelete")));
                 Call("gameobject", Args(("action", "delete"), ("name", "WfX")));
 
                 Restore("beforeDelete");
@@ -126,7 +126,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WfR"), ("x", 2f)));
-                Call("workflow_checkpoint", Args(("label", "beforeDeleteTwice")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "beforeDeleteTwice")));
                 Call("gameobject", Args(("action", "delete"), ("name", "WfR")));
 
                 Restore("beforeDeleteTwice");
@@ -144,7 +144,7 @@ namespace UnitySkills.Tests.Core
         public void Restore_SelfLeavesAnotherAgentsStepsAlone()
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
-                Call("workflow_checkpoint", Args(("label", "shared")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "shared")));
             using (SkillsAuditLog.BeginRequestContext(-1, AgentB, true))
                 Call("gameobject", Args(("action", "create"), ("name", "WfOther")));
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
@@ -165,7 +165,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("material", Args(("action", "create"), ("name", "RestoreMat"), ("savePath", matPath)));
-                Call("workflow_checkpoint", Args(("label", "matCp")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "matCp")));
                 atCheckpoint = File.ReadAllBytes(matPath);
                 Call("material", Args(("action", "patch"), ("path", matPath), ("color", new JArray(1f, 0f, 0f, 1f))));
                 AssetDatabase.SaveAssets();
@@ -183,7 +183,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WfP")));
-                Call("workflow_checkpoint", Args(("label", "payloadCp")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "payloadCp")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WfP"), ("posX", 4f)));
                 Call("gameobject", Args(("action", "create"), ("name", "WfNew")));
                 DeletePayloadBlob("WfP");
@@ -201,8 +201,8 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "known")));
-                var result = Call("workflow_restore", Args(("to", "nowhere")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "known")));
+                var result = Call("workflow", Args(("action", "restore"), ("to", "nowhere")));
 
                 Assert.That(result.Value<string>("errorCode"), Is.EqualTo(SkillErrorCode.NotFound.ToWireString()));
                 Assert.That(result.Value<JArray>("recentCheckpoints").ToString(), Does.Contain("known"));
@@ -215,7 +215,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WfCube"), ("primitiveType", "Cube"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "beforeMove")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "beforeMove")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WfCube"), ("posX", 5f)));
                 Call("gameobject", Args(("action", "delete"), ("name", "WfCube")));
 
@@ -237,7 +237,7 @@ namespace UnitySkills.Tests.Core
                 Call("gameobject", Args(("action", "create"), ("name", "WfChild")));
                 Call("gameobject", Args(("action", "set_parent"), ("childName", "WfChild"), ("parentName", "WfParent")));
                 Call("component", Args(("action", "add"), ("name", "WfChild"), ("componentType", "Rigidbody")));
-                Call("workflow_checkpoint", Args(("label", "beforeProp")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "beforeProp")));
                 Call("component", Args(("action", "set"), ("name", "WfChild"), ("componentType", "Rigidbody"), ("propertyName", "mass"), ("value", "9")));
                 Call("gameobject", Args(("action", "delete"), ("name", "WfParent")));
 
@@ -261,12 +261,12 @@ namespace UnitySkills.Tests.Core
                 Call("gameobject", Args(("action", "create"), ("name", "WfChild2")));
                 Call("gameobject", Args(("action", "set_parent"), ("childName", "WfChild2"), ("parentName", "WfParent2")));
                 Call("component", Args(("action", "add"), ("name", "WfChild2"), ("componentType", "Rigidbody")));
-                Call("workflow_checkpoint", Args(("label", "beforeProp2")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "beforeProp2")));
                 Call("component", Args(("action", "set"), ("name", "WfChild2"), ("componentType", "Rigidbody"), ("propertyName", "mass"), ("value", "9")));
                 Call("gameobject", Args(("action", "delete"), ("name", "WfParent2")));
                 Restore("beforeProp2");
 
-                Call("workflow_checkpoint", Args(("label", "beforeSecond")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "beforeSecond")));
                 Call("component", Args(("action", "set"), ("name", "WfChild2"), ("componentType", "Rigidbody"), ("propertyName", "mass"), ("value", "7")));
                 var result = Restore("beforeSecond");
 
@@ -281,9 +281,9 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "early")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "early")));
                 Call("gameobject", Args(("action", "create"), ("name", "WfK")));
-                Call("workflow_checkpoint", Args(("label", "keep me")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "keep me")));
                 string keepId = WorkflowManager.FindCheckpoint("keep me").id;
 
                 var result = Restore("early");
@@ -305,7 +305,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("material", Args(("action", "create"), ("name", "RestoreMoved"), ("savePath", matPath)));
-                Call("workflow_checkpoint", Args(("label", "moveCp")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "moveCp")));
                 Call("asset_move", Args(("sourcePath", matPath), ("destinationPath", movedPath)));
                 Call("asset_delete", Args(("assetPath", movedPath)));
 
@@ -346,7 +346,7 @@ namespace UnitySkills.Tests.Core
                 Undo(step);
                 Assert.That(X("WfRd"), Is.EqualTo(0f).Within(0.001f));
 
-                var redo = Call("workflow_redo_task", Args(("taskId", step)));
+                var redo = Call("workflow", Args(("action", "redo_task"), ("taskId", step)));
                 Assert.That(redo.Value<string>("error"), Is.Null, redo.ToString());
             }
 
@@ -370,7 +370,7 @@ namespace UnitySkills.Tests.Core
                 UndoOverwritingConflicts(second);
                 Assert.That(X("WfRb"), Is.EqualTo(0f).Within(0.001f), "Precondition: the second undo reverted WfRb.");
 
-                var redo = Call("workflow_redo_task", Args(("taskId", first)));
+                var redo = Call("workflow", Args(("action", "redo_task"), ("taskId", first)));
                 Assert.That(redo.Value<int>("failed"), Is.EqualTo(0), redo.ToString());
             }
 
@@ -388,13 +388,13 @@ namespace UnitySkills.Tests.Core
                 string step = WorkflowManager.History.tasks.Last().DisplayId;
                 Undo(step);
 
-                var listed = Call("workflow_undone_list", Args()).Value<JObject>("result");
+                var listed = Call("workflow", Args(("action", "undone_list"))).Value<JObject>("result");
                 Assert.That(listed.Value<int>("count"), Is.EqualTo(1));
                 string restoreId = listed["restores"][0].Value<string>("seq");
 
-                var redo = Call("workflow_redo_task", Args(("taskId", step)));
+                var redo = Call("workflow", Args(("action", "redo_task"), ("taskId", step)));
                 Assert.That(redo.Value<string>("error"), Is.Null, redo.ToString());
-                var after = Call("workflow_undone_list", Args()).Value<JObject>("result");
+                var after = Call("workflow", Args(("action", "undone_list"))).Value<JObject>("result");
                 Assert.That(after["restores"].Select(restore => restore.Value<string>("seq")), Does.Not.Contain(restoreId),
                     "The redone restore is no longer listed.");
             }
@@ -409,7 +409,7 @@ namespace UnitySkills.Tests.Core
                 WorkflowManager.History.tasks.Last().sessionId = "restore-test-session";
                 Call("gameobject", Args(("action", "create"), ("name", "WfS2")));
 
-                var undo = Call("workflow_session_undo", Args(("sessionId", "restore-test-session")));
+                var undo = Call("workflow", Args(("action", "session_undo"), ("sessionId", "restore-test-session")));
                 Assert.That(undo.Value<string>("error"), Is.Null, undo.ToString());
             }
 
@@ -420,14 +420,14 @@ namespace UnitySkills.Tests.Core
         // Undoes a step whose target a later step of the caller changed: the refusal's conflicts are overwritten by their ids.
         private static void UndoOverwritingConflicts(string taskId)
         {
-            var refused = Call("workflow_undo_task", Args(("taskId", taskId)));
+            var refused = Call("workflow", Args(("action", "undo_task"), ("taskId", taskId)));
             if (refused.Value<string>("errorCode") != SkillErrorCode.WorkflowConflict.ToWireString())
             {
                 Assert.That(refused.Value<string>("error"), Is.Null, refused.ToString());
                 return;
             }
             string ids = string.Join(",", refused.Value<JArray>("conflicts").Select(conflict => conflict.Value<string>("id")));
-            var response = Call("workflow_undo_task", Args(("taskId", taskId), ("conflicts", ids)));
+            var response = Call("workflow", Args(("action", "undo_task"), ("taskId", taskId), ("conflicts", ids)));
             Assert.That(response.Value<string>("error"), Is.Null, response.ToString());
             Assert.That(response.Value<JObject>("result").Value<int>("failed"), Is.EqualTo(0), response.ToString());
         }
@@ -435,7 +435,7 @@ namespace UnitySkills.Tests.Core
         // The success result of workflow_undo_task, failing the test when the call was refused.
         private static JObject Undo(string taskId)
         {
-            var response = Call("workflow_undo_task", Args(("taskId", taskId)));
+            var response = Call("workflow", Args(("action", "undo_task"), ("taskId", taskId)));
             Assert.That(response.Value<string>("error"), Is.Null, response.ToString());
             Assert.That(response.Value<JObject>("result").Value<int>("failed"), Is.EqualTo(0), response.ToString());
             return response.Value<JObject>("result");
@@ -448,7 +448,7 @@ namespace UnitySkills.Tests.Core
         // A successful skill result comes back under "result"; a failure is top-level.
         private static JObject Restore(string to)
         {
-            var response = Call("workflow_restore", Args(("to", to)));
+            var response = Call("workflow", Args(("action", "restore"), ("to", to)));
             Assert.That(response.Value<string>("error"), Is.Null, response.ToString());
             return response.Value<JObject>("result");
         }

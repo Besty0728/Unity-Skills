@@ -1,55 +1,41 @@
 ﻿using UnityEngine;
 using UnityEditor;
-using System.Linq;
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace UnitySkills
 {
     /// <summary>
-    /// Texture import settings skills — read/write TextureImporter properties.
+    /// Internal Texture and Sprite importer helpers invoked by the consolidated <c>asset_import</c> skill.
     /// </summary>
-    public static class TextureSkills
+    internal static class TextureSkills
     {
         /// <summary>
         /// The platform ID strings <c>TextureImporter.Get/SetPlatformTextureSettings</c> actually recognizes.
         /// They are not <c>BuildTarget</c>/<c>BuildTargetGroup</c> enum names — the importer keeps its own
         /// historical word list, most notably "iPhone" (not "iOS") and "Windows Store Apps" (not "WSA").
-        /// Both the getter and setter do exact string matching, and silently no-op rather than error on a
-        /// mismatch: get returns <c>overridden=false</c> with unrelated default settings attached, and set
-        /// writes to an override group no build will ever read. "DefaultTexturePlatform" is Unity's own
-        /// sentinel value for the shared/default group — a legitimate value, not a typo.
+        /// "DefaultTexturePlatform" is Unity's own sentinel value for the shared/default group.
         /// </summary>
-        private static readonly string[] ValidTexturePlatforms =
+        internal static readonly string[] ValidTexturePlatforms =
         {
             "DefaultTexturePlatform", "Standalone", "iPhone", "Android", "WebGL", "Windows Store Apps",
             "PS4", "PS5", "XboxOne", "GameCoreXboxOne", "GameCoreXboxSeries", "Switch", "tvOS",
             "VisionOS", "EmbeddedLinux", "QNX", "Lumin", "WiiU", "Nintendo 3DS", "PSP2",
         };
 
-        private static object InvalidPlatformError(string platform) =>
+        internal static object InvalidPlatformError(string platform) =>
             SkillParamUtil.InvalidValueError(platform, "platform", ValidTexturePlatforms);
 
-
-        [UnitySkill("texture_get_settings", "Get texture import settings for an image asset",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Query,
-            Tags = new[] { "texture", "import", "settings", "inspect" },
-            Outputs = new[] { "textureType", "sRGB", "maxTextureSize", "compression", "filterMode" },
-            RequiresInput = new[] { "assetPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object TextureGetSettings(string assetPath)
+        internal static object GetSettings(TextureImporter importer, string assetPath)
         {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-
-            var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-            if (importer == null)
-                return new { error = $"Not a texture or asset not found: {assetPath}" };
-
             var platformSettings = importer.GetDefaultPlatformTextureSettings();
 
             return new
             {
                 success = true,
+                importerType = "Texture",
+                assetPath,
                 path = assetPath,
                 textureType = importer.textureType.ToString(),
                 textureShape = importer.textureShape.ToString(),
@@ -58,23 +44,21 @@ namespace UnitySkills
                 alphaIsTransparency = importer.alphaIsTransparency,
                 readable = importer.isReadable,
                 mipmapEnabled = importer.mipmapEnabled,
+                mipmaps = importer.mipmapEnabled,
                 filterMode = importer.filterMode.ToString(),
                 wrapMode = importer.wrapMode.ToString(),
                 maxTextureSize = platformSettings.maxTextureSize,
+                maxSize = platformSettings.maxTextureSize,
                 compression = platformSettings.textureCompression.ToString(),
                 spriteMode = importer.spriteImportMode.ToString(),
                 spritePixelsPerUnit = importer.spritePixelsPerUnit,
+                pixelsPerUnit = importer.spritePixelsPerUnit,
                 npotScale = importer.npotScale.ToString()
             };
         }
 
-        [UnitySkill("texture_set_settings", "Set texture import settings. textureType: Default/NormalMap/GUI/Sprite/Cursor/Cookie/Lightmap/SingleChannel/Shadowmask/DirectionalLightmap (Inspector alias: 'Editor GUI' = GUI). maxSize: 32-8192. filterMode: Point/Bilinear/Trilinear. compression: Uncompressed/Compressed/CompressedHQ/CompressedLQ (Inspector aliases: None=Uncompressed, Normal or NormalQuality=Compressed, HighQuality=CompressedHQ, LowQuality=CompressedLQ)",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Modify,
-            Tags = new[] { "texture", "import", "settings", "compression" },
-            Outputs = new[] { "changesApplied", "changes" },
-            RequiresInput = new[] { "assetPath" },
-            MutatesAssets = true)]
-        public static object TextureSetSettings(
+        internal static object SetSettings(
+            TextureImporter importer,
             string assetPath,
             string textureType = null,
             int? maxSize = null,
@@ -84,34 +68,39 @@ namespace UnitySkills
             bool? sRGB = null,
             bool? readable = null,
             bool? alphaIsTransparency = null,
-            float? spritePixelsPerUnit = null,
+            float? pixelsPerUnit = null,
             string wrapMode = null,
-            string npotScale = null)
+            string npotScale = null,
+            string targetForError = null)
         {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-
-            var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-            if (importer == null)
-                return new { error = $"Not a texture or asset not found: {assetPath}" };
-
-            // Every enum is parsed before the first assignment — and before the undo snapshot too, otherwise a
-            // call that changes nothing would still leave a restore point. Of these, filterMode/wrapMode/
-            // npotScale/compression are silently dropped if parsing fails: on a typo, the other parameters
-            // still report changesApplied>0, with zero indication the value was dropped. textureType and
-            // compression additionally carry an alias table — the docs teach the Inspector's own wording
-            // ("Editor GUI", "Low Quality"), and neither is the CLR name.
+            // Every enum is parsed before the first assignment and before snapshotting.
             if (!SkillParamUtil.TryParseOptionalEnum<TextureImporterType>(
                     textureType, "textureType", SkillParamUtil.TextureTypeAliases,
-                    out var tt, out var ttError)) return ttError;
+                    out var tt, out var ttError))
+                return targetForError != null
+                    ? SkillParamUtil.InvalidEnumError<TextureImporterType>(textureType, "textureType", SkillParamUtil.TextureTypeAliases, targetForError)
+                    : ttError;
             if (!SkillParamUtil.TryParseOptionalEnum<FilterMode>(
-                    filterMode, "filterMode", out var fm, out var fmError)) return fmError;
+                    filterMode, "filterMode", out var fm, out var fmError))
+                return targetForError != null
+                    ? SkillParamUtil.InvalidEnumError<FilterMode>(filterMode, "filterMode", targetForError)
+                    : fmError;
             if (!SkillParamUtil.TryParseOptionalEnum<TextureWrapMode>(
-                    wrapMode, "wrapMode", out var wm, out var wmError)) return wmError;
+                    wrapMode, "wrapMode", out var wm, out var wmError))
+                return targetForError != null
+                    ? SkillParamUtil.InvalidEnumError<TextureWrapMode>(wrapMode, "wrapMode", targetForError)
+                    : wmError;
             if (!SkillParamUtil.TryParseOptionalEnum<TextureImporterNPOTScale>(
-                    npotScale, "npotScale", out var ns, out var nsError)) return nsError;
+                    npotScale, "npotScale", out var ns, out var nsError))
+                return targetForError != null
+                    ? SkillParamUtil.InvalidEnumError<TextureImporterNPOTScale>(npotScale, "npotScale", targetForError)
+                    : nsError;
             if (!SkillParamUtil.TryParseOptionalEnum<TextureImporterCompression>(
                     compression, "compression", SkillParamUtil.TextureCompressionAliases,
-                    out var tc, out var tcError)) return tcError;
+                    out var tc, out var tcError))
+                return targetForError != null
+                    ? SkillParamUtil.InvalidEnumError<TextureImporterCompression>(compression, "compression", SkillParamUtil.TextureCompressionAliases, targetForError)
+                    : tcError;
 
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(assetPath);
             if (asset != null) WorkflowManager.SnapshotObject(asset);
@@ -123,319 +112,224 @@ namespace UnitySkills
                 importer.textureType = tt.Value;
                 changes.Add($"textureType={tt.Value}");
             }
-
             if (fm.HasValue)
             {
                 importer.filterMode = fm.Value;
                 changes.Add($"filterMode={fm.Value}");
             }
-
             if (wm.HasValue)
             {
                 importer.wrapMode = wm.Value;
                 changes.Add($"wrapMode={wm.Value}");
             }
-
             if (ns.HasValue)
             {
                 importer.npotScale = ns.Value;
                 changes.Add($"npotScale={ns.Value}");
             }
-
-            // Boolean settings
             if (mipmapEnabled.HasValue)
             {
                 importer.mipmapEnabled = mipmapEnabled.Value;
                 changes.Add($"mipmapEnabled={mipmapEnabled.Value}");
             }
-
             if (sRGB.HasValue)
             {
                 importer.sRGBTexture = sRGB.Value;
                 changes.Add($"sRGB={sRGB.Value}");
             }
-
             if (readable.HasValue)
             {
                 importer.isReadable = readable.Value;
                 changes.Add($"readable={readable.Value}");
             }
-
             if (alphaIsTransparency.HasValue)
             {
                 importer.alphaIsTransparency = alphaIsTransparency.Value;
                 changes.Add($"alphaIsTransparency={alphaIsTransparency.Value}");
             }
-
-            // Sprite-related settings
-            if (spritePixelsPerUnit.HasValue)
+            if (pixelsPerUnit.HasValue)
             {
-                importer.spritePixelsPerUnit = spritePixelsPerUnit.Value;
-                changes.Add($"spritePixelsPerUnit={SkillParamUtil.FormatFloatR(spritePixelsPerUnit.Value)}");
+                importer.spritePixelsPerUnit = pixelsPerUnit.Value;
+                changes.Add($"pixelsPerUnit={SkillParamUtil.FormatFloatR(pixelsPerUnit.Value)}");
             }
 
-            // Platform-specific settings (maxSize, compression)
             if (maxSize.HasValue || tc.HasValue)
             {
                 var platformSettings = importer.GetDefaultPlatformTextureSettings();
-
                 if (maxSize.HasValue)
                 {
                     platformSettings.maxTextureSize = maxSize.Value;
                     changes.Add($"maxSize={maxSize.Value}");
                 }
-
                 if (tc.HasValue)
                 {
                     platformSettings.textureCompression = tc.Value;
                     changes.Add($"compression={tc.Value}");
                 }
-
                 importer.SetPlatformTextureSettings(platformSettings);
             }
 
-            importer.SaveAndReimport();
+            if (changes.Count > 0)
+                importer.SaveAndReimport();
 
             return new
             {
                 success = true,
+                importerType = "Texture",
+                assetPath,
                 path = assetPath,
+                textureType = importer.textureType.ToString(),
+                maxSize = importer.maxTextureSize,
+                compression = importer.textureCompression.ToString(),
+                readable = importer.isReadable,
+                mipmaps = importer.mipmapEnabled,
                 changesApplied = changes.Count,
                 changes
             };
         }
 
-        [UnitySkill("texture_set_settings_batch", "Set texture import settings for multiple images. items: JSON array of {assetPath, textureType, maxSize, filterMode, ...}",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Modify,
-            Tags = new[] { "texture", "import", "batch", "settings" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            MutatesAssets = true)]
-        public static object TextureSetSettingsBatch(string items)
-        {
-            return BatchExecutor.Execute<BatchTextureItem>(items, item =>
-            {
-                var importer = AssetImporter.GetAtPath(item.assetPath) as TextureImporter;
-                if (importer == null)
-                    throw new System.Exception("Not a texture");
-
-                // Parse up front and pin the error to this item's assetPath, so a bad value can be pinpointed
-                // instead of silently vanishing while the item still reports success. The alias table is
-                // identical to the single-object setter — a word list that only works on one of the two would be
-                // worse than neither recognizing it.
-                if (!SkillParamUtil.TryParseOptionalEnum<TextureImporterType>(
-                        item.textureType, "textureType", SkillParamUtil.TextureTypeAliases, out var tt, out _))
-                    return SkillParamUtil.InvalidEnumError<TextureImporterType>(
-                        item.textureType, "textureType", SkillParamUtil.TextureTypeAliases, item.assetPath);
-                if (!SkillParamUtil.TryParseOptionalEnum<FilterMode>(item.filterMode, "filterMode", out var fm, out _))
-                    return SkillParamUtil.InvalidEnumError<FilterMode>(item.filterMode, "filterMode", item.assetPath);
-                if (!SkillParamUtil.TryParseOptionalEnum<TextureImporterCompression>(
-                        item.compression, "compression", SkillParamUtil.TextureCompressionAliases, out var tc, out _))
-                    return SkillParamUtil.InvalidEnumError<TextureImporterCompression>(
-                        item.compression, "compression", SkillParamUtil.TextureCompressionAliases, item.assetPath);
-
-                var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(item.assetPath);
-                if (asset != null) WorkflowManager.SnapshotObject(asset);
-
-                if (tt.HasValue) importer.textureType = tt.Value;
-                if (fm.HasValue) importer.filterMode = fm.Value;
-
-                if (item.mipmapEnabled.HasValue) importer.mipmapEnabled = item.mipmapEnabled.Value;
-                if (item.sRGB.HasValue) importer.sRGBTexture = item.sRGB.Value;
-                if (item.readable.HasValue) importer.isReadable = item.readable.Value;
-                if (item.spritePixelsPerUnit.HasValue) importer.spritePixelsPerUnit = item.spritePixelsPerUnit.Value;
-
-                if (item.maxSize.HasValue || tc.HasValue)
-                {
-                    var ps = importer.GetDefaultPlatformTextureSettings();
-                    if (item.maxSize.HasValue) ps.maxTextureSize = item.maxSize.Value;
-                    if (tc.HasValue) ps.textureCompression = tc.Value;
-                    importer.SetPlatformTextureSettings(ps);
-                }
-
-                importer.SaveAndReimport();
-                return new { path = item.assetPath, success = true };
-            }, item => item.assetPath,
-            setup: () => AssetDatabase.StartAssetEditing(),
-            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
-        }
-
-        private class BatchTextureItem
-        {
-            public string assetPath { get; set; }
-            public string textureType { get; set; }
-            public int? maxSize { get; set; }
-            public string filterMode { get; set; }
-            public string compression { get; set; }
-            public bool? mipmapEnabled { get; set; }
-            public bool? sRGB { get; set; }
-            public bool? readable { get; set; }
-            public float? spritePixelsPerUnit { get; set; }
-        }
-
-        [UnitySkill("texture_find_assets", "Search for texture assets in the project",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Query,
-            Tags = new[] { "texture", "search", "find", "asset" },
-            Outputs = new[] { "totalFound", "textures" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object TextureFindAssets(string filter = "", int limit = 50)
-        {
-            var guids = AssetDatabase.FindAssets("t:Texture2D " + filter);
-            var textures = guids.Take(limit).Select(guid =>
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-                return new { path, name = tex != null ? tex.name : System.IO.Path.GetFileNameWithoutExtension(path),
-                    width = tex != null ? tex.width : 0, height = tex != null ? tex.height : 0 };
-            }).ToArray();
-            return new { success = true, totalFound = guids.Length, showing = textures.Length, textures };
-        }
-
-        [UnitySkill("texture_get_info", "Get detailed texture information (dimensions, format, memory)",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Query,
-            Tags = new[] { "texture", "info", "dimensions", "memory" },
-            Outputs = new[] { "width", "height", "format", "mipmapCount", "memorySizeKB" },
-            RequiresInput = new[] { "assetPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object TextureGetInfo(string assetPath)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
-            if (tex == null) return new { error = $"Texture not found: {assetPath}" };
-
-            long memSize = UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(tex);
-            return new { success = true, name = tex.name, path = assetPath, width = tex.width, height = tex.height,
-                format = tex.format.ToString(), mipmapCount = tex.mipmapCount, isReadable = tex.isReadable,
-                filterMode = tex.filterMode.ToString(), wrapMode = tex.wrapMode.ToString(), memorySizeKB = memSize / 1024f };
-        }
-
-        [UnitySkill("texture_set_type", "Set texture type. textureType: Default/NormalMap/GUI/Sprite/Cursor/Cookie/Lightmap/SingleChannel/Shadowmask/DirectionalLightmap (Inspector alias: 'Editor GUI' = GUI)",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Modify,
-            Tags = new[] { "texture", "type", "import" },
-            Outputs = new[] { "path", "textureType" },
-            RequiresInput = new[] { "assetPath" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
-        public static object TextureSetType(string assetPath, string textureType)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-            var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-            if (importer == null) return new { error = $"Not a texture: {assetPath}" };
-            if (!SkillParamUtil.TryParseRequiredEnum<TextureImporterType>(
-                    textureType, "textureType", SkillParamUtil.TextureTypeAliases, out var tt, out var ttError))
-                return ttError;
-
-            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(assetPath);
-            if (asset != null) WorkflowManager.SnapshotObject(asset);
-            importer.textureType = tt;
-            importer.SaveAndReimport();
-            return new { success = true, path = assetPath, textureType = tt.ToString() };
-        }
-
-        [UnitySkill("texture_set_platform_settings", "Set platform-specific texture settings. platform: Standalone/iPhone/Android/WebGL",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Modify,
-            Tags = new[] { "texture", "platform", "compression", "optimization" },
-            Outputs = new[] { "path", "platform", "maxSize", "format" },
-            RequiredParams = new[] { "platform" },
-            RequiresInput = new[] { "assetPath" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
-        public static object TextureSetPlatformSettings(string assetPath, string platform, int? maxSize = null, string format = null, int? compressionQuality = null, bool? overridden = null)
+        internal static object PlatformSettings(
+            string assetPath,
+            string platform,
+            int? maxSize = null,
+            string format = null,
+            int? compressionQuality = null,
+            bool? overridden = null)
         {
             if (Validate.Required(assetPath, "assetPath") is object err) return err;
             if (Validate.Required(platform, "platform") is object err2) return err2;
-            if (System.Array.IndexOf(ValidTexturePlatforms, platform) < 0) return InvalidPlatformError(platform);
+            if (Array.IndexOf(ValidTexturePlatforms, platform) < 0) return InvalidPlatformError(platform);
+
             var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-            if (importer == null) return new { error = $"Not a texture: {assetPath}" };
+            if (importer == null)
+                return new { error = $"Not a texture or asset not found: {assetPath}" };
+
+            bool isWrite = maxSize.HasValue || !string.IsNullOrEmpty(format) || compressionQuality.HasValue || overridden.HasValue;
+            if (!isWrite)
+            {
+                var cur = importer.GetPlatformTextureSettings(platform);
+                return new
+                {
+                    success = true,
+                    assetPath,
+                    path = assetPath,
+                    platform,
+                    overridden = cur.overridden,
+                    maxTextureSize = cur.maxTextureSize,
+                    maxSize = cur.maxTextureSize,
+                    format = cur.format.ToString(),
+                    compressionQuality = cur.compressionQuality
+                };
+            }
 
             if (!SkillParamUtil.TryParseOptionalEnum<TextureImporterFormat>(format, "format", out var tf, out var tfError))
                 return tfError;
 
+            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(assetPath);
+            if (asset != null) WorkflowManager.SnapshotObject(asset);
+
             var ps = importer.GetPlatformTextureSettings(platform);
-            if (overridden.HasValue) ps.overridden = overridden.Value;
-            else ps.overridden = true;
+            ps.overridden = overridden ?? true;
             if (maxSize.HasValue) ps.maxTextureSize = maxSize.Value;
             if (tf.HasValue) ps.format = tf.Value;
             if (compressionQuality.HasValue) ps.compressionQuality = compressionQuality.Value;
 
             importer.SetPlatformTextureSettings(ps);
             importer.SaveAndReimport();
-            return new { success = true, path = assetPath, platform, maxSize = ps.maxTextureSize, format = ps.format.ToString() };
+
+            return new
+            {
+                success = true,
+                assetPath,
+                path = assetPath,
+                platform,
+                overridden = ps.overridden,
+                maxTextureSize = ps.maxTextureSize,
+                maxSize = ps.maxTextureSize,
+                format = ps.format.ToString(),
+                compressionQuality = ps.compressionQuality
+            };
         }
 
-        [UnitySkill("texture_get_platform_settings", "Get platform-specific texture settings. platform: Standalone/iPhone/Android/WebGL",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Query,
-            Tags = new[] { "texture", "platform", "settings", "inspect" },
-            Outputs = new[] { "overridden", "maxTextureSize", "format", "compressionQuality" },
-            RequiredParams = new[] { "platform" },
-            RequiresInput = new[] { "assetPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object TextureGetPlatformSettings(string assetPath, string platform)
+        internal static object SpriteSettings(
+            string assetPath,
+            string spriteMode = null,
+            float? pixelsPerUnit = null,
+            string packingTag = null,
+            string pivotX = null,
+            string pivotY = null)
         {
             if (Validate.Required(assetPath, "assetPath") is object err) return err;
-            if (Validate.Required(platform, "platform") is object err2) return err2;
-            if (System.Array.IndexOf(ValidTexturePlatforms, platform) < 0) return InvalidPlatformError(platform);
+
             var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-            if (importer == null) return new { error = $"Not a texture: {assetPath}" };
+            if (importer == null)
+                return new { error = $"Not a texture or asset not found: {assetPath}" };
 
-            var ps = importer.GetPlatformTextureSettings(platform);
-            return new { success = true, path = assetPath, platform, overridden = ps.overridden,
-                maxTextureSize = ps.maxTextureSize, format = ps.format.ToString(), compressionQuality = ps.compressionQuality };
-        }
+            if ((pivotX == null) != (pivotY == null))
+            {
+                return new
+                {
+                    error = "pivotX and pivotY go together: pass both, or neither to keep the current pivot.",
+                    errorCode = SkillParamUtil.SemanticInvalidCode,
+                    parameter = pivotX == null ? "pivotX" : "pivotY"
+                };
+            }
 
-        [UnitySkill("texture_set_sprite_settings", "Configure Sprite-specific settings (pixelsPerUnit, spriteMode)",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Modify,
-            Tags = new[] { "sprite", "texture", "2d", "import" },
-            Outputs = new[] { "pixelsPerUnit", "spriteMode" },
-            RequiresInput = new[] { "assetPath" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
-        public static object TextureSetSpriteSettings(string assetPath, float? pixelsPerUnit = null, string spriteMode = null)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-            var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-            if (importer == null) return new { error = $"Not a texture: {assetPath}" };
+            Vector2? pivot = null;
+            if (pivotX != null)
+            {
+                var style = NumberStyles.Float;
+                var culture = CultureInfo.InvariantCulture;
+                if (!float.TryParse(pivotX, style, culture, out var px))
+                    return new { error = $"pivotX '{pivotX}' is not a number.", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "pivotX" };
+                if (!float.TryParse(pivotY, style, culture, out var py))
+                    return new { error = $"pivotY '{pivotY}' is not a number.", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "pivotY" };
+                pivot = new Vector2(px, py);
+            }
 
-            if (!SkillParamUtil.TryParseOptionalEnum<SpriteImportMode>(spriteMode, "spriteMode", out var sm, out var smError))
-                return smError;
+            // Must be validated before forcing textureType=Sprite below.
+            if (!SkillParamUtil.TryParseOptionalEnum<SpriteImportMode>(spriteMode, "spriteMode", out var parsedSpriteMode, out var spriteModeError))
+                return spriteModeError;
 
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(assetPath);
             if (asset != null) WorkflowManager.SnapshotObject(asset);
 
-            if (pixelsPerUnit.HasValue) importer.spritePixelsPerUnit = pixelsPerUnit.Value;
-            if (sm.HasValue) importer.spriteImportMode = sm.Value;
+            // spriteMode=None means "this texture has no sprite", so textureType=Sprite must not be forced
+            // in that case; Single/Multiple/Polygon force textureType=Sprite as callers expect.
+            if (parsedSpriteMode.HasValue && parsedSpriteMode.Value != SpriteImportMode.None)
+                importer.textureType = TextureImporterType.Sprite;
+            else if (!parsedSpriteMode.HasValue && (pivot.HasValue || !string.IsNullOrEmpty(packingTag)))
+                importer.textureType = TextureImporterType.Sprite;
 
-            importer.SaveAndReimport();
-            return new { success = true, path = assetPath, pixelsPerUnit = importer.spritePixelsPerUnit,
-                spriteMode = importer.spriteImportMode.ToString() };
-        }
+            if (parsedSpriteMode.HasValue)
+                importer.spriteImportMode = parsedSpriteMode.Value;
 
-        [UnitySkill("texture_find_by_size", "Find textures by dimension range (minSize/maxSize in pixels)",
-            Category = SkillCategory.Texture, Operation = SkillOperation.Query,
-            Tags = new[] { "texture", "search", "size", "dimensions" },
-            Outputs = new[] { "count", "textures" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object TextureFindBySize(int minSize = 0, int maxSize = 99999, int limit = 50)
-        {
-            var guids = AssetDatabase.FindAssets("t:Texture2D");
-            var results = new List<object>();
+            if (pixelsPerUnit.HasValue)
+                importer.spritePixelsPerUnit = pixelsPerUnit.Value;
 
-            foreach (var guid in guids)
+            if (!string.IsNullOrEmpty(packingTag))
             {
-                if (results.Count >= limit) break;
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-                if (tex == null) continue;
-                int maxDim = Mathf.Max(tex.width, tex.height);
-                if (maxDim >= minSize && maxDim <= maxSize)
-                    results.Add(new { path, name = tex.name, width = tex.width, height = tex.height });
+#if !UNITY_2023_1_OR_NEWER
+#pragma warning disable CS0618
+                importer.spritePackingTag = packingTag;
+#pragma warning restore CS0618
+#endif
             }
 
-            return new { success = true, count = results.Count, textures = results };
+            if (pivot.HasValue)
+                importer.spritePivot = pivot.Value;
+
+            importer.SaveAndReimport();
+
+            return new
+            {
+                success = true,
+                assetPath,
+                path = assetPath,
+                spriteMode = importer.spriteImportMode.ToString(),
+                pixelsPerUnit = importer.spritePixelsPerUnit,
+                textureType = importer.textureType.ToString()
+            };
         }
     }
 }

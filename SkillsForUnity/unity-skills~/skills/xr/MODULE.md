@@ -11,8 +11,8 @@ XR Interaction Toolkit setup and configuration. Every `xr_*` skill is reflection
 
 ## Rules
 - Read this module before the first `xr_*` call in a session. Wrong property names can fail silently, because the bridge is reflection-based.
-- Property names on XRI components must match XRI 2.x and 3.x exactly. A wrong field name on `xr_configure_interactable` or `xr_configure_haptics` is ignored without an error. Check detailed property edits in [api-reference](reference/api-reference.md).
-- `xr_configure_interaction_layers` takes layer names or an integer mask, and rejects undefined names.
+- Property names on XRI components must match XRI 2.x and 3.x exactly. A wrong field name on `xr_component:configure` or `xr_component:haptics` is ignored without an error. Check detailed property edits in [api-reference](reference/api-reference.md).
+- `xr:interaction_layers` takes layer names or an integer mask, and rejects undefined names.
 - Most locomotion skills assume an `XROrigin` already exists.
 - Setup, collider rules, class names and version differences: [setup-and-colliders](reference/setup-and-colliders.md).
 - For non-XR Canvas UI use the [ui](../ui/MODULE.md) module. For XR gameplay architecture load advisory modules such as `architecture`, `patterns`, `async` or `scriptdesign`.
@@ -20,7 +20,7 @@ XR Interaction Toolkit setup and configuration. Every `xr_*` skill is reflection
 ## Pitfalls
 - `XRHand`, `XRPlayer`, `XRTeleporter`, `GrabInteractor`, `VRController`, `XRLocomotion` and `XRManager` are not the runtime classes to use here.
 - `interactable.OnGrab()` and `OnRelease()` are not the XRI event model. Use `selectEntered` and `selectExited`.
-- `controller.vibrate()` is not the route here. Configure haptics with `xr_configure_haptics`.
+- `controller.vibrate()` is not the route here. Configure haptics with `xr_component:haptics`.
 - A physics Layer or Tag does not replace `InteractionLayerMask`.
 
 ## Skills
@@ -31,54 +31,54 @@ Skills that act on an existing GameObject find it by `name`, `entityId` (preferr
 
 | Skill | Use | Key parameters |
 |-------|-----|----------------|
-| `xr_check_setup` | Validate the package, rig, managers and scene prerequisites | `verbose?` |
-| `xr_setup_rig` | Create an XR Origin with camera and controllers | `name`, `cameraYOffset?` |
-| `xr_setup_interaction_manager` | Add or find the interaction manager | none |
-| `xr_setup_event_system` | Add the XR UI input stack | none |
-| `xr_get_scene_report` | Report the scene's XR status | none |
+| `xr:check` | Validate the package, rig, managers and scene prerequisites | `verbose?` |
+| `xr:setup_rig` | Create an XR Origin with camera and controllers | `name`, `cameraYOffset?` |
+| `xr:setup_interaction_manager` | Add or find the interaction manager | none |
+| `xr:setup_event_system` | Add the XR UI input stack | none |
+| `xr:get_info` | Report the scene's XR status | none |
 
 ### Interactors and interactables
 
 | Skill | Use | Key parameters |
 |-------|-----|----------------|
-| `xr_add_ray_interactor` | Remote pointing and ray interaction | `name`, `maxDistance?`, `lineType?` |
-| `xr_add_direct_interactor` | Close-range hand grab | `name`, `radius?` |
-| `xr_add_socket_interactor` | Snap to a slot | `name`, `showHoverMesh?`, `recycleDelay?` |
-| `xr_add_grab_interactable` | Rigidbody, collider and grab configuration | `name`, `movementType?`, `throwOnDetach?` |
-| `xr_add_simple_interactable` | Hover and select without grab | `name` |
-| `xr_configure_interactable` | Fine-tune interactable behavior | target and changed fields only |
-| `xr_list_interactors` | List the scene's interactors | none |
-| `xr_list_interactables` | List the scene's interactables | none |
+| `xr_component:add_ray_interactor` | Remote pointing and ray interaction | `name`, `maxDistance?`, `lineType?` |
+| `xr_component:add_direct_interactor` | Close-range hand grab | `name`, `radius?` |
+| `xr_component:add_socket_interactor` | Snap to a slot | `name`, `showHoverMesh?`, `recycleDelay?` |
+| `xr_component:add_grab_interactable` | Rigidbody, collider and grab configuration | `name`, `movementType?`, `throwOnDetach?` |
+| `xr_component:add_simple_interactable` | Hover and select without grab | `name` |
+| `xr_component:configure` | Fine-tune interactable behavior | target and changed fields only |
+| `xr_component:list_interactors` | List the scene's interactors | none |
+| `xr_component:list_interactables` | List the scene's interactables | none |
 
 ### Locomotion and XR UI
 
 | Skill | Use | Key parameters |
 |-------|-----|----------------|
-| `xr_setup_teleportation` | Add a teleport provider to the XR Origin | none |
-| `xr_add_teleport_area` | Mark a surface as teleportable | `name`, `matchOrientation?` |
-| `xr_add_teleport_anchor` | Create a fixed teleport destination | `name`, `x`, `y`, `z`, `rotY?`, `matchOrientation?` |
-| `xr_setup_continuous_move` | Add stick locomotion | `moveSpeed?`, `enableStrafe?`, `enableFly?` |
-| `xr_setup_turn_provider` | Add snap or smooth turn | `turnType`, `turnAmount?`, `turnSpeed?` |
-| `xr_setup_ui_canvas` | Convert a Canvas for XR interaction | `name` |
+| `xr:setup_teleportation` | Add a teleport provider to the XR Origin | none |
+| `xr:add_teleport_area` | Mark a surface as teleportable | `name`, `matchOrientation?` |
+| `xr:add_teleport_anchor` | Create a fixed teleport destination | `name`, `x`, `y`, `z`, `rotY?`, `matchOrientation?` |
+| `xr:setup_continuous_move` | Add stick locomotion | `moveSpeed?`, `enableStrafe?`, `enableFly?` |
+| `xr:setup_turn_provider` | Add snap or smooth turn | `turnType`, `turnAmount?`, `turnSpeed?` |
+| `xr:setup_ui` | Convert a Canvas for XR interaction | `name` |
 
 ### Feedback and filtering
 
 | Skill | Use | Key parameters |
 |-------|-----|----------------|
-| `xr_configure_haptics` | Set hover and select vibration | `name`, intensities, durations |
-| `xr_add_interaction_event` | Wire an interaction callback to a target method | `name`, `eventType`, `targetName`, `targetMethod` |
-| `xr_configure_interaction_layers` | Set the InteractionLayerMask | `name`, `layers`, `isInteractor` |
+| `xr_component:haptics` | Set hover and select vibration | `name`, intensities, durations |
+| `xr_component:add_interaction_event` | Wire an interaction callback to a target method | `name`, `eventType`, `targetName`, `targetMethod` |
+| `xr:interaction_layers` | Set the InteractionLayerMask | `name`, `layers`, `isInteractor` |
 
 ## Quick start
 
 ```
-curl -s "http://localhost:<port>/skill/xr_check_setup?expectProject=<project>" -d '{}'
-curl -s "http://localhost:<port>/skill/xr_setup_rig?expectProject=<project>" -d '{"name":"XR Origin","cameraYOffset":1.36}'
-curl -s "http://localhost:<port>/skill/xr_setup_event_system?expectProject=<project>" -d '{}'
-curl -s "http://localhost:<port>/skill/xr_add_ray_interactor?expectProject=<project>" -d '{"name":"Right Controller","maxDistance":30,"lineType":"StraightLine"}'
-curl -s "http://localhost:<port>/skill/xr_add_direct_interactor?expectProject=<project>" -d '{"name":"Left Controller"}'
-curl -s "http://localhost:<port>/skill/xr_setup_teleportation?expectProject=<project>" -d '{}'
-curl -s "http://localhost:<port>/skill/xr_add_grab_interactable?expectProject=<project>" -d '{"name":"MyCube","movementType":"VelocityTracking"}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"check"}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_rig","name":"XR Origin","cameraYOffset":1.36}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_event_system"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_ray_interactor","name":"Right Controller","maxDistance":30,"lineType":"StraightLine"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_direct_interactor","name":"Left Controller"}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_teleportation"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_grab_interactable","name":"MyCube","movementType":"VelocityTracking"}'
 ```
 
 ## Reference

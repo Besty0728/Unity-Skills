@@ -1,5 +1,4 @@
-﻿using System.IO;
-using System.Linq;
+﻿using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -49,14 +48,14 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ShaderGraphListSupportedNodes_ReturnsWhitelistedSubset()
         {
-            var templates = ToJObject(ShaderGraphSkills.ShaderGraphListTemplates());
+            var templates = ToJObject(ShaderGraphSkills.ManageShaderGraph("inspect", mode: "templates"));
             if (templates["success"]?.Value<bool>() != true)
             {
                 Assert.Pass("Current test host does not have Shader Graph installed.");
                 return;
             }
 
-            var result = ToJObject(ShaderGraphSkills.ShaderGraphListSupportedNodes());
+            var result = ToJObject(ShaderGraphSkills.ManageShaderGraph("inspect", mode: "supported_nodes"));
             Assert.IsTrue(result["success"]?.Value<bool>() ?? false);
             Assert.That(result["count"]?.Value<int>() ?? 0, Is.GreaterThanOrEqualTo(28));
 
@@ -70,7 +69,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ShaderGraphNodeEditing_WorksOnGraph()
         {
-            var templates = ToJObject(ShaderGraphSkills.ShaderGraphListTemplates());
+            var templates = ToJObject(ShaderGraphSkills.ManageShaderGraph("inspect", mode: "templates"));
             if (templates["success"]?.Value<bool>() != true)
             {
                 Assert.Pass("Current test host does not have Shader Graph installed.");
@@ -80,18 +79,18 @@ namespace UnitySkills.Tests.Core
             var assetPath = $"{TestDirectory}/GraphNodeEditing.shadergraph";
             RenderPipelineSkillsCommon.EnsureAssetFolderExists(assetPath);
 
-            var created = ToJObject(ShaderGraphSkills.ShaderGraphCreateGraph(assetPath));
+            var created = ToJObject(ShaderGraphSkills.ManageShaderGraph("create", savePath: assetPath, kind: "graph"));
             Assert.IsTrue(created["success"]?.Value<bool>() ?? false);
 
-            var added = ToJObject(ShaderGraphSkills.ShaderGraphAddNode(assetPath, "Vector1Node", 10f, 20f, new { value = 0.5f }));
+            var added = ToJObject(ShaderGraphSkills.ManageShaderGraph("node", assetPath: assetPath, operation: "add", nodeType: "Vector1Node", x: 10f, y: 20f, settings: new { value = 0.5f }));
             Assert.IsTrue(added["success"]?.Value<bool>() ?? false);
             var nodeId = added["node"]?["nodeId"]?.ToString();
             Assert.IsNotNull(nodeId);
 
-            var moved = ToJObject(ShaderGraphSkills.ShaderGraphMoveNode(assetPath, nodeId, 64f, 96f));
+            var moved = ToJObject(ShaderGraphSkills.ManageShaderGraph("node", assetPath: assetPath, operation: "move", nodeId: nodeId, x: 64f, y: 96f));
             Assert.IsTrue(moved["success"]?.Value<bool>() ?? false);
 
-            var structure = ToJObject(ShaderGraphSkills.ShaderGraphGetStructure(assetPath));
+            var structure = ToJObject(ShaderGraphSkills.ManageShaderGraph("inspect", mode: "structure", assetPath: assetPath));
             var node = GetNode(structure, nodeId);
             Assert.IsNotNull(node);
             Assert.AreEqual("Vector1Node", node["type"]?.ToString());
@@ -99,14 +98,14 @@ namespace UnitySkills.Tests.Core
             Assert.AreEqual(64f, node["position"]?["x"]?.Value<float>() ?? -1f);
             Assert.AreEqual(96f, node["position"]?["y"]?.Value<float>() ?? -1f);
 
-            var removed = ToJObject(ShaderGraphSkills.ShaderGraphRemoveNode(assetPath, nodeId));
+            var removed = ToJObject(ShaderGraphSkills.ManageShaderGraph("node_remove", assetPath: assetPath, nodeId: nodeId));
             Assert.IsTrue(removed["success"]?.Value<bool>() ?? false);
         }
 
         [Test]
         public void ShaderGraphNodeEditing_WorksOnSubGraph_AndRejectsInvalidOperations()
         {
-            var templates = ToJObject(ShaderGraphSkills.ShaderGraphListTemplates());
+            var templates = ToJObject(ShaderGraphSkills.ManageShaderGraph("inspect", mode: "templates"));
             if (templates["success"]?.Value<bool>() != true)
             {
                 Assert.Pass("Current test host does not have Shader Graph installed.");
@@ -116,36 +115,40 @@ namespace UnitySkills.Tests.Core
             var assetPath = $"{TestDirectory}/SubGraphNodeEditing.shadersubgraph";
             RenderPipelineSkillsCommon.EnsureAssetFolderExists(assetPath);
 
-            var created = ToJObject(ShaderGraphSkills.ShaderGraphCreateSubGraph(assetPath));
+            var created = ToJObject(ShaderGraphSkills.ManageShaderGraph("create", savePath: assetPath, kind: "subgraph"));
             Assert.IsTrue(created["success"]?.Value<bool>() ?? false);
 
-            var addProperty = ToJObject(ShaderGraphSkills.ShaderGraphAddProperty(assetPath, "float", "Strength", "_Strength", 1f));
+            var addProperty = ToJObject(ShaderGraphSkills.ManageShaderGraph("blackboard", assetPath: assetPath, operation: "add_property", propertyType: "float", displayName: "Strength", referenceName: "_Strength", value: 1f));
             Assert.IsTrue(addProperty["success"]?.Value<bool>() ?? false);
 
-            var propertyNode = ToJObject(ShaderGraphSkills.ShaderGraphAddNode(
-                assetPath,
-                "PropertyNode",
-                0f,
-                0f,
-                new { propertyReferenceName = "_Strength" }));
+            var propertyNode = ToJObject(ShaderGraphSkills.ManageShaderGraph(
+                "node",
+                assetPath: assetPath,
+                operation: "add",
+                nodeType: "PropertyNode",
+                x: 0f,
+                y: 0f,
+                settings: new { propertyReferenceName = "_Strength" }));
             Assert.IsTrue(propertyNode["success"]?.Value<bool>() ?? false);
 
-            var vector1Node = ToJObject(ShaderGraphSkills.ShaderGraphAddNode(
-                assetPath,
-                "Vector1Node",
-                180f,
-                0f,
-                new { value = 0.25f }));
+            var vector1Node = ToJObject(ShaderGraphSkills.ManageShaderGraph(
+                "node",
+                assetPath: assetPath,
+                operation: "add",
+                nodeType: "Vector1Node",
+                x: 180f,
+                y: 0f,
+                settings: new { value = 0.25f }));
             Assert.IsTrue(vector1Node["success"]?.Value<bool>() ?? false);
 
-            var addNode = ToJObject(ShaderGraphSkills.ShaderGraphAddNode(assetPath, "AddNode", 360f, 0f));
+            var addNode = ToJObject(ShaderGraphSkills.ManageShaderGraph("node", assetPath: assetPath, operation: "add", nodeType: "AddNode", x: 360f, y: 0f));
             Assert.IsTrue(addNode["success"]?.Value<bool>() ?? false);
 
             var propertyNodeId = propertyNode["node"]?["nodeId"]?.ToString();
             var vector1NodeId = vector1Node["node"]?["nodeId"]?.ToString();
             var addNodeId = addNode["node"]?["nodeId"]?.ToString();
 
-            var structure = ToJObject(ShaderGraphSkills.ShaderGraphGetStructure(assetPath));
+            var structure = ToJObject(ShaderGraphSkills.ManageShaderGraph("inspect", mode: "structure", assetPath: assetPath));
             var propertyNodeStruct = GetNode(structure, propertyNodeId);
             var vector1NodeStruct = GetNode(structure, vector1NodeId);
             var addNodeStruct = GetNode(structure, addNodeId);
@@ -161,43 +164,45 @@ namespace UnitySkills.Tests.Core
             var addInputSlot0 = GetSlotId(addNodeStruct, "input", 0);
             var addInputSlot1 = GetSlotId(addNodeStruct, "input", 1);
 
-            var setDefault = ToJObject(ShaderGraphSkills.ShaderGraphSetNodeDefaults(assetPath, vector1NodeId, vectorInputSlot, 0.75f));
+            var setDefault = ToJObject(ShaderGraphSkills.ManageShaderGraph("node", assetPath: assetPath, operation: "set_defaults", nodeId: vector1NodeId, slotId: vectorInputSlot, value: 0.75f));
             Assert.IsTrue(setDefault["success"]?.Value<bool>() ?? false);
 
-            var connectA = ToJObject(ShaderGraphSkills.ShaderGraphConnectNodes(assetPath, propertyNodeId, propertyOutputSlot, addNodeId, addInputSlot0));
+            var connectA = ToJObject(ShaderGraphSkills.ManageShaderGraph("edge", assetPath: assetPath, operation: "connect", fromNodeId: propertyNodeId, fromSlotId: propertyOutputSlot, toNodeId: addNodeId, toSlotId: addInputSlot0));
             Assert.IsTrue(connectA["success"]?.Value<bool>() ?? false);
 
-            var connectB = ToJObject(ShaderGraphSkills.ShaderGraphConnectNodes(assetPath, vector1NodeId, vectorOutputSlot, addNodeId, addInputSlot1));
+            var connectB = ToJObject(ShaderGraphSkills.ManageShaderGraph("edge", assetPath: assetPath, operation: "connect", fromNodeId: vector1NodeId, fromSlotId: vectorOutputSlot, toNodeId: addNodeId, toSlotId: addInputSlot1));
             Assert.IsTrue(connectB["success"]?.Value<bool>() ?? false);
 
-            var connectedDefault = ToJObject(ShaderGraphSkills.ShaderGraphSetNodeDefaults(assetPath, addNodeId, addInputSlot1, 1f));
+            var connectedDefault = ToJObject(ShaderGraphSkills.ManageShaderGraph("node", assetPath: assetPath, operation: "set_defaults", nodeId: addNodeId, slotId: addInputSlot1, value: 1f));
             StringAssert.Contains("connected", connectedDefault["error"]?.ToString());
 
-            var disconnect = ToJObject(ShaderGraphSkills.ShaderGraphDisconnectNodes(assetPath, vector1NodeId, vectorOutputSlot, addNodeId, addInputSlot1));
+            var disconnect = ToJObject(ShaderGraphSkills.ManageShaderGraph("edge", assetPath: assetPath, operation: "disconnect", fromNodeId: vector1NodeId, fromSlotId: vectorOutputSlot, toNodeId: addNodeId, toSlotId: addInputSlot1));
             Assert.IsTrue(disconnect["success"]?.Value<bool>() ?? false);
 
-            var setSettings = ToJObject(ShaderGraphSkills.ShaderGraphSetNodeSettings(assetPath, vector1NodeId, new { value = 1.25f }));
+            var setSettings = ToJObject(ShaderGraphSkills.ManageShaderGraph("node", assetPath: assetPath, operation: "set_settings", nodeId: vector1NodeId, settings: new { value = 1.25f }));
             Assert.IsTrue(setSettings["success"]?.Value<bool>() ?? false);
 
-            var invalidField = ToJObject(ShaderGraphSkills.ShaderGraphSetNodeSettings(assetPath, vector1NodeId, new { invalid = 1f }));
+            var invalidField = ToJObject(ShaderGraphSkills.ManageShaderGraph("node", assetPath: assetPath, operation: "set_settings", nodeId: vector1NodeId, settings: new { invalid = 1f }));
             StringAssert.Contains("Unsupported setting", invalidField["error"]?.ToString());
 
-            var missingProperty = ToJObject(ShaderGraphSkills.ShaderGraphAddNode(
-                assetPath,
-                "PropertyNode",
-                0f,
-                180f,
-                new { propertyReferenceName = "_Missing" }));
+            var missingProperty = ToJObject(ShaderGraphSkills.ManageShaderGraph(
+                "node",
+                assetPath: assetPath,
+                operation: "add",
+                nodeType: "PropertyNode",
+                x: 0f,
+                y: 180f,
+                settings: new { propertyReferenceName = "_Missing" }));
             StringAssert.Contains("was not found", missingProperty["error"]?.ToString());
 
-            var unsupportedNode = ToJObject(ShaderGraphSkills.ShaderGraphAddNode(assetPath, "TimeNode"));
+            var unsupportedNode = ToJObject(ShaderGraphSkills.ManageShaderGraph("node", assetPath: assetPath, operation: "add", nodeType: "TimeNode"));
             StringAssert.Contains("Unsupported nodeType", unsupportedNode["error"]?.ToString());
 
-            structure = ToJObject(ShaderGraphSkills.ShaderGraphGetStructure(assetPath));
+            structure = ToJObject(ShaderGraphSkills.ManageShaderGraph("inspect", mode: "structure", assetPath: assetPath));
             vector1NodeStruct = GetNode(structure, vector1NodeId);
             Assert.AreEqual(1.25f, vector1NodeStruct["settings"]?["value"]?.Value<float>() ?? -1f);
 
-            var removed = ToJObject(ShaderGraphSkills.ShaderGraphRemoveNode(assetPath, addNodeId));
+            var removed = ToJObject(ShaderGraphSkills.ManageShaderGraph("node_remove", assetPath: assetPath, nodeId: addNodeId));
             Assert.IsTrue(removed["success"]?.Value<bool>() ?? false);
             Assert.That(removed["node"]?["removedEdgeCount"]?.Value<int>() ?? 0, Is.GreaterThanOrEqualTo(1));
         }

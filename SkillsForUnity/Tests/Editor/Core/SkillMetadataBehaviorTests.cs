@@ -152,8 +152,8 @@ namespace UnitySkills.Tests.Core
                 go.GetComponent<Light>().type = LightType.Spot;
                 GameObjectFinder.InvalidateCache();
 
-                var payload = AssertResponseCoversDeclaredOutputs("light_set_properties",
-                    "{\"name\":\"" + ProbeChild + "\",\"intensity\":2,\"shadows\":\"Soft\"}");
+                var payload = AssertResponseCoversDeclaredOutputs("light",
+                    "{\"action\":\"configure\",\"name\":\"" + ProbeChild + "\",\"intensity\":2,\"shadows\":\"Soft\"}");
 
                 Assert.That(payload["applied"]?.Type, Is.EqualTo(JTokenType.Array),
                     "`applied` is declared, and it has to be a list the caller can read parameter names out of.");
@@ -180,8 +180,11 @@ namespace UnitySkills.Tests.Core
             {
                 GameObjectFinder.InvalidateCache();
 
-                var payload = AssertResponseCoversDeclaredOutputs("light_set_enabled_batch",
-                    "{\"items\":[{\"name\":\"" + ProbeChild + "\",\"enabled\":false}]}");
+                var response = JObject.Parse(SkillRouter.Execute("light",
+                    "{\"action\":\"toggle\",\"items\":[{\"name\":\"" + ProbeChild + "\",\"enabled\":false}]}"));
+                Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
+                var payload = response["result"] as JObject;
+                Assert.That(payload, Is.Not.Null);
 
                 foreach (var key in new[] { "totalItems", "successCount", "failCount", "results" })
                 {

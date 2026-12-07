@@ -72,14 +72,14 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
                 if snapshot.get("terminal") or snapshot.get("status") in ("completed", "failed", "cancelled"):
                     return
                 if snapshot.get("currentStage") == "waiting_play_mode_exit":
-                    state = client.call("editor_get_state", _retries=0,
+                    state = client.call("editor", action="get_state", _retries=0,
                                         timeout=max(1, min(30, remaining())))
                     if not state.get("success"):
                         raise VerificationInterrupted("Cannot establish mode for deferred compilation: " + str(state))
                     if original_play is None:
                         original_play = bool(state.get("isPlaying"))
                     if state.get("isPlaying"):
-                        execute("editor_stop")
+                        execute("editor", action="stop")
                         active_job, active_pending = job_id, True
             elif not snapshot.get("retryable"):
                 raise VerificationInterrupted("Cannot recover accepted compilation job: " + str(snapshot))
@@ -90,7 +90,7 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
     try:
         if compilation_job_id:
             prepare_supplied_compilation(compilation_job_id)
-        state = client.call("editor_get_state", _retries=0, timeout=max(1, min(30, remaining())))
+        state = client.call("editor", action="get_state", _retries=0, timeout=max(1, min(30, remaining())))
         if not state.get("success"):
             raise VerificationInterrupted("Cannot establish original Editor mode: " + str(state))
         if original_play is None:
@@ -101,11 +101,11 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
             attempts.append(evidence)
             if compilation_job_id and repair_number > 0:
                 prepare_supplied_compilation(compilation_job_id)
-            state = client.call("editor_get_state", _retries=0, timeout=max(1, min(30, remaining())))
+            state = client.call("editor", action="get_state", _retries=0, timeout=max(1, min(30, remaining())))
             if not state.get("success"):
                 raise VerificationInterrupted("Cannot establish mode before compilation.")
             if state.get("isPlaying"):
-                execute("editor_stop")
+                execute("editor", action="stop")
             if compilation_job_id:
                 active_job = compilation_job_id
                 active_pending = True
@@ -118,7 +118,7 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
                     raise VerificationInterrupted("Compilation job completion is uncertain: " + str(compilation))
                 compilation_job_id = None
             else:
-                compilation = execute("debug_force_recompile")
+                compilation = execute("debug", action="force_recompile")
             evidence["compilation"] = compilation
             details = (compilation.get("details") or {}).get("compilation") or {}
             # A new successful cycle and loaded assemblies are mandatory evidence.
@@ -128,7 +128,7 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
                 report.update(status="unverified", error="No new assembly compilation occurred; supply a fresh script-mutation compile job.")
                 break
             if compiled:
-                scenario = execute("editor_run_scenario", steps=json.dumps(steps),
+                scenario = execute("play_scenario", action="run", steps=json.dumps(steps),
                                    executionMode=execution_mode,
                                    timeoutSeconds=max(1, min(600, int(remaining()))))
                 evidence["scenario"] = scenario
@@ -164,7 +164,7 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
     finally:
         if active_pending and active_job:
             try:
-                cancelled = client.call("job_cancel", jobId=active_job, _retries=0, timeout=5)
+                cancelled = client.call("job", action="cancel", jobId=active_job, _retries=0, timeout=5)
                 report["cancellation"] = cancelled
                 if not cancelled.get("success") or cancelled.get("status") not in ("cancelled", "completed", "failed"):
                     report["cleanupError"] = "Active job cancellation was not confirmed."
@@ -173,15 +173,15 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
         # Restore initial Play ownership even when compilation required an exit.
         if original_play is not None:
             try:
-                state = client.call("editor_get_state", _retries=0, timeout=5)
+                state = client.call("editor", action="get_state", _retries=0, timeout=5)
                 if not state.get("success"):
                     raise VerificationInterrupted("Mode restoration could not be verified.")
                 if bool(state.get("isPlaying")) != original_play:
-                    skill = "editor_play" if original_play else "editor_stop"
-                    preview = client.dry_run_skill(skill, _retries=0, timeout=5)
+                    action = "play" if original_play else "stop"
+                    preview = client.dry_run_skill("editor", action=action, _retries=0, timeout=5)
                     if preview.get("valid") is False or preview.get("error"):
                         raise VerificationInterrupted("Cleanup preview refused: " + str(preview))
-                    restored = client.call(skill, _retries=0, timeout=5,
+                    restored = client.call("editor", action=action, _retries=0, timeout=5,
                                            dry_run_token=preview.get("dryRunToken"))
                     if not restored.get("success"):
                         raise VerificationInterrupted(str(restored))

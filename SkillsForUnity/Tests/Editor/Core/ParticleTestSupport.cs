@@ -128,7 +128,7 @@ namespace UnitySkills.Tests.Core
         /// <summary>The canonical JSON a field holds now, read through the module readback the skills use.</summary>
         protected static JToken Field(ParticleSystem system, string module, string field)
         {
-            var json = Json(ParticleSkills.ParticleGetModule(entityId: Id(system.gameObject), module: module));
+            var json = Json(ParticleSkills.Particle(action: "get_module", entityId: Id(system.gameObject), module: module));
             AssertSuccess(json);
             return json["fields"]?[field];
         }

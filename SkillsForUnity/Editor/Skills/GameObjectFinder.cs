@@ -197,13 +197,14 @@ namespace UnitySkills
                     error = $"Path does not exist: {path}",
                     errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                     retryStrategy = SkillErrorResponse.RetryFindAndRetry,
-                    relatedSkills = new[] { "asset_find", "asset_get_info" },
+                    relatedSkills = new[] { "asset:find", "asset:get_info" },
                     suggestedFixes = new[]
                     {
                         new
                         {
                             action = "find_target",
-                            skill = "asset_find",
+                            skill = "asset",
+                            args = new { action = "find" },
                             reason = "Resolve the real project path first — asset paths are case-sensitive and must start with Assets/ or Packages/."
                         }
                     }
@@ -710,7 +711,7 @@ namespace UnitySkills
             if (found != null)
             {
                 error = $"{kind} {id} names a {found.GetType().Name}, not a GameObject or a component";
-                reason = "Pass the id of a scene GameObject or of one of its components; gameobject:find and scene_get_hierarchy return them.";
+                reason = "Pass the id of a scene GameObject or of one of its components; gameobject:find and scene:get_hierarchy return them.";
             }
             else if (kind == "instanceId" && !UnityObjectIdUtility.HasLegacyInstanceIds)
             {
@@ -729,7 +730,7 @@ namespace UnitySkills
                 error,
                 errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                 retryStrategy = SkillErrorResponse.RetryFindAndRetry,
-                relatedSkills = new[] { "gameobject", "scene_get_hierarchy" },
+                relatedSkills = new[] { "gameobject", "scene:get_hierarchy" },
                 suggestedFixes = new[] { new { action = "find_target", skill = "gameobject", args = new { action = "find" }, reason } }
             };
         }
@@ -1015,7 +1016,7 @@ namespace UnitySkills
                     suggestions = suggestions.Any() ? suggestions : null,
                     errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                     retryStrategy = SkillErrorResponse.RetryFindAndRetry,
-                    relatedSkills = new[] { "gameobject", "scene_get_hierarchy" },
+                    relatedSkills = new[] { "gameobject", "scene:get_hierarchy" },
                     suggestedFixes = BuildNotFoundFixes(identifier, suggestions)
                 });
             }
@@ -1045,7 +1046,7 @@ namespace UnitySkills
                 errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                 retryStrategy = SkillErrorResponse.RetryFindAndRetry,
                 candidates,
-                relatedSkills = new[] { "gameobject", "scene_get_hierarchy" },
+                relatedSkills = new[] { "gameobject", "scene:get_hierarchy" },
                 suggestedFixes = candidates.Take(3).Select(candidate => (object)new
                 {
                     action = "fix_param",
@@ -1076,7 +1077,8 @@ namespace UnitySkills
             fixes.Add(new
             {
                 action = "find_target",
-                skill = "scene_get_hierarchy",
+                skill = "scene",
+                args = new { action = "get_hierarchy" },
                 reason = $"Nothing matched {identifier}. List the open scenes' hierarchy, then retry with the exact path or the entityId it returns."
             });
 

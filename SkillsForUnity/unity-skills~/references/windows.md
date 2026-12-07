@@ -36,7 +36,7 @@ One call, targeting by `name` (or the exact `path` / `entityId`):
 Invoke-Skill "/skill/gameobject$q" @{ action = 'set_transform'; name = 'Crate'; posX = 4; posY = 1.5; posZ = -2 }
 ```
 
-DryRun first (deletes: `operation` has `Delete`, including `gameobject:delete` / `component:remove`, asset or folder cleanup; every `mayTriggerReload` skill except the script writes `script_create` / `script_append` / `script_replace`, which execute directly; non-transactional multi-step batches; approval mode or a `dryRunPolicy`; or when unsure; see the root doc):
+DryRun first (deletes: `operation` has `Delete`, including `gameobject:delete` / `component:remove`, asset or folder cleanup; every `mayTriggerReload` skill except the script writes `script:create` / `script:append` / `script:replace`, which execute directly; non-transactional multi-step batches; approval mode or a `dryRunPolicy`; or when unsure; see the root doc):
 
 ```powershell
 Invoke-Skill "/skill/gameobject$q&mode=dryRun&wire=v2" @{ action = 'delete'; name = 'Crate' }
@@ -61,8 +61,8 @@ $source = @'
 using UnityEngine;
 public class Spin : MonoBehaviour { public float speed = 9f; void Update() { transform.Rotate(0, speed * Time.deltaTime, 0); } }
 '@
-$body = @{ scriptName = 'Spin'; content = $source }
-$r = Invoke-Skill "/skill/script_create$q" $body
+$body = @{ action = 'create'; scriptName = 'Spin'; content = $source }
+$r = Invoke-Skill "/skill/script$q" $body
 $wait = $r.result.waitUrl
 if ($wait) {
     for ($i = 0; $i -lt 30; $i++) {
@@ -73,7 +73,7 @@ if ($wait) {
 }
 ```
 
-For a `.cs` you wrote with your own file tools, run `Invoke-Skill "/skill/asset_refresh$q" '{}'` and wait on its `waitUrl` the same way when `compileTriggered` is true.
+For a `.cs` you wrote with your own file tools, run `Invoke-Skill "/skill/asset$q" @{ action = 'refresh' }` and wait on its `waitUrl` the same way when `compileTriggered` is true.
 
 Responses are objects: read `$r.status`, `$r.errorCode`, `$r.suggestedFixes` directly instead of piping through `ConvertFrom-Json`.
 

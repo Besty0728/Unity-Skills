@@ -1,104 +1,55 @@
-# Unity Perception Skills
+# Unity Perception & Scene Query Skill
 
-Read-only analysis of the open scene, the project and scripts. Parameters come from the schema (`GET /skills/schema?category=Perception&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+Read-only scene perception, search, spatial/SQL queries, hygiene diagnostics, and project stack detection (including `AdvisoryRouter` active design docs) through the unified `scene_query` skill. Per-action parameters come from `GET /skills/schema?names=scene_query&wire=v2` (or `&action=<act>` for a single action). Execution, dryRun, and verification rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
-- Gathering context before editing an unfamiliar scene or project
-- Auditing scene structure, hygiene or hotspots without changing anything
-- Checking what depends on an object or script before a change
-- Exporting structured scene context for another AI step
+- Gathering scene and project context before editing an unfamiliar Unity project
+- Detecting render pipeline, UI route, input handling, optional packages, and `activeDesignDocs` (`stack_detect`)
+- Auditing scene health, hotspots, conventions, performance hints, tags/layers, or materials
+- Searching objects by substring/tag/component (`find`), proximity (`spatial`), or component property predicate (`sql`)
 
 ## Rules
-- 17 skills are `SemiAuto` and run in every mode without a grant; 16 of them are pure reads.
-- `scene_dependency_analyze` is `SemiAuto` but not read-only: passing `savePath` writes a markdown file and imports it as an asset. Without `savePath` it returns `analysis` and `markdown` in the response and writes nothing. Pass `savePath` only when the user asked for a file; the response then names it in `savedTo`.
-- `scene_export_report` writes a markdown file (default `Assets/Docs/SceneReport.md`) and is `FullAuto`: under Approval it needs a grant.
-- No skill here deletes, enters Play Mode or triggers a reload.
+- Every action of `scene_query` is `ReadOnly=true` and `SemiAuto`: it executes in every operating mode and surface profile (including Guide and NoSceneAuthoring) with zero mutations.
+- `stack_detect` surfaces `installedOptionalPackages` and `activeDesignDocs` from `AdvisoryRouter`; read any returned `*-design` doc before writing code for those packages.
+- `context` exports scene hierarchy, components, references, and optional code dependencies (`maxObjects` defaults to 200; use `rootPath` to scope a subtree). For editor selection/Play Mode state, use `editor` (`action:"context"`).
+- `sql` rejects unknown `propertyName` (with a closest-name suggestion), invalid `op`, ordering operators on non-numeric members, and non-equality operators on `bool`.
+- `find` returns `{success, count, totalMatched, truncated, objects}` (case-insensitive substring match; for regex or layer search use `gameobject` with `action:"find"`).
 
-## Pitfalls
-- `scene_context` exports hierarchy, components and references for AI coding. It is not `editor_get_context`, which reports the current editor state.
-- `scene_context` `maxObjects` defaults to 200; use `rootPath` to export one subtree.
+### scene_query
 
-## Routing
-- Current selection, Play Mode or editor state → `editor_get_context`.
-- Object search by name or path → `scene_find_objects` or `gameobject` (`action:"find"`).
-- Script dependency closure → `script_dependency_graph`.
+Unified read-only scene query and perception skill dispatched by required `action` (`find`, `spatial`, `sql`, `analyze`, `summarize`, `context`, `health_check`, `hotspots`, `performance_hints`, `tag_layer_stats`, `stack_detect`, `describe_hierarchy`, `component_stats`, `contract_validate`, `materials`, `script_analyze`). Query `GET /skills/schema?names=scene_query&action=<act>&wire=v2` for exact per-action parameters.
 
-## Choosing between similar skills
+## Actions Overview
 
-| Need | Use | Why |
-|------|-----|-----|
-| Quick overview | `scene_summarize` | Object counts, depth, top components |
-| Broad diagnosis | `scene_analyze` | Summary, findings, warnings, recommendations, next-skill hints |
-| Hygiene and red flags | `scene_health_check` | Missing scripts, duplicate names, deep hierarchy, empty nodes |
-| Human-readable tree | `hierarchy_describe` | Lightweight text tree |
-| Context for another AI step | `scene_context` | Structured hierarchy, components, references, optional code dependencies |
-| What depends on this object | `scene_dependency_analyze` | Scene object references, for deletion or disabling |
-| Which scripts a feature touches | `script_dependency_graph` | Script class dependency closure |
-| Render, input and UI stack | `project_stack_detect` | Pipeline and package detection |
+| Action | Key Parameters & Notes |
+|--------|------------------------|
+| `find` | `namePattern`, `tag`, `componentType`, `limit` (default 50); returns `count`, `totalMatched`, `truncated`, `objects` |
+| `spatial` | `x/y/z`, `radius` (default 10), `nearObject`, `componentFilter`, `maxResults`/`limit`, `usePhysics` (`true` = `Physics.OverlapSphere`) |
+| `sql` | `componentName` (req), `propertyName` (req), `op` (`==`/`!=`/`>`/`<`/`>=`/`<=`/`contains`), `value`, `limit` |
+| `analyze` | Combined scene + project pass: summary, stats, health findings, contract validation, stack detection, `suggestedNextSkills` |
+| `summarize` | `includeComponentStats` (default `true`), `topComponentsLimit` (default 10) |
+| `context` | `maxDepth` (default 10), `maxObjects` (default 200), `rootPath`, `includeValues`, `includeReferences`, `includeCodeDeps` |
+| `health_check` | Missing scripts, missing references, duplicate names, empty nodes, deep hierarchy, missing infrastructure |
+| `hotspots` | `deepHierarchyThreshold` (8), `largeChildCountThreshold` (25), `maxResults` (20) |
+| `performance_hints` | Prioritized hints (shadow lights, non-static renderers, high-poly meshes without LOD, duplicate materials, particles) |
+| `tag_layer_stats` | Tag/layer counts, `untaggedCount`, `emptyDefinedLayers` |
+| `stack_detect` | Unity version, render pipeline, UI route, input handling, `packages`, `installedOptionalPackages`, `activeDesignDocs`, `projectProfile` |
+| `describe_hierarchy` | Compact text tree; `maxDepth` (default 5), `includeInactive`, `maxItemsPerLevel` (20) |
+| `component_stats` | `topComponentsLimit` (default 15); component totals and key facility counts |
+| `contract_validate` | `requiredRootsJson`, `requiredTagsJson`, `requiredLayersJson`, `requireEventSystemForUi` |
+| `materials` | `includeProperties` (default `false`); scene materials grouped by shader |
+| `script_analyze` | `scriptName` (req), `includePrivate` (default `false`); public/private fields, properties, methods, Unity callbacks |
 
-## Key return shapes
-- `scene_summarize`: `sceneName`, `stats`, optional `topComponents`.
-- `scene_analyze`: `summary`, `stats`, `findings`, `warnings`, `recommendations`, `suggestedNextSkills`.
-- `scene_health_check`: `summary`, `findings`, `hotspots`, `suggestedNextSkills`.
-- `scene_context`: `objects`, `references`, optional `codeDependencies`. Set `includeValues=true` when serialized field values matter, and `includeCodeDeps=true` for a rough scene-to-code picture.
-- `scene_export_report`: `savedTo`, object, script and reference counts, success.
+**DO NOT** (retired names and hallucinations):
+- Legacy `scene_find_objects`, `scene_analyze`, `scene_summarize`, `scene_context`, `scene_health_check`, `scene_find_hotspots`, `scene_performance_hints`, `scene_tag_layer_stats`, `scene_component_stats`, `scene_contract_validate`, `scene_spatial_query`, `scene_materials`, `project_stack_detect`, `hierarchy_describe`, `script_analyze`, `smart_scene_query`, `smart_scene_query_spatial` are retired -> use `scene_query` with `action`.
+- Scene diff, dependency analysis, and markdown report export moved to `scene` (`action:"diff"|"dependencies"|"report"`) in [scene](../scene/MODULE.md).
+- `perception_analyze`, `perception_scan`, `perception_describe` do not exist.
 
-**DO NOT** (common hallucinations):
-- `perception_analyze`, `perception_scan` and `perception_describe` do not exist.
-- `scene_analyze`, `scene_health_check`, `scene_contract_validate`, `scene_component_stats`, `scene_find_hotspots` and `project_stack_detect` belong to this module, even though `project_*` or `scene_*` prefixes suggest otherwise.
+## Common Errors
 
-## Skills
+| Error | Fix |
+|-------|-----|
+| `MISSING_PARAM` | Supply `action`, plus `componentName`/`propertyName` on `sql` or `scriptName` on `script_analyze`. |
+| `SEMANTIC_INVALID` | Pass a defined tag/component on `find`, a valid `op`/member on `sql`, or a valid `action`. |
 
-### scene_analyze
-Combined scene and project analysis. **Parameters:** `topComponentsLimit?`, `issueLimit?`, `deepHierarchyThreshold?`, `largeChildCountThreshold?`
-
-### scene_health_check
-Read-only health report. **Parameters:** `issueLimit?`, `deepHierarchyThreshold?`, `largeChildCountThreshold?`
-
-### scene_summarize
-Structured scene summary. **Parameters:** `includeComponentStats?`, `topComponentsLimit?`
-
-### scene_component_stats
-Component and facility stats. **Parameters:** `topComponentsLimit?`
-
-### scene_find_hotspots
-Deep hierarchy, large group and empty node hotspots. **Parameters:** thresholds, `maxResults?`
-
-### scene_tag_layer_stats
-Tag and layer usage. **Parameters:** none.
-
-### scene_performance_hints
-Prioritized optimization hints. **Parameters:** none.
-
-### scene_diff
-Capture or compare lightweight snapshots. **Parameters:** `snapshotJson?`
-
-### hierarchy_describe
-Text hierarchy tree. **Parameters:** `maxDepth?`, `includeInactive?`, `maxItemsPerLevel?`
-
-### scene_context
-Export hierarchy, components, references. **Parameters:** `maxDepth?`, `maxObjects?`, `rootPath?`, `includeValues?`, `includeReferences?`, `includeCodeDeps?`
-
-### scene_export_report
-Save a markdown scene report. **Parameters:** `savePath?`, `maxDepth?`, `maxObjects?`
-
-### scene_dependency_analyze
-Impact and dependency graph within the scene. **Parameters:** `targetPath?`, `savePath?` (writes a file)
-
-### project_stack_detect
-Detect pipeline, input, UI, packages, tests, folders. **Parameters:** none.
-
-### script_analyze
-Analyse one MonoBehaviour, ScriptableObject or user class by class name. **Parameters:** `scriptName`, `includePrivate?`
-
-### script_dependency_graph
-N-hop dependency closure for one script class name. **Parameters:** `scriptName`, `maxHops?`, `includeDetails?`
-
-### scene_spatial_query
-Objects near a point or object. **Parameters:** `x/y/z?`, `radius?`, `nearObject?`, `componentFilter?`, `maxResults?`
-
-### scene_materials
-Scene materials and shaders. **Parameters:** `includeProperties?`
-
-### scene_contract_validate
-Check default roots, tags, layers and UI EventSystem conventions. **Parameters:** `requiredRootsJson?`, `requiredTagsJson?`, `requiredLayersJson?`, `requireEventSystemForUi?`
+Transport codes (`COMPILING`, `RATE_LIMIT`, ...) -> [error codes](../../references/protocol-error-codes.md).

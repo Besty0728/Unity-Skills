@@ -83,7 +83,7 @@ namespace UnitySkills.Tests.Core
         {
             string body = JsonConvert.SerializeObject(new
             {
-                steps = new[] { new { skill = "scene_get_info", args = new { } } },
+                steps = new[] { new { skill = "scene", args = new { action = "get_info" } } },
                 wire = "v2",
             });
 
@@ -99,7 +99,7 @@ namespace UnitySkills.Tests.Core
 
         private static JArray OneReadOnlyStep() => new JArray
         {
-            new JObject { ["skill"] = "scene_get_info", ["args"] = new JObject() },
+            new JObject { ["skill"] = "scene", ["args"] = new JObject { ["action"] = "get_info" } },
         };
 
         private static string OneReadOnlyStepBody() => new JObject { ["steps"] = OneReadOnlyStep() }.ToString(Formatting.None);

@@ -1,85 +1,60 @@
 # YooAsset - Design Rules
 
-**Version scope:** YooAsset 2.3.18 (plugin range `[2.3.15,2.4.0-0)`) and 3.x (`[3.0.4,3.1.0-0)`). The rules below are 2.x; read [V3.md](./V3.md) for the 3.x delta.
+<!-- version-anchor: pkg=com.tuyoogame.yooasset ver=3.0.7 source=github-release repo=tuyoogame/YooAsset -->
 
-Advisory module. Every rule is distilled from YooAsset **v2.3.18** (2025-12-04) source at `Assets/YooAsset/`. Each rule cites a concrete file/line so the reasoning is auditable and the AI does not improvise against stale memory.
+**Version scope:** YooAsset **3.x** primary (`3.0.4`–`3.0.7`, plugin range `[3.0.4,3.1.0-0)`) with **2.3.x LTS** compatibility (`2.3.15`–`2.3.19`, plugin range `[2.3.15,2.4.0-0)`).
 
-> **Version gate**: these files describe the **2.x line** (2.3.15+). On **YooAsset 3.0.4+** most runtime and Editor names changed (Options-style `InitializePackageAsync` / `LoadPackageManifestAsync`, `EOperationStatus.Succeeded`, `Bundle*` Editor types, no default-package shortcuts, no AssetArt). Call `yooasset_check_installed` and read `apiLine`; when it is `"3.x"`, read [V3.md](./V3.md) first and translate every 2.x name in the other sub-docs through it.
+Advisory module. Distilled from YooAsset **3.0.7** (2026-10-30, `yoo3` branch) and **2.3.18 / 2.3.19** (`yoo2` branch) sources under `Assets/YooAsset/`.
+
+> **Version gate**: Always check the project's installed YooAsset line first (via the `yooasset` install-check skill or `Packages/manifest.json`). On **3.0.4+**, emit **3.x** APIs directly (`InitializePackageAsync`, `LoadPackageManifestAsync`, `EOperationStatus.Succeeded`, `Bundle*` Editor types, explicit `ResourcePackage` handles); do **not** rely on `YOOASSET_LEGACY_API`. On **2.3.x LTS**, translate using the 2.3.x delta column below. For the full 2.x-to-3.x symbol map, read [V3.md](V3.md).
 
 ## When to use
 
-Load before writing or reviewing any of:
+Load before writing or reviewing:
+- `YooAssets.Initialize()` / `CreatePackage()` / `Destroy()` / `RemovePackage()` bootstrap code
+- `ResourcePackage.InitializePackageAsync(...)` (3.x) or `InitializeAsync(...)` (2.x) across all 5 `EPlayMode` variants
+- `LoadAssetSync/Async`, `LoadSubAssetsAsync`, `LoadAllAssetsAsync`, `LoadBundleFileAsync` (3.x) / `LoadRawFileAsync` (2.x), `LoadSceneAsync`, and Handle release
+- Patch flow (`RequestPackageVersionAsync -> LoadPackageManifestAsync -> CreateResourceDownloader -> StartDownload`), `FileSystemParameters`, `IRemoteService`, and Editor `BundleBuilder` / `BundleCollector` / `BuildReport`
 
-- `YooAssets.Initialize()` / `CreatePackage()` / `Destroy()` bootstrap code
-- default package shortcuts: `YooAssets.SetDefaultPackage(...)`, `YooAssets.LoadAssetAsync(...)`, `YooAssets.CreateResourceDownloader(...)`
-- `ResourcePackage.InitializeAsync(...)` with any of the 5 `EPlayMode` variants
-- `LoadAssetSync/Async`, `LoadSubAssetsAsync`, `LoadAllAssetsAsync`, `LoadRawFileAsync`, `LoadSceneAsync` and their matching `Handle` usage / release
-- Patch flow: `RequestPackageVersionAsync → UpdatePackageManifestAsync → CreateResourceDownloader → BeginDownload`
-- `FileSystemParameters` construction (Buildin / Cache / Editor / WebServer / WebRemote / custom)
-- `IDecryptionServices` / `IRemoteServices` / `IWebDecryptionServices` implementations
-- Editor-side `AssetBundleBuilder.Run(...)` and `AssetBundleCollector` configuration
-- Any code branching on `EOperationStatus` / `EFileClearMode` / `PackageDetails`
+## Critical Rule Summary (3.x Primary + 2.3.x LTS Delta)
 
-## Critical Rule Summary (memorize even if you skip the sub-docs)
-
-| # | Rule | Source anchor |
-|---|------|---------------|
-| 1 | Call `YooAssets.Initialize()` before any `CreatePackage()` and keep it as a process-level singleton. A second call only logs a warning and returns, but normal architecture should gate it with `YooAssets.Initialized`. The call creates a `[{nameof(YooAssets)}]` driver GameObject via `DontDestroyOnLoad` to pump `OperationSystem.Update()`. Do not `Destroy` this driver yourself. | `Runtime/YooAssets.cs:38-64` |
-| 2 | `ResourcePackage.InitializeAsync(...)` has no separate `EPlayMode` argument: it infers play mode from the concrete `InitializeParameters` subclass. The five built-in subclasses map 1:1 to the five modes; an unknown subclass throws `NotImplementedException`, while a recognized but semantically wrong subclass wires the wrong file-system topology and fails later. | `Runtime/ResourcePackage/ResourcePackage.cs:107-135, 170-181`, `Runtime/InitializeParameters.cs:8-110` |
-| 3 | `EditorSimulateMode` works only when `UNITY_EDITOR` is defined; `WebPlayMode` works only when `UNITY_WEBGL` is defined (and every other mode is rejected on WebGL). | `Runtime/ResourcePackage/ResourcePackage.cs:160-197` |
-| 4 | Every `AssetHandle` / `SubAssetsHandle` / `AllAssetsHandle` / `RawFileHandle` / `SceneHandle` **must** be released via `Release()` or `Dispose()`. Without release, bundles never unload even with `AutoUnloadBundleWhenUnused = true`. | `Runtime/ResourceManager/Handle/HandleBase.cs:21-40`, `Runtime/InitializeParameters.cs:48-49` |
-| 5 | `LoadAssetSync/Async` performs a DEBUG-only type guard that rejects any `Type` derived from `UnityEngine.Behaviour` and any type not derived from `UnityEngine.Object`. Treat the restriction as architectural even though the guard is compiled out of non-DEBUG builds. | `Runtime/ResourcePackage/ResourcePackage.cs:1172-1187` |
-| 6 | YooAsset 2.3.18 includes default-package static shortcuts on `YooAssets` (`SetDefaultPackage`, `Load*`, `CreateResourceDownloader`, etc.). They are valid API, but architecture should prefer explicit `ResourcePackage` references in multi-package or library code. | `Runtime/YooAssetsExtension.cs:16, 217-295, 479-506` |
-| 7 | `RequestPackageVersionAsync()` returns `RequestPackageVersionOperation` (exposes `.PackageVersion`). There is **no** `UpdatePackageVersionOperation` class in 2.3.18 — if you think you remember one, you are confusing it with the older name. | `Runtime/ResourcePackage/ResourcePackage.cs:225-231` |
-| 8 | Before `UpdatePackageManifestAsync`, call `UnloadAllAssetsAsync()`; YooAsset logs a warning when loaders are still alive. | `Runtime/ResourcePackage/ResourcePackage.cs:242-247` |
-| 9 | Downloader callbacks (`DownloadFinishCallback` / `DownloadUpdateCallback` / `DownloadErrorCallback` / `DownloadFileBeginCallback`) must be assigned **before** `BeginDownload()`. They are delegate fields, not events — only one subscriber per slot. | `Runtime/DownloadSystem` + `Runtime/ResourcePackage/Operation/DownloaderOperation.cs:86-101, 330-336` |
-| 10 | `ResourcePackage.DestroyAsync()` must run before `YooAssets.RemovePackage()`. `RemovePackage` refuses when `InitializeStatus != EOperationStatus.None`. | `Runtime/YooAssets.cs:177-190`, `Runtime/ResourcePackage/ResourcePackage.cs:210-218` |
-| 11 | The patch flow is strictly ordered: `InitializeAsync → RequestPackageVersionAsync → UpdatePackageManifestAsync(version) → CreateResourceDownloader → BeginDownload`. Jumping ahead (e.g. loading assets between version and manifest) is unsupported. | `Runtime/ResourcePackage/ResourcePackage.cs:225, 238, 972`, `Samples~/Space Shooter/.../PatchLogic/FsmNode/Fsm*.cs` |
+| # | Rule (YooAsset 3.0.4–3.0.7) | 2.3.x LTS Delta | Anchor |
+|---|-----------------------------|-----------------|--------|
+| 1 | Call `YooAssets.Initialize()` once before `CreatePackage()`. Gate with `YooAssets.IsInitialized`; calling twice **throws `InvalidOperationException`** (and `Create/Get/ContainsPackage` before init throws). Never destroy the `DontDestroyOnLoad` driver object. | `YooAssets.Initialized`; double init only logs a warning. | `Runtime/YooAssets.cs` |
+| 2 | Always hold explicit `ResourcePackage` references. Default-package shortcuts (`SetDefaultPackage`, `YooAssets.LoadAssetAsync`, `YooAssetsExtension.cs`) were **removed** in 3.x. | Static shortcuts exist, but prefer explicit `ResourcePackage`. | `Runtime/YooAssets.cs` |
+| 3 | `package.InitializePackageAsync(InitializePackageOptions)` infers play mode from the concrete `*Options` subclass (`EditorSimulateModeOptions`, `OfflinePlayModeOptions`, `HostPlayModeOptions`, `WebPlayModeOptions`, `CustomPlayModeOptions`). `EditorSimulateMode` is `UNITY_EDITOR` only; `WebPlayMode` is `UNITY_WEBGL` only. | `InitializeAsync(InitializeParameters)` with `*ModeParameters`. | `ResourcePackage.cs:91` |
+| 4 | Every handle (`AssetHandle`, `SubAssetsHandle`, `AllAssetsHandle`, `BundleFileHandle`, `SceneHandle`) **must** be released via `Release()` or `Dispose()`. Unreleased handles pin bundles even with `AutoUnloadBundleWhenUnused = true`. | `RawFileHandle` instead of `BundleFileHandle`. | `HandleBase.cs` |
+| 5 | `LoadAssetSync/Async` rejects `Behaviour`-derived and non-`UnityEngine.Object` types in DEBUG builds; treat as architectural. Check `AssetInfo.IsValid` and `package.IsLocationValid(loc)`. | Inverted: `!AssetInfo.IsInvalid`, `CheckLocationValid(loc)`. | `ResourcePackage.cs` |
+| 6 | Check `op.Status == EOperationStatus.Succeeded` and `handle.Error`. | `EOperationStatus.Succeed`; `handle.LastError`. | `OperationSystem/` |
+| 7 | Patch flow order: `InitializePackageAsync -> RequestPackageVersionAsync() -> LoadPackageManifestAsync(new LoadPackageManifestOptions(ver, timeout)) -> CreateResourceDownloader(new ResourceDownloaderOptions(max, retry)) -> StartDownload()`. Call `UnloadAllAssetsAsync()` before reloading a manifest. | `UpdatePackageManifestAsync(ver)` -> `CreateResourceDownloader(max, retry)` -> `BeginDownload()`. No `UpdatePackageVersionOperation` exists. | `ResourcePackage.cs` |
+| 8 | Downloader notifications in 3.x are C# **events** (`DownloadCompleted`, `DownloadProgressChanged`, `DownloadError`, `DownloadFileStarted`) subscribed with `+=` before `StartDownload()`. | Single-slot delegate fields (`DownloadFinishCallback = ...`; never `+=`). | `DownloaderOperation.cs` |
+| 9 | Teardown: `await package.DestroyPackageAsync()`, then `YooAssets.RemovePackage(package.PackageName)` (throws if `InitializeStatus != None`). | `package.DestroyAsync()`, then `RemovePackage(package)` (`bool`). | `Runtime/YooAssets.cs` |
+| 10 | Multi-client cache isolation (3.0.5+): pass an explicit `packageRoot` to file-system factories (`CreateDefaultSandboxFileSystemParameters` / `Builtin`). `SetFileSystemInstanceId` (3.0.4) was **removed** in 3.0.5. | `UNPACK_FILE_SYSTEM_ROOT` / custom root (2.3.18+). | `CHANGELOG.md` |
+| 11 | Editor types in 3.x drop `Asset` (`BundleBuilderHelper`, `BundleBuilderSetting`, `BundleCollectorSettingData`, `EditorAssetInfo`, `FileCrc`, `AssetGuid`, `IndependentAssets`). **AssetArt Scanner/Reporter were deleted.** | `AssetBundle*`, `FileCRC`, `AssetGUID`, `IndependAssets`; AssetArt exists. | [V3.md](V3.md) |
 
 ## Sub-doc Routing
 
 | Sub-doc | When to read |
 |---------|--------------|
-| [INIT.md](./INIT.md) | `Initialize` / `Destroy` / `CreatePackage` / `TryGetPackage` / `RemovePackage`; single driver GameObject; `OperationSystem` loop |
-| [PLAYMODE.md](./PLAYMODE.md) | All 5 `EPlayMode` values, their matching `InitializeParameters` subclass, platform `#if` guards, and the runtime dispatch table |
-| [HANDLES.md](./HANDLES.md) | `HandleBase` API (Release / IsDone / Progress / Status / LastError / Completed / Task / IEnumerator), `AssetHandle.Instantiate*`, reference counting, `AutoUnloadBundleWhenUnused` |
-| [LOADING.md](./LOADING.md) | `LoadAsset`, `LoadSubAssets`, `LoadAllAssets`, `LoadRawFile`, `LoadScene` — all overloads + Behaviour/Type rejection + `LoadSceneParameters` |
-| [UPDATE.md](./UPDATE.md) | Patch flow, `RequestPackageVersionOperation`, `UpdatePackageManifestOperation`, `PreDownloadContentOperation`, `ResourceDownloaderOperation` (4 callbacks, pause/resume/cancel, `Combine`) |
-| [FILESYSTEM.md](./FILESYSTEM.md) | `FileSystemParameters` + 24 `FileSystemParametersDefine` constants + 5 factory helpers + `IDecryptionServices` / `IRemoteServices` / `IWebDecryptionServices` |
-| [BUILD.md](./BUILD.md) | `AssetBundleBuilder.Run(...)`, `BuildParameters` (Scriptable / Raw / Simulate), `AssetBundleCollector`, `IFilterRule.FindAssetType`, `ScriptableBuildParameters.ReplaceAssetPathWithAddress` |
-| [PITFALLS.md](./PITFALLS.md) | 30 concrete hallucination pitfalls + legacy API migration section |
-| [V3.md](./V3.md) | YooAsset 3.0.4+ delta sheet: every 2.x name in this module mapped to its 3.x form, removed features, new behavior traps |
+| [V3.md](V3.md) | **Read first on 3.x** for the complete 2.x-to-3.x rename map, removed features, 3.0.5–3.0.7 updates, and Editor traps |
+| [INIT.md](INIT.md) | Bootstrap lifecycle, driver GameObject, `OperationSystem` loop (translate 2.x names via `V3.md`) |
+| [PLAYMODE.md](PLAYMODE.md) | All 5 `EPlayMode` topologies, platform `#if` guards, and runtime dispatch |
+| [HANDLES.md](HANDLES.md) | `HandleBase`, `Instantiate*`, reference counting, `AutoUnloadBundleWhenUnused` |
+| [LOADING.md](LOADING.md) | `LoadAsset` / `SubAssets` / `AllAssets` / `BundleFile` (`RawFile`) / `LoadScene` overloads |
+| [UPDATE.md](UPDATE.md) | Version request, manifest load, prefetch, downloader callbacks, pause/resume/cancel |
+| [FILESYSTEM.md](FILESYSTEM.md) | `FileSystemParameters`, factories, `IRemoteService` (`IRemoteServices`), decryption |
+| [BUILD.md](BUILD.md) | Scriptable/Raw/Simulate build pipelines, Collector rules, `BuildParameters` |
+| [PITFALLS.md](PITFALLS.md) | 30 concrete hallucination pitfalls + legacy migration traps |
 
 ## Routing to Other Modules
 
-- Asmdef & assembly layout for YooAsset consumers → load [asmdef](../asmdef/MODULE.md)
-- Async orchestration across multiple YooAsset operations → load [async](../async/MODULE.md)
-- Architecture-level decisions (Addressables vs YooAsset, single-package vs multi-package) → load [architecture](../architecture/MODULE.md)
-- Performance review of load/release hot paths → load [performance](../performance/MODULE.md)
+- Asmdef → [asmdef](../asmdef/MODULE.md) · Async → [async](../async/MODULE.md) · Architecture → [architecture](../architecture/MODULE.md) · Performance → [performance](../performance/MODULE.md) · Hot-update DLL boot → [hybridclr-design](../hybridclr-design/MODULE.md)
 
-## Version Scope
+## Recent Version History
 
-This document targets YooAsset **2.3.18** (2025-12-04); the 3.x line (3.0.4+, verified against 3.0.7) is covered only by [V3.md](./V3.md). Key recent 2.x history:
+- **3.0.7** (2026-10-30): Worker-thread cache verification (6–8× faster); `IDownloadRequest.IsDone` side-effect-free + `UpdateRequest()`, removed `IDownloadBackend.Update()`; complete progress reporting (`#773`).
+- **3.0.6** (2026-09-18): `WebPreloadStrategy`, `CustomAsyncOperation`, `UnloadAllAssetsOptions.shouldWaitUnloadUnused`, `BuildParameters.EnableAssetPathValidation`, `YooAsset.Custom[.Editor]` friend assemblies; **removed `AsyncOperationBase.InternalAbort()`** (use `InternalDispose()`).
+- **3.0.5** (2026-07-20): **Removed `SetFileSystemInstanceId/GetFileSystemInstanceId`**; use explicit `packageRoot`.
+- **2.3.19** (2026-06-02) / **2.3.18** (2025-12-04): Latest 2.x LTS line (`2.3.17` fixed CRC validation bug; `2.3.16` removed downloader `timeout` param & required `IFilterRule.FindAssetType`; `2.3.15` bumped manifest binary format).
 
-- **2.3.18** — added `UNPACK_FILE_SYSTEM_ROOT` file-system parameter, `EFileClearMode.ClearBundleFilesByLocations`, `RawFileBuildParameters.IncludePathInHash`.
-- **2.3.17** — **[CRITICAL]** fixed a CRC-validation bug that let corrupted downloads pass verification on 2.3.15/2.3.16. Also fixed a Package-destroy race where an in-flight `AssetBundle` load could block unload.
-- **2.3.16** — removed the downloader `timeout` parameter (use `DOWNLOAD_WATCH_DOG_TIME` on the cache file system instead). `IFilterRule` gained a required `FindAssetType` property.
-- **2.3.15** — bumped the manifest binary format; installers built with 2.3.15+ are **not readable** by 2.3.14 or earlier clients and vice versa. Added `FILE_VERIFY_MAX_CONCURRENCY`, `StripUnityVersion`, preview `UseWeakReferenceHandle` (under `YOOASSET_EXPERIMENTAL`).
-
-Source: `Assets/YooAsset/CHANGELOG.md:5-275`.
-
-## Migration Notes (hallucination shield)
-
-| Legacy API (pre-2.3.18) | Status in 2.3.18 | Replacement | Source |
-|-------------------------|------------------|-------------|--------|
-| `CreateResourceDownloader(count, retry, timeout)` overload / `ResourceDownloaderOperation.timeout` property | **Removed** in 2.3.16 | Assign `DOWNLOAD_WATCH_DOG_TIME` on the `CacheFileSystemParameters` / `BuildinFileSystemParameters` | `CHANGELOG.md:173-177`, `FileSystemParametersDefine.cs:18` |
-| `IFilterRule` without a `FindAssetType` property | **Breaking change** in 2.3.16 — compilation breaks | Implement `public string FindAssetType { get; }` that returns a Unity asset-type filter string | `CHANGELOG.md:179-192` |
-| Old manifest binary (pre-2.3.15 client reading a 2.3.15+ manifest, or vice versa) | **Wire-incompatible** | Rebuild + re-ship installer; no runtime bridge exists | `CHANGELOG.md:196-198` |
-| `YooAssets.LoadAsset(...)` | **Does not exist** — method names include `LoadAssetSync` / `LoadAssetAsync`, not bare `LoadAsset` | `package.LoadAssetAsync<T>(location)` or `YooAssets.LoadAssetAsync<T>(location)` after `SetDefaultPackage` | `Runtime/YooAssetsExtension.cs:217-295`, `Runtime/ResourcePackage/ResourcePackage.cs:641-732` |
-| `YooAssets.LoadAssetAsync(...)` marked as hallucination | **Outdated rule** — 2.3.18 has this default-package shortcut | Prefer `package.LoadAssetAsync<T>(location)` for explicit ownership; static shortcut is acceptable only after `YooAssets.SetDefaultPackage(package)` | `Runtime/YooAssetsExtension.cs:16, 260-295` |
-| `package.UnloadUnusedAssets()` (synchronous) | **Does not exist** | `package.UnloadUnusedAssetsAsync(int loopCount = 10)` returns an `UnloadUnusedAssetsOperation` | `Runtime/ResourcePackage/ResourcePackage.cs:355-361` |
-| `UpdatePackageVersionOperation` class (often confused with the real type) | **Does not exist** | `RequestPackageVersionOperation`, with a `.PackageVersion` string property | `Runtime/ResourcePackage/ResourcePackage.cs:225-231` |
-| `NetworkVariable<T>` / `OnValueChanged` style sync for assets (leaked in from Netcode) | **Does not exist in YooAsset** | Subscribe `AssetHandle.Completed` event or `await handle.Task` / `yield return handle` | `Runtime/ResourceManager/Handle/AssetHandle.cs:20-37`, `Runtime/ResourceManager/Handle/HandleBase.cs:152-173` |
-| `ResourceDownloaderOperation.OnDownloadFinishCallback` (event-style) | Field is a plain delegate, not an event | Assign once: `downloader.DownloadFinishCallback = OnFinish;` — do not `+=` (single-slot field) | `Runtime/ResourcePackage/Operation/DownloaderOperation.cs:86-101` |
-
-When in doubt, read the cited source — not your memory.
+When in doubt, check [V3.md](V3.md) and the installed package source — not memory.

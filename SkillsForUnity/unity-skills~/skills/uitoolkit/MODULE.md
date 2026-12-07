@@ -1,61 +1,72 @@
 # Unity UI Toolkit Skills
 
-UI Toolkit only: UXML for structure, USS for styling, `UIDocument` for scene attachment, and `PanelSettings` for runtime rendering. Parameters come from the schema (`GET /skills/schema?names=<skill>&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+Author UI Toolkit UXML/USS assets, starter templates, C# UI scripts, runtime data bindings, UXML upgrades, world-space panels, scene `UIDocument` components, and `PanelSettings` assets through two unified skills: `uitoolkit` and `uitoolkit_document`. Per-action parameters come from `GET /skills/schema?names=uitoolkit,uitoolkit_document&wire=v2` (or `&action=<act>`). Execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
-- Authoring runtime or editor UI with UI Toolkit
-- Writing USS or UXML
-- Attaching a UIDocument, or binding UI to data
-- Building world-space UI
+- Writing or modifying `.uxml` and `.uss` files (single or batch)
+- Scaffolding starter screens or generating EditorWindow / MonoBehaviour UI Toolkit scripts
+- Inspecting UXML trees, USS variables, `authoring-id` paths, or live scene `UIDocument` hierarchies
+- Attaching `UIDocument`, configuring `PanelSettings`, wiring Unity 6 runtime data bindings, or creating Unity 6 world-space panels
 
 ## Rules
-- Requires Unity 2022.3+. Do not mix these skills with the `ui_*` UGUI skills; see the [ui](../ui/MODULE.md) module.
-- Visible text (labels, placeholders, buttons) follows the user's language. USS class names and CSS variables stay English.
-- USS is not full CSS. `display:grid`, `box-shadow`, `calc()`, `@media`, `::before`, `z-index` and gradients are unsupported. See [authoring-notes](reference/authoring-notes.md) and the [USS reference](reference/uss-reference.md).
-- `uitk_write_file` is not a general file writer. `filePath` must end in `.uss` or `.uxml` (case-insensitive); any other extension, including none, is rejected with `SEMANTIC_INVALID`, before any folder is created. To write a `.cs` file, use `script_create`.
-- `uitk_create_editor_window` and `uitk_create_runtime_ui` write a `.cs` file and trigger a domain reload. They are refused under Approval and Auto, and a `?mode=transactional` batch that contains either is rejected with `400` before it runs. Call them outside a transactional batch.
-- Version-gated skills and parameters are listed in [version-gates](reference/version-gates.md). Read the minimum Unity version first.
-- `binding-path` on `uitk_add_element` and `uitk_modify_element` is the old SerializedObject editor binding, not runtime data binding. Use `uitk_runtime_binding_add` for runtime binding.
-- For a world-space panel use `uitk_worldspace_panel_create`. Do not add a `PanelRenderer` with `component` (`action:"add"`).
-- Unity 6 world-space panels: create the `PanelSettings` first, then `uitk_worldspace_panel_create` (not `uitk_create_document`).
-- Attach an existing UXML to a scene object with `uitk_create_document` or `uitk_set_document`. For a starter layout, use `uitk_create_from_template`.
 
-## Pitfalls
-- `uitoolkit_create_button`, `uitoolkit_create_label` and `uitoolkit_create_canvas` do not exist. Use `uitk_add_element`, and `uitk_create_document` (UI Toolkit has no Canvas).
-- `uitoolkit_set_style` does not exist. Use `uitk_add_uss_rule`, `uitk_remove_uss_rule` or `uitk_modify_element`.
-- `uitk_*` and `ui_*` are different systems. Do not carry UI Toolkit structure or styling assumptions into UGUI, or the reverse.
+- **System separation**: requires Unity 2022.3+. Do not mix UI Toolkit (`uitoolkit` / `uitoolkit_document`) with UGUI (`ui` in [ui](../ui/MODULE.md)).
+- **USS subset**: `display:grid`, `box-shadow`, `calc()`, `@media`, `::before`, `z-index`, and gradients are unsupported. See [authoring-notes](reference/authoring-notes.md) and [uss-reference](reference/uss-reference.md).
+- **Strict markup extension on `file_write`**: paths must end in `.uss` or `.uxml` (case-insensitive); any other extension (including `.cs`) is rejected with `SEMANTIC_INVALID` before creating directories. Use `uitoolkit` (`action:"generate_script"`) or `script` for C# files.
+- **Domain reload gate**: `uitoolkit` (`action:"generate_script"`) writes `.cs` and declares `MayTriggerReload=true` (refused under Approval/Auto and inside `?mode=transactional` batches).
+- **Version gates**: Unity 6+ actions and `PanelSettings` parameters are checked upfront and return `SEMANTIC_INVALID` with `requiredUnityVersion` on older editors. See [version-gates](reference/version-gates.md).
+- **Runtime vs Editor binding**: `bindingPath` on `add_element`/`modify_element` writes legacy SerializedObject `binding-path`; use `data_binding` (`mode:"add"`) for Unity 6 runtime `<DataBinding>`.
+- **World-space panels**: create `PanelSettings` first (`uitoolkit_document`, `action:"panel_settings"`), then call `uitoolkit` (`action:"world_panel"`). Do not add `PanelRenderer` via `component`.
+- **Language**: visible UI strings follow the user's language; USS class names and CSS variables stay English.
 
-## Skill Groups
+### uitoolkit
 
-| Group | Skills |
-|-------|--------|
-| Files | `uitk_create_uss`, `uitk_create_uxml`, `uitk_read_file`, `uitk_write_file`, `uitk_delete_file`, `uitk_find_files`, `uitk_create_batch` |
-| Scene | `uitk_create_document`, `uitk_set_document`, `uitk_create_panel_settings`, `uitk_get_panel_settings`, `uitk_set_panel_settings`, `uitk_list_documents`, `uitk_inspect_document` |
-| UXML structure | `uitk_add_element`, `uitk_remove_element`, `uitk_modify_element`, `uitk_clone_element`, `uitk_inspect_uxml` |
-| USS styling | `uitk_add_uss_rule`, `uitk_remove_uss_rule`, `uitk_list_uss_variables` |
-| Templates and code | `uitk_create_from_template`, `uitk_create_editor_window`, `uitk_create_runtime_ui` |
-| Unity 6 (version-gated) | `uitk_runtime_binding_add`, `uitk_runtime_binding_list`, `uitk_uxml_upgrade`, `uitk_worldspace_panel_create`, `uitk_worldspace_panel_get`, `uitk_element_reference_get` |
+Unified UI Toolkit asset, structure, styling, template, script-generation, binding, upgrade, and world-space panel skill dispatched by required `action`. Query `GET /skills/schema?names=uitoolkit&action=<act>&wire=v2` for exact per-action fields.
 
-Starter templates for `uitk_create_from_template`: `menu`, `hud`, `dialog`, `settings`, `inventory`, `list`, `tab-view`, `toolbar`, `card` and `notification`.
+| Action | Mode | Batch `items` | Key Parameters & Notes |
+|--------|------|---------------|------------------------|
+| `file_read` | SemiAuto (RO) | No | `filePath` (req); returns `path`, `type`, `lines`, `content` |
+| `file_write` | FullAuto | Yes | `filePath` or `savePath` (`.uss`/`.uxml` only), `type`, `content`, `ussPath`, `overwrite`, or `items` batch |
+| `file_delete` | NeverInSemi | No | `filePath` (req); `Operation.Delete`, high risk, moves asset to trash |
+| `file_find` | SemiAuto (RO) | No | `type` (`all`/`uss`/`uxml`), `folder`, `filter`, `limit` (200) |
+| `template` | FullAuto | No | `template` (req: `menu`/`hud`/`dialog`/`settings`/`inventory`/`list`/`tab-view`/`toolbar`/`card`/`notification`), `savePath` (req), `name` |
+| `generate_script` | NeverInSemi | No | `MayTriggerReload`; `scriptKind` (`editor_window`/`runtime_ui`), `savePath` (req), `className` (req), `windowTitle`, `uxmlPath`, `ussPath`, `menuPath`, `elementQueries` |
+| `inspect_uxml` | SemiAuto (RO) | No | `filePath` (req), `depth` (5), `includeAuthoringIds`, `maxTemplateDepth` (3) |
+| `element_references` | SemiAuto (RO) | No | `filePath` (req), `maxTemplateDepth` (3); resolves nested `authoring-id` paths |
+| `add_element` | FullAuto | No | `filePath` (req), `elementType`, `parentName`, `elementName`, `text`, `classes`, `style`, `bindingPath` (or `cloneFrom`/`newName`) |
+| `clone_element` | FullAuto | No | `filePath` (req), `elementName` (req), `newName` |
+| `modify_element` | FullAuto | No | `filePath` (req), `elementName` (req), `text`, `classes`, `style`, `newName`, `bindingPath`, `setAttribute`, `setAttributeValue` |
+| `remove_element` | NeverInSemi | No | `Operation.Delete`; `filePath` (req), `elementName` (req) |
+| `uss_rule` | FullAuto | No | `filePath` (req), `mode` (`add` default / `list`), `selector`, `properties`; delete with `remove_uss_rule` |
+| `remove_uss_rule` | NeverInSemi | No | `Operation.Delete`; `filePath` (req), `selector` (req) |
+| `list_uss_variables` | SemiAuto (RO) | No | `filePath` (req); lists defined `--*` tokens and `var()` references |
+| `upgrade_uxml` | FullAuto | No | Unity 6000.3+ (`UxmlUpgradeService`); `filePath` or `folder`, `upgraderNames`, `listOnly`, `limit` |
+| `data_binding` | FullAuto | No | `filePath` (req), `mode` (`add` [Unity 6.0+] / `list`), `elementName`, `property`, `bindingMode`, `dataSource`, `dataSourcePath`, `extraAttributes` |
+| `list_bindings` | SemiAuto (RO) | No | `filePath` (req); lists `<Bindings>` and `data-source*` attributes |
+| `world_panel` | FullAuto | No | Unity 6000.2+; `mode` (`create` default / `get`), `name`, `uxmlPath`, `panelSettingsPath`, `sizeMode`, `worldSpaceSizeX/Y`, `pivot`, `pivotReferenceSize`, `setPanelRenderMode`, `parent*` |
+| `get_world_panel` | SemiAuto (RO) | No | Unity 6000.2+; `entityId`/`instanceId`/`path`/`name`; inspects world-space panel |
 
-Delete skills (`uitk_delete_file`, `uitk_remove_element`, `uitk_remove_uss_rule`) are refused under Approval and Auto; the schema's `approvalBehavior` shows how each is gated.
+### uitoolkit_document
 
-## Workflow
-1. Create the USS and UXML files, then attach them with `uitk_create_document`.
-2. Build design tokens first, then component rules, then layout containers.
-3. For incremental edits, read with `uitk_read_file`, edit, then write with `uitk_write_file`. For 2 or more new files, use `uitk_create_batch`.
-4. Runtime data binding: create the element first, add one `uitk_runtime_binding_add` per bound property, then check with `uitk_runtime_binding_list`.
-5. Use `uitk_create_from_template` for a fast starter screen; use `uitk_add_element` and `uitk_add_uss_rule` for targeted edits.
+Unified scene `UIDocument` and `PanelSettings` skill dispatched by required `action`. Query `GET /skills/schema?names=uitoolkit_document&action=<act>&wire=v2` for exact per-action fields.
 
-## Example
+| Action | Mode | Key Parameters & Notes |
+|--------|------|------------------------|
+| `create` | FullAuto | `name`, `uxmlPath`, `panelSettingsPath`, `sortOrder`, `parentName`/`parentInstanceId`/`parentPath`/`parentEntityId` |
+| `get_info` | SemiAuto (RO) | Pass `entityId`/`instanceId`/`path`/`name` (+ `depth`) to inspect one live `UIDocument`; omit target (or `list:true`) to list all in scene |
+| `configure` | FullAuto | `entityId`/`instanceId`/`path`/`name`, `uxmlPath`, `panelSettingsPath`, `sortOrder` |
+| `panel_settings` | FullAuto | `mode` (`create`/`get`/`set`, auto-inferred from `savePath`/`assetPath`), `scaleMode`, `referenceResolutionX/Y`, `screenMatchMode`, theme/atlas/clearColor/Unity 6+ fields (validated before writing) |
+| `get_panel_settings` | SemiAuto (RO) | `assetPath` (req); reads all properties of a `PanelSettings` asset |
 
-```
-curl -s "http://localhost:<port>/skill/uitk_create_panel_settings?expectProject=<project>" -d '{"savePath":"Assets/UI/GamePanel.asset","scaleMode":"ScaleWithScreenSize","referenceResolutionX":1920,"referenceResolutionY":1080}'
-curl -s "http://localhost:<port>/skill/uitk_create_uss?expectProject=<project>" -d '{"savePath":"Assets/UI/HUD.uss","content":":root { --accent: #E8632B; } .title { color: var(--accent); }"}'
-curl -s "http://localhost:<port>/skill/uitk_create_uxml?expectProject=<project>" -d '{"savePath":"Assets/UI/HUD.uxml","content":"<engine:UXML xmlns:engine=\"UnityEngine.UIElements\"><Style src=\"HUD.uss\" /><engine:Label class=\"title\" text=\"Start\" /></engine:UXML>"}'
-curl -s "http://localhost:<port>/skill/uitk_create_document?expectProject=<project>" -d '{"name":"HUD","uxmlPath":"Assets/UI/HUD.uxml","panelSettingsPath":"Assets/UI/GamePanel.asset"}'
-```
+**DO NOT** (retired names and hallucinations):
+- All 31 legacy `uitk_*` names (`uitk_create_uss`, `uitk_create_uxml`, `uitk_write_file`, `uitk_create_batch`, `uitk_create_document`, `uitk_set_document`, `uitk_create_panel_settings`, `uitk_runtime_binding_add`, `uitk_worldspace_panel_create`, etc.) are retired → use `uitoolkit` or `uitoolkit_document` with `action`.
+- `uitoolkit_create_button` / `uitoolkit_create_canvas` / `uitoolkit_set_style` → use `uitoolkit` (`action:"add_element"` / `"uss_rule"`) and `uitoolkit_document` (`action:"create"`).
 
-## Errors
+## Common Errors
 
-Transport-level codes (COMPILING, RATE_LIMIT and others): [error codes](../../references/protocol-error-codes.md). Version and extension rejections come back as `SEMANTIC_INVALID` with the valid values or the required version.
+| Error | Fix |
+|-------|-----|
+| `SEMANTIC_INVALID` | Invalid `action`, non-`.uss`/`.uxml` extension on `file_write`, invalid enum/template/`elementQueries`, or unsupported Unity version (check `requiredUnityVersion` and [version-gates](reference/version-gates.md)). |
+| `TARGET_NOT_FOUND` | Missing file, UXML element name, USS selector, `UIDocument`, or `PanelSettings` → check with `uitoolkit` (`action:"file_find"` / `"inspect_uxml"`) or `uitoolkit_document` (`action:"get_info"`). |
+
+Transport codes (`COMPILING`, `RATE_LIMIT`, ...) → [error codes](../../references/protocol-error-codes.md).

@@ -1,44 +1,57 @@
 # Unity Script Skills
 
-## When to use
-- Authoring or editing C# code
-- Searching across scripts
-- Refactoring file layout
-- Checking compile errors
+Create, read, edit, move, rename, delete, search, and diagnose C# scripts via the unified `script` skill. Fetch full action schemas with `GET /skills/schema?names=script&wire=v2` (or narrow with `&action=create`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
-Create, edit, move and inspect C# scripts and get their compile result. Parameters come from the schema (recommend `includeSchema=true` or `/skills/schema?names=`), which notes the non-obvious ones — never from a skill's name. Execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+## When to use
+- Authoring new C# scripts (from templates or verbatim source, single or batched)
+- Reading, find/replacing, or namespace-aware appending inside existing `.cs` files
+- Listing, inspecting compiled class metadata, refactoring file paths, or deleting scripts
+- Searching across scripts by text/regex or fetching Unity compiler diagnostics
 
 ## Rules
-- All seven writers (`script_create`, `script_create_batch`, `script_replace`, `script_append`, `script_rename`, `script_move`, `script_delete`) trigger a domain reload and are high-risk, so Approval and Auto refuse them with `MODE_FORBIDDEN`. Do not request a grant for them.
-## Compile and reload
-- Every write returns at once: `{success, status: "accepted", path, jobId, waitUrl, serverAvailability}`; compilation follows, and the server is briefly unreachable during the domain reload.
-- One call gets the compile result: GET the returned `waitUrl` (`/jobs/<jobId>?wait=90&expectInstance=<instanceId>`, already pinned to this Editor), adding `expectProject`, e.g. `curl -s --retry 20 --retry-connrefused --retry-all-errors --retry-delay 2 "http://localhost:<port><waitUrl>&expectProject=<project>"`. It answers once compilation settles: job `status` `completed`, or `failed` on compile errors, with diagnostics in `resultData.compilation` (`isCompiling`, `hasErrors`, `errorCount`, `errors: [{type, message, file, line}]`). During the reload it may refuse or return `503`: repeat the same URL; `waitTimedOut: true` means GET it again.
-- `script_get_compile_feedback(scriptPath)` returns the same diagnostics on demand. Fix errors first: `component` (`action:"add"`) finds a new MonoBehaviour only after a clean compile.
-- `checkCompile: false` skips the diagnostics; `diagnosticLimit` caps them (default 20).
-
-## Shared rules
-- `scriptName` is the file and class name, without `.cs` or path separators. Paths (`folder`, `scriptPath`, `newFolder`) are project-relative, starting with `Assets/` or `Packages/`; a missing folder is created. An existing file is never overwritten (`Script already exists`).
-- `script_create` writes `content` verbatim when given (then `template` / `namespaceName` are ignored, with a warning); otherwise it fills a template — `MonoBehaviour` (default), `ScriptableObject`, `Editor`, `EditorWindow` (the last two default to `Assets/Editor`) — wrapped in `namespaceName` if set. Any other bare name is rejected (`validValues` lists these four); text containing code stays a literal template with `{CLASS}`/`{NAMESPACE}` filled, but use `content` for custom classes. A MonoBehaviour or ScriptableObject binds to its file only when the class name equals the file name; content declaring no such type gets a warning.
-- 2+ new scripts → `script_create_batch`: one domain reload instead of N.
-
-## Skills Overview
-- Write: `script_create`, `script_create_batch`, `script_replace` (find/replace, plain or regex), `script_append` (insert lines), `script_rename` (file only; the class inside is not renamed), `script_move` (creates the destination folder), `script_delete`.
-- Read: `script_read`, `script_list`, `script_find_in_file` (plain or regex, per line), `script_get_info` (class, base class, public members), `script_get_compile_feedback`.
-
-Per-skill tables and return shapes: `reference/<skill_name>.md` — rarely needed, the schema notes the parameters.
+- **Operating mode**: Read-only actions (`read`, `list`, `info`, `analyze`) are `SemiAuto` and run in every mode. All six mutating actions (`create`, `replace`, `append`, `rename`, `move`, `delete`) set `MayTriggerReload = true` and `RiskLevel = "high"`, so Approval/Auto refuse them with `MODE_FORBIDDEN` (`delete` also carries `Operation.Delete` / `NeverInSemi`).
+- **Batch via `items`**: `create`, `replace`, `append`, and `delete` accept an `items` JSON array string. Creating 2+ scripts in one `create` batch triggers **one** domain reload instead of N.
+- **Compile & reload contract**: Every write action returns immediately with `{success, status: "accepted", path, jobId, waitUrl, serverAvailability}`; compilation runs asynchronously and the HTTP server is briefly unreachable during domain reload. Poll `waitUrl` (`/jobs/<jobId>?wait=90&expectInstance=<instanceId>`, appending `&expectProject=<project>`) with connection-refused retries until job status is `completed` or `failed`, reading `resultData.compilation` (`isCompiling`, `hasErrors`, `errorCount`, `errors: [{type, message, file, line}]`). If `waitTimedOut: true`, poll the same URL again.
+- **Diagnostics on demand**: `script(action="analyze", scriptPath="Assets/...")` returns the same compilation diagnostics without modifying files. Fix compile errors before attaching a newly created `MonoBehaviour` via `component(action="add")`. Pass `checkCompile: false` to skip the compile-wait job or `diagnosticLimit` (default 20) to cap returned errors.
+- **Naming & path rules**: `scriptName` is the file and class name without `.cs` or path separators (`name` is accepted as a fallback alias on `create`). Folders (`folder`, `newFolder`) and `scriptPath` must be under `Assets/` or `Packages/`; missing folders are created automatically. Existing files are never overwritten.
+- **Template vs verbatim `content` on `create`**:
+  - When `content` is supplied, it is written verbatim (`template` and `namespaceName` are ignored with a warning).
+  - Without `content`, `template` selects one of `MonoBehaviour` (default), `ScriptableObject`, `Editor`, or `EditorWindow` (`Editor`/`EditorWindow` switch the default folder from `Assets/Scripts` to `Assets/Editor`), optionally wrapped in `namespaceName`. Any other bare word is rejected with `validValues`.
+  - A `MonoBehaviour` or `ScriptableObject` binds to its `.cs` file in Unity only when the declared class name matches the filename; verbatim content that does not declare a matching type produces a warning.
+- **Namespace-aware `append`**: Omitting `atLine` inserts members inside the class or namespace block automatically (reporting `insertedAtLine` and `insertionScope`); pass `atLine` for exact 0-based line insertion.
 
 ## Pitfalls
-- `script_edit` and `script_update` do not exist. Use `script_replace` for find and replace.
-- `script_write` does not exist. Use `script_create` for a new file, or `script_replace` to modify one.
-- API analysis of a compiled script is `script_analyze` in the perception module.
+- `rename` renames the `.cs` file on disk only; it does **not** rename the C# class declaration inside the file. Update the class name with `replace` if it is a `MonoBehaviour` or `ScriptableObject`.
+- Omitting `replace` on `action="replace"` deletes every match of `find` (plain string or `.NET` regex when `isRegex=true`).
+- `action="analyze"` selects its mode by parameter: pass `pattern` (plus optional `folder`, `isRegex`, `limit`) to search across scripts, or pass `scriptPath` (without `pattern`) to fetch compile diagnostics.
+- Deep compiled-type/scene script dependency inspection belongs to `scene_query` in the perception module.
 
-## Errors
+### script
 
-| Error | Trigger → fix |
+Unified C# script authoring, editing, refactoring, search, and compile-diagnostics skill (`action` selects the operation).
+
+## Actions Overview
+
+| Action | Mode | Batch `items` | Purpose |
+|---|---|---|---|
+| `create` | FullAuto (Reload/High) | Yes | Create script(s) from template or verbatim `content` (`scriptName\|name`, `folder?`, `template?`, `namespaceName?`, `content?`, `checkCompile?`, `diagnosticLimit?`) |
+| `read` | SemiAuto (RO) | No | Read UTF-8 source and line count (`scriptPath`) |
+| `replace` | FullAuto (Reload/High) | Yes | Find/replace literal or regex text (`scriptPath`, `find`, `replace?`, `isRegex?`, `checkCompile?`) |
+| `append` | FullAuto (Reload/High) | Yes | Insert C# code with namespace-aware placement or `atLine` (`scriptPath`, `content`, `atLine?`, `checkCompile?`) |
+| `list` | SemiAuto (RO) | No | List `.cs` MonoScripts (`folder?`, `filter?`, `limit?`) |
+| `info` | SemiAuto (RO) | No | Inspect compiled class, base class, namespace, public methods/fields (`scriptPath`) |
+| `rename` | FullAuto (Reload/High) | No | Rename `.cs` file in place (`scriptPath`, `newName`, `checkCompile?`) |
+| `move` | FullAuto (Reload/High) | No | Move `.cs` file to `newFolder` (`scriptPath`, `newFolder`, `checkCompile?`) |
+| `delete` | NeverInSemi (Reload/High) | Yes | Delete `.cs` script(s) to trash with workflow rollback (`scriptPath`) |
+| `analyze` | SemiAuto (RO) | No | Search across scripts (`pattern`, `folder?`, `isRegex?`, `limit?`) or inspect compile diagnostics (`scriptPath`, `limit?`) |
+
+## Common Errors
+
+| Error | Trigger and fix |
 |---|---|
-| `MISSING_PARAM` | e.g. `scriptName`, `pattern`, `find`, `newName` → supply it; the error (or a dryRun) lists all parameters. |
-| `SEMANTIC_INVALID` | Path separators in `scriptName` / `newName`, a path outside `Assets/` / `Packages/`, or the script already exists → fix the name or path, or rename/move the existing file. |
-| `TARGET_NOT_FOUND` | Script, MonoScript or folder missing → find the right `scriptPath` with `script_list` / `asset_find`. |
-| `SKILL_ERROR` | A filesystem or AssetDatabase move/rename/delete failed → read the message, resolve it, retry. |
+| `MISSING_PARAM` | Missing `action` or action-required parameter (`scriptPath`, `scriptName`, `find`, `content`, `newName`, `newFolder`). Query `GET /skills/schema?names=script&action=<act>&wire=v2`. |
+| `SEMANTIC_INVALID` | Path separators in `scriptName`/`newName`, path outside `Assets/`/`Packages/`, unknown bare `template`, or target script already exists. |
+| `TARGET_NOT_FOUND` | Missing script, MonoScript, or folder. Locate the exact path with `script(action="list")` or `asset(action="find")`. |
+| `SKILL_ERROR` | Filesystem or AssetDatabase rename/move/delete failure; inspect the error message and retry. |
 
-Transport codes (`COMPILING`, `RATE_LIMIT`, ...) → [error codes](../../references/protocol-error-codes.md).
+Transport codes (`COMPILING`, `RATE_LIMIT`, ...) -> [error codes](../../references/protocol-error-codes.md).

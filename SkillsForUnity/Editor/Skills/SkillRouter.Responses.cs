@@ -106,15 +106,15 @@ namespace UnitySkills
             fixes.AddRange(missing.Select(packageId => new SuggestedFix
             {
                 action = "install_package",
-                skill = "package_install",
-                args = new Dictionary<string, string> { ["packageId"] = packageId },
+                skill = "package",
+                args = new { action = "install", packageId },
                 reason = $"Install {packageId}, wait for the domain reload to finish, then retry {displayKey}."
             }));
             fixes.Add(new SuggestedFix
             {
                 action = "retry",
-                skill = "package_check",
-                args = new Dictionary<string, string> { ["packageId"] = missing[0] },
+                skill = "package",
+                args = new { action = "check", packageId = missing[0] },
                 reason = "Confirm what is installed before installing, e.g. when the package may come from another source."
             });
 
@@ -130,7 +130,7 @@ namespace UnitySkills
                     parameters = BuildParameterReport(skill, resolvedAction)
                 },
                 suggestedFixes: fixes,
-                relatedSkills: new List<string> { "package_install", "package_check" },
+                relatedSkills: new List<string> { "package:install", "package:check" },
                 retryStrategy: SkillErrorResponse.RetryInstallAndRetry,
                 extra: ResolutionNotesExtra(resolutionNotes));
         }
@@ -204,7 +204,7 @@ namespace UnitySkills
         /// so <c>allowed:true</c> is not a guarantee.
         ///
         /// The verdict is based on the skill's own metadata; for every skill except the "carried-write" entry points
-        /// (batch_execute / batch_retry_failed, and the workflow undo/redo/revert family),
+        /// (batch_job:execute / batch_job:retry_failed, and the workflow undo/redo/revert family),
         /// that's the entire basis. Those entry points are rejected at execution time based on a classification of a payload this preview has no access to,
         /// so an additional note is attached here instead of a verdict -- see
         /// <see cref="SkillsSurfaceProfile.CarriedWritePreviewGate"/>.

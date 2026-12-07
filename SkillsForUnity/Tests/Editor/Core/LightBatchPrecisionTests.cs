@@ -107,14 +107,33 @@ namespace UnitySkills.Tests.Core
             var batchLight = CreateLight("RB_MatchBatch", LightType.Spot);
             var singleLight = CreateLight("RB_MatchSingle", LightType.Spot);
 
-            var batchJson = ToJson(LightSkills.LightSetPropertiesBatch(
-                $"[{{\"name\":\"{batchLight.gameObject.name}\",\"range\":8,\"spotAngle\":50,\"intensity\":3}}]"));
-            var singleJson = ToJson(LightSkills.LightSetProperties(name: singleLight.gameObject.name, range: 8, spotAngle: 50, intensity: 3));
+            var batchResp = JObject.Parse(SkillRouter.Execute("light",
+                $"{{\"action\":\"configure\",\"items\":[{{\"name\":\"{batchLight.gameObject.name}\",\"range\":8,\"spotAngle\":50,\"intensity\":3}}]}}"));
+            Assert.That(batchResp["status"]?.ToString(), Is.EqualTo("success"), batchResp.ToString(Formatting.None));
+            var batchJson = (JObject)batchResp["result"];
+
+            var singleResp = JObject.Parse(SkillRouter.Execute("light",
+                $"{{\"action\":\"configure\",\"name\":\"{singleLight.gameObject.name}\",\"range\":8,\"spotAngle\":50,\"intensity\":3}}"));
+            Assert.That(singleResp["status"]?.ToString(), Is.EqualTo("success"), singleResp.ToString(Formatting.None));
+            var singleJson = (JObject)singleResp["result"];
 
             var batchResult = (JArray)batchJson["results"];
             Assert.That(batchResult[0]["applied"]?.Values<string>().OrderBy(s => s),
                 Is.EquivalentTo(singleJson["applied"]?.Values<string>().OrderBy(s => s)),
                 batchJson.ToString(Formatting.None) + " vs " + singleJson.ToString(Formatting.None));
+        }
+
+        [Test]
+        public void LightToggleBatch_ViaRouter_ExplicitValues_Succeeds()
+        {
+            var lightA = CreateLight("RB_RouterToggleA", LightType.Point);
+            lightA.enabled = true;
+
+            var resp = JObject.Parse(SkillRouter.Execute("light",
+                $"{{\"action\":\"toggle\",\"items\":[{{\"name\":\"{lightA.gameObject.name}\",\"enabled\":false}}]}}"));
+
+            Assert.That(resp["status"]?.ToString(), Is.EqualTo("success"), resp.ToString(Formatting.None));
+            Assert.That(lightA.enabled, Is.False);
         }
 
         // ---------- helpers ----------

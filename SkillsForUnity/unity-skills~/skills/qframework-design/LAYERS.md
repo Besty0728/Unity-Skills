@@ -103,4 +103,4 @@ public class GameArchitecture : Architecture<GameArchitecture>
 - If `RegisterSystem/RegisterModel` is called after the architecture is already `mInited` (dynamic registration at runtime), it immediately calls that instance's `Init()` once (`QFramework.cs:137-141,151-155`), without waiting for the next global initialization
 - `RegisterUtility` does not take part in the Init/Deinit lifecycle (`IUtility` has no `ICanInit`); it is usable as soon as it is registered
 
-The container itself (`IOCContainer`, `private IOCContainer mContainer`, `QFramework.cs:130`) and the event system (`TypeEventSystem`, `QFramework.cs:197`) are detailed in [EVENT_TOOLS.md](./EVENT_TOOLS.md). Do not confuse them with the Toolkits `IOCKit`.
+The container itself (`IOCContainer`, `private IOCContainer mContainer`, `QFramework.cs:130`) and the event system (`TypeEventSystem`, `QFramework.cs:197`) are detailed in [EVENT_TOOLS.md](EVENT_TOOLS.md). Do not confuse them with the Toolkits `IOCKit`.

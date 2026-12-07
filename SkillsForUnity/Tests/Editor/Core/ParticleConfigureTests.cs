@@ -10,7 +10,7 @@ using UnityEngine;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// particle_configure's patch contract: omitted fields stay, false/0 apply, disabled modules stay disabled, axis and
+    /// particle (action='configure') patch contract: omitted fields stay, false/0 apply, disabled modules stay disabled, axis and
     /// same-mode rules, the stopped-system and Edit Mode preconditions, and atomicity both at validation and while applying.
     /// </summary>
     [TestFixture]
@@ -25,9 +25,9 @@ namespace UnitySkills.Tests.Core
         public void StopSystem() => StopAndClear(_system);
 
         private JObject Configure(JObject modules, JObject system = null) =>
-            Json(ParticleSkills.ParticleConfigure(entityId: Id(_system.gameObject), configJson: Config(modules, system)));
+            Json(ParticleSkills.Particle(action: "configure", entityId: Id(_system.gameObject), configJson: Config(modules, system)));
 
-        private JObject Snapshot() => Json(ParticleSkills.ParticleGetInfo(entityId: Id(_system.gameObject), includeModules: true));
+        private JObject Snapshot() => Json(ParticleSkills.Particle(action: "get_info", entityId: Id(_system.gameObject), includeModules: true));
 
         [Test]
         public void OmittedFields_KeepTheirValues()
@@ -135,10 +135,10 @@ namespace UnitySkills.Tests.Core
         public void EmptyPatch_SchemaVersion_UnknownAndReadOnlyFields_AreRejected()
         {
             var target = Id(_system.gameObject);
-            AssertError(Json(ParticleSkills.ParticleConfigure(entityId: target, configJson: "{\"schemaVersion\":1}")), "SEMANTIC_INVALID");
-            AssertError(Json(ParticleSkills.ParticleConfigure(entityId: target, configJson: "{\"modules\":{\"main\":{\"loop\":false}}}")), "MISSING_PARAM");
-            AssertError(Json(ParticleSkills.ParticleConfigure(entityId: target, configJson: "{\"schemaVersion\":2,\"modules\":{\"main\":{\"loop\":false}}}")), "SEMANTIC_INVALID");
-            AssertError(Json(ParticleSkills.ParticleConfigure(entityId: target, configJson: null)), "MISSING_PARAM");
+            AssertError(Json(ParticleSkills.Particle(action: "configure", entityId: target, configJson: "{\"schemaVersion\":1}")), "SEMANTIC_INVALID");
+            AssertError(Json(ParticleSkills.Particle(action: "configure", entityId: target, configJson: "{\"modules\":{\"main\":{\"loop\":false}}}")), "MISSING_PARAM");
+            AssertError(Json(ParticleSkills.Particle(action: "configure", entityId: target, configJson: "{\"schemaVersion\":2,\"modules\":{\"main\":{\"loop\":false}}}")), "SEMANTIC_INVALID");
+            AssertError(Json(ParticleSkills.Particle(action: "configure", entityId: target, configJson: null)), "MISSING_PARAM");
 
             var unknownModule = Configure(new JObject { ["mian"] = new JObject { ["loop"] = false } });
             StringAssert.Contains("did you mean 'main'", unknownModule["error"]?.ToString());
@@ -213,14 +213,14 @@ namespace UnitySkills.Tests.Core
             UnityEngine.Object.DestroyImmediate(source.gameObject);
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
 
-            var json = Json(ParticleSkills.ParticleConfigure(entityId: Id(instance), configJson: Config(new JObject { ["main"] = new JObject { ["duration"] = 4.5 } })));
+            var json = Json(ParticleSkills.Particle(action: "configure", entityId: Id(instance), configJson: Config(new JObject { ["main"] = new JObject { ["duration"] = 4.5 } })));
             AssertSuccess(json);
             Assert.That(instance.GetComponent<ParticleSystem>().main.duration, Is.EqualTo(4.5f));
             Assert.That(prefab.GetComponent<ParticleSystem>().main.duration, Is.EqualTo(5f), "The prefab asset is never changed.");
             var overrides = PrefabUtility.GetPropertyModifications(instance).Where(modification => modification.target is ParticleSystem).ToArray();
             Assert.That(overrides.Any(modification => modification.propertyPath == "lengthInSec"), Is.True, "The write is recorded as an instance override.");
 
-            var asset = Json(ParticleSkills.ParticleConfigure(entityId: Id(prefab), configJson: Config(new JObject { ["main"] = new JObject { ["duration"] = 3 } })));
+            var asset = Json(ParticleSkills.Particle(action: "configure", entityId: Id(prefab), configJson: Config(new JObject { ["main"] = new JObject { ["duration"] = 3 } })));
             AssertError(asset, "SEMANTIC_INVALID");
             StringAssert.Contains("not in an open scene", asset["error"]?.ToString());
             Assert.That(prefab.GetComponent<ParticleSystem>().main.duration, Is.EqualTo(5f));
@@ -230,7 +230,7 @@ namespace UnitySkills.Tests.Core
         public void ReadOnlyQueriesAnswerWhileTheSystemPlays()
         {
             _system.Play();
-            var info = Json(ParticleSkills.ParticleGetInfo(entityId: Id(_system.gameObject)));
+            var info = Json(ParticleSkills.Particle(action: "get_info", entityId: Id(_system.gameObject)));
             AssertSuccess(info);
             Assert.That(info["playback"]["isPlaying"]?.Value<bool>(), Is.True);
         }

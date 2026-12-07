@@ -73,7 +73,7 @@ namespace UnitySkills
         // ===================== Prepare (shared by execution and the dryRun planner) =====================
 
         /// <summary>
-        /// particle_set_sub_emitters' subEmittersJson: the complete new list ([] clears it). Validates every entry and
+        /// particle (action='set_sub_emitters') subEmittersJson: the complete new list ([] clears it). Validates every entry and
         /// the list as a whole (self references, other scenes, duplicates); cycles need every list of the call and are
         /// checked by <see cref="CheckSubEmitterCycles"/>. Touches no Unity state.
         /// </summary>
@@ -168,7 +168,7 @@ namespace UnitySkills
         {
             var system = binding.System;
             if (plan.Entries.Count > 0 && !system.subEmitters.enabled)
-                warnings.Add("modules.subEmitters is disabled: the list is stored but spawns nothing until \"enabled\": true (particle_configure {\"modules\": {\"subEmitters\": {\"enabled\": true}}}).");
+                warnings.Add("modules.subEmitters is disabled: the list is stored but spawns nothing until \"enabled\": true (particle action='configure' with {\"modules\": {\"subEmitters\": {\"enabled\": true}}}).");
             if (plan.Entries.Any(entry => entry.Type == ParticleSystemSubEmitterType.Collision) && !system.collision.enabled)
                 warnings.Add("Collision sub emitters fire only when particles collide, and modules.collision is disabled.");
             if (plan.Entries.Any(entry => entry.Type == ParticleSystemSubEmitterType.Trigger) && !system.trigger.enabled)
@@ -270,7 +270,7 @@ namespace UnitySkills
             var system = target.Live.GetComponent<ParticleSystem>();
             if (system == null)
             {
-                problems.Add(path, $"{path}: '{GameObjectFinder.GetPath(target.Live)}' has no ParticleSystem; a sub emitter must be a particle system (particle_add_system adds one).", CodeTargetNotFound);
+                problems.Add(path, $"{path}: '{GameObjectFinder.GetPath(target.Live)}' has no ParticleSystem; a sub emitter must be a particle system (particle action='add_system' adds one).", CodeTargetNotFound);
                 return false;
             }
             entry.System = system;
@@ -546,7 +546,7 @@ namespace UnitySkills
             {
                 var child = stored[i].System;
                 if (child == null)
-                    notes.Add($"subEmitters[{i}] is a missing reference: it spawns nothing; replace the list with particle_set_sub_emitters.");
+                    notes.Add($"subEmitters[{i}] is a missing reference: it spawns nothing; replace the list with particle (action='set_sub_emitters').");
                 else if (!child.transform.IsChildOf(binding.GameObject.transform))
                     notes.Add($"subEmitters[{i}] '{GameObjectFinder.GetPath(child.gameObject)}' is not a child of this system.");
             }
@@ -633,14 +633,14 @@ namespace UnitySkills
             if (!problems.Any)
                 CheckSubEmitterCycles(new[] { (plan, problems) });
             if (problems.Any)
-                return ProblemsError("particle_set_sub_emitters", problems);
+                return ProblemsError("particle:set_sub_emitters", problems);
             return ParticleSkills.WriteSubEmitters(plan, $"Particle: set sub emitters of {binding.GameObject.name}", warnings);
         }
 
         internal static object SetSubEmittersBatchCore(string items)
         {
             var plans = new Dictionary<int, SubEmitterPlan>();
-            return ParticleSkills.RunBatch<BatchParticleSubEmittersItem>(items, "particle_set_sub_emitters_batch", SubEmitterKeys.BatchItem, atomic: true,
+            return ParticleSkills.RunBatch<BatchParticleSubEmittersItem>(items, "particle:set_sub_emitters", SubEmitterKeys.BatchItem, atomic: true,
                 prepare: (item, prep) =>
                 {
                     BindItem(item.Locator, prep, out var binding);

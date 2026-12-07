@@ -73,13 +73,330 @@ namespace UnitySkills
         // 1. Configuration & validation (5 skills)
         // ==================================================================================
 
-        [UnitySkill("netcode_check_setup",
-            "Full Netcode setup validation: package, NetworkManager count, Transport, PlayerPrefab, PrefabsList",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Analyze,
-            Tags = new[] { "netcode", "ngo", "multiplayer", "validation", "diagnostic" },
-            Outputs = new[] { "installed", "managerCount", "transportType", "issueCount", "issues" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("netcode", "Configure NGO NetworkManager, transport, registered prefabs, and play-mode network sessions.",
+            Category = SkillCategory.Netcode, Operation = SkillOperation.Query | SkillOperation.Analyze | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
+            Tags = new[] { "netcode", "network", "manager", "transport", "prefab" })]
+        [SkillAction("version", "Report the installed Netcode for GameObjects package version and which 2.5+ features (AttachableBehaviour/AttachableNode/ComponentController, NetworkBehaviour.OnNetworkPreDespawn) are available",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "installed", "version", "supports25Features", "features" })]
+        [SkillAction("check", "Full Netcode setup validation: package, NetworkManager count, Transport, PlayerPrefab, PrefabsList",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "verbose" },
+            Outputs = new[] { "installed", "managerCount", "transportType", "issueCount", "issues" })]
+        [SkillAction("setup", "Create a NetworkManager GameObject with UnityTransport attached. Fails if one already exists.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name" }, Outputs = new[] { "success", "name", "instanceId", "transportType" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("configure", "Batch-set NetworkConfig fields on an existing NetworkManager (TickRate, ConnectionApproval, EnableSceneManagement, etc.)",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "tickRate", "protocolVersion", "clientConnectionBufferTimeout", "connectionApproval", "enableTimeResync", "timeResyncInterval", "ensureNetworkVariableLengthSafety", "enableSceneManagement", "forceSamePrefabs", "recycleNetworkIds", "networkIdRecycleDelay", "loadSceneTimeOut", "spawnTimeout", "enableNetworkLogs", "autoSpawnPlayerPrefabClientSide", "networkTopology" },
+            Outputs = new[] { "success", "applied" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("get_info", "Read full NetworkConfig + runtime state from the scene NetworkManager",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "name" },
+            Outputs = new[] { "found", "name", "config", "runtime" })]
+        [SkillAction("remove", "Remove the NetworkManager GameObject from the scene",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            RiskLevel = "medium", Params = new[] { "name" }, Outputs = new[] { "success", "removed" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("transport", "Configure UnityTransport direct connection (address, port, server listen address). On a client, address is the server to connect to; on a server, serverListenAddress is the bind address.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "address", "port", "serverListenAddress", "name" },
+            RequiredParams = new[] { "address", "port" },
+            Outputs = new[] { "success", "address", "port", "serverListenAddress" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("relay", "Configure UnityTransport to use Unity Relay. Mutually exclusive with direct connection.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "address", "port", "allocationIdBase64", "keyBase64", "connectionDataBase64", "hostConnectionDataBase64", "isSecure", "name" },
+            RequiredParams = new[] { "address", "port", "allocationIdBase64", "keyBase64", "connectionDataBase64" },
+            Outputs = new[] { "success" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("simulator", "Not functional: UnityTransport's debug simulator (packetDelay/packetJitter/dropRate) has done nothing since NGO 2.2.0, so this skill validates the parameters, writes nothing and returns an error that points to the Network Simulator of com.unity.multiplayer.tools.",
+            Operation = SkillOperation.Query, RiskLevel = "low",
+            Params = new[] { "packetDelay", "packetJitter", "dropRate", "name" },
+            Outputs = new[] { "errorCode", "suggestedFixes" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("transport_info", "Read current UnityTransport connection data and type. When protocol is RelayUnityTransport (set via netcode:relay), address/port/serverListenAddress are omitted rather than shown, because UnityTransport keeps the active relay allocation in a private field with no public getter — those fields would otherwise still show the stale direct-connect values.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "name" },
+            Outputs = new[] { "found", "type", "isUnityTransport", "protocol", "address", "port", "serverListenAddress", "note" })]
+        [SkillAction("create_prefabs", "Create a NetworkPrefabsList ScriptableObject asset and optionally assign to NetworkManager",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, MutatesAssets = true,
+            RiskLevel = "low", Params = new[] { "path", "assignToManager", "managerName" },
+            RequiredParams = new[] { "path" }, Outputs = new[] { "success", "path" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("add_prefab", "Add a prefab to a NetworkPrefabsList (prefab must have NetworkObject)",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "listPath", "prefabPath", "overrideMode", "sourcePrefabPath", "sourceHash", "targetPrefabPath" },
+            RequiredParams = new[] { "listPath", "prefabPath" }, Outputs = new[] { "success", "count" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("remove_prefab", "Remove a prefab from a NetworkPrefabsList",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "listPath", "prefabPath" }, RequiredParams = new[] { "listPath", "prefabPath" },
+            Outputs = new[] { "success", "count" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("list_prefabs", "List all entries in a NetworkPrefabsList (name, override mode, hash)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "listPath" },
+            RequiredParams = new[] { "listPath" }, Outputs = new[] { "count", "entries" })]
+        [SkillAction("set_player_prefab", "Assign a prefab as the NetworkConfig.PlayerPrefab (prefab must have NetworkObject and be in a prefabs list)",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "prefabPath", "name" }, RequiredParams = new[] { "prefabPath" },
+            Outputs = new[] { "success", "prefab" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("configure_scene_manager", "Toggle EnableSceneManagement and related scene config fields",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "enable", "timeout", "clientSynchronizationMode" },
+            Outputs = new[] { "success", "enableSceneManagement" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("spawn_manager", "Runtime: list SpawnManager.SpawnedObjects (requires NetworkManager started)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "name" },
+            Outputs = new[] { "running", "spawnedCount", "objects" })]
+        [SkillAction("scene_manager", "Runtime: read NetworkSceneManager state (loaded scenes, client sync mode)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "name" },
+            Outputs = new[] { "running", "activeScene", "loadedScenes" })]
+        [SkillAction("start_host", "Call NetworkManager.Singleton.StartHost() at runtime",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, RiskLevel = "medium", Params = new[] { "name" },
+            Outputs = new[] { "success", "isHost" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("start_server", "Call NetworkManager.Singleton.StartServer() at runtime",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, RiskLevel = "medium", Params = new[] { "name" },
+            Outputs = new[] { "success", "isServer" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("start_client", "Call NetworkManager.Singleton.StartClient() at runtime",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, RiskLevel = "medium", Params = new[] { "name" },
+            Outputs = new[] { "success", "isClient" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("shutdown", "Call NetworkManager.Shutdown() to stop host/server/client",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, RiskLevel = "medium",
+            Params = new[] { "discardMessageQueue", "name" }, Outputs = new[] { "success" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("status", "Runtime: read IsHost/IsServer/IsClient/IsListening/LocalClientId/ConnectedClients/NetworkTime",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "name" },
+            Outputs = new[] { "isListening", "isHost", "isServer", "isClient", "localClientId", "connectedClientsCount", "networkTime" })]
+        public static object ManageNetcode(string action,
+            bool verbose = false, string name = null, uint? tickRate = null, ushort? protocolVersion = null,
+            int? clientConnectionBufferTimeout = null, bool? connectionApproval = null, bool? enableTimeResync = null,
+            int? timeResyncInterval = null, bool? ensureNetworkVariableLengthSafety = null,
+            bool? enableSceneManagement = null, bool? forceSamePrefabs = null, bool? recycleNetworkIds = null,
+            float? networkIdRecycleDelay = null, int? loadSceneTimeOut = null, float? spawnTimeout = null,
+            bool? enableNetworkLogs = null, bool? autoSpawnPlayerPrefabClientSide = null,
+            string networkTopology = null, string address = null, int? port = null, string serverListenAddress = null,
+            string allocationIdBase64 = null, string keyBase64 = null, string connectionDataBase64 = null,
+            string hostConnectionDataBase64 = null, bool isSecure = false, int packetDelay = 0, int packetJitter = 0,
+            int dropRate = 0, string path = null, bool assignToManager = true, string managerName = null,
+            string listPath = null, string prefabPath = null, string overrideMode = "None",
+            string sourcePrefabPath = null, uint sourceHash = 0, string targetPrefabPath = null, bool? enable = null,
+            int? timeout = null, string clientSynchronizationMode = null, bool discardMessageQueue = false)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "version":
+                    return Version();
+                case "check":
+                    return CheckSetup(verbose);
+                case "setup":
+                    return CreateManager(name ?? "NetworkManager");
+                case "configure":
+                    return ConfigureManager(
+                        name, tickRate, protocolVersion, clientConnectionBufferTimeout, connectionApproval,
+                        enableTimeResync, timeResyncInterval, ensureNetworkVariableLengthSafety,
+                        enableSceneManagement, forceSamePrefabs, recycleNetworkIds, networkIdRecycleDelay,
+                        loadSceneTimeOut, spawnTimeout, enableNetworkLogs, autoSpawnPlayerPrefabClientSide,
+                        networkTopology);
+                case "get_info":
+                    return GetManagerInfo(name);
+                case "remove":
+                    return RemoveManager(name);
+                case "transport":
+                    return SetTransportAddress(address, port.GetValueOrDefault(), serverListenAddress, name);
+                case "relay":
+                    return SetRelayServerData(
+                        address, port.GetValueOrDefault(), allocationIdBase64, keyBase64, connectionDataBase64,
+                        hostConnectionDataBase64, isSecure, name);
+                case "simulator":
+                    return SetDebugSimulator(packetDelay, packetJitter, dropRate, name);
+                case "transport_info":
+                    return GetTransportInfo(name);
+                case "create_prefabs":
+                    return CreatePrefabsList(path, assignToManager, managerName);
+                case "add_prefab":
+                    return AddToPrefabsList(
+                        listPath, prefabPath, overrideMode, sourcePrefabPath, sourceHash, targetPrefabPath);
+                case "remove_prefab":
+                    return RemoveFromPrefabsList(listPath, prefabPath);
+                case "list_prefabs":
+                    return ListNetworkPrefabs(listPath);
+                case "set_player_prefab":
+                    return SetPlayerPrefab(prefabPath, name);
+                case "configure_scene_manager":
+                    return ConfigureSceneManagement(name, enable, timeout, clientSynchronizationMode);
+                case "spawn_manager":
+                    return GetSpawnManagerInfo(name);
+                case "scene_manager":
+                    return GetSceneManagerInfo(name);
+                case "start_host":
+                    return StartHost(name);
+                case "start_server":
+                    return StartServer(name);
+                case "start_client":
+                    return StartClient(name);
+                case "shutdown":
+                    return Shutdown(discardMessageQueue, name);
+                case "status":
+                    return GetStatus(name);
+                default:
+                    return new { error = $"Unknown netcode action: {action}." };
+            }
+        }
+
+        [UnitySkill("netcode_object", "Inspect and configure networked GameObjects, transforms, physics and attachable components.",
+            Category = SkillCategory.Netcode, Operation = SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Query,
+            Tags = new[] { "netcode", "object", "component", "ownership", "transform" })]
+        [SkillAction("add_component", "Add a NetworkObject component to a GameObject (prerequisite for spawning/syncing)",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "alwaysReplicateAsRoot", "synchronizeTransform", "activeSceneSynchronization", "spawnWithObservers", "dontDestroyWithOwner", "autoObjectParentSync", "entityId" },
+            Outputs = new[] { "success", "instanceId", "globalObjectIdHash" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("configure", "Modify fields of an existing NetworkObject (AlwaysReplicateAsRoot, DontDestroyWithOwner, etc.)",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "alwaysReplicateAsRoot", "synchronizeTransform", "activeSceneSynchronization", "sceneMigrationSynchronization", "spawnWithObservers", "dontDestroyWithOwner", "autoObjectParentSync", "entityId" },
+            Outputs = new[] { "success", "applied" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("remove", "Remove the NetworkObject component from a GameObject (must be unspawned)",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            RiskLevel = "medium", Params = new[] { "name", "instanceId", "path", "entityId" },
+            Outputs = new[] { "success" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("list", "List all NetworkObject instances in loaded scenes (includes unspawned by default)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "includeInactive" }, Outputs = new[] { "count", "objects" })]
+        [SkillAction("get_info", "Query a single NetworkObject's full state (identity, ownership, spawn, parent)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "name", "instanceId", "path", "entityId" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "found", "networkObjectId", "ownerClientId", "isSpawned", "isPlayerObject" })]
+        [SkillAction("add_transform", "Add NetworkTransform component (syncs position/rotation/scale automatically)",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "interpolate", "inLocalSpace", "syncPositionX", "syncPositionY", "syncPositionZ", "syncRotAngleX", "syncRotAngleY", "syncRotAngleZ", "syncScaleX", "syncScaleY", "syncScaleZ", "useHalfFloatPrecision", "useQuaternionSynchronization", "useQuaternionCompression", "slerpPosition", "entityId" },
+            Outputs = new[] { "success" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("configure_transform", "Modify fields of an existing NetworkTransform (sync axes, thresholds, compression)",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "interpolate", "inLocalSpace", "syncPositionX", "syncPositionY", "syncPositionZ", "syncRotAngleX", "syncRotAngleY", "syncRotAngleZ", "syncScaleX", "syncScaleY", "syncScaleZ", "useHalfFloatPrecision", "useQuaternionSynchronization", "useQuaternionCompression", "slerpPosition", "positionThreshold", "rotAngleThreshold", "scaleThreshold", "entityId" },
+            Outputs = new[] { "success" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("add_rigidbody", "Add NetworkRigidbody or NetworkRigidbody2D component (requires Rigidbody/Rigidbody2D)",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "useRigidbody2D", "useRigidBodyForMotion", "entityId" },
+            Outputs = new[] { "success", "type" }, RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("add_animator", "Add NetworkAnimator component (requires Animator on same GameObject)",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "entityId" }, Outputs = new[] { "success" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("attachable_info", "Inspect the scene distribution of NGO 2.5+ attachment/component-toggle helpers: AttachableBehaviour, AttachableNode, ComponentController (requires NGO 2.5+)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "includeInactive" },
+            Outputs = new[] { "supported", "attachableBehaviours", "attachableNodes", "componentControllers" })]
+        [SkillAction("attachable_add", "Add an AttachableBehaviour component to a GameObject — NGO 2.5+ alternate parenting ('attach') system that avoids NetworkObject parenting pitfalls. Target must be nested under a NetworkObject, not placed directly on one.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "autoDetach", "entityId" },
+            Outputs = new[] { "success", "instanceId", "autoDetach" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("attachable_node_add", "Add an AttachableNode component to a GameObject — the socket/target that AttachableBehaviour instances attach to (NGO 2.5+)",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "detachOnDespawn", "entityId" },
+            Outputs = new[] { "success", "instanceId", "detachOnDespawn" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("component_controller_add", "Add a ComponentController component to a GameObject — network-synchronizes the enabled/disabled state of a list of components across connected and late-joining clients (NGO 2.5+)",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "startEnabled", "entityId" },
+            Outputs = new[] { "success", "instanceId", "startEnabled" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("component_controller_configure", "Configure an existing ComponentController: set StartEnabled and/or populate its synchronized component list from target GameObjects. Adding a GameObject mirrors dragging it onto the Components field in the Inspector — Unity expands it to every eligible child component (public bool `enabled`, excluding NetworkBehaviour/NetworkObject/NetworkManager). NGO 2.5+.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "instanceId", "path", "targetPaths", "clearExisting", "startEnabled", "entityId" },
+            Outputs = new[] { "success", "startEnabled", "componentCount", "entries", "warning" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        public static object ManageNetworkObjects(string action,
+            string name = null, int instanceId = 0, string path = null, bool? alwaysReplicateAsRoot = null,
+            bool? synchronizeTransform = null, bool? activeSceneSynchronization = null,
+            bool? spawnWithObservers = null, bool? dontDestroyWithOwner = null, bool? autoObjectParentSync = null,
+            string entityId = null, bool? sceneMigrationSynchronization = null, bool includeInactive = true,
+            bool? interpolate = null, bool? inLocalSpace = null, bool? syncPositionX = null,
+            bool? syncPositionY = null, bool? syncPositionZ = null, bool? syncRotAngleX = null,
+            bool? syncRotAngleY = null, bool? syncRotAngleZ = null, bool? syncScaleX = null, bool? syncScaleY = null,
+            bool? syncScaleZ = null, bool? useHalfFloatPrecision = null, bool? useQuaternionSynchronization = null,
+            bool? useQuaternionCompression = null, bool? slerpPosition = null, float? positionThreshold = null,
+            float? rotAngleThreshold = null, float? scaleThreshold = null, bool useRigidbody2D = false,
+            bool? useRigidBodyForMotion = null, string autoDetach = null, bool? detachOnDespawn = null,
+            bool? startEnabled = null, string[] targetPaths = null, bool clearExisting = false)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "add_component":
+                    return AddNetworkObject(
+                        name, instanceId, path, alwaysReplicateAsRoot, synchronizeTransform,
+                        activeSceneSynchronization, spawnWithObservers, dontDestroyWithOwner, autoObjectParentSync,
+                        entityId);
+                case "configure":
+                    return ConfigureNetworkObject(
+                        name, instanceId, path, alwaysReplicateAsRoot, synchronizeTransform,
+                        activeSceneSynchronization, sceneMigrationSynchronization, spawnWithObservers,
+                        dontDestroyWithOwner, autoObjectParentSync, entityId);
+                case "remove":
+                    return RemoveNetworkObject(name, instanceId, path, entityId);
+                case "list":
+                    return ListNetworkObjects(includeInactive);
+                case "get_info":
+                    return GetNetworkObjectInfo(name, instanceId, path, entityId);
+                case "add_transform":
+                    return AddNetworkTransform(
+                        name, instanceId, path, interpolate, inLocalSpace, syncPositionX, syncPositionY,
+                        syncPositionZ, syncRotAngleX, syncRotAngleY, syncRotAngleZ, syncScaleX, syncScaleY,
+                        syncScaleZ, useHalfFloatPrecision, useQuaternionSynchronization, useQuaternionCompression,
+                        slerpPosition, entityId);
+                case "configure_transform":
+                    return ConfigureNetworkTransform(
+                        name, instanceId, path, interpolate, inLocalSpace, syncPositionX, syncPositionY,
+                        syncPositionZ, syncRotAngleX, syncRotAngleY, syncRotAngleZ, syncScaleX, syncScaleY,
+                        syncScaleZ, useHalfFloatPrecision, useQuaternionSynchronization, useQuaternionCompression,
+                        slerpPosition, positionThreshold, rotAngleThreshold, scaleThreshold, entityId);
+                case "add_rigidbody":
+                    return AddNetworkRigidbody(name, instanceId, path, useRigidbody2D, useRigidBodyForMotion, entityId);
+                case "add_animator":
+                    return AddNetworkAnimator(name, instanceId, path, entityId);
+                case "attachable_info":
+                    return AttachableInfo(includeInactive);
+                case "attachable_add":
+                    return AttachableAdd(name, instanceId, path, autoDetach, entityId);
+                case "attachable_node_add":
+                    return AttachableNodeAdd(name, instanceId, path, detachOnDespawn, entityId);
+                case "component_controller_add":
+                    return ComponentControllerAdd(name, instanceId, path, startEnabled ?? true, entityId);
+                case "component_controller_configure":
+                    return ComponentControllerConfigure(
+                        name, instanceId, path, targetPaths, clearExisting, startEnabled, entityId);
+                default:
+                    return new { error = $"Unknown netcode_object action: {action}." };
+            }
+        }
+
+        [UnitySkill("netcode_codegen", "Generate a NetworkBehaviour script and inspect attached network behaviours.",
+            Category = SkillCategory.Netcode, Operation = SkillOperation.Create | SkillOperation.Query,
+            Tags = new[] { "netcode", "script", "networkbehaviour", "codegen" })]
+        [SkillAction("script_template", "Generate a NetworkBehaviour C# script template at the given path (OnNetworkSpawn/Despawn, optional NetworkVariable / Rpc / Ownership callbacks / NGO 2.5+ OnNetworkPreDespawn)",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "medium",
+            Params = new[] { "className", "path", "includeRpc", "includeNetworkVariable", "includeOwnershipCallbacks", "includePreDespawn", "namespaceName" },
+            RequiredParams = new[] { "className", "path" }, Outputs = new[] { "success", "path" },
+            RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
+        [SkillAction("list_behaviours", "List all NetworkBehaviour subclass instances in the scene (by derived type)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "includeInactive" }, Outputs = new[] { "count", "behaviours" })]
+        public static object ManageNetworkScripts(string action,
+            string className = null, string path = null, bool includeRpc = true, bool includeNetworkVariable = true,
+            bool includeOwnershipCallbacks = false, bool includePreDespawn = false, string namespaceName = null,
+            bool includeInactive = true)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "script_template":
+                    return AddNetworkBehaviourScript(
+                        className, path, includeRpc, includeNetworkVariable, includeOwnershipCallbacks,
+                        includePreDespawn, namespaceName);
+                case "list_behaviours":
+                    return ListNetworkBehaviours(includeInactive);
+                default:
+                    return new { error = $"Unknown netcode_codegen action: {action}." };
+            }
+        }
+
         public static object CheckSetup(bool verbose = false)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -93,7 +410,7 @@ namespace UnitySkills
             var managers = FindHelper.FindAll<NetworkManager>(includeInactive: true);
             info["managerCount"] = managers.Length;
             if (managers.Length == 0)
-                issues.Add("No NetworkManager in scene. Use netcode_create_manager.");
+                issues.Add("No NetworkManager in scene. Use netcode:setup.");
             if (managers.Length > 1)
                 issues.Add($"Multiple NetworkManagers found ({managers.Length}). Only one Singleton is supported.");
 
@@ -109,7 +426,7 @@ namespace UnitySkills
                     ? nm.NetworkConfig.PlayerPrefab.name : null;
 
                 if (transport == null)
-                    issues.Add("NetworkConfig.NetworkTransport is null. Use netcode_create_manager or add UnityTransport manually.");
+                    issues.Add("NetworkConfig.NetworkTransport is null. Use netcode:setup or add UnityTransport manually.");
 
                 if (nm.NetworkConfig?.PlayerPrefab != null)
                 {
@@ -163,13 +480,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_create_manager",
-            "Create a NetworkManager GameObject with UnityTransport attached. Fails if one already exists.",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "manager", "setup" },
-            Outputs = new[] { "success", "name", "instanceId", "transportType" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object CreateManager(string name = "NetworkManager")
         {
 #if !NETCODE_GAMEOBJECTS
@@ -197,13 +507,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_configure_manager",
-            "Batch-set NetworkConfig fields on an existing NetworkManager (TickRate, ConnectionApproval, EnableSceneManagement, etc.)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "manager", "config" },
-            Outputs = new[] { "success", "applied" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object ConfigureManager(
             string name = null,
             uint? tickRate = null,
@@ -264,13 +567,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_get_manager_info",
-            "Read full NetworkConfig + runtime state from the scene NetworkManager",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "manager", "info" },
-            Outputs = new[] { "found", "name", "config", "runtime" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetManagerInfo(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -326,13 +622,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_remove_manager",
-            "Remove the NetworkManager GameObject from the scene",
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Delete,
-            Tags = new[] { "netcode", "ngo", "manager" },
-            Outputs = new[] { "success", "removed" },
-            MutatesScene = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object RemoveManager(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -341,7 +630,7 @@ namespace UnitySkills
             var nm = FindManager(name);
             if (nm == null) return new { success = false, error = "NetworkManager not found." };
             if (Application.isPlaying && nm.IsListening)
-                return new { success = false, error = "NetworkManager is currently running. Call netcode_shutdown first." };
+                return new { success = false, error = "NetworkManager is currently running. Call netcode:shutdown first." };
 
             var goName = nm.gameObject.name;
             if (!WorkflowManager.DeleteSceneObject(nm.gameObject))
@@ -354,14 +643,6 @@ namespace UnitySkills
         // 2. Transport configuration (4 skills)
         // ==================================================================================
 
-        [UnitySkill("netcode_set_transport_address",
-            "Configure UnityTransport direct connection (address, port, server listen address). On a client, address is the server to connect to; on a server, serverListenAddress is the bind address.",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "transport", "connection" },
-            Outputs = new[] { "success", "address", "port", "serverListenAddress" },
-            RequiredParams = new[] { "address" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object SetTransportAddress(
             string address,
             int port,
@@ -394,14 +675,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_set_relay_server_data",
-            "Configure UnityTransport to use Unity Relay. Mutually exclusive with direct connection.",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "transport", "relay" },
-            Outputs = new[] { "success" },
-            RequiredParams = new[] { "address", "allocationIdBase64", "keyBase64", "connectionDataBase64" },
-            MutatesScene = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object SetRelayServerData(
             string address,
             int port,
@@ -448,12 +721,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_set_debug_simulator",
-            "Not functional: UnityTransport's debug simulator (packetDelay/packetJitter/dropRate) has done nothing since NGO 2.2.0, so this skill validates the parameters, writes nothing and returns an error that points to the Network Simulator of com.unity.multiplayer.tools.",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "transport", "debug", "simulator" },
-            Outputs = new[] { "errorCode", "suggestedFixes" },
-            RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object SetDebugSimulator(
             int packetDelay = 0,
             int packetJitter = 0,
@@ -481,7 +748,8 @@ namespace UnitySkills
                     new SuggestedFix
                     {
                         action = "retry",
-                        skill = "package_list",
+                        skill = "package",
+                        args = new { action = "list" },
                         reason = "Check whether com.unity.multiplayer.tools is already part of the project."
                     },
                     new SuggestedFix
@@ -494,13 +762,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_get_transport_info",
-            "Read current UnityTransport connection data and type. When protocol is RelayUnityTransport (set via netcode_set_relay_server_data), address/port/serverListenAddress are omitted rather than shown, because UnityTransport keeps the active relay allocation in a private field with no public getter — those fields would otherwise still show the stale direct-connect values.",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "transport", "info", "relay" },
-            Outputs = new[] { "found", "type", "isUnityTransport", "protocol", "address", "port", "serverListenAddress", "note" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetTransportInfo(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -532,7 +793,7 @@ namespace UnitySkills
                     address = (string)null,
                     port = (int?)null,
                     serverListenAddress = (string)null,
-                    note = "Protocol is RelayUnityTransport (set via netcode_set_relay_server_data); the direct-connect address/port are not used and UnityTransport exposes no public getter for the active relay allocation, so they are omitted rather than shown stale."
+                    note = "Protocol is RelayUnityTransport (set via netcode:relay); the direct-connect address/port are not used and UnityTransport exposes no public getter for the active relay allocation, so they are omitted rather than shown stale."
                 };
             }
 
@@ -553,13 +814,6 @@ namespace UnitySkills
         // 3. NetworkObject management (5 skills)
         // ==================================================================================
 
-        [UnitySkill("netcode_add_network_object",
-            "Add a NetworkObject component to a GameObject (prerequisite for spawning/syncing)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "networkobject", "component" },
-            Outputs = new[] { "success", "instanceId", "globalObjectIdHash" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object AddNetworkObject(
             string name = null,
             int instanceId = 0,
@@ -603,13 +857,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_configure_network_object",
-            "Modify fields of an existing NetworkObject (AlwaysReplicateAsRoot, DontDestroyWithOwner, etc.)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "networkobject", "configure" },
-            Outputs = new[] { "success", "applied" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object ConfigureNetworkObject(
             string name = null,
             int instanceId = 0,
@@ -628,7 +875,7 @@ namespace UnitySkills
             var (go, findErr) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (findErr != null) return findErr;
             var no = go.GetComponent<NetworkObject>();
-            if (no == null) return new { error = $"'{go.name}' has no NetworkObject component. Use netcode_add_network_object first." };
+            if (no == null) return new { error = $"'{go.name}' has no NetworkObject component. Use netcode_object:add_component first." };
 
             Undo.RecordObject(no, "Configure NetworkObject");
             var applied = new Dictionary<string, object>();
@@ -646,13 +893,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_remove_network_object",
-            "Remove the NetworkObject component from a GameObject (must be unspawned)",
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Delete,
-            Tags = new[] { "netcode", "ngo", "networkobject" },
-            Outputs = new[] { "success" },
-            MutatesScene = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object RemoveNetworkObject(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -671,13 +911,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_list_network_objects",
-            "List all NetworkObject instances in loaded scenes (includes unspawned by default)",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "networkobject", "list" },
-            Outputs = new[] { "count", "objects" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ListNetworkObjects(bool includeInactive = true)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -702,17 +935,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_get_network_object_info",
-            "Query a single NetworkObject's full state (identity, ownership, spawn, parent)",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "networkobject", "info" },
-            Outputs = new[] { "found", "networkObjectId", "ownerClientId", "isSpawned", "isPlayerObject" },
-            // Each locator parameter is optional on its own, so an empty request body would fall through
-            // to GameObjectFinder and return "GameObject not found." — reporting "no target was ever specified"
-            // as a lookup failure. Only a grouped requirement can state upfront "you didn't specify any object".
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetNetworkObjectInfo(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -751,14 +973,6 @@ namespace UnitySkills
         // 4. NetworkPrefabsList (5 skills)
         // ==================================================================================
 
-        [UnitySkill("netcode_create_prefabs_list",
-            "Create a NetworkPrefabsList ScriptableObject asset and optionally assign to NetworkManager",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "prefabs", "list", "scriptableobject" },
-            Outputs = new[] { "success", "path" },
-            MutatesAssets = true, MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" },
-            RequiresInput = new[] { "path" })]
         public static object CreatePrefabsList(string path, bool assignToManager = true, string managerName = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -798,14 +1012,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_add_to_prefabs_list",
-            "Add a prefab to a NetworkPrefabsList (prefab must have NetworkObject)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "prefabs", "list", "add" },
-            Outputs = new[] { "success", "count" },
-            RequiresInput = new[] { "listPath", "prefabPath" },
-            MutatesAssets = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object AddToPrefabsList(
             string listPath,
             string prefabPath,
@@ -828,7 +1034,7 @@ namespace UnitySkills
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             if (prefab == null) return new { error = $"Prefab not found at {prefabPath}." };
             if (prefab.GetComponent<NetworkObject>() == null)
-                return new { error = $"Prefab '{prefab.name}' has no NetworkObject. Add it first via netcode_add_network_object." };
+                return new { error = $"Prefab '{prefab.name}' has no NetworkObject. Add it first via netcode_object:add_component." };
 
             var np = new NetworkPrefab { Override = ovr, Prefab = prefab };
             if (ovr == NetworkPrefabOverride.Prefab)
@@ -863,14 +1069,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_remove_from_prefabs_list",
-            "Remove a prefab from a NetworkPrefabsList",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Delete,
-            Tags = new[] { "netcode", "ngo", "prefabs", "list", "remove" },
-            Outputs = new[] { "success", "count" },
-            MutatesAssets = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" },
-            RequiresInput = new[] { "listPath", "prefabPath" })]
         public static object RemoveFromPrefabsList(string listPath, string prefabPath)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -894,17 +1092,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_list_network_prefabs",
-            "List all entries in a NetworkPrefabsList (name, override mode, hash)",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "prefabs", "list" },
-            Outputs = new[] { "count", "entries" },
-            // This is not a missing test fixture: when listPath is omitted, the load below fetches the asset
-            // at path "" and replies "NetworkPrefabsList not found at .", which reads like a missing asset
-            // rather than a missing parameter. listPath has no CLR default, so the schema won't auto-mark it required.
-            RequiresInput = new[] { "listPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ListNetworkPrefabs(string listPath)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -943,14 +1130,6 @@ namespace UnitySkills
         }
 #endif
 
-        [UnitySkill("netcode_set_player_prefab",
-            "Assign a prefab as the NetworkConfig.PlayerPrefab (prefab must have NetworkObject and be in a prefabs list)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "player", "prefab" },
-            Outputs = new[] { "success", "prefab" },
-            RequiresInput = new[] { "prefabPath" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object SetPlayerPrefab(string prefabPath, string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -988,13 +1167,6 @@ namespace UnitySkills
         // 5. Components (6 skills)
         // ==================================================================================
 
-        [UnitySkill("netcode_add_network_transform",
-            "Add NetworkTransform component (syncs position/rotation/scale automatically)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "networktransform", "sync" },
-            Outputs = new[] { "success" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object AddNetworkTransform(
             string name = null,
             int instanceId = 0,
@@ -1032,13 +1204,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_configure_network_transform",
-            "Modify fields of an existing NetworkTransform (sync axes, thresholds, compression)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "networktransform", "configure" },
-            Outputs = new[] { "success" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object ConfigureNetworkTransform(
             string name = null,
             int instanceId = 0,
@@ -1110,13 +1275,6 @@ namespace UnitySkills
         }
 #endif
 
-        [UnitySkill("netcode_add_network_rigidbody",
-            "Add NetworkRigidbody or NetworkRigidbody2D component (requires Rigidbody/Rigidbody2D)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "networkrigidbody", "physics" },
-            Outputs = new[] { "success", "type" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object AddNetworkRigidbody(
             string name = null,
             int instanceId = 0,
@@ -1170,13 +1328,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_add_network_animator",
-            "Add NetworkAnimator component (requires Animator on same GameObject)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "networkanimator", "animation" },
-            Outputs = new[] { "success" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object AddNetworkAnimator(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1202,14 +1353,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_add_network_behaviour_script",
-            "Generate a NetworkBehaviour C# script template at the given path (OnNetworkSpawn/Despawn, optional NetworkVariable / Rpc / Ownership callbacks / NGO 2.5+ OnNetworkPreDespawn)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "networkbehaviour", "script", "template" },
-            Outputs = new[] { "success", "path" },
-            MutatesAssets = true, MayTriggerReload = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.netcode.gameobjects" },
-            RequiresInput = new[] { "className", "path" })]
         public static object AddNetworkBehaviourScript(
             string className,
             string path,
@@ -1229,7 +1372,7 @@ namespace UnitySkills
             if (System.IO.File.Exists(path))
                 return new { error = $"File already exists at {path}." };
             if (includePreDespawn && !Has25Features())
-                return new { error = "includePreDespawn requires Netcode for GameObjects 2.5.0+ (NetworkBehaviour.OnNetworkPreDespawn was added in 2.5.0). Call netcode_version to check the installed version, or generate without includePreDespawn." };
+                return new { error = "includePreDespawn requires Netcode for GameObjects 2.5.0+ (NetworkBehaviour.OnNetworkPreDespawn was added in 2.5.0). Call netcode:version to check the installed version, or generate without includePreDespawn." };
 
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("using Unity.Netcode;");
@@ -1323,13 +1466,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_list_network_behaviours",
-            "List all NetworkBehaviour subclass instances in the scene (by derived type)",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "networkbehaviour", "list" },
-            Outputs = new[] { "count", "behaviours" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ListNetworkBehaviours(bool includeInactive = true)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1353,13 +1489,6 @@ namespace UnitySkills
         // 6. Scene & spawn queries (3 skills)
         // ==================================================================================
 
-        [UnitySkill("netcode_configure_scene_management",
-            "Toggle EnableSceneManagement and related scene config fields",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "scene", "config" },
-            Outputs = new[] { "success", "enableSceneManagement" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object ConfigureSceneManagement(
             string name = null,
             bool? enable = null,
@@ -1400,13 +1529,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_get_spawn_manager_info",
-            "Runtime: list SpawnManager.SpawnedObjects (requires NetworkManager started)",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "spawn", "manager", "runtime" },
-            Outputs = new[] { "running", "spawnedCount", "objects" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetSpawnManagerInfo(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1434,13 +1556,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_get_scene_manager_info",
-            "Runtime: read NetworkSceneManager state (loaded scenes, client sync mode)",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "scene", "manager", "runtime" },
-            Outputs = new[] { "running", "activeScene", "loadedScenes" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetSceneManagerInfo(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1473,12 +1588,6 @@ namespace UnitySkills
         // 7. Runtime control (5 skills, all flagged MayEnterPlayMode)
         // ==================================================================================
 
-        [UnitySkill("netcode_start_host",
-            "Call NetworkManager.Singleton.StartHost() at runtime",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Execute,
-            Tags = new[] { "netcode", "ngo", "runtime", "host", "start" },
-            Outputs = new[] { "success", "isHost" },
-            MayEnterPlayMode = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object StartHost(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1487,19 +1596,13 @@ namespace UnitySkills
             if (!Application.isPlaying) return new { success = false, error = "StartHost requires PlayMode." };
             var nm = FindManager(name);
             if (nm == null) return new { success = false, error = "NetworkManager not found." };
-            if (nm.IsListening) return new { success = false, error = "NetworkManager is already listening. Call netcode_shutdown first." };
+            if (nm.IsListening) return new { success = false, error = "NetworkManager is already listening. Call netcode:shutdown first." };
 
             bool ok = nm.StartHost();
             return new { success = ok, isHost = nm.IsHost, isListening = nm.IsListening };
 #endif
         }
 
-        [UnitySkill("netcode_start_server",
-            "Call NetworkManager.Singleton.StartServer() at runtime",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Execute,
-            Tags = new[] { "netcode", "ngo", "runtime", "server", "start" },
-            Outputs = new[] { "success", "isServer" },
-            MayEnterPlayMode = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object StartServer(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1515,12 +1618,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_start_client",
-            "Call NetworkManager.Singleton.StartClient() at runtime",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Execute,
-            Tags = new[] { "netcode", "ngo", "runtime", "client", "start" },
-            Outputs = new[] { "success", "isClient" },
-            MayEnterPlayMode = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object StartClient(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1536,12 +1633,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_shutdown",
-            "Call NetworkManager.Shutdown() to stop host/server/client",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Execute,
-            Tags = new[] { "netcode", "ngo", "runtime", "shutdown" },
-            Outputs = new[] { "success" },
-            MayEnterPlayMode = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object Shutdown(bool discardMessageQueue = false, string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1557,13 +1648,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_get_status",
-            "Runtime: read IsHost/IsServer/IsClient/IsListening/LocalClientId/ConnectedClients/NetworkTime",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "runtime", "status" },
-            Outputs = new[] { "isListening", "isHost", "isServer", "isClient", "localClientId", "connectedClientsCount", "networkTime" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetStatus(string name = null)
         {
 #if !NETCODE_GAMEOBJECTS
@@ -1593,13 +1677,6 @@ namespace UnitySkills
         // 8. NGO 2.5+ features — Attachable / ComponentController (6 skills)
         // ==================================================================================
 
-        [UnitySkill("netcode_version",
-            "Report the installed Netcode for GameObjects package version and which 2.5+ features (AttachableBehaviour/AttachableNode/ComponentController, NetworkBehaviour.OnNetworkPreDespawn) are available",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "version", "diagnostic" },
-            Outputs = new[] { "installed", "version", "supports25Features", "features" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object Version()
         {
             const string packageId = "com.unity.netcode.gameobjects";
@@ -1640,26 +1717,19 @@ namespace UnitySkills
                 },
                 note = has25
                     ? "AttachableBehaviour/AttachableNode/ComponentController and NetworkBehaviour.OnNetworkPreDespawn are available. " +
-                      "Use netcode_attachable_add / netcode_attachable_node_add / netcode_component_controller_add."
+                      "Use netcode_object:attachable_add / netcode_object:attachable_node_add / netcode_object:component_controller_add."
                     : "NGO 2.5+ features are unavailable on this version (added in 2.5.0). Upgrade via Window > Package Manager to unlock " +
                       "netcode_attachable_* and netcode_component_controller_* skills."
             };
 #endif
         }
 
-        [UnitySkill("netcode_attachable_info",
-            "Inspect the scene distribution of NGO 2.5+ attachment/component-toggle helpers: AttachableBehaviour, AttachableNode, ComponentController (requires NGO 2.5+)",
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Query,
-            Tags = new[] { "netcode", "ngo", "attachable", "componentcontroller", "audit" },
-            Outputs = new[] { "supported", "attachableBehaviours", "attachableNodes", "componentControllers" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object AttachableInfo(bool includeInactive = true)
         {
 #if !NETCODE_GAMEOBJECTS
             return NoNetcode();
 #else
-            if (!Has25Features()) return No25Features("netcode_attachable_info");
+            if (!Has25Features()) return No25Features("netcode_object:attachable_info");
 
             var abType = ResolveAttachableBehaviourType();
             var anType = ResolveAttachableNodeType();
@@ -1732,13 +1802,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_attachable_add",
-            "Add an AttachableBehaviour component to a GameObject — NGO 2.5+ alternate parenting ('attach') system that avoids NetworkObject parenting pitfalls. Target must be nested under a NetworkObject, not placed directly on one.",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "attachable", "parenting" },
-            Outputs = new[] { "success", "instanceId", "autoDetach" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object AttachableAdd(
             string name = null,
             int instanceId = 0,
@@ -1748,7 +1811,7 @@ namespace UnitySkills
 #if !NETCODE_GAMEOBJECTS
             return NoNetcode();
 #else
-            if (!Has25Features()) return No25Features("netcode_attachable_add");
+            if (!Has25Features()) return No25Features("netcode_object:attachable_add");
 
             var (go, findErr) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (findErr != null) return findErr;
@@ -1776,7 +1839,7 @@ namespace UnitySkills
                                 "sequential values (None=0, OnOwnershipChange=1, OnDespawn=2, OnAttachNodeDestroy=3), so a " +
                                 "comma-separated list ORs into a different, unrelated member instead of a combination.",
                         available = new[] { "None", "OnOwnershipChange", "OnDespawn", "OnAttachNodeDestroy" },
-                        hint = "Pass exactly one value. A real combination has to be set in the Inspector; verify the result with netcode_attachable_info."
+                        hint = "Pass exactly one value. A real combination has to be set in the Inspector; verify the result with netcode_object:attachable_info."
                     };
                 }
 
@@ -1808,13 +1871,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_attachable_node_add",
-            "Add an AttachableNode component to a GameObject — the socket/target that AttachableBehaviour instances attach to (NGO 2.5+)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "attachable", "parenting", "node" },
-            Outputs = new[] { "success", "instanceId", "detachOnDespawn" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object AttachableNodeAdd(
             string name = null,
             int instanceId = 0,
@@ -1824,7 +1880,7 @@ namespace UnitySkills
 #if !NETCODE_GAMEOBJECTS
             return NoNetcode();
 #else
-            if (!Has25Features()) return No25Features("netcode_attachable_node_add");
+            if (!Has25Features()) return No25Features("netcode_object:attachable_node_add");
 
             var (go, findErr) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (findErr != null) return findErr;
@@ -1853,13 +1909,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_component_controller_add",
-            "Add a ComponentController component to a GameObject — network-synchronizes the enabled/disabled state of a list of components across connected and late-joining clients (NGO 2.5+)",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Create,
-            Tags = new[] { "netcode", "ngo", "componentcontroller" },
-            Outputs = new[] { "success", "instanceId", "startEnabled" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object ComponentControllerAdd(
             string name = null,
             int instanceId = 0,
@@ -1869,7 +1918,7 @@ namespace UnitySkills
 #if !NETCODE_GAMEOBJECTS
             return NoNetcode();
 #else
-            if (!Has25Features()) return No25Features("netcode_component_controller_add");
+            if (!Has25Features()) return No25Features("netcode_object:component_controller_add");
 
             var (go, findErr) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (findErr != null) return findErr;
@@ -1898,13 +1947,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("netcode_component_controller_configure",
-            "Configure an existing ComponentController: set StartEnabled and/or populate its synchronized component list from target GameObjects. Adding a GameObject mirrors dragging it onto the Components field in the Inspector — Unity expands it to every eligible child component (public bool `enabled`, excluding NetworkBehaviour/NetworkObject/NetworkManager). NGO 2.5+.",
-            TracksWorkflow = true,
-            Category = SkillCategory.Netcode, Operation = SkillOperation.Modify,
-            Tags = new[] { "netcode", "ngo", "componentcontroller", "configure" },
-            Outputs = new[] { "success", "startEnabled", "componentCount", "entries", "warning" },
-            MutatesScene = true, RiskLevel = "low", RequiresPackages = new[] { "com.unity.netcode.gameobjects" })]
         public static object ComponentControllerConfigure(
             string name = null,
             int instanceId = 0,
@@ -1916,7 +1958,7 @@ namespace UnitySkills
 #if !NETCODE_GAMEOBJECTS
             return NoNetcode();
 #else
-            if (!Has25Features()) return No25Features("netcode_component_controller_configure");
+            if (!Has25Features()) return No25Features("netcode_object:component_controller_configure");
 
             var (go, findErr) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (findErr != null) return findErr;
@@ -1924,7 +1966,7 @@ namespace UnitySkills
             var ccType = ResolveComponentControllerType();
             var comp = go.GetComponent(ccType);
             if (comp == null)
-                return new { error = $"'{go.name}' has no ComponentController. Use netcode_component_controller_add first." };
+                return new { error = $"'{go.name}' has no ComponentController. Use netcode_object:component_controller_add first." };
 
             // `Components` on ComponentController is internally `internal [SerializeField] List<ComponentEntry>`
             // (verified against NGO PR #3518), not public API, so every access below uses reflection, not a compile-time reference.
@@ -1983,7 +2025,7 @@ namespace UnitySkills
                     catch (Exception ex)
                     {
                         expansionWarning = $"ComponentController.OnValidate failed ({(ex.InnerException ?? ex).Message}), so GameObject entries were not expanded into their components.";
-                        SkillsLogger.LogWarning($"[netcode_component_controller_configure] {expansionWarning}");
+                        SkillsLogger.LogWarning($"[netcode_object:component_controller_configure] {expansionWarning}");
                     }
                 }
 
@@ -2062,7 +2104,7 @@ namespace UnitySkills
         {
             error = $"{skillName} requires the Netcode for GameObjects 2.5.0+ attachment/component-toggle helpers " +
                     "(AttachableBehaviour, AttachableNode, ComponentController — added in NGO 2.5.0). " +
-                    "Call netcode_version to check the installed version, then install via Window > Package Manager > Netcode for GameObjects."
+                    "Call netcode:version to check the installed version, then install via Window > Package Manager > Netcode for GameObjects."
         };
 
         private static object SafeGetMemberValue(MemberInfo member, object instance)

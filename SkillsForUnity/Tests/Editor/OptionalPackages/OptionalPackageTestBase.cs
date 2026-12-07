@@ -6,6 +6,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnitySkills.Tests.Core;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
@@ -41,9 +42,10 @@ namespace UnitySkills.Tests.OptionalPackages
 
             // Declared packages settle it without a call: a read-only probe still runs when its package is missing (it
             // reports availability itself), and one with a required parameter would answer MISSING_PARAM first.
-            if (SkillRouter.TryGetSkill(ProbeSkill, out var skill) && skill.RequiresPackages != null)
+            if (SkillRouter.TryResolvePermissionKey(ProbeSkill, out var skill, out var action) &&
+                skill.ResolvePolicy(action).RequiresPackages is string[] requiredPackages)
             {
-                var missing = skill.RequiresPackages.Where(id => !PackageManagerHelper.IsPackageInstalled(id)).ToArray();
+                var missing = requiredPackages.Where(id => !PackageManagerHelper.IsPackageInstalled(id)).ToArray();
                 if (missing.Length > 0)
                     Assert.Ignore($"{string.Join(", ", missing)} not installed");
             }
@@ -89,7 +91,7 @@ namespace UnitySkills.Tests.OptionalPackages
         /// cache built before a skill created an object would otherwise hide that object from the next call.</summary>
         protected static JObject Run(string skill, JObject args)
         {
-            try { return JObject.Parse(SkillRouter.Execute(skill, args.ToString(Formatting.None))); }
+            try { return JObject.Parse(SkillActionTestCall.Execute(skill, args.ToString(Formatting.None))); }
             finally { GameObjectFinder.InvalidateCache(); }
         }
 

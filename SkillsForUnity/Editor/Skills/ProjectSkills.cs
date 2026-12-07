@@ -181,12 +181,77 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("project_get_info", "Get project information including render pipeline, Unity version, and settings",
-            Category = SkillCategory.Project, Operation = SkillOperation.Query,
-            Tags = new[] { "project", "info", "version", "render pipeline", "settings" },
-            Outputs = new[] { "unityVersion", "productName", "renderPipeline", "recommendedShaders", "projectPath", "isPlaying" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("project", "Read project, build, player and render settings, manage layers and tags, and start a player build.",
+            Category = SkillCategory.Project, Operation = SkillOperation.Query | SkillOperation.Execute | SkillOperation.Create,
+            Tags = new[] { "project", "settings", "build", "layer", "render" })]
+        [SkillAction("info", "Get project information including render pipeline, Unity version, and settings",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "unityVersion", "productName", "renderPipeline", "recommendedShaders", "projectPath", "isPlaying" })]
+        [SkillAction("render_pipeline", "Get current render pipeline type and recommended shaders",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "pipelineType", "pipelineName", "defaultShader", "unlitShader", "availableShaders" })]
+        [SkillAction("list_shaders", "List all available shaders in the project",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "filter", "limit" }, Outputs = new[] { "count", "shaders" })]
+        [SkillAction("build_settings", "Get build settings (platform, scenes)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "activeBuildTarget", "buildTargetGroup", "sceneCount", "scenes" })]
+        [SkillAction("build_player", "Build a standalone or mobile player asynchronously. Returns a jobId; poll /jobs/{id} or job:status for the BuildReport summary.",
+            Operation = SkillOperation.Execute, MutatesAssets = true, SupportsDryRun = false, RiskLevel = "high",
+            Params = new[] { "outputPath", "target", "scenes", "development", "overwrite" },
+            Outputs = new[] { "jobId", "kind", "platform", "outputPath", "scenes" })]
+        [SkillAction("packages", "List installed UPM packages",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Outputs = new[] { "manifest" })]
+        [SkillAction("layers", "Get all Layer definitions",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "layers" })]
+        [SkillAction("tags", "Get all Tag definitions",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "tags" })]
+        [SkillAction("add_tag", "Add a custom Tag",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, Params = new[] { "tagName" },
+            RequiredParams = new[] { "tagName" }, Outputs = new[] { "tag" })]
+        [SkillAction("add_layer", "Define a named Layer in Tags & Layers. layerName is required; index (8-31) picks the slot, otherwise the first empty user slot is used.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true,
+            Params = new[] { "layerName", "index" }, RequiredParams = new[] { "layerName" },
+            Outputs = new[] { "layer", "index" })]
+        [SkillAction("player_settings", "Get Player Settings",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "productName", "companyName", "bundleVersion", "scriptingBackend", "apiCompatibility" })]
+        public static object ManageProject(string action,
+            string filter = null, int limit = 50, string outputPath = null, string target = null,
+            string[] scenes = null, bool development = false, bool overwrite = false, string tagName = null,
+            string layerName = null, int index = -1)
+        {
+            switch (action?.ToLowerInvariant())
+            {
+                case "info":
+                    return ProjectGetInfo();
+                case "render_pipeline":
+                    return ProjectGetRenderPipeline();
+                case "list_shaders":
+                    return ProjectListShaders(filter, limit);
+                case "build_settings":
+                    return ProjectGetBuildSettings();
+                case "build_player":
+                    return BuildPlayer(outputPath, target, scenes, development, overwrite);
+                case "packages":
+                    return ProjectGetPackages();
+                case "layers":
+                    return ProjectGetLayers();
+                case "tags":
+                    return ProjectGetTags();
+                case "add_tag":
+                    return ProjectAddTag(tagName);
+                case "add_layer":
+                    return ProjectAddLayer(layerName, index);
+                case "player_settings":
+                    return ProjectGetPlayerSettings();
+                default:
+                    return new { error = $"Unknown project action: {action}." };
+            }
+        }
+
         public static object ProjectGetInfo()
         {
             var pipeline = DetectRenderPipeline();
@@ -217,12 +282,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("project_get_render_pipeline", "Get current render pipeline type and recommended shaders",
-            Category = SkillCategory.Project, Operation = SkillOperation.Query,
-            Tags = new[] { "project", "render pipeline", "shader", "urp", "hdrp" },
-            Outputs = new[] { "pipelineType", "pipelineName", "defaultShader", "unlitShader", "availableShaders" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProjectGetRenderPipeline()
         {
             var pipeline = DetectRenderPipeline();
@@ -279,12 +338,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("project_list_shaders", "List all available shaders in the project",
-            Category = SkillCategory.Project, Operation = SkillOperation.Query,
-            Tags = new[] { "project", "shader", "list", "search" },
-            Outputs = new[] { "count", "shaders" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProjectListShaders(string filter = null, int limit = 50)
         {
             var shaderNames = new List<string>();
@@ -339,12 +392,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("project_get_build_settings", "Get build settings (platform, scenes)",
-            Category = SkillCategory.Project, Operation = SkillOperation.Query,
-            Tags = new[] { "project", "build", "platform", "scenes" },
-            Outputs = new[] { "activeBuildTarget", "buildTargetGroup", "sceneCount", "scenes" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProjectGetBuildSettings()
         {
             var scenes = EditorBuildSettings.scenes.Select((s, i) => new { index = i, path = s.path, enabled = s.enabled }).ToArray();
@@ -358,23 +405,12 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("build_player", "Build a standalone or mobile player asynchronously. Returns a jobId; poll /jobs/{id} or job_status for the BuildReport summary.",
-            Category = SkillCategory.Project, Operation = SkillOperation.Execute,
-            Tags = new[] { "build", "player", "package", "release", "async", "job" },
-            Outputs = new[] { "jobId", "kind", "platform", "outputPath", "scenes" },
-            MutatesAssets = true, RiskLevel = "high", SupportsDryRun = false)]
         public static object BuildPlayer(string outputPath = null, string target = null, string[] scenes = null,
             bool development = false, bool overwrite = false)
         {
             return BuildPlayerService.Start(outputPath, target, scenes, development, overwrite);
         }
 
-        [UnitySkill("project_get_packages", "List installed UPM packages",
-            Category = SkillCategory.Project, Operation = SkillOperation.Query,
-            Tags = new[] { "project", "packages", "upm", "manifest" },
-            Outputs = new[] { "manifest" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProjectGetPackages()
         {
             var manifestPath = "Packages/manifest.json";
@@ -384,36 +420,18 @@ namespace UnitySkills
             return new { success = true, manifest };
         }
 
-        [UnitySkill("project_get_layers", "Get all Layer definitions",
-            Category = SkillCategory.Project, Operation = SkillOperation.Query,
-            Tags = new[] { "project", "layers", "physics", "collision" },
-            Outputs = new[] { "count", "layers" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProjectGetLayers()
         {
             var layers = UnityEditorInternal.InternalEditorUtility.layers;
             return new { success = true, count = layers.Length, layers };
         }
 
-        [UnitySkill("project_get_tags", "Get all Tag definitions",
-            Category = SkillCategory.Project, Operation = SkillOperation.Query,
-            Tags = new[] { "project", "tags", "label" },
-            Outputs = new[] { "count", "tags" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProjectGetTags()
         {
             var tags = UnityEditorInternal.InternalEditorUtility.tags;
             return new { success = true, count = tags.Length, tags };
         }
 
-        [UnitySkill("project_add_tag", "Add a custom Tag",
-            Category = SkillCategory.Project, Operation = SkillOperation.Create,
-            Tags = new[] { "project", "tag", "add", "custom" },
-            Outputs = new[] { "tag" },
-            RequiresInput = new[] { "tagName" },
-            TracksWorkflow = true, MutatesAssets = true)]
         public static object ProjectAddTag(string tagName)
         {
             if (Validate.Required(tagName, "tagName") is object err) return err;
@@ -440,12 +458,6 @@ namespace UnitySkills
         private const int FirstUserLayerIndex = 8;
         private const int LastLayerIndex = 31;
 
-        [UnitySkill("project_add_layer", "Define a named Layer in Tags & Layers. layerName is required; index (8-31) picks the slot, otherwise the first empty user slot is used.",
-            Category = SkillCategory.Project, Operation = SkillOperation.Create,
-            Tags = new[] { "project", "layer", "add", "custom" },
-            Outputs = new[] { "layer", "index" },
-            RequiresInput = new[] { "layerName" },
-            TracksWorkflow = true, MutatesAssets = true)]
         public static object ProjectAddLayer(string layerName, int index = -1)
         {
             if (Validate.Required(layerName, "layerName") is object err) return err;
@@ -507,12 +519,6 @@ namespace UnitySkills
             suggestedFixes = new[] { new { action = "fix_param", reason } }
         };
 
-        [UnitySkill("project_get_player_settings", "Get Player Settings",
-            Category = SkillCategory.Project, Operation = SkillOperation.Query,
-            Tags = new[] { "project", "player", "settings", "build" },
-            Outputs = new[] { "productName", "companyName", "bundleVersion", "scriptingBackend", "apiCompatibility" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProjectGetPlayerSettings()
         {
             return new

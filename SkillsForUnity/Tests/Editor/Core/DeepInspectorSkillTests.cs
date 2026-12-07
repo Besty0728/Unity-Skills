@@ -47,7 +47,7 @@ namespace UnitySkills.Tests.Core
             var child = new GameObject("Panel", typeof(RectTransform));
             child.transform.SetParent(canvas.transform, false);
 
-            var result = JObject.FromObject(UISkills.UISetRectTransform(
+            var result = JObject.FromObject(UISkills.Ui("configure",
                 name: "Panel",
                 anchorMinX: 0, anchorMinY: 0,
                 anchorMaxX: 1, anchorMaxY: 1,
@@ -69,7 +69,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(rect.localEulerAngles.z, Is.EqualTo(15f).Within(0.001f));
             Assert.That(rect.localScale.x, Is.EqualTo(1.2f).Within(0.001f));
 
-            AssertSuccess(UISkills.UISetRectTransform(name: "Panel", width: 320, height: 180));
+            AssertSuccess(UISkills.Ui("configure", name: "Panel", width: 320, height: 180));
             Assert.That(rect.rect.width, Is.EqualTo(320f).Within(0.001f));
             Assert.That(rect.rect.height, Is.EqualTo(180f).Within(0.001f));
         }

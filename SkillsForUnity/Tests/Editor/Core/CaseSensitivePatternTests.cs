@@ -134,8 +134,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void SchemaNote_NamesTheCaseDefault()
         {
-            var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=batch_query_gameobjects"));
-            var skill = ((JArray)schema["skills"]).Cast<JObject>().Single(s => (string)s["name"] == "batch_query_gameobjects");
+            var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=batch_job&action=query_objects"));
+            var skill = ((JArray)schema["skills"]).Cast<JObject>().Single(s => (string)s["name"] == "batch_job");
             var note = ((JArray)skill["parameters"]).Cast<JObject>().Single(p => (string)p["name"] == "queryJson")["description"]?.ToString();
 
             Assert.That(note, Does.Contain("caseSensitive").And.Contain("ignore case").And.Contain("(?-i)"));

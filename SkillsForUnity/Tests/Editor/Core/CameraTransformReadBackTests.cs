@@ -90,8 +90,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void SetTransform_ThroughRouter_ReturnsDeclaredOutputs()
         {
-            var response = JObject.Parse(SkillRouter.Execute("camera_set_transform",
-                "{\"posX\":0,\"posY\":0,\"posZ\":0,\"rotX\":0,\"rotY\":0,\"rotZ\":0}"));
+            var response = JObject.Parse(SkillRouter.Execute("camera",
+                "{\"action\":\"sceneview_control\",\"mode\":\"set_transform\",\"posX\":0,\"posY\":0,\"posZ\":0,\"rotX\":0,\"rotY\":0,\"rotZ\":0}"));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             var result = response["result"];
@@ -129,11 +129,46 @@ namespace UnitySkills.Tests.Core
             var go = new GameObject("RB_CullingCam");
             var cam = go.AddComponent<Camera>();
 
-            var json = ToJson(CameraSkills.CameraSetCullingMask("Default, Water", name: go.name));
+            var response = JObject.Parse(SkillRouter.Execute("camera",
+                $"{{\"action\":\"configure\",\"name\":\"{go.name}\",\"layerNames\":\"Default, Water\"}}"));
+            Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
+            var json = response["result"];
 
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["cullingMask"]?.Value<int>(), Is.EqualTo(cam.cullingMask));
             Assert.That(json["layers"]?.Values<string>(), Does.Contain("Default").And.Contain("Water"));
+        }
+
+        [Test]
+        public void Bookmark_SetListGotoDelete_RoundTripsViaEditorPrefs()
+        {
+            const string key = "__rb_test_bm__";
+            try
+            {
+                var setResp = JObject.Parse(SkillRouter.Execute("camera",
+                    $"{{\"action\":\"bookmark\",\"operation\":\"set\",\"bookmarkName\":\"{key}\",\"note\":\"test\"}}"));
+                Assert.That(setResp["status"]?.ToString(), Is.EqualTo("success"), setResp.ToString(Formatting.None));
+                Assert.That(setResp["result"]?["bookmark"]?.ToString(), Is.EqualTo(key));
+
+                var listResp = JObject.Parse(SkillRouter.Execute("camera",
+                    "{\"action\":\"bookmark\",\"operation\":\"list\"}"));
+                Assert.That(listResp["status"]?.ToString(), Is.EqualTo("success"));
+                Assert.That((listResp["result"]?["bookmarks"] as JArray)?.Any(b => b["name"]?.ToString() == key), Is.True);
+
+                var gotoResp = JObject.Parse(SkillRouter.Execute("camera",
+                    $"{{\"action\":\"bookmark\",\"operation\":\"goto\",\"bookmarkName\":\"{key}\"}}"));
+                Assert.That(gotoResp["status"]?.ToString(), Is.EqualTo("success"));
+
+                var delResp = JObject.Parse(SkillRouter.Execute("camera",
+                    $"{{\"action\":\"bookmark\",\"operation\":\"delete\",\"bookmarkName\":\"{key}\"}}"));
+                Assert.That(delResp["status"]?.ToString(), Is.EqualTo("success"));
+                Assert.That(delResp["result"]?["deleted"]?.ToString(), Is.EqualTo(key));
+            }
+            finally
+            {
+                SkillRouter.Execute("camera",
+                    $"{{\"action\":\"bookmark\",\"operation\":\"delete\",\"bookmarkName\":\"{key}\"}}");
+            }
         }
 
         // ---------- helpers ----------

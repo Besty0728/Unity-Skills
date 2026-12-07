@@ -1,10 +1,10 @@
 ﻿"""Declaration checks for offline models, including the frozen 3.0.4 baseline.
 
-Retired APIs are checked against a snapshot from the actual baseline, while still-present
-APIs use current C# declarations. A retired API must also have a candidate bridge whose
-corresponding grouped skill and action exist in the current source. This offline model does
-not replace live candidate or baseline tests.
+Use the frozen signature for a retired API. Check that the current C# registry
+contains the candidate action identified by its correction or the runner bridge.
+The offline models exercise the baseline contract.
 """
+from functools import lru_cache
 import json
 import os
 import re
@@ -43,25 +43,50 @@ def _parameters(source, start, skill):
     return set(re.findall(r"\b(?:string|int|float|bool)\??\s+(\w+)", signature))
 
 
+@lru_cache(maxsize=1)
+def _candidate_registry(root):
+    registry = {}
+    for filename in os.listdir(root):
+        if not filename.endswith("Skills.cs"):
+            continue
+        with open(os.path.join(root, filename), encoding="utf-8-sig") as stream:
+            source = stream.read()
+        markers = list(re.finditer(r'\[UnitySkill\("([^"]+)"', source))
+        for current, following in zip(markers, markers[1:] + [None]):
+            end = following.start() if following else len(source)
+            registry[current[1]] = set(re.findall(r'\[SkillAction\("([^"]+)"', source[current.end():end]))
+    return registry
+
+
+@lru_cache(maxsize=1)
+def _corrections(root):
+    with open(os.path.join(root, "SkillMisnomers.cs"), encoding="utf-8-sig") as stream:
+        pattern = r'\{\s*"([^"]+)"\s*,\s*\("([^"]+)"\s*,\s*"([^"]+)"\)'
+        return {old: (skill, action) for old, skill, action in re.findall(pattern, stream.read())}
+
+
 def declarations(surface, synthetic_entity_id=False):
     root = os.path.join(REPO, "SkillsForUnity", "Editor", "Skills")
     with open(os.path.join(os.path.dirname(__file__), "legacy_surface_3_0_4.json"), encoding="utf-8") as stream:
         baseline = json.load(stream)["skills"]
+    registry = _candidate_registry(root)
+    corrections = _corrections(root)
     result = {}
     for skill, filename in surface.items():
-        with open(os.path.join(root, filename), encoding="utf-8-sig") as stream:
-            source = stream.read()
-        marker = '[UnitySkill("' + skill + '"'
-        if marker in source:
+        if skill in registry:
+            with open(os.path.join(root, filename), encoding="utf-8-sig") as stream:
+                source = stream.read()
+            marker = '[UnitySkill("' + skill + '"'
             names = _parameters(source, source.index(marker), skill)
         else:
             saved = baseline.get(skill)
-            target = compat._MAP.get(skill)
-            if not saved or saved["file"] != filename or not target:
-                raise AssertionError("No pinned baseline or compatibility mapping: " + skill)
+            if not saved or saved["file"] != filename:
+                raise AssertionError("No pinned baseline signature for " + skill)
+            target = compat._MAP.get(skill) or corrections.get(skill)
+            if not target:
+                raise AssertionError("No candidate action for " + skill)
             grouped, action = target
-            if '[UnitySkill("' + grouped + '"' not in source or (
-                    action and '[SkillAction("' + action + '"' not in source):
+            if grouped not in registry or (action and action not in registry[grouped]):
                 raise AssertionError("Candidate action missing for " + skill)
             names = set(saved["params"])
         if synthetic_entity_id and {"instanceId", "path"}.issubset(names):

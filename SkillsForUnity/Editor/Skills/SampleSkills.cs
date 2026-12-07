@@ -9,10 +9,67 @@ namespace UnitySkills
     /// </summary>
     public static class SampleSkills
     {
-        [UnitySkill("create_cube", "Create a cube at the specified position",
-            Category = SkillCategory.Sample, Operation = SkillOperation.Create,
-            Tags = new[] { "cube", "primitive", "3d", "quick" },
-            Outputs = new[] { "name", "instanceId", "position", "message" }, MutatesScene = true)]
+        [UnitySkill("sample", "Run a small scene smoke check or the primitive creation and transform examples.",
+            Category = SkillCategory.Sample, Operation = SkillOperation.Create | SkillOperation.Delete | SkillOperation.Query | SkillOperation.Modify,
+            Tags = new[] { "sample", "smoke", "primitive", "transform" })]
+        [SkillAction("create_cube", "Create a cube at the specified position",
+            Operation = SkillOperation.Create, MutatesScene = true, Params = new[] { "x", "y", "z", "name" },
+            Outputs = new[] { "name", "instanceId", "position", "message" })]
+        [SkillAction("create_sphere", "Create a sphere at the specified position",
+            Operation = SkillOperation.Create, MutatesScene = true, Params = new[] { "x", "y", "z", "name" },
+            Outputs = new[] { "name", "instanceId", "position", "message" })]
+        [SkillAction("delete_object", "Delete a GameObject by name",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, RiskLevel = "medium",
+            Params = new[] { "objectName" }, RequiredParams = new[] { "objectName" },
+            Outputs = new[] { "deleted", "message" })]
+        [SkillAction("get_scene_info", "Get current scene information",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "sceneName", "scenePath", "rootObjectCount", "rootObjects" })]
+        [SkillAction("set_position", "Set position of a GameObject",
+            Operation = SkillOperation.Modify, MutatesScene = true, Params = new[] { "objectName", "x", "y", "z" },
+            RequiredParams = new[] { "objectName", "x", "y", "z" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "position", "message" })]
+        [SkillAction("set_rotation", "Set rotation of a GameObject (Euler angles)",
+            Operation = SkillOperation.Modify, MutatesScene = true, Params = new[] { "objectName", "x", "y", "z" },
+            RequiredParams = new[] { "objectName", "x", "y", "z" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "rotation", "message" })]
+        [SkillAction("set_scale", "Set scale of a GameObject",
+            Operation = SkillOperation.Modify, MutatesScene = true, Params = new[] { "objectName", "x", "y", "z" },
+            RequiredParams = new[] { "objectName", "x", "y", "z" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "scale", "message" })]
+        [SkillAction("find_objects", "Find all GameObjects containing a name (supports nameContains/name alias)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "nameContains", "name" }, RequiresInput = new[] { "nameContains|name" },
+            Outputs = new[] { "query", "count", "objects" })]
+        public static object RunSample(string action,
+            float? x = null, float? y = null, float? z = null, string name = null, string objectName = null,
+            string nameContains = null)
+        {
+            switch (action?.ToLowerInvariant())
+            {
+                case "create_cube":
+                    return CreateCube(x ?? 0, y ?? 0, z ?? 0, name ?? "Cube");
+                case "create_sphere":
+                    return CreateSphere(x ?? 0, y ?? 0, z ?? 0, name ?? "Sphere");
+                case "delete_object":
+                    return DeleteObject(objectName);
+                case "get_scene_info":
+                    return GetSceneInfo();
+                case "set_position":
+                    return SetObjectPosition(
+                        objectName, x.GetValueOrDefault(), y.GetValueOrDefault(), z.GetValueOrDefault());
+                case "set_rotation":
+                    return SetObjectRotation(
+                        objectName, x.GetValueOrDefault(), y.GetValueOrDefault(), z.GetValueOrDefault());
+                case "set_scale":
+                    return SetObjectScale(objectName, x.GetValueOrDefault(), y.GetValueOrDefault(), z.GetValueOrDefault());
+                case "find_objects":
+                    return FindObjectsByName(nameContains, name);
+                default:
+                    return new { error = $"Unknown sample action: {action}." };
+            }
+        }
+
         public static object CreateCube(float x = 0, float y = 0, float z = 0, string name = "Cube")
         {
             var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -23,10 +80,6 @@ namespace UnitySkills
             return new { success = true, name = cube.name, entityId = UnityObjectIdUtility.GetEntityId(cube), instanceId = UnityObjectIdUtility.GetObjectId(cube), position = new { x, y, z }, message = $"Created {name} at ({x},{y},{z})" };
         }
 
-        [UnitySkill("create_sphere", "Create a sphere at the specified position",
-            Category = SkillCategory.Sample, Operation = SkillOperation.Create,
-            Tags = new[] { "sphere", "primitive", "3d", "quick" },
-            Outputs = new[] { "name", "instanceId", "position", "message" }, MutatesScene = true)]
         public static object CreateSphere(float x = 0, float y = 0, float z = 0, string name = "Sphere")
         {
             var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -37,15 +90,6 @@ namespace UnitySkills
             return new { success = true, name = sphere.name, entityId = UnityObjectIdUtility.GetEntityId(sphere), instanceId = UnityObjectIdUtility.GetObjectId(sphere), position = new { x, y, z }, message = $"Created {name} at ({x},{y},{z})" };
         }
 
-        [UnitySkill("delete_object", "Delete a GameObject by name",
-            Category = SkillCategory.Sample, Operation = SkillOperation.Delete,
-            Tags = new[] { "delete", "destroy", "remove", "quick" },
-            Outputs = new[] { "deleted", "message" },
-            // Sole real parameter is "objectName", not name/path/instanceId - "gameObject" group's
-            // candidates don't include it, so it enforced nothing.
-            RequiresInput = new[] { "objectName" },
-            TracksWorkflow = true,
-            RiskLevel = "medium")]
         public static object DeleteObject(string objectName)
         {
             var (obj, err) = GameObjectFinder.FindOrError(objectName);
@@ -54,12 +98,6 @@ namespace UnitySkills
             return new { success = true, deleted = objectName, message = $"Deleted {objectName}" };
         }
 
-        [UnitySkill("get_scene_info", "Get current scene information",
-            Category = SkillCategory.Sample, Operation = SkillOperation.Query,
-            Tags = new[] { "scene", "info", "overview", "quick" },
-            Outputs = new[] { "sceneName", "scenePath", "rootObjectCount", "rootObjects" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object GetSceneInfo()
         {
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
@@ -73,11 +111,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("set_object_position", "Set position of a GameObject",
-            Category = SkillCategory.Sample, Operation = SkillOperation.Modify,
-            Tags = new[] { "position", "transform", "move", "quick" },
-            Outputs = new[] { "name", "position", "message" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true)]
         public static object SetObjectPosition(string objectName, float x, float y, float z)
         {
             var (obj, err) = GameObjectFinder.FindOrError(objectName);
@@ -87,11 +120,6 @@ namespace UnitySkills
             return new { success = true, name = objectName, position = new { x, y, z }, message = $"Set {objectName} position to ({x},{y},{z})" };
         }
 
-        [UnitySkill("set_object_rotation", "Set rotation of a GameObject (Euler angles)",
-            Category = SkillCategory.Sample, Operation = SkillOperation.Modify,
-            Tags = new[] { "rotation", "transform", "euler", "quick" },
-            Outputs = new[] { "name", "rotation", "message" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true)]
         public static object SetObjectRotation(string objectName, float x, float y, float z)
         {
             var (obj, err) = GameObjectFinder.FindOrError(objectName);
@@ -101,11 +129,6 @@ namespace UnitySkills
             return new { success = true, name = objectName, rotation = new { x, y, z }, message = $"Set {objectName} rotation to ({x},{y},{z})" };
         }
 
-        [UnitySkill("set_object_scale", "Set scale of a GameObject",
-            Category = SkillCategory.Sample, Operation = SkillOperation.Modify,
-            Tags = new[] { "scale", "transform", "resize", "quick" },
-            Outputs = new[] { "name", "scale", "message" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true)]
         public static object SetObjectScale(string objectName, float x, float y, float z)
         {
             var (obj, err) = GameObjectFinder.FindOrError(objectName);
@@ -115,17 +138,6 @@ namespace UnitySkills
             return new { success = true, name = objectName, scale = new { x, y, z }, message = $"Set {objectName} scale to ({x},{y},{z})" };
         }
 
-        [UnitySkill("find_objects_by_name", "Find all GameObjects containing a name (supports nameContains/name alias)",
-            Category = SkillCategory.Sample, Operation = SkillOperation.Query,
-            Tags = new[] { "find", "search", "name", "quick" },
-            Outputs = new[] { "query", "count", "objects" },
-            // This is written as an "A or B" token rather than a single parameter name: `name` is a valid alias of `nameContains`
-            // (see the merge logic below); requiring either one rigidly would reject request bodies this skill can fully handle.
-            // SkillPlanningService._requiredInputGroups maps this token to {nameContains, name}, so an empty request body
-            // gets rejected with "Provide one of: nameContains, name" instead of falling through to Validate.Required.
-            RequiresInput = new[] { "nameContains|name" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object FindObjectsByName(string nameContains = null, string name = null)
         {
             nameContains = nameContains ?? name;

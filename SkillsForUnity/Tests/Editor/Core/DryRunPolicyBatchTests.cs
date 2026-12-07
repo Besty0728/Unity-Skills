@@ -26,7 +26,7 @@ namespace UnitySkills.Tests.Core
         private static string BatchBody(params JObject[] steps) => new JObject { ["steps"] = new JArray(steps) }.ToString(Formatting.None);
 
         private static string DeleteBody(string name) =>
-            BatchBody(Step("scene_get_info", new JObject()), Step("gameobject", new JObject { ["action"] = "delete", ["name"] = name }));
+            BatchBody(Step("scene", new JObject { ["action"] = "get_info" }), Step("gameobject", new JObject { ["action"] = "delete", ["name"] = name }));
 
         [Test]
         public void GatedBatch_WithoutToken_CarriesTheDryRunEnvelopeAndRunsNothing()
@@ -98,7 +98,7 @@ namespace UnitySkills.Tests.Core
         {
             DryRunPolicyTestHarness.Spawn("EnvelopeProbe");
 
-            var readOnly = DryRunPolicyTestHarness.Post("/skills/batch", "?mode=dryRun", BatchBody(Step("scene_get_info", new JObject())));
+            var readOnly = DryRunPolicyTestHarness.Post("/skills/batch", "?mode=dryRun", BatchBody(Step("scene", new JObject { ["action"] = "get_info" })));
             Assert.That(readOnly.Property("dryRunToken"), Is.Null);
 
             DryRunPolicyService.OverrideForTests = DryRunPolicy.Off;
@@ -116,7 +116,7 @@ namespace UnitySkills.Tests.Core
             DryRunPolicyService.OverrideForTests = DryRunPolicy.Off;
 
             var (status, json) = DryRunPolicyTestHarness.Send("POST", "/skills/batch", "?dryRunToken=stale",
-                BatchBody(Step("scene_get_info", new JObject())));
+                BatchBody(Step("scene", new JObject { ["action"] = "get_info" })));
 
             Assert.That(status, Is.EqualTo(200), json);
             Assert.That(JObject.Parse(json)["status"]?.ToString(), Is.EqualTo("completed"), json);

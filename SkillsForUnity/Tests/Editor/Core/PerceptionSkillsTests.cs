@@ -182,10 +182,21 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void SceneQuery_StackDetect_ThroughRouter_SurfacesAdvisoryData()
+        {
+            var response = JObject.Parse(SkillRouter.Execute("scene_query", "{\"action\":\"stack_detect\"}"));
+            Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
+            var result = response["result"];
+            Assert.That(result?["installedOptionalPackages"], Is.Not.Null);
+            Assert.That(result?["activeDesignDocs"], Is.Not.Null);
+        }
+
+        [Test]
         public void SceneDiff_WithoutSnapshot_CapturesCurrentState()
         {
-            var result = PerceptionSkills.SceneDiff();
-            var json = ToJObject(result);
+            var response = JObject.Parse(SkillRouter.Execute("scene", "{\"action\":\"diff\"}"));
+            Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
+            var json = response["result"];
 
             Assert.IsTrue(json["success"]?.Value<bool>() ?? false);
             Assert.AreEqual("snapshot", json["mode"]?.ToString());

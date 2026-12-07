@@ -1,7 +1,5 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using NUnit.Framework;
 
 namespace UnitySkills.Tests.Core
@@ -143,45 +141,17 @@ namespace UnitySkills.Tests.Core
             }
         }
 
-        /// <summary>
-        /// Every known synchronously-blocking skill must be tagged LongRunning.
-        ///
-        /// The original version only asserted the collection was non-empty, which was a smoke assertion: it would still pass if five out of six were dropped. Here each one is named
-        /// individually -- but what's asserted is "the known set is a subset of the LongRunning set," not equality, so a future new annotation won't turn this test into an obstacle.
-        ///
-        /// Each name is checked against the registry first: hybridclr_* / addressables_build / yooasset_build_bundles all come from optional packages, and simply aren't in the
-        /// registry on a clean CI project, where a hard assertion would falsely fail.
-        /// </summary>
-        [Test]
-        public void KnownBlockingSkills_AreAllMarkedLongRunning()
+        // Optional-package actions remain in the registry even when their dependency is absent.
+        [TestCase("navmesh:bake")]
+        [TestCase("hybridclr:compile_dll")]
+        [TestCase("hybridclr:generate_all")]
+        [TestCase("hybridclr:generate_step")]
+        [TestCase("addressables:build")]
+        [TestCase("yooasset:build")]
+        public void KnownBlockingAction_IsMarkedLongRunning(string key)
         {
-            // The timeout clamp and LongRunning are two halves of the same problem: one limits how long a caller can ask the main thread to stop for, the other tells the caller which
-            // skills will stop the main thread in the first place.
-            var knownBlocking = new[]
-            {
-                "navmesh_bake",              // Full NavMesh bake
-                "hybridclr_compile_dlls",    // Hot-update DLL compilation
-                "hybridclr_generate_all",
-                "hybridclr_generate_step",
-                "addressables_build",        // Addressables build
-                "yooasset_build_bundles",    // YooAsset build
-            };
-
-            var longRunning = new HashSet<string>(
-                SkillRouter.GetAllSkillsSnapshotUnfiltered().Where(s => s.LongRunning).Select(s => s.Name),
-                StringComparer.Ordinal);
-
-            var registered = knownBlocking.Where(SkillRouter.HasSkill).ToArray();
-            Assume.That(registered, Is.Not.Empty,
-                "已知阻塞技能一个都没注册（可选包全缺），这条断言无从检验。");
-
-            var unmarked = registered.Where(name => !longRunning.Contains(name))
-                .OrderBy(n => n, StringComparer.Ordinal)
-                .ToArray();
-
-            Assert.That(unmarked, Is.Empty,
-                $"这些技能会同步阻塞主线程却没标 LongRunning: {string.Join(", ", unmarked)}。" +
-                "agent 靠这个 flag 决定是否改走异步作业路径、以及别在看似超时时重试。");
+            Assert.That(SkillRouter.TryResolvePermissionKey(key, out var skill, out var action), Is.True, key);
+            Assert.That(skill.ResolvePolicy(action).LongRunning, Is.True, key);
         }
     }
 }

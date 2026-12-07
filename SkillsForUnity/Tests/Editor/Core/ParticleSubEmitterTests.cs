@@ -10,7 +10,7 @@ using UnityEngine;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// particle_get_sub_emitters and particle_set_sub_emitters(+_batch): whole-list replace with readback, every
+    /// particle (action='get_sub_emitters' / 'set_sub_emitters', single and items batch): whole-list replace with readback, every
     /// rejection named by its path with nothing written, cycles judged on the graph the call leaves behind (across a
     /// batch and in a dry run too), warnings instead of silent no-ops, and Undo / workflow restoring the references.
     /// </summary>
@@ -49,7 +49,7 @@ namespace UnitySkills.Tests.Core
         public void GetSubEmitters_OfAFreshSystem_IsEmptyAndDisabled()
         {
             var system = MakeSystem("FreshSubFx");
-            var json = Json(ParticleSkills.ParticleGetSubEmitters(entityId: Id(system.gameObject)));
+            var json = Json(ParticleSkills.Particle(action: "get_sub_emitters", entityId: Id(system.gameObject)));
             AssertSuccess(json);
             Assert.That(json["enabled"]?.Value<bool>(), Is.False);
             Assert.That(json["count"]?.Value<int>(), Is.EqualTo(0));
@@ -60,27 +60,27 @@ namespace UnitySkills.Tests.Core
         public void GetSubEmitters_ReportsAMissingReference()
         {
             var (parent, sparks, _) = MakeFamily("Broken");
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(Entry(sparks, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(Entry(sparks, "Death")))));
             UnityEngine.Object.DestroyImmediate(sparks.gameObject);
 
-            var json = Json(ParticleSkills.ParticleGetSubEmitters(entityId: Id(parent.gameObject)));
+            var json = Json(ParticleSkills.Particle(action: "get_sub_emitters", entityId: Id(parent.gameObject)));
             AssertSuccess(json);
             Assert.That(json["count"]?.Value<int>(), Is.EqualTo(1));
             Assert.That(json["subEmitters"][0]["missing"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(json["subEmitters"][0]["system"].Type, Is.EqualTo(JTokenType.Null));
             Assert.That(json["warnings"].Values<string>().Any(warning => warning.Contains("missing reference")), Is.True);
 
-            var resend = Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: json["subEmitters"].ToString(Formatting.None)));
+            var resend = Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: json["subEmitters"].ToString(Formatting.None)));
             AssertError(resend, "SEMANTIC_INVALID");
             StringAssert.Contains("missing reference", resend["error"]?.ToString());
 
             // Unity's API no longer counts the broken entry, but the stored list (the one the Inspector shows) still
             // holds it; a replace has to remove it too.
             Assert.That(parent.subEmitters.subEmittersCount, Is.EqualTo(0));
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: "[]")));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: "[]")));
             using (var serialized = new SerializedObject(parent))
                 Assert.That(serialized.FindProperty("SubModule.subEmitters").arraySize, Is.EqualTo(0), "The broken entry survived the replace.");
-            Assert.That(Json(ParticleSkills.ParticleGetSubEmitters(entityId: Id(parent.gameObject)))["count"]?.Value<int>(), Is.EqualTo(0));
+            Assert.That(Json(ParticleSkills.Particle(action: "get_sub_emitters", entityId: Id(parent.gameObject)))["count"]?.Value<int>(), Is.EqualTo(0));
         }
 
         // ---------- write ----------
@@ -91,7 +91,7 @@ namespace UnitySkills.Tests.Core
             var (parent, sparks, smoke) = MakeFamily("Rocket");
             var target = Id(parent.gameObject);
             var smokePath = GameObjectFinder.GetPath(smoke.gameObject);
-            var json = Json(ParticleSkills.ParticleSetSubEmitters(entityId: target, subEmittersJson: List(
+            var json = Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target, subEmittersJson: List(
                 Entry(sparks, "Death", new[] { "InheritColor", "InheritSize" }, 0.5),
                 new JObject { ["system"] = smokePath, ["type"] = "Birth" })));
             AssertSuccess(json);
@@ -113,13 +113,13 @@ namespace UnitySkills.Tests.Core
             Assert.That(json["adjustments"], Is.Null, json.ToString(Formatting.None));
 
             // The readback is accepted back unchanged, and InheritEverything is a shorthand for all five flags.
-            var read = Json(ParticleSkills.ParticleGetSubEmitters(entityId: target));
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: target, subEmittersJson: read["subEmitters"].ToString(Formatting.None))));
+            var read = Json(ParticleSkills.Particle(action: "get_sub_emitters", entityId: target));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target, subEmittersJson: read["subEmitters"].ToString(Formatting.None))));
             Assert.That(Children(parent), Is.EqualTo(new[] { sparks, smoke }));
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: target, subEmittersJson: List(Entry(sparks, "Birth", new[] { "InheritEverything" })))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target, subEmittersJson: List(Entry(sparks, "Birth", new[] { "InheritEverything" })))));
             Assert.That(parent.subEmitters.GetSubEmitterProperties(0), Is.EqualTo(ParticleSystemSubEmitterProperties.InheritEverything));
 
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: target, subEmittersJson: "[]")));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target, subEmittersJson: "[]")));
             Assert.That(parent.subEmitters.subEmittersCount, Is.EqualTo(0));
         }
 
@@ -127,20 +127,20 @@ namespace UnitySkills.Tests.Core
         public void SetSubEmitters_NeverEnablesTheModule_ButSaysSo_AndConfigureEnablesIt()
         {
             var (parent, sparks, _) = MakeFamily("Quiet");
-            var json = Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(Entry(sparks, "Death"))));
+            var json = Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(Entry(sparks, "Death"))));
             AssertSuccess(json);
             Assert.That(parent.subEmitters.enabled, Is.False);
             Assert.That(json["warnings"].Values<string>().Any(warning => warning.Contains("modules.subEmitters is disabled")), Is.True, json.ToString(Formatting.None));
 
-            var enabled = Json(ParticleSkills.ParticleConfigure(entityId: Id(parent.gameObject), configJson: Config(new JObject { ["subEmitters"] = new JObject { ["enabled"] = true } })));
+            var enabled = Json(ParticleSkills.Particle(action: "configure", entityId: Id(parent.gameObject), configJson: Config(new JObject { ["subEmitters"] = new JObject { ["enabled"] = true } })));
             AssertSuccess(enabled);
             Assert.That(parent.subEmitters.enabled, Is.True);
             Assert.That(parent.subEmitters.subEmittersCount, Is.EqualTo(1));
 
-            var module = Json(ParticleSkills.ParticleGetModule(entityId: Id(parent.gameObject), module: "subEmitters"));
+            var module = Json(ParticleSkills.Particle(action: "get_module", entityId: Id(parent.gameObject), module: "subEmitters"));
             AssertSuccess(module);
             Assert.That(module["fields"]["subEmittersCount"]?.Value<int>(), Is.EqualTo(1));
-            Assert.That(module["collections"][0]["readWith"]?.ToString(), Is.EqualTo("particle_get_sub_emitters"));
+            Assert.That(module["collections"][0]["readWith"]?.ToString(), Is.EqualTo("particle:get_sub_emitters"));
         }
 
         [Test]
@@ -148,12 +148,12 @@ namespace UnitySkills.Tests.Core
         {
             var (parent, sparks, smoke) = MakeFamily("Strict");
             var target = Id(parent.gameObject);
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: target, subEmittersJson: List(Entry(sparks, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target, subEmittersJson: List(Entry(sparks, "Death")))));
             var plain = new GameObject("NoSystemHere");
 
             void Rejected(string list, string code, string path)
             {
-                var json = Json(ParticleSkills.ParticleSetSubEmitters(entityId: target, subEmittersJson: list));
+                var json = Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target, subEmittersJson: list));
                 AssertError(json, code);
                 var paths = json["problems"].Select(problem => problem["path"]?.ToString()).ToArray();
                 Assert.That(paths, Does.Contain(path), json.ToString(Formatting.None));
@@ -175,7 +175,7 @@ namespace UnitySkills.Tests.Core
             Rejected("{\"system\":\"x\"}", "TYPE_MISMATCH", "subEmittersJson");
             Rejected(new JArray(Enumerable.Range(0, 17).Select(_ => (object)Entry(smoke, "Birth")).ToArray()).ToString(Formatting.None), "SEMANTIC_INVALID", "subEmittersJson");
             Rejected("[{\"system\":\"Strict/StrictSmoke\",\"type\":\"Birth\",\"type\":\"Death\"}]", "INVALID_JSON", "subEmittersJson[0].type");
-            AssertError(Json(ParticleSkills.ParticleSetSubEmitters(entityId: target)), "MISSING_PARAM");
+            AssertError(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target)), "MISSING_PARAM");
         }
 
         [Test]
@@ -184,15 +184,15 @@ namespace UnitySkills.Tests.Core
             var a = MakeSystem("CycleA");
             var b = MakeSystem("CycleB", a.transform);
             var c = MakeSystem("CycleC", b.transform);
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(a.gameObject), subEmittersJson: List(Entry(b, "Death")))));
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(b.gameObject), subEmittersJson: List(Entry(c, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(a.gameObject), subEmittersJson: List(Entry(b, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(b.gameObject), subEmittersJson: List(Entry(c, "Death")))));
 
-            var indirect = Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(c.gameObject), subEmittersJson: List(Entry(a, "Birth"))));
+            var indirect = Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(c.gameObject), subEmittersJson: List(Entry(a, "Birth"))));
             AssertError(indirect, "SEMANTIC_INVALID");
             StringAssert.Contains("CycleA/CycleB/CycleC -> CycleA -> CycleA/CycleB -> CycleA/CycleB/CycleC", indirect["error"]?.ToString());
             Assert.That(Children(c), Is.Empty);
 
-            var direct = Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(b.gameObject), subEmittersJson: List(Entry(c, "Death"), Entry(a, "Collision"))));
+            var direct = Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(b.gameObject), subEmittersJson: List(Entry(c, "Death"), Entry(a, "Collision"))));
             AssertError(direct, "SEMANTIC_INVALID");
             Assert.That(direct["problems"][0]["path"]?.ToString(), Is.EqualTo("subEmittersJson[1].system"));
             Assert.That(Children(b), Is.EqualTo(new[] { c }));
@@ -204,7 +204,7 @@ namespace UnitySkills.Tests.Core
             var parent = MakeSystem("Warner");
             var outsider = MakeSystem("Outsider");
             var child = MakeSystem("WarnerChild", parent.transform);
-            var json = Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(
+            var json = Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(
                 Entry(outsider, "Birth"), Entry(child, "Collision"), Entry(child, "Trigger"), Entry(child, "Manual"))));
             AssertSuccess(json);
 
@@ -223,7 +223,7 @@ namespace UnitySkills.Tests.Core
             var parent = MakeSystem("Twins");
             var first = MakeSystem("Twin", parent.transform);
             var second = MakeSystem("Twin", parent.transform);
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(Entry(second, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(Entry(second, "Death")))));
             Assert.That(Children(parent), Is.EqualTo(new[] { second }));
             Assert.That(Children(parent).Single(), Is.Not.SameAs(first));
         }
@@ -232,10 +232,10 @@ namespace UnitySkills.Tests.Core
         public void FailureWhileApplying_RevertsTheListAndLeavesNoWorkflowResidue()
         {
             var (parent, sparks, smoke) = MakeFamily("Fragile");
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(Entry(sparks, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(Entry(sparks, "Death")))));
             WorkflowManager.BeginTask("particle-sub-failure", "test");
             ParticleSkills.AfterWriteHookForTests = _ => throw new System.InvalidOperationException("injected");
-            var json = Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(Entry(smoke, "Birth"))));
+            var json = Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(Entry(smoke, "Birth"))));
             ParticleSkills.AfterWriteHookForTests = null;
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("INTERNAL"), json.ToString(Formatting.None));
             Assert.That(Children(parent), Is.EqualTo(new[] { sparks }));
@@ -256,7 +256,7 @@ namespace UnitySkills.Tests.Core
                 new JObject { ["entityId"] = Id(rocket.gameObject), ["subEmittersJson"] = new JArray(Entry(explosion, "Death")) },
                 new JObject { ["entityId"] = Id(explosion.gameObject), ["subEmittersJson"] = new JArray(Entry(sparks, "Death")) }
             };
-            var json = Json(ParticleSkills.ParticleSetSubEmittersBatch(items.ToString(Formatting.None)));
+            var json = Json(ParticleSkills.Particle(action: "set_sub_emitters", items: items.ToString(Formatting.None)));
             Assert.That(json["success"]?.Value<bool>(), Is.True, json.ToString(Formatting.None));
             Assert.That(Children(rocket), Is.EqualTo(new[] { explosion }));
             Assert.That(Children(explosion), Is.EqualTo(new[] { sparks }));
@@ -273,18 +273,18 @@ namespace UnitySkills.Tests.Core
                 new JObject { ["entityId"] = Id(pong.gameObject), ["subEmittersJson"] = new JArray(Entry(ping, "Death")) }
             };
 
-            var dry = DryRun("particle_set_sub_emitters_batch", new JObject { ["items"] = items });
+            var dry = DryRun("particle", new JObject { ["action"] = "set_sub_emitters", ["items"] = items });
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             Assert.That(dry.ToString(Formatting.None), Does.Contain("closes a sub-emitter cycle"));
 
-            var json = Json(ParticleSkills.ParticleSetSubEmittersBatch(items.ToString(Formatting.None)));
+            var json = Json(ParticleSkills.Particle(action: "set_sub_emitters", items: items.ToString(Formatting.None)));
             Assert.That(json["success"]?.Value<bool>(), Is.False, json.ToString(Formatting.None));
             Assert.That(json.ToString(Formatting.None), Does.Contain("closes a sub-emitter cycle"));
             Assert.That(Children(ping), Is.Empty);
             Assert.That(Children(pong), Is.Empty);
 
             // Each item alone is fine: the cycle exists only in the graph the whole batch leaves behind.
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(ping.gameObject), subEmittersJson: List(Entry(pong, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(ping.gameObject), subEmittersJson: List(Entry(pong, "Death")))));
         }
 
         // ---------- dryRun ----------
@@ -295,8 +295,9 @@ namespace UnitySkills.Tests.Core
             var (parent, sparks, _) = MakeFamily("DrySub");
             int tasks = WorkflowManager.History.tasks.Count;
             int undoGroup = Undo.GetCurrentGroup();
-            var dry = DryRun("particle_set_sub_emitters", new JObject
+            var dry = DryRun("particle", new JObject
             {
+                ["action"] = "set_sub_emitters",
                 ["entityId"] = Id(parent.gameObject),
                 ["subEmittersJson"] = new JArray(Entry(sparks, "Death"))
             });
@@ -308,11 +309,11 @@ namespace UnitySkills.Tests.Core
             Assert.That(Undo.GetCurrentGroup(), Is.EqualTo(undoGroup), "dryRun opened an Undo group.");
             Assert.That(WorkflowManager.History.tasks.Count, Is.EqualTo(tasks), "dryRun recorded a workflow task.");
 
-            var selfArgs = new JObject { ["entityId"] = Id(parent.gameObject), ["subEmittersJson"] = new JArray(Entry(parent, "Birth")) };
-            var drySelf = DryRun("particle_set_sub_emitters", selfArgs);
+            var selfArgs = new JObject { ["action"] = "set_sub_emitters", ["entityId"] = Id(parent.gameObject), ["subEmittersJson"] = new JArray(Entry(parent, "Birth")) };
+            var drySelf = DryRun("particle", selfArgs);
             Assert.That(drySelf["valid"]?.Value<bool>(), Is.False);
             Assert.That(SemanticFields(drySelf), Does.Contain("subEmittersJson[0].system"), drySelf.ToString(Formatting.None));
-            Assert.That(Execute("particle_set_sub_emitters", selfArgs)["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"));
+            Assert.That(Execute("particle", selfArgs)["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"));
         }
 
         [Test]
@@ -321,10 +322,11 @@ namespace UnitySkills.Tests.Core
             var parent = MakeSystem("PendingParent");
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                var create = DryRun("particle_create", new JObject { ["name"] = "PendingSparks", ["parentEntityId"] = Id(parent.gameObject) });
+                var create = DryRun("particle", new JObject { ["action"] = "create", ["name"] = "PendingSparks", ["parentEntityId"] = Id(parent.gameObject) });
                 Assert.That(create["valid"]?.Value<bool>(), Is.True, create.ToString(Formatting.None));
-                var set = DryRun("particle_set_sub_emitters", new JObject
+                var set = DryRun("particle", new JObject
                 {
+                    ["action"] = "set_sub_emitters",
                     ["entityId"] = Id(parent.gameObject),
                     ["subEmittersJson"] = new JArray(new JObject { ["system"] = new JObject { ["path"] = "PendingParent/PendingSparks" }, ["type"] = "Death" })
                 });
@@ -341,9 +343,9 @@ namespace UnitySkills.Tests.Core
         {
             var (parent, sparks, smoke) = MakeFamily("UndoSub");
             var target = Id(parent.gameObject);
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: target, subEmittersJson: List(Entry(sparks, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target, subEmittersJson: List(Entry(sparks, "Death")))));
             Undo.IncrementCurrentGroup();
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: target, subEmittersJson: List(Entry(smoke, "Birth"), Entry(sparks, "Collision")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: target, subEmittersJson: List(Entry(smoke, "Birth"), Entry(sparks, "Collision")))));
             Undo.IncrementCurrentGroup();
 
             Undo.PerformUndo();
@@ -358,7 +360,7 @@ namespace UnitySkills.Tests.Core
         {
             var (parent, sparks, smoke) = MakeFamily("TaskSub");
             WorkflowManager.BeginTask("particle-sub", "test");
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(
                 Entry(sparks, "Death", new[] { "InheritColor" }), Entry(smoke, "Birth")))));
             WorkflowManager.EndTask();
             var taskId = WorkflowManager.History.tasks.Last().id;
@@ -378,11 +380,11 @@ namespace UnitySkills.Tests.Core
         {
             var (parent, sparks, smoke) = MakeFamily("SavedSub");
             EnsureAssetRoot();
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(Entry(sparks, "Death")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(Entry(sparks, "Death")))));
             Assert.That(EditorSceneManager.SaveScene(parent.gameObject.scene, ScenePath), Is.True);
 
             WorkflowManager.BeginTask("particle-sub-persistent", "test");
-            AssertSuccess(Json(ParticleSkills.ParticleSetSubEmitters(entityId: Id(parent.gameObject), subEmittersJson: List(Entry(smoke, "Birth")))));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_sub_emitters", entityId: Id(parent.gameObject), subEmittersJson: List(Entry(smoke, "Birth")))));
             WorkflowManager.EndTask();
             var taskId = WorkflowManager.History.tasks.Last().id;
             Assert.That(EditorSceneManager.SaveScene(parent.gameObject.scene), Is.True);

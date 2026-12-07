@@ -6,7 +6,7 @@ type: reference
 
 # DOTween Shortcuts Cheat Sheet
 
-Sub-doc of [dotween-design](./MODULE.md). Shortcut extensions live across multiple files: `DOTween/ShortcutExtensions.cs` (core) plus Modules (`DOTweenModuleUI.cs`, `DOTweenModulePhysics.cs`, etc.).
+Sub-doc of [dotween-design](MODULE.md). Shortcut extensions live across multiple files: `DOTween/ShortcutExtensions.cs` (core) plus Modules (`DOTweenModuleUI.cs`, `DOTweenModulePhysics.cs`, etc.).
 
 All shortcuts follow this pattern:
 1. Return `Tweener` or `TweenerCore<...>` with `target` pre-set (for `DOTween.Kill(target)` to work).
@@ -292,4 +292,4 @@ Rounds intermediate values to integers — good for pixel-art UI where sub-pixel
 - [ ] `DOTween.To(...)` for custom props explicitly sets target via `.SetTarget(...)` for later Kill operations.
 - [ ] Rigidbody targets use physics shortcuts (`rb.DOMove`), not `transform.DOMove`.
 
-See [PITFALLS.md](./PITFALLS.md) for shortcut-specific bugs.
+See [PITFALLS.md](PITFALLS.md) for shortcut-specific bugs.

@@ -18,7 +18,7 @@ namespace UnitySkills
             {
                 var args = validation.Args;
                 object preview;
-                if (name == "editor_run_scenario")
+                if (name == "play_scenario:run")
                     preview = RuntimeScenarioService.Preview(args.Value<string>("steps"), args.Value<string>("executionMode") ?? "play", args.Value<int?>("timeoutSeconds") ?? 60);
                 else if (name.EndsWith("_batch", StringComparison.Ordinal))
                 {
@@ -52,6 +52,12 @@ namespace UnitySkills
         static partial void RegisterComponentPlanners();
         static partial void RegisterMaterialPlanners();
         static partial void RegisterPrefabPlanners();
+        static partial void RegisterAssetPlanners();
+        static partial void RegisterScriptPlanners();
+        static partial void RegisterRenderingPlanners();
+        static partial void RegisterScenePlanners();
+        static partial void RegisterSceneWorldPlanners();
+        static partial void RegisterParticlePlanners();
 
         private static void EnsurePlannersInitialized()
         {
@@ -62,6 +68,16 @@ namespace UnitySkills
             RegisterComponentPlanners();
             RegisterMaterialPlanners();
             RegisterPrefabPlanners();
+            RegisterAssetPlanners();
+            RegisterScriptPlanners();
+            RegisterRenderingPlanners();
+            RegisterScenePlanners();
+            RegisterSceneWorldPlanners();
+            RegisterParticlePlanners();
+            RegisterPlanner("workflow", "restore", AnalyzeWorkflowRestore);
+            RegisterPlanner("workflow", "undo_task", AnalyzeWorkflowUndoTask);
+            RegisterPlanner("workflow", "redo_task", AnalyzeWorkflowRedoTask);
+            RegisterPlanner("workflow", "session_undo", AnalyzeWorkflowSessionUndo);
         }
 
         private static void ApplySemanticPlanner(
@@ -80,103 +96,8 @@ namespace UnitySkills
             {
                 registeredHandler(validation, plan);
             }
-            else
-            {
-                if (SkillsHttpServer.IsRuntimeInvocationSkill(permissionKey) ||
-                    SkillsHttpServer.IsRuntimeInvocationSkill(skill.Name))
-                    AnalyzeRuntimeExecution(permissionKey, validation, plan);
-
-                if (ParticleSkills.HasPlanner(permissionKey) || ParticleSkills.HasPlanner(skill.Name))
-                    AnalyzeParticleSkill(skill, validation, plan);
-
-                switch (skill.Name)
-                {
-                    case "camera_set_properties":
-                        AnalyzeEnumSetterParameter<CameraClearFlags>(validation, "clearFlags");
-                        break;
-                    case "light_set_properties":
-                        AnalyzeEnumSetterParameter<LightShadows>(validation, "shadows");
-                        break;
-                    case "light_create":
-                        AnalyzeRequiredEnumParameter<LightType>(validation, "lightType");
-                        AnalyzeRequiredEnumParameter<LightShadows>(validation, "shadows");
-                        break;
-                    case "light_set_enabled_batch":
-                        AnalyzeLightSetEnabledBatch(validation);
-                        break;
-                    case "asset_import":
-                        AnalyzeAssetImport(validation, plan);
-                        break;
-                    case "asset_import_batch":
-                        AnalyzeAssetImportBatch(validation, plan);
-                        break;
-                    case "asset_delete":
-                        AnalyzeAssetDelete(validation, plan);
-                        break;
-                    case "asset_delete_batch":
-                        AnalyzeAssetDeleteBatch(validation, plan);
-                        break;
-                    case "asset_move":
-                        AnalyzeAssetMove(validation, plan);
-                        break;
-                    case "asset_move_batch":
-                        AnalyzeAssetMoveBatch(validation, plan);
-                        break;
-                    case "scene_create":
-                        AnalyzeSceneCreate(validation, plan);
-                        break;
-                    case "scene_save":
-                        AnalyzeSceneSave(validation, plan);
-                        break;
-                    case "scene_load":
-                        AnalyzeSceneLoad(validation, plan);
-                        break;
-                    case "script_create":
-                        AnalyzeScriptCreate(validation, plan);
-                        break;
-                    case "workflow_restore":
-                        AnalyzeWorkflowRestore(validation, plan);
-                        break;
-                    case "workflow_undo_task":
-                        AnalyzeWorkflowUndoTask(validation, plan);
-                        break;
-                    case "workflow_redo_task":
-                        AnalyzeWorkflowRedoTask(validation, plan);
-                        break;
-                    case "workflow_session_undo":
-                        AnalyzeWorkflowSessionUndo(validation, plan);
-                        break;
-                    case "timeline_add_audio_track":
-                    case "timeline_add_animation_track":
-                    case "timeline_add_activation_track":
-                    case "timeline_add_control_track":
-                    case "timeline_add_signal_track":
-                    case "timeline_remove_track":
-                    case "timeline_list_tracks":
-                    case "timeline_add_clip":
-                    case "timeline_set_duration":
-                    case "timeline_play":
-                    case "timeline_set_binding":
-                        AnalyzeTimelineSceneLocatorSkill(skill.Name, validation);
-                        break;
-                    case "smart_scene_layout":
-                    case "smart_align_to_ground":
-                    case "smart_snap_to_grid":
-                    case "smart_randomize_transform":
-                    case "smart_replace_objects":
-                        AnalyzeRequiresEditorSelection(validation, minimumCount: 1, requireRectTransform: false);
-                        break;
-                    case "smart_distribute":
-                        AnalyzeRequiresEditorSelection(validation, minimumCount: 3, requireRectTransform: false);
-                        break;
-                    case "ui_align_selected":
-                        AnalyzeRequiresEditorSelection(validation, minimumCount: 2, requireRectTransform: true);
-                        break;
-                    case "ui_distribute_selected":
-                        AnalyzeRequiresEditorSelection(validation, minimumCount: 3, requireRectTransform: true);
-                        break;
-                }
-            }
+            else if (SkillsHttpServer.IsRuntimeInvocationSkill(permissionKey))
+                AnalyzeRuntimeExecution(permissionKey, validation, plan);
 
             // Must go last, not first: the per-skill analyzers above name the parameter that genuinely can't be resolved,
             // and this generic check actively yields when one of them already covers the same target (see TokenAlreadyReported).

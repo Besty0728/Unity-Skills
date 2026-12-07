@@ -1,6 +1,6 @@
 # HybridCLR × YooAsset workflow
 
-HybridCLR produces the DLLs and YooAsset ships them. The staging step in between is `hybridclr_copy_hotupdate_dlls`, which renames `.dll` to `.bytes` so Unity imports them as `TextAsset` (a bare `.dll` under `Assets/` would be treated as a managed plugin).
+HybridCLR produces the DLLs and YooAsset ships them. The staging step in between is `hybridclr:copy_hotupdate_dlls`, which renames `.dll` to `.bytes` so Unity imports them as `TextAsset` (a bare `.dll` under `Assets/` would be treated as a managed plugin).
 
 Each call below is `POST /skill/<name>?expectProject=<project>`; shown with `u=http://localhost:<port>/skill` and `p=expectProject=<project>`.
 
@@ -8,15 +8,15 @@ Each call below is `POST /skill/<name>?expectProject=<project>`; shown with `u=h
 
 ```bash
 u=http://localhost:<port>/skill; p="expectProject=<project>"
-curl -s "$u/hybridclr_settings_set?$p" -d '{"enable":true,"hotUpdateAssemblyDefinitions":["Assets/HotUpdate/HotUpdate.asmdef"]}'
-curl -s "$u/hybridclr_validate_setup?$p" -d '{}'          # fix every `errors` entry before continuing
-curl -s "$u/hybridclr_generate_all?$p" -d '{}'            # minutes; domain reload follows
-curl -s "$u/hybridclr_aot_generic_refs?$p" -d '{}'
+curl -s "$u/hybridclr?$p" -d '{"action":"settings_set","enable":true,"hotUpdateAssemblyDefinitions":["Assets/HotUpdate/HotUpdate.asmdef"]}'
+curl -s "$u/hybridclr?$p" -d '{"action":"validate_setup"}'          # fix every `errors` entry before continuing
+curl -s "$u/hybridclr?$p" -d '{"action":"generate_all"}'            # minutes; domain reload follows
+curl -s "$u/hybridclr?$p" -d '{"action":"aot_generic_refs"}'
 # 8.x only: copy the generated patchedAOTAssemblyList into the settings.
 # 9.x has no such setting: PatchedAOTAssemblyList itself drives
-# hybridclr_copy_hotupdate_dlls(includeAotAssemblies=true).
-curl -s "$u/hybridclr_settings_set?$p" -d '{"patchAOTAssemblies":["<from aot_generic_refs>"]}'   # 8.x only
-# then build the player normally (build_player / unity-cli)
+# hybridclr:copy_hotupdate_dlls(includeAotAssemblies=true).
+curl -s "$u/hybridclr?$p" -d '{"action":"settings_set","patchAOTAssemblies":["<from aot_generic_refs>"]}'   # 8.x only
+# then build the player normally (project:project:build_player / unity-cli)
 ```
 
 ## Iterative hot-update loop
@@ -25,9 +25,9 @@ Run this whenever hot-update C# changes. No `generate_all`, no player rebuild.
 
 1. Edit the hot-update C# (`script_*` skills). It must live in an assembly listed in `hotUpdateAssemblyDefinitions`.
 2. Compile and verify:
-   `curl -s "$u/hybridclr_compile_dlls?$p" -d '{"buildTarget":"Android"}'`, then `hybridclr_get_hotupdate_dlls` with the same `buildTarget`; `missing` must be empty.
+   `curl -s "$u/hybridclr?$p" -d '{"action":"compile_dll","buildTarget":"Android"}'`, then `hybridclr:hotupdate_dlls` with the same `buildTarget`; `missing` must be empty.
 3. Stage into the YooAsset collector directory:
-   `curl -s "$u/hybridclr_copy_hotupdate_dlls?$p" -d '{"destination":"Assets/HotUpdateDlls","buildTarget":"Android","extension":".bytes","includeAotAssemblies":true,"clearDestination":true}'`
+   `curl -s "$u/hybridclr?$p" -d '{"action":"copy_hotupdate_dlls","destination":"Assets/HotUpdateDlls","buildTarget":"Android","extension":".bytes","includeAotAssemblies":true,"clearDestination":true}'`
 4. Pack with the [yooasset](../../yooasset/MODULE.md) module. Add the collector once, then rebuild bundles on each change.
 
 ## Where the boundary sits

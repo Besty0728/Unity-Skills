@@ -70,10 +70,10 @@ namespace UnitySkills.Tests.Core
                 AssetDatabase.ImportAsset($"{PaginationAssetPrefix}{i}.txt");
             }
 
-            var full = JObject.Parse(SkillRouter.Execute("asset_find",
-                "{\"searchFilter\":\"UnitySkillsPaginationProbe\",\"limit\":10,\"verbose\":false}"));
-            var page = JObject.Parse(SkillRouter.Execute("asset_find",
-                "{\"searchFilter\":\"UnitySkillsPaginationProbe\",\"limit\":10,\"pageOffset\":1,\"pageLimit\":1,\"verbose\":false}"));
+            var full = JObject.Parse(SkillRouter.Execute("asset",
+                "{\"action\":\"find\",\"searchFilter\":\"UnitySkillsPaginationProbe\",\"limit\":10,\"verbose\":false}"));
+            var page = JObject.Parse(SkillRouter.Execute("asset",
+                "{\"action\":\"find\",\"searchFilter\":\"UnitySkillsPaginationProbe\",\"limit\":10,\"pageOffset\":1,\"pageLimit\":1,\"verbose\":false}"));
 
             Assert.That(page["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(page["result"]?["count"]?.Value<int>(), Is.EqualTo(3));
@@ -95,8 +95,8 @@ namespace UnitySkills.Tests.Core
             {
                 SkillRouter.SummaryAutoTruncate = false;
 
-                var response = JObject.Parse(SkillRouter.Execute("asset_find",
-                    "{\"searchFilter\":\"\",\"limit\":15,\"verbose\":false}"));
+                var response = JObject.Parse(SkillRouter.Execute("asset",
+                    "{\"action\":\"find\",\"searchFilter\":\"\",\"limit\":15,\"verbose\":false}"));
 
                 Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
                 Assert.That(response["result"]?["assets"], Has.Count.EqualTo(15),
@@ -120,8 +120,8 @@ namespace UnitySkills.Tests.Core
                 SkillRouter.SummaryAutoTruncate = true;
                 SkillRouter.SummaryPageSize = 5;
 
-                var response = JObject.Parse(SkillRouter.Execute("asset_find",
-                    "{\"searchFilter\":\"\",\"limit\":15,\"verbose\":false}"));
+                var response = JObject.Parse(SkillRouter.Execute("asset",
+                    "{\"action\":\"find\",\"searchFilter\":\"\",\"limit\":15,\"verbose\":false}"));
 
                 Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
                 Assert.That(response["result"]?["isTruncated"]?.Value<bool>(), Is.True);
@@ -150,8 +150,8 @@ namespace UnitySkills.Tests.Core
                 SkillRouter.SummaryAutoTruncate = true;
                 SkillRouter.SummaryPageSize = 5;
 
-                var response = JObject.Parse(SkillRouter.Execute("asset_find",
-                    "{\"searchFilter\":\"\",\"limit\":7,\"verbose\":false}"));
+                var response = JObject.Parse(SkillRouter.Execute("asset",
+                    "{\"action\":\"find\",\"searchFilter\":\"\",\"limit\":7,\"verbose\":false}"));
 
                 Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
                 Assert.That(response["result"]?["isTruncated"]?.Value<bool>(), Is.True);
@@ -177,8 +177,8 @@ namespace UnitySkills.Tests.Core
                 SkillRouter.SummaryAutoTruncate = true;
                 SkillRouter.SummaryPageSize = 20;
 
-                var response = JObject.Parse(SkillRouter.Execute("asset_find",
-                    "{\"searchFilter\":\"\",\"limit\":12,\"verbose\":false}"));
+                var response = JObject.Parse(SkillRouter.Execute("asset",
+                    "{\"action\":\"find\",\"searchFilter\":\"\",\"limit\":12,\"verbose\":false}"));
 
                 Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
                 Assert.That(response["result"]?["assets"], Has.Count.EqualTo(12));
@@ -196,7 +196,7 @@ namespace UnitySkills.Tests.Core
         {
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Approval;
 
-            string response = SkillRouter.Execute("scene_get_info", "{}");
+            string response = SkillRouter.Execute("scene", "{\"action\":\"get_info\"}");
             var json = JObject.Parse(response);
 
             Assert.That(json["status"]?.ToString(), Is.EqualTo("success"));
@@ -208,7 +208,7 @@ namespace UnitySkills.Tests.Core
         {
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
 
-            string response = SkillRouter.Execute("scene_get_info", "{\"bogusParam\":1}");
+            string response = SkillRouter.Execute("scene", "{\"action\":\"get_info\",\"bogusParam\":1}");
             var json = JObject.Parse(response);
 
             Assert.That(json["status"]?.ToString(), Is.EqualTo("error"));
@@ -238,14 +238,15 @@ namespace UnitySkills.Tests.Core
         {
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
 
-            var json = JObject.Parse(SkillRouter.Execute("asset_create_folder_batch",
-                "{\"items\":[{\"folderPath\":\"Assets\"}]}"));
+            var json = JObject.Parse(SkillRouter.Execute("asset",
+                "{\"action\":\"create_folder\",\"items\":[{\"folderPath\":\"Assets\"}]}"));
 
             Assert.That(json["status"]?.ToString(), Is.EqualTo("error"));
             Assert.That(json["error"]?.ToString(), Is.Not.Empty);
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"));
             Assert.That(json["retryStrategy"]?.ToString(), Is.EqualTo(SkillErrorResponse.RetryFixAndRetry));
-            Assert.That(json["suggestedFixes"], Has.Count.GreaterThan(0));
+            Assert.That(json["suggestedFixes"], Has.Count.GreaterThan(0), json.ToString());
+            Assert.That(json["suggestedFixes"]?[0]?["reason"]?.ToString(), Does.Contain("different name/path"));
         }
     }
 }

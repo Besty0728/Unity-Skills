@@ -53,9 +53,9 @@ namespace UnitySkills.Tests.Core
         [TestCase("2026-11-06T14:07:50+08:00")]
         public void ValidateParameters_PassesAnIsoStringToAStringParameterUnchanged(string value)
         {
-            Assert.That(SkillRouter.TryGetSkill("console_get_logs", out var skill), Is.True);
+            Assert.That(SkillRouter.TryGetSkill("console", out var skill), Is.True);
 
-            var validation = SkillRouter.ValidateParameters(skill, new JObject { ["fromUtc"] = value }.ToString(Formatting.None));
+            var validation = SkillRouter.ValidateParameters(skill, new JObject { ["action"] = "get_logs", ["fromUtc"] = value }.ToString(Formatting.None));
 
             Assert.That(validation.TypeErrors, Is.Empty);
             int index = Array.FindIndex(skill.Parameters, p => p.Name == "fromUtc");
@@ -65,7 +65,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Execute_ConsoleGetLogs_AcceptsIsoUtcBounds()
         {
-            var response = ParseExact(SkillRouter.Execute("console_get_logs", WindowArgs().ToString(Formatting.None)));
+            var response = ParseExact(SkillRouter.Execute("console", WindowArgs().ToString(Formatting.None)));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             var logs = (JArray)response["result"]["logs"];
@@ -79,7 +79,7 @@ namespace UnitySkills.Tests.Core
         {
             var body = new JObject
             {
-                ["steps"] = new JArray { new JObject { ["skill"] = "console_get_logs", ["args"] = WindowArgs() } },
+                ["steps"] = new JArray { new JObject { ["skill"] = "console", ["args"] = WindowArgs() } },
             }.ToString(Formatting.None);
 
             var (statusCode, responseJson) = ProcessRequest("POST", "/skills/batch", "", body);
@@ -93,7 +93,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void BatchStepResult_KeepsAnIsoStringAsAString()
         {
-            var steps = new JArray { new JObject { ["skill"] = "console_get_logs", ["args"] = WindowArgs() } };
+            var steps = new JArray { new JObject { ["skill"] = "console", ["args"] = WindowArgs() } };
 
             var response = SkillsHttpServer.ExecuteBatchCore(steps, null, continueOnError: false,
                 dryRun: false, transactional: false, agentId: "tests");
@@ -127,6 +127,7 @@ namespace UnitySkills.Tests.Core
 
         private static JObject WindowArgs() => new JObject
         {
+            ["action"] = "get_logs",
             ["fromUtc"] = From,
             ["toUtc"] = To,
             ["filter"] = Probe,

@@ -59,7 +59,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WcUser"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wcUser")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcUser")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcUser"), ("posX", 5f)));
                 UserEdit("WcUser", 9f);
 
@@ -83,7 +83,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WcKeep"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wcKeep")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcKeep")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcKeep"), ("posX", 5f)));
                 UserEdit("WcKeep", 9f);
 
@@ -103,7 +103,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WcOverwrite"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wcOverwrite")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcOverwrite")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcOverwrite"), ("posX", 5f)));
                 UserEdit("WcOverwrite", 9f);
 
@@ -121,7 +121,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WcB"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wcB")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcB")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcB"), ("posX", 5f)));
             }
             using (SkillsAuditLog.BeginRequestContext(-1, AgentB, true))
@@ -147,7 +147,7 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "wcCreated")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcCreated")));
                 Call("gameobject", Args(("action", "create"), ("name", "WcCreated"), ("x", 0f)));
                 WorkflowManager.EndTask();
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcCreated"), ("posX", 5f)));
@@ -169,7 +169,7 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "wcCreatedOver")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcCreatedOver")));
                 Call("gameobject", Args(("action", "create"), ("name", "WcCreatedOver"), ("x", 0f)));
                 WorkflowManager.EndTask();
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcCreatedOver"), ("posX", 5f)));
@@ -234,8 +234,8 @@ namespace UnitySkills.Tests.Core
             string lampId;
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "wcLampChild")));
-                var lamp = Call("light_create", Args(("name", "WcLampParent"), ("lightType", "Point")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcLampChild")));
+                var lamp = Call("light", Args(("action", "create"), ("name", "WcLampParent"), ("lightType", "Point")));
                 Assert.That(lamp.Value<string>("error"), Is.Null, lamp.ToString());
                 WorkflowManager.EndTask();
                 lampId = lamp.Value<JObject>("result").Value<string>("entityId");
@@ -277,15 +277,15 @@ namespace UnitySkills.Tests.Core
             string lightId;
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", checkpoint)));
-                var created = Call("light_create", Args(("name", name), ("lightType", "Point")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", checkpoint)));
+                var created = Call("light", Args(("action", "create"), ("name", name), ("lightType", "Point")));
                 Assert.That(created.Value<string>("error"), Is.Null, created.ToString());
                 WorkflowManager.EndTask();
                 lightId = created.Value<JObject>("result").Value<string>("entityId");
             }
             using (SkillsAuditLog.BeginRequestContext(-1, AgentB, true))
             {
-                var changed = Call("light_set_properties", Args(("entityId", lightId), ("intensity", 3f)));
+                var changed = Call("light", Args(("action", "configure"), ("entityId", lightId), ("intensity", 3f)));
                 Assert.That(changed.Value<string>("error"), Is.Null, changed.ToString());
             }
         }
@@ -296,7 +296,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WcFree"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wcFree")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcFree")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcFree"), ("posX", 5f)));
 
                 var restored = RestoreOk("wcFree");
@@ -318,7 +318,7 @@ namespace UnitySkills.Tests.Core
                 middle = WorkflowManager.History.tasks.Last().DisplayId;
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcMid"), ("posX", 2f)));
 
-                var refused = Call("workflow_undo_task", Args(("taskId", middle)));
+                var refused = Call("workflow", Args(("action", "undo_task"), ("taskId", middle)));
 
                 Assert.That(refused.Value<string>("errorCode"), Is.EqualTo(SkillErrorCode.WorkflowConflict.ToWireString()), refused.ToString());
                 var conflicts = refused.Value<JArray>("conflicts");
@@ -336,7 +336,7 @@ namespace UnitySkills.Tests.Core
             JObject restored;
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "wcMat")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcMat")));
                 Call("material", Args(("action", "create"), ("name", "ConflictMat"), ("savePath", matPath)));
                 // The import of the file the task wrote is in the journal, but the file still has the fingerprint the task recorded.
                 EditorChangeTrackerService.ResetRestWindowForTests();
@@ -363,7 +363,7 @@ namespace UnitySkills.Tests.Core
                 using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
                 {
                     Call("gameobject", Args(("action", "create"), ("name", "WcPart"), ("x", 0f)));
-                    Call("workflow_checkpoint", Args(("label", "wcPart")));
+                    Call("workflow", Args(("action", "checkpoint"), ("label", "wcPart")));
                     Call("gameobject", Args(("action", "set_transform"), ("name", "WcPart"), ("posX", 3f)));
                 }
                 EditorChangeTrackerService.ResetRestWindowForTests();
@@ -393,7 +393,7 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "wcBad")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcBad")));
                 var response = RestoreRaw("wcBad", "maybe");
                 Assert.That(response.Value<string>("errorCode"), Is.EqualTo(SkillErrorCode.SemanticInvalid.ToWireString()), response.ToString());
             }
@@ -406,7 +406,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WcMixed"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wcMixed")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcMixed")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcMixed"), ("posX", 5f)));
             }
 
@@ -440,7 +440,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WcTrace"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wcTrace")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wcTrace")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WcTrace"), ("posX", 5f)));
             }
 
@@ -472,7 +472,7 @@ namespace UnitySkills.Tests.Core
 
         // The whole response, refusals included.
         private static JObject RestoreRaw(string to, string conflicts = null) =>
-            Call("workflow_restore", Args(("to", to), ("conflicts", conflicts)));
+            Call("workflow", Args(("action", "restore"), ("to", to), ("conflicts", conflicts)));
 
         // The success result of a restore, failing the test when the call was refused.
         private static JObject RestoreOk(string to, string conflicts = null)

@@ -1,101 +1,49 @@
-# Decal Skills
+# Unity Decal Skills
 
-URP Decal Projector creation and configuration. URP only: the HDRP decal APIs are not covered here. Parameters come from the schema (`GET /skills/schema?category=Decal&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+Create, inspect, configure, and delete URP `DecalProjector` GameObjects and ensure the URP `DecalRendererFeature` is active via the unified `decal` skill. URP only (HDRP decal APIs are not covered here). Fetch full action schemas with `GET /skills/schema?names=decal&wire=v2` (or narrow with `&action=configure`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
-- Adding decals in URP
-- Configuring a Decal Projector
-- Enabling the Decal Renderer Feature
+- Ensuring the active URP renderer has a `DecalRendererFeature` enabled
+- Creating or batch-creating URP `DecalProjector` GameObjects
+- Inspecting or updating decal material, projection volume (`size`/`pivot`), fade ranges, UVs, `scaleMode`, or `renderingLayerMask`
+- Listing or deleting scene decal projectors
 
 ## Rules
-- Call `decal_ensure_renderer_feature` before assuming the current URP renderer is decal-ready; it returns `alreadyExists: true` when the feature is present, so it is safe to repeat.
-- Use `decal_get_info` or `decal_find_all` to read the real projector state before editing.
-- `decal_set_properties` applies only the fields you pass; any invalid value rejects the whole call before anything is written.
-- When URP is not installed, every skill returns a stub `{ error: "Universal Render Pipeline package … is not installed." }` (`RenderPipelineSkillsCommon.NoURP()`). It is a diagnostic payload, not a permission denial.
-- For renderer feature management in general, use the `urp` module.
+- **URP dependency**: Requires `com.unity.render-pipelines.universal`. When URP is absent every action returns `{ error: "Universal Render Pipeline package ... is not installed." }` (a diagnostic payload, not a permission denial).
+- **Ensure renderer feature first**: Call `decal(action="configure", ensureRendererFeature=true)` before assuming decals will render in URP; it is idempotent and returns `alreadyExists: true` when already present. General URP renderer feature management belongs to `graphics(action="urp_feature")` in [graphics](../graphics/MODULE.md).
+- **Atomic field validation**: `configure` updates only the fields you supply, and rejects the entire call before writing anything if any value is invalid (for example an undeclared numeric `scaleMode` such as `"99"`).
+- **URP 14 vs URP 17 `renderingLayerMask`**: Handled transparently across both URP 14 (`m_DecalLayerMask` / `uint`) and URP 17 (`RenderingLayerMask` struct).
+- **Batch via `items`**: `create`, `configure`, and `delete` accept an `items` JSON array string.
+- **Operating mode**: `get_info` is read-only (`SemiAuto`). `create` and `configure` are `FullAuto`. `delete` carries `Operation.Delete` / `high` risk (`NeverInSemi`).
 
 ## Pitfalls
-- `decal_get_info` and `decal_set_properties` need at least one locator (`name`, `entityId`, `instanceId` or `path`); an empty call is refused rather than reported as "not found".
-- `decal_set_properties_batch` expects `items` as a JSON array string.
+- **Locator rules**: `configure` (without `ensureRendererFeature=true`) and `delete` require at least one locator (`name`, `entityId`, `instanceId`, or `path`); an empty call is refused up front. Prefer `entityId` when known (required on Unity 6000.4+).
+- **`get_info` single vs find-all**: Supply a locator to inspect one `DecalProjector`; omit all locators or pass `findAll=true` (with optional `limit`, default 50) to list all `DecalProjector`s in the scene.
+- **`scaleMode` values**: Only declared `DecalScaleMode` enum names (`ScaleInvariant`, `InheritFromHierarchy`) are accepted; bare numbers are rejected.
 
-## Skills
+### decal
 
-### `decal_create`
-Create a Decal Projector.
+Unified URP Decal Projector skill (`action` selects the operation).
 
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `name` | string | No | "Decal Projector" | Name of the new GameObject |
-| `materialPath` | string | No | null | Decal material asset path; left unassigned when omitted |
-| `x` | float | No | 0 | World position X |
-| `y` | float | No | 0 | World position Y |
-| `z` | float | No | 0 | World position Z |
+## Actions Overview
 
-### `decal_get_info`
-Inspect a Decal Projector.
+| Action | Mode | Batch `items` | Purpose |
+|---|---|---|---|
+| `create` | FullAuto | Yes | Create `DecalProjector` GameObject(s) (`name?`, `materialPath?`, `x?`, `y?`, `z?`) |
+| `get_info` | SemiAuto (RO) | No | Inspect one projector (`name\|entityId\|instanceId\|path`) or list all in scene (`findAll=true` or omit locator, `limit?`) |
+| `configure` | FullAuto | Yes | Update projector properties (`materialPath?`, `drawDistance?`, `fadeScale?`, `fadeFactor?`, `startAngleFade?`, `endAngleFade?`, `uvScale?`, `uvBias?`, `size?`, `pivot?`, `renderingLayerMask?`, `scaleMode?`) and/or ensure `DecalRendererFeature` (`ensureRendererFeature=true`, `assetPath?`, `rendererIndex?`, `rendererDataPath?`) |
+| `delete` | NeverInSemi | Yes | Delete `DecalProjector` GameObject(s) with workflow rollback (`name\|entityId\|instanceId\|path`) |
 
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `name` | string | No* | null | GameObject name |
-| `entityId` | string | No* | null | GameObject entity ID (preferred; the only id on Unity 6000.4+) |
-| `instanceId` | int | No* | 0 | GameObject instance ID |
-| `path` | string | No* | null | GameObject hierarchy path |
+#### Vector string formats (`action="configure"`)
+- `uvScale`, `uvBias`: `"x,y"`
+- `size`, `pivot`: `"x,y,z"`
 
-\* Supply at least one locator — an empty call is refused up front rather than reported as "not found".
+## Common Errors
 
-### `decal_set_properties`
-Modify Decal Projector properties. Every property below is applied only when supplied, so a call changes exactly the fields you name; any invalid value rejects the whole call before anything is written.
+| Error | Trigger and fix |
+|---|---|
+| `TARGET_NOT_FOUND` | Missing GameObject, `DecalProjector` component, material asset, or URP renderer. Inspect via `decal(action="get_info", findAll=true)`. |
+| `MISSING_PARAM` | Missing `action` or target locator on `configure`/`delete`. Query `GET /skills/schema?names=decal&action=<act>&wire=v2`. |
+| `SEMANTIC_INVALID` | Undeclared `scaleMode`, malformed vector string, invalid `rendererDataPath`, or missing `com.unity.render-pipelines.universal`. |
 
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `name` | string | No* | null | GameObject name |
-| `entityId` | string | No* | null | GameObject entity ID (preferred; the only id on Unity 6000.4+) |
-| `instanceId` | int | No* | 0 | GameObject instance ID |
-| `path` | string | No* | null | GameObject hierarchy path |
-| `materialPath` | string | No | null | Decal material asset path |
-| `drawDistance` | float | No | null | Max distance at which the decal is drawn |
-| `fadeScale` | float | No | null | Fraction of `drawDistance` at which fading starts |
-| `fadeFactor` | float | No | null | Overall opacity multiplier |
-| `startAngleFade` | float | No | null | Angle (degrees) where angle-based fading begins |
-| `endAngleFade` | float | No | null | Angle (degrees) where angle-based fading completes |
-| `uvScale` | string | No | null | UV tiling as `"x,y"` |
-| `uvBias` | string | No | null | UV offset as `"x,y"` |
-| `size` | string | No | null | Projector box size as `"x,y,z"` |
-| `pivot` | string | No | null | Projector pivot offset as `"x,y,z"` |
-| `renderingLayerMask` | uint | No | null | Rendering layer mask bits |
-| `scaleMode` | string | No | null | `ScaleInvariant` or `InheritFromHierarchy` (other values, including bare numbers, are rejected) |
-
-### `decal_find_all`
-List Decal Projectors in the scene.
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `limit` | int | No | 50 | Max projectors returned |
-
-### `decal_delete`
-Delete a Decal Projector GameObject.
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `name` | string | No* | null | GameObject name |
-| `entityId` | string | No* | null | GameObject entity ID (preferred; the only id on Unity 6000.4+) |
-| `instanceId` | int | No* | 0 | GameObject instance ID |
-| `path` | string | No* | null | GameObject hierarchy path |
-
-### `decal_set_properties_batch`
-Batch-edit Decal Projectors.
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `items` | json string | Yes | - | JSON array of `{name, instanceId, path, entityId, materialPath, drawDistance, fadeScale, fadeFactor, startAngleFade, endAngleFade, uvScale, uvBias, size, pivot, renderingLayerMask, scaleMode}` — same per-item keys as `decal_set_properties` |
-
-### `decal_ensure_renderer_feature`
-Ensure the target URP renderer has a DecalRendererFeature.
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `assetPath` | string | No | null | URP asset path; the active URP asset is used when omitted |
-| `rendererIndex` | int | No | -1 | Renderer index within the URP asset; `-1` selects the asset's default renderer |
-| `rendererDataPath` | string | No | null | `UniversalRendererData` asset path — takes precedence over `rendererIndex`, and must belong to the resolved URP asset |
-
-Returns `alreadyExists: true` when the feature was already present, so the call is safe to repeat.
+Transport codes -> [error codes](../../references/protocol-error-codes.md).

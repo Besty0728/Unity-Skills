@@ -374,7 +374,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(invoke.ReadOnly, Is.False);
             Assert.That(invoke.SupportsBatchItems, Is.True);
 
-            Assert.That(SkillRouter.TryGetSkill("editor_run_scenario", out var scenario), Is.True);
+            Assert.That(SkillRouter.TryResolvePermissionKey("play_scenario:run", out _, out var scenario), Is.True);
             Assert.That(scenario.RiskLevel, Is.EqualTo("high"));
             Assert.That(scenario.ReadOnly, Is.False);
         }

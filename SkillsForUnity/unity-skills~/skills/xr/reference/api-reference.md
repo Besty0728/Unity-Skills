@@ -5,15 +5,15 @@ Detailed workflows, verified XRI property names, and event and property tables. 
 ## Workflow 1: XR Rig Setup
 
 ```
-curl -s "http://localhost:<port>/skill/xr_check_setup?expectProject=<project>" -d '{"verbose":true}'
-curl -s "http://localhost:<port>/skill/xr_setup_rig?expectProject=<project>" -d '{"name":"XR Origin","cameraYOffset":1.36}'
-curl -s "http://localhost:<port>/skill/xr_setup_event_system?expectProject=<project>" -d '{}'
-curl -s "http://localhost:<port>/skill/xr_add_ray_interactor?expectProject=<project>" -d '{"name":"Right Controller","maxDistance":30}'
-curl -s "http://localhost:<port>/skill/xr_add_direct_interactor?expectProject=<project>" -d '{"name":"Left Controller","radius":0.1}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"check","verbose":true}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_rig","name":"XR Origin","cameraYOffset":1.36}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_event_system"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_ray_interactor","name":"Right Controller","maxDistance":30}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_direct_interactor","name":"Left Controller","radius":0.1}'
 ```
 
 Checklist:
-- `xr_check_setup` returns zero blocking issues
+- `xr:check` returns zero blocking issues
 - one `XRInteractionManager`
 - one `XR Origin`
 - controllers have interactors
@@ -22,18 +22,18 @@ Checklist:
 ## Workflow 2: Grab Interaction
 
 ```
-curl -s "http://localhost:<port>/skill/xr_add_direct_interactor?expectProject=<project>" -d '{"name":"Left Controller","radius":0.1}'
-curl -s "http://localhost:<port>/skill/xr_add_grab_interactable?expectProject=<project>" -d '{"name":"MyCube","movementType":"VelocityTracking","throwOnDetach":true,"useGravity":true}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_direct_interactor","name":"Left Controller","radius":0.1}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_grab_interactable","name":"MyCube","movementType":"VelocityTracking","throwOnDetach":true,"useGravity":true}'
 ```
 
 ```
-curl -s "http://localhost:<port>/skill/xr_add_ray_interactor?expectProject=<project>" -d '{"name":"Right Controller","maxDistance":30,"lineType":"StraightLine"}'
-curl -s "http://localhost:<port>/skill/xr_add_grab_interactable?expectProject=<project>" -d '{"name":"DistantObject","movementType":"Instantaneous"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_ray_interactor","name":"Right Controller","maxDistance":30,"lineType":"StraightLine"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_grab_interactable","name":"DistantObject","movementType":"Instantaneous"}'
 ```
 
 ```
-curl -s "http://localhost:<port>/skill/xr_add_socket_interactor?expectProject=<project>" -d '{"name":"ItemSlot","showHoverMesh":true,"recycleDelay":1.0}'
-curl -s "http://localhost:<port>/skill/xr_add_grab_interactable?expectProject=<project>" -d '{"name":"KeyItem","movementType":"VelocityTracking"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_socket_interactor","name":"ItemSlot","showHoverMesh":true,"recycleDelay":1.0}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_grab_interactable","name":"KeyItem","movementType":"VelocityTracking"}'
 ```
 
 ### Movement Type Guide
@@ -47,15 +47,15 @@ curl -s "http://localhost:<port>/skill/xr_add_grab_interactable?expectProject=<p
 ### Attach Offset Example
 
 ```
-curl -s "http://localhost:<port>/skill/xr_add_grab_interactable?expectProject=<project>" -d '{"name":"Sword","movementType":"VelocityTracking","attachTransformOffset":"0,-0.3,0"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_grab_interactable","name":"Sword","movementType":"VelocityTracking","attachTransformOffset":"0,-0.3,0"}'
 ```
 
 ## Workflow 3: Teleportation
 
 ```
-curl -s "http://localhost:<port>/skill/xr_setup_teleportation?expectProject=<project>" -d '{}'
-curl -s "http://localhost:<port>/skill/xr_add_ray_interactor?expectProject=<project>" -d '{"name":"Right Controller","lineType":"ProjectileCurve"}'
-curl -s "http://localhost:<port>/skill/xr_add_teleport_area?expectProject=<project>" -d '{"name":"Floor","matchOrientation":"WorldSpaceUp"}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_teleportation"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_ray_interactor","name":"Right Controller","lineType":"ProjectileCurve"}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"add_teleport_area","name":"Floor","matchOrientation":"WorldSpaceUp"}'
 ```
 
 ### Area vs Anchor
@@ -78,13 +78,13 @@ curl -s "http://localhost:<port>/skill/xr_add_teleport_area?expectProject=<proje
 ## Workflow 4: Continuous Locomotion
 
 ```
-curl -s "http://localhost:<port>/skill/xr_setup_continuous_move?expectProject=<project>" -d '{"moveSpeed":2.0,"enableStrafe":true,"enableFly":false}'
-curl -s "http://localhost:<port>/skill/xr_setup_turn_provider?expectProject=<project>" -d '{"turnType":"Snap","turnAmount":45}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_continuous_move","moveSpeed":2.0,"enableStrafe":true,"enableFly":false}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_turn_provider","turnType":"Snap","turnAmount":45}'
 ```
 
 ```
-curl -s "http://localhost:<port>/skill/xr_setup_continuous_move?expectProject=<project>" -d '{"moveSpeed":2.0,"enableStrafe":true}'
-curl -s "http://localhost:<port>/skill/xr_setup_turn_provider?expectProject=<project>" -d '{"turnType":"Continuous","turnSpeed":90}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_continuous_move","moveSpeed":2.0,"enableStrafe":true}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_turn_provider","turnType":"Continuous","turnSpeed":90}'
 ```
 
 ### Comfort Defaults
@@ -99,9 +99,9 @@ curl -s "http://localhost:<port>/skill/xr_setup_turn_provider?expectProject=<pro
 ## Workflow 5: XR UI
 
 ```
-curl -s "http://localhost:<port>/skill/xr_setup_ui_canvas?expectProject=<project>" -d '{"name":"MyCanvas"}'
-curl -s "http://localhost:<port>/skill/xr_setup_event_system?expectProject=<project>" -d '{}'
-curl -s "http://localhost:<port>/skill/xr_add_ray_interactor?expectProject=<project>" -d '{"name":"Right Controller"}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_ui","name":"MyCanvas"}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"setup_event_system"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_ray_interactor","name":"Right Controller"}'
 ```
 
 ### World Space Canvas Guidelines
@@ -116,8 +116,8 @@ curl -s "http://localhost:<port>/skill/xr_add_ray_interactor?expectProject=<proj
 ## Workflow 6: Events and Haptics
 
 ```
-curl -s "http://localhost:<port>/skill/xr_add_interaction_event?expectProject=<project>" -d '{"name":"Lever","eventType":"selectEntered","targetName":"Door","targetMethod":"Open"}'
-curl -s "http://localhost:<port>/skill/xr_configure_haptics?expectProject=<project>" -d '{"name":"Right Controller","selectIntensity":0.7,"selectDuration":0.15,"hoverIntensity":0.1,"hoverDuration":0.05}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"add_interaction_event","name":"Lever","eventType":"selectEntered","targetName":"Door","targetMethod":"Open"}'
+curl -s "http://localhost:<port>/skill/xr_component?expectProject=<project>" -d '{"action":"haptics","name":"Right Controller","selectIntensity":0.7,"selectDuration":0.15,"hoverIntensity":0.1,"hoverDuration":0.05}'
 ```
 
 ### Event Types
@@ -163,8 +163,8 @@ XR UI Canvas:
 ## Interaction Layer Configuration
 
 ```
-curl -s "http://localhost:<port>/skill/xr_configure_interaction_layers?expectProject=<project>" -d '{"name":"TeleportRay","layers":"Teleport","isInteractor":true}'
-curl -s "http://localhost:<port>/skill/xr_configure_interaction_layers?expectProject=<project>" -d '{"name":"Floor","layers":"Teleport","isInteractor":false}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"interaction_layers","name":"TeleportRay","layers":"Teleport","isInteractor":true}'
+curl -s "http://localhost:<port>/skill/xr?expectProject=<project>" -d '{"action":"interaction_layers","name":"Floor","layers":"Teleport","isInteractor":false}'
 ```
 
 ## `XRRayInteractor` Verified Properties

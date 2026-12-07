@@ -25,7 +25,7 @@ namespace UnitySkills
             }
 
             string caller = WorkflowManager.ResolveCallerAgent();
-            if (IsWithdrawn(validation, "to", "workflow_restore", "restoring these steps' snapshots",
+            if (IsWithdrawn(validation, "to", "workflow:restore", "restoring these steps' snapshots",
                     WorkflowManager.FindStepsForRestore(to, allAgents, caller)))
                 return;
             var preview = WorkflowManager.PreviewTo(to, allAgents, caller, GetStringArg(args, "scope"));
@@ -51,7 +51,7 @@ namespace UnitySkills
                 AddSemanticError(validation, "taskId", $"Task not found: {taskId}");
                 return;
             }
-            if (IsWithdrawn(validation, "taskId", "workflow_undo_task", "restoring this task's snapshots", steps))
+            if (IsWithdrawn(validation, "taskId", "workflow:undo_task", "restoring this task's snapshots", steps))
                 return;
             var preview = WorkflowManager.PreviewSteps(steps, taskId, WorkflowManager.ResolveCallerAgent());
             if (preview.error != null)
@@ -72,7 +72,7 @@ namespace UnitySkills
                 AddSemanticError(validation, "taskId", "No undone tasks to redo");
                 return;
             }
-            if (IsWithdrawn(validation, "taskId", "workflow_redo_task", "re-applying this task's snapshots", steps))
+            if (IsWithdrawn(validation, "taskId", "workflow:redo_task", "re-applying this task's snapshots", steps))
                 return;
 
             string to = steps[0].DisplayId;
@@ -107,7 +107,7 @@ namespace UnitySkills
                 AddSemanticError(validation, "sessionId", $"No tasks found for session: {sessionId}");
                 return;
             }
-            if (IsWithdrawn(validation, "sessionId", "workflow_session_undo", "restoring this session's snapshots", steps))
+            if (IsWithdrawn(validation, "sessionId", "workflow:session_undo", "restoring this session's snapshots", steps))
                 return;
             var preview = WorkflowManager.PreviewSteps(steps, "session " + sessionId, WorkflowManager.ResolveCallerAgent());
             if (preview.error != null)

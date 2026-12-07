@@ -16,7 +16,7 @@ namespace UnitySkills
             if (locator.IsEmpty)
             {
                 return (null, Error(CodeMissingParam, "Provide the target: one of entityId, name, path or instanceId.",
-                    fixes: new[] { Fix("find_target", "particle_find_all", "List the particle systems in the open scenes and use the entityId it returns.") },
+                    fixes: new[] { Fix("find_target", "particle", "List the particle systems in the open scenes and use the entityId it returns.", new { action = "find" }) },
                     parameter: "target"));
             }
             return GameObjectFinder.FindOrError(locator.Name, locator.InstanceId, locator.Path, entityId: locator.EntityId);
@@ -41,10 +41,10 @@ namespace UnitySkills
                 return Error(CodeTargetNotFound, $"'{GameObjectFinder.GetPath(go)}' has no ParticleSystem component.",
                     fixes: new[]
                     {
-                        Fix("fix_param", "particle_add_system", "Add a ParticleSystem to this object first."),
-                        Fix("find_target", "particle_find_all", "Or target an object that already has one.")
+                        Fix("fix_param", "particle", "Add a ParticleSystem to this object first.", new { action = "add_system" }),
+                        Fix("find_target", "particle", "Or target an object that already has one.", new { action = "find" })
                     },
-                    related: new[] { "particle_find_all", "particle_add_system" });
+                    related: new[] { "particle" });
             }
             binding = new ParticleBinding { GameObject = go, System = system, Renderer = go.GetComponent<ParticleSystemRenderer>() };
             return null;
@@ -82,11 +82,11 @@ namespace UnitySkills
             {
                 var state = system.isPaused ? "paused" : "playing";
                 problems.Add(path, $"ParticleSystem '{GameObjectFinder.GetPath(system.gameObject)}' is {state}; {NotStoppedTag} and never stop it implicitly. " +
-                    "Stop it first: particle_stop (stopBehavior StopEmittingAndClear), or press Stop in the Scene view's Particle Effect overlay (an edit-mode preview of a selected system plays it), or deselect it.");
+                    "Stop it first: particle_control (action='stop', stopBehavior='StopEmittingAndClear'), or press Stop in the Scene view's Particle Effect overlay (an edit-mode preview of a selected system plays it), or deselect it.");
             }
         }
 
-        /// <summary>The words that mark CheckWritable's playing/paused problem, so <see cref="ProblemsError"/> can point at particle_stop.</summary>
+        /// <summary>The words that mark CheckWritable's playing/paused problem, so <see cref="ProblemsError"/> can point at particle_control (action='stop').</summary>
         private const string NotStoppedTag = "particle writes need a stopped system";
 
         internal static bool IsInOpenScene(GameObject go)
@@ -189,14 +189,14 @@ namespace UnitySkills
                 Fix("fix_param", null, "Fix every entry of 'problems' (each names its JSON path), then resend; nothing was changed."),
             };
             if (code == CodeTargetNotFound)
-                fixes.Add(Fix("find_target", "particle_find_all", "List the particle systems in the open scenes and retry with an entityId it returns."));
+                fixes.Add(Fix("find_target", "particle", "List the particle systems in the open scenes and retry with an entityId it returns.", new { action = "find" }));
             else
-                fixes.Add(Fix("fix_param", "particle_get_capabilities", "Look up the accepted fields, value shapes, ranges and enum values."));
+                fixes.Add(Fix("fix_param", "particle", "Look up the accepted fields, value shapes, ranges and enum values.", new { action = "capabilities" }));
             string[] related = null;
             if (problems.Items.Any(problem => problem.Message.Contains(NotStoppedTag)))
             {
-                fixes.Insert(0, Fix("fix_param", "particle_stop", "Stop the system first (stopBehavior StopEmittingAndClear leaves it stopped and empty), then resend."));
-                related = new[] { "particle_stop" };
+                fixes.Insert(0, Fix("fix_param", "particle_control", "Stop the system first (stopBehavior StopEmittingAndClear leaves it stopped and empty), then resend.", new { action = "stop" }));
+                related = new[] { "particle_control" };
             }
             return Error(code, message, fixes: fixes.ToArray(), related: related, problems: problems.ToJson());
         }

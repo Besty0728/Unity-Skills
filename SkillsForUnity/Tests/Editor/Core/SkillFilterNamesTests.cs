@@ -26,12 +26,12 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Names_ReturnsExactlyTheRequestedSkills_OnSchemaAndManifest()
         {
-            foreach (var query in new[] { "?names=component,light_set_properties", "?names=component, light_set_properties&wire=v2" })
+            foreach (var query in new[] { "?names=component,light", "?names=component, light&wire=v2" })
             {
                 var schema = JObject.Parse(SkillRouter.GetFilteredSchema(query, out var schemaError));
                 Assert.That(schemaError, Is.False, query);
                 var names = ((JArray)schema["skills"]).Select(s => s["name"].ToString()).OrderBy(n => n).ToArray();
-                Assert.That(names, Is.EqualTo(new[] { "component", "light_set_properties" }), query);
+                Assert.That(names, Is.EqualTo(new[] { "component", "light" }), query);
                 Assert.That(schema["filtered"].Value<bool>(), Is.True, query);
                 Assert.That(schema["filters"]["names"], Is.Not.Null, query);
 

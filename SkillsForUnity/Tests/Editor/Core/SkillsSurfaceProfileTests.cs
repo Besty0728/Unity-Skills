@@ -40,7 +40,7 @@ namespace UnitySkills.Tests.Core
         /// A test-side independent copy of the escape-hatch list -- deliberately does not reference the
         /// implementation's <c>_alwaysHiddenSkillNames</c>, since referencing it would let the expected value go empty right along with the list if it were ever cleared.
         /// </summary>
-        private static readonly string[] AlwaysHiddenSkillNames = { "editor_execute_menu" };
+        private static readonly string[] AlwaysHiddenSkillNames = { "editor:execute_menu" };
 
         /// <summary>
         /// Each write has valid inputs so semantic validation reaches the surface gate. Scene targets
@@ -54,8 +54,8 @@ namespace UnitySkills.Tests.Core
                 "{\"action\":\"set_enabled\",\"name\":\"" + WriteTarget + "\",\"componentType\":\"BoxCollider\",\"enabled\":false}"),
             (SkillCategory.Material, "material",
                 "{\"action\":\"patch\",\"name\":\"" + WriteTarget + "\",\"color\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1}}"),
-            (SkillCategory.Scene, "scene_unload", "{\"sceneName\":\"" + AbsentTarget + "\"}"),
-            (SkillCategory.Sample, "set_object_position", "{\"objectName\":\"" + AbsentTarget + "\",\"x\":0,\"y\":0,\"z\":0}"),
+            (SkillCategory.Scene, "scene", "{\"action\":\"unload\",\"sceneName\":\"" + AbsentTarget + "\"}"),
+            (SkillCategory.Sample, "sample", "{\"action\":\"set_position\",\"objectName\":\"" + AbsentTarget + "\",\"x\":0,\"y\":0,\"z\":0}"),
         };
 
         /// <summary>The read-only actions in the same five categories remain callable.</summary>
@@ -64,8 +64,8 @@ namespace UnitySkills.Tests.Core
             (SkillCategory.GameObject, "gameobject", "{\"action\":\"find\",\"name\":\"" + AbsentTarget + "\"}"),
             (SkillCategory.Component, "component", "{\"action\":\"list\",\"name\":\"" + AbsentTarget + "\"}"),
             (SkillCategory.Material, "material", "{\"action\":\"get_info\",\"path\":\"Assets/" + AbsentTarget + ".mat\"}"),
-            (SkillCategory.Scene, "scene_get_info", "{}"),
-            (SkillCategory.Sample, "find_objects_by_name", "{\"name\":\"" + AbsentTarget + "\"}"),
+            (SkillCategory.Scene, "scene", "{\"action\":\"get_info\"}"),
+            (SkillCategory.Sample, "sample", "{\"action\":\"find_objects\",\"name\":\"" + AbsentTarget + "\"}"),
         };
 
         private SurfaceProfileKind _savedProfile;
@@ -128,7 +128,7 @@ namespace UnitySkills.Tests.Core
 
         /// <summary>
         /// Guards the concrete consequence of Rule 2 (escape hatches hidden by name). The count equality
-        /// only says "the totals add up"; this one watches that <c>editor_execute_menu</c> specifically disappears from the catalogue, and that calling it directly is blocked.
+        /// only says "the totals add up"; this one watches that <c>editor:execute_menu</c> specifically disappears from the catalogue, and that calling it directly is blocked.
         ///
         /// It's the "master key": the menu-item skill can reach every write operation a profile wants
         /// to withdraw, and its category (Editor) isn't and shouldn't be in any hidden set. So without
@@ -138,24 +138,26 @@ namespace UnitySkills.Tests.Core
         [TestCase(SurfaceProfileKind.NoSceneAuthoring)]
         public void EscapeHatchSkill_IsHiddenUnderEveryNonFullProfile(SurfaceProfileKind profile)
         {
-            const string escapeHatch = "editor_execute_menu";
-            Assert.That(SkillRouter.HasSkill(escapeHatch), Is.True, $"{escapeHatch} 未注册。");
+            const string escapeHatch = "editor:execute_menu";
+            Assert.That(SkillRouter.TryResolvePermissionKey(escapeHatch, out var editor, out var menu), Is.True);
 
             Assert.That(SkillsSurfaceProfile.IsAlwaysHiddenSkill(escapeHatch), Is.True,
                 $"{escapeHatch} 应登记在 _alwaysHiddenSkillNames 里。");
 
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
-            Assert.That(BriefSkillNames(), Does.Contain(escapeHatch),
-                "前置条件：full 档下这个技能本该可见，否则下面的消失不能说明任何事。");
+            var fullSchema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=editor&wire=v2"));
+            Assert.That(fullSchema["skills"]?[0]?["actions"]?[menu.Action], Is.Not.Null);
 
             SkillsSurfaceProfile.Current = profile;
-            Assert.That(BriefSkillNames(), Does.Not.Contain(escapeHatch),
-                $"{profile} 档的目录仍列出了 {escapeHatch} —— 逃生口没被堵上。");
+            var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=editor&wire=v2"));
+            var actions = schema["skills"]?[0]?["actions"];
+            Assert.That(actions?[menu.Action], Is.Null, profile.ToString());
+            Assert.That(actions?["get_state"], Is.Not.Null, profile.ToString());
 
             // The menu path deliberately points at a nonexistent item: if the gate fails, the worst
             // case is ExecuteMenuItem not finding its target, not actually clicking a menu on the user's behalf.
-            var response = JObject.Parse(SkillRouter.Execute(escapeHatch,
-                "{\"menuPath\":\"__UnitySkills/NoSuchMenuItemForTests\"}"));
+            var response = JObject.Parse(SkillRouter.Execute(editor.Name,
+                "{\"action\":\"execute_menu\",\"menuPath\":\"__UnitySkills/NoSuchMenuItemForTests\"}"));
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SURFACE_EXCLUDED"),
                 $"{profile} 档下 {escapeHatch} 应被拦住，实收: {response.ToString(Newtonsoft.Json.Formatting.None)}");
 
@@ -179,20 +181,21 @@ namespace UnitySkills.Tests.Core
         [TestCase(SurfaceProfileKind.NoSceneAuthoring)]
         public void SmokeProbe_NeverReportsSkillsHiddenByCurrentProfile(SurfaceProfileKind profile)
         {
-            Assert.That(SkillRouter.HasSkill("test_smoke_skills"), Is.True, "test_smoke_skills 未注册。");
+            Assert.That(SkillRouter.TryResolvePermissionKey("test:smoke", out _, out _), Is.True, "test_smoke_skills 未注册。");
 
             // This fragment includes both visible reads and hidden writes across categories. Probe every
             // selected entry with dryRun only; no skill body is executed.
             const string fragment = "object";
             var registry = SkillRouter.GetAllSkillsSnapshotUnfiltered()
-                .Where(s => s.Name.IndexOf(fragment, StringComparison.OrdinalIgnoreCase) >= 0)
+                .SelectMany(skill => skill.HasActions
+                    ? skill.ActionList.Select(action => (key: action.PermissionKey, hidden: IsExpectedActionHidden(skill, action, profile)))
+                    : new[] { (key: skill.Name, hidden: IsExpectedHidden(skill, profile)) })
+                .Where(row => row.key.IndexOf(fragment, StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToArray();
-            Assert.That(registry, Is.Not.Empty, $"注册表里没有 *{fragment}* 技能。");
 
-            var expectedHidden = registry.Where(s => IsExpectedHidden(s, profile))
-                .Select(s => s.Name).ToArray();
-            var expectedVisible = registry.Where(s => !IsExpectedHidden(s, profile))
-                .Select(s => s.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+            var expectedHidden = registry.Where(row => row.hidden).Select(row => row.key).ToArray();
+            var expectedVisible = registry.Where(row => !row.hidden).Select(row => row.key)
+                .OrderBy(name => name, StringComparer.Ordinal).ToArray();
             Assert.That(expectedHidden, Is.Not.Empty,
                 $"{profile} 档没有隐藏任何 *{fragment}* 技能，这条测试会是空的。");
             Assert.That(expectedVisible, Is.Not.Empty,
@@ -203,8 +206,8 @@ namespace UnitySkills.Tests.Core
             // executeReadOnly=false -> everything runs as dryRun, no skill is actually invoked.
             // runAsync=false -> a synchronous response with a results list; the default runAsync=true
             // only returns a jobId, from which no names could be read (that's how v1 was written, caught by its own non-empty guard).
-            var response = JObject.Parse(SkillRouter.Execute("test_smoke_skills",
-                "{\"nameContains\":\"" + fragment + "\",\"executeReadOnly\":false," +
+            var response = JObject.Parse(SkillRouter.Execute("test",
+                "{\"action\":\"smoke\",\"nameContains\":\"" + fragment + "\",\"executeReadOnly\":false," +
                 "\"includeMutating\":true,\"runAsync\":false}"));
 
             Assert.That(response["errorCode"], Is.Null,
@@ -509,7 +512,12 @@ namespace UnitySkills.Tests.Core
 
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
             var guideProducers = ChainProducers("?output=instanceId&maxDepth=3");
-            var hiddenWrites = ExpectedHiddenSkillNames(SurfaceProfileKind.Guide);
+            var hiddenWrites = SkillRouter.GetAllSkillsSnapshotUnfiltered()
+                .SelectMany(skill => skill.HasActions
+                    ? skill.ActionList.Where(action => IsExpectedActionHidden(skill, action, SurfaceProfileKind.Guide))
+                        .Select(action => action.PermissionKey)
+                    : IsExpectedHidden(skill, SurfaceProfileKind.Guide) ? new[] { skill.Name } : Array.Empty<string>())
+                .ToArray();
 
             Assert.That(guideProducers.Intersect(hiddenWrites, StringComparer.Ordinal), Is.Empty,
                 "被隐藏的 producer 会让 agent 走一条第一步就 SURFACE_EXCLUDED 的链。");
@@ -522,26 +530,29 @@ namespace UnitySkills.Tests.Core
         // ---------- cache rebuild ----------
 
         [Test]
-        public void ProfileSwitch_RebuildsBriefCache_AndChangesEtag()
+        public void ProfileSwitch_RebuildsScopedSchemaCache_AndChangesEtag()
         {
+            const string path = "/skills/schema";
+            const string query = "?names=gameobject&wire=v2";
+
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
-            var fullBrief = SkillRouter.GetBrief();
-            Assert.That(SkillRouter.TryGetCachedGetResponse("/skills", string.Empty, out var fullJson, out var fullEtag),
-                Is.True, "full 档下 brief 缓存应已建立。");
+            var fullSchema = SkillRouter.GetFilteredSchema(query);
+            Assert.That(JObject.Parse(fullSchema)["skills"]?[0]?["actions"]?["create"], Is.Not.Null);
+            Assert.That(SkillRouter.TryGetCachedGetResponse(path, query, out var fullJson, out var fullEtag), Is.True);
+            Assert.That(fullJson, Is.EqualTo(fullSchema));
 
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
-            var guideBrief = SkillRouter.GetBrief();
-            Assert.That(SkillRouter.TryGetCachedGetResponse("/skills", string.Empty, out var guideJson, out var guideEtag),
-                Is.True, "切档后 brief 缓存应已重建。");
+            Assert.That(SkillRouter.TryGetCachedGetResponse(path, query, out _, out _), Is.False);
+            var guideSchema = SkillRouter.GetFilteredSchema(query);
+            var guideActions = JObject.Parse(guideSchema)["skills"]?[0]?["actions"];
+            Assert.That(guideActions?["create"], Is.Null);
+            Assert.That(guideActions?["find"], Is.Not.Null);
+            Assert.That(SkillRouter.TryGetCachedGetResponse(path, query, out var guideJson, out var guideEtag), Is.True);
+            Assert.That(guideJson, Is.EqualTo(guideSchema));
 
-            int fullTotal = JObject.Parse(fullBrief)["totalSkills"].Value<int>();
-            int guideTotal = JObject.Parse(guideBrief)["totalSkills"].Value<int>();
-
-            Assert.That(guideTotal, Is.LessThan(fullTotal),
-                "切到 guide 后可见数必须下降，否则缓存没重建。");
             Assert.That(guideJson, Is.Not.EqualTo(fullJson));
             Assert.That(guideEtag, Is.Not.EqualTo(fullEtag),
-                "ETag 必须跟着变 —— 否则客户端的 If-None-Match 会拿到一份已经不成立的 304。");
+                "A client with the full profile ETag must receive the updated schema.");
         }
 
         // SkillsGuideMode is a compatibility shim kept for 2.7, marked [Obsolete] at the class level,
@@ -698,7 +709,7 @@ namespace UnitySkills.Tests.Core
         private static string[] ChainProducers(string query)
         {
             var chain = JObject.Parse(SkillRouter.GetSkillChain(query));
-            return ((JArray)chain["producers"]).Select(p => p["skill"].ToString()).ToArray();
+            return ((JArray)chain["producers"]).Select(p => p["action"] == null ? p["skill"].ToString() : $"{p["skill"]}:{p["action"]}").ToArray();
         }
     }
 }

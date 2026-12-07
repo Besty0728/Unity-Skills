@@ -380,21 +380,13 @@ namespace UnitySkills
             "component_invoke_method",
             "component_invoke_method_batch",
             "component:invoke",
-            "editor_run_scenario",
             "play_scenario:run",
-            "editor_undo",
-            "editor_redo",
             "editor:undo",
             "editor:redo",
             "gameobject_create",
             "gameobject:create",
-            "history_undo",
-            "history_redo",
-            "workflow_undo_task",
-            "workflow_redo_task",
-            "workflow_revert_task",
-            "workflow_restore",
-            "workflow_session_undo",
+            "workflow:history_undo",
+            "workflow:history_redo",
             "workflow:undo_task",
             "workflow:redo_task",
             "workflow:revert_task",
@@ -619,7 +611,7 @@ namespace UnitySkills
         private static readonly string[] _genericModifySkills = { "component", "component_set_property", "component_set_property_batch", "component_set_serialized_property" };
         private static readonly string[] _genericQuerySkills = { "component", "component_get_properties", "component_list", "component_get_serialized_properties" };
         private static readonly string[] _genericCreateSkills = { "component", "component_add", "component_add_batch" };
-        private static readonly string[] _scriptEditSkills = { "script_append", "script_replace", "script_find_in_file" };
+        private static readonly string[] _scriptEditSkills = { "script" };
         private static readonly HashSet<string> _scriptContentWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "field", "fields", "method", "methods", "function", "variable", "line", "lines", "code", "using", "property", "member", "attribute"
@@ -717,9 +709,9 @@ namespace UnitySkills
                 { "call_skill",         "POST /skill/<real skill name> — call_skill is the client wrapper, not a skill" },
                 { "dry_run_skill",      "POST /skill/<real skill name>?mode=dryRun" },
                 { "plan_skill",         "POST /skill/<real skill name>?mode=plan" },
-                { "plan_workflow",      "the 'workflow_plan' skill" },
-                { "create_script",      "the 'script_create' skill (note the word order)" },
-                { "diagnose",           "the 'unity_diagnose' skill" },
+                { "plan_workflow",      "the 'workflow' skill with action='plan'" },
+                { "create_script",      "the 'script' skill with action='create'" },
+                { "diagnose",           "the 'debug' skill with action='diagnose'" },
                 { "get_audit_log",      "GET /permission/audit" },
             };
 

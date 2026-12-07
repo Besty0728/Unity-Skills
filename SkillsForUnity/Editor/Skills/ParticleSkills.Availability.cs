@@ -16,7 +16,7 @@ namespace UnitySkills
         internal const string ContractVersion = "1.0";
 
         /// <summary>
-        /// Test seam: makes every particle skill, the planners and particle_get_capabilities answer exactly as in a project
+        /// Test seam: makes every particle action, the planners and particle (action='capabilities') answer exactly as in a project
         /// without the Particle System module. The only way to exercise that path without changing the project's
         /// modules, which a test must never do.
         /// </summary>
@@ -54,18 +54,18 @@ namespace UnitySkills
                 new Dictionary<string, object>
                 {
                     ["action"] = "install_package",
-                    ["skill"] = "package_install",
-                    ["args"] = new Dictionary<string, object> { ["packageId"] = ModulePackage },
+                    ["skill"] = "package",
+                    ["args"] = new Dictionary<string, object> { ["action"] = "install", ["packageId"] = ModulePackage },
                     ["reason"] = "Enabling the built-in module adds it to the project manifest; wait for the domain reload, then retry."
                 }
             },
-            ["relatedSkills"] = new[] { "package_install", "particle_get_capabilities" }
+            ["relatedSkills"] = new[] { "package:install", "particle" }
         };
 
         /// <summary>The seam check at the top of every entry point: the missing-module answer, or null to proceed.</summary>
         internal static object Gate(string skill) => SimulateMissingModuleForTests ? MissingModuleError(skill) : null;
 
-        /// <summary>particle_get_capabilities without the module: a structured "unavailable" answer rather than an error.</summary>
+        /// <summary>particle (action='capabilities') without the module: a structured "unavailable" answer rather than an error.</summary>
         internal static Dictionary<string, object> UnavailableCapabilities() => new Dictionary<string, object>
         {
             ["success"] = true,

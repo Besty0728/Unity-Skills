@@ -677,8 +677,14 @@ namespace UnitySkills
         /// Whether the skill itself declares a parameter with this name. Such a name must reach it as its own parameter,
         /// and must not be swallowed by the envelope layer as a pagination parameter.
         /// </summary>
-        private static bool SkillDeclaresParameter(SkillInfo skill, string parameterName) =>
-            skill != null && ContainsParameter(skill.ParameterNames, parameterName);
+        private static bool SkillDeclaresParameter(SkillInfo skill, SkillActionInfo action, string parameterName)
+        {
+            if (skill == null)
+                return false;
+            return action == null
+                ? ContainsParameter(skill.ParameterNames, parameterName)
+                : ContainsParameter(action.Params, parameterName) || ContainsParameter(skill.SharedParams, parameterName);
+        }
 
         /// <summary>
         /// Lenient boolean parse for the reserved 'verbose' body parameter: accepts a JSON bool, or the strings
@@ -1015,6 +1021,11 @@ namespace UnitySkills
         /// </summary>
         private static object BuildManifestV2(SkillInfo[] skillArray, bool filtered, Dictionary<string, string> filters, string manifestType, bool summary, string actionFilter = null)
         {
+            var policyTable = !filtered && !summary && manifestType == "schema" ? new ActionPolicyTable() : null;
+            var entries = summary
+                ? skillArray.Select(BuildSummaryEntryV2).ToArray()
+                : skillArray.Select(s => BuildFullEntryV2(s, actionFilter, policyTable)).ToArray();
+
             return new
             {
                 manifestType,
@@ -1031,9 +1042,9 @@ namespace UnitySkills
                     : null,
                 metaUrl = MetaEndpointPath,
                 defaults = BuildWireDefaults(),
-                skills = summary
-                    ? skillArray.Select(s => BuildSummaryEntryV2(s))
-                    : skillArray.Select(s => BuildFullEntryV2(s, actionFilter))
+                actionPolicies = policyTable?.Policies,
+                batchOutputs = policyTable != null ? ActionBatchOutputNames() : null,
+                skills = entries
             };
         }
 
@@ -1065,10 +1076,14 @@ namespace UnitySkills
             };
         }
 
-        private static object BuildFullEntryV2(SkillInfo s, string actionFilter)
+        private static object BuildFullEntryV2(SkillInfo s, string actionFilter, ActionPolicyTable policyTable)
         {
             if (s.HasActions)
             {
+                List<object[]> actionParameters = null;
+                var actions = policyTable == null
+                    ? BuildActionsSchemaV2(s, actionFilter)
+                    : BuildIndexedActionsSchemaV2(s, policyTable, out actionParameters);
                 return new
                 {
                     name = s.Name,
@@ -1078,7 +1093,8 @@ namespace UnitySkills
                     requiresPackages = s.RequiresPackages,
                     doc = SkillModuleDocs.DocFor(s.Category),
                     sharedParams = BuildSharedParamsV2(s),
-                    actions = BuildActionsSchemaV2(s, actionFilter)
+                    actionParameters,
+                    actions
                 };
             }
             return new
@@ -1148,79 +1164,147 @@ namespace UnitySkills
                     .Select(x => x.action);
             }
 
-            var sharedSet = s.SharedParams != null
-                ? new HashSet<string>(s.SharedParams, StringComparer.OrdinalIgnoreCase)
-                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var sharedSet = SharedActionParameters(s);
+            var serializer = JsonSerializer.Create(_jsonSettingsV2);
 
             var actions = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var a in selected)
             {
-                var actionSchema = new
+                var actionSchema = BuildActionPolicyV2(a, serializer);
+                if (!string.IsNullOrEmpty(a.Description))
+                    actionSchema["desc"] = a.Description;
+                if (a.RequiredParams?.Length > 0)
+                    actionSchema["required"] = JArray.FromObject(a.RequiredParams, serializer);
+                var outputs = GetEffectiveOutputs(a.Outputs);
+                if (outputs != null)
+                    actionSchema["outputs"] = JArray.FromObject(outputs, serializer);
+
+                var parameters = new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (var index in GetActionParameterIndices(s, a, sharedSet))
                 {
-                    desc = string.IsNullOrEmpty(a.Description) ? null : a.Description,
-                    op = FormatActionOperation(a.Operation),
-                    mode = a.Mode.ToString(),
-                    flags = BuildActionFlags(a),
-                    risk = NonDefaultRiskLevel(a.RiskLevel),
-                    supportsDryRun = a.SupportsDryRun ? (bool?)null : false,
-                    approvalBehavior = SkillsModeManager.ApprovalBehaviorForAction(a),
-                    required = a.RequiredParams != null && a.RequiredParams.Length > 0 ? a.RequiredParams : null,
-                    outputs = GetEffectiveOutputs(a.Outputs),
-                    requiresPackages = a.RequiresPackages != null && a.RequiresPackages.Length > 0 ? a.RequiresPackages : null,
-                    @params = BuildActionParamsV2(s, a, sharedSet)
-                };
+                    var p = s.Parameters[index];
+                    parameters[p.Name] = BuildCompactParamEntryV2(s, index, p, IsBatchItemsParameter(a, p));
+                }
+                if (parameters.Count > 0)
+                    actionSchema["params"] = JObject.FromObject(parameters, serializer);
                 if (includeBatchOutputs && a.SupportsBatchItems)
-                {
-                    // Serialize through the v2 settings first so null/default fields remain omitted.
-                    // V1 and non-batch actions retain the original anonymous schema unchanged.
-                    var batchSchema = JObject.FromObject(actionSchema, JsonSerializer.Create(_jsonSettingsV2));
-                    batchSchema["batchOutputs"] = new JArray("totalItems", "successCount", "failCount", "results");
-                    actions[a.Action] = batchSchema;
-                }
-                else
-                {
-                    actions[a.Action] = actionSchema;
-                }
+                    actionSchema["batchOutputs"] = JArray.FromObject(ActionBatchOutputNames(), serializer);
+                actions[a.Action] = actionSchema;
             }
             return actions;
         }
 
-        private static Dictionary<string, object> BuildActionParamsV2(SkillInfo s, SkillActionInfo a, HashSet<string> sharedSet)
+        private static JObject BuildActionPolicyV2(SkillActionInfo action, JsonSerializer serializer)
         {
-            var dict = new Dictionary<string, object>(StringComparer.Ordinal);
+            return JObject.FromObject(new
+            {
+                op = FormatActionOperation(action.Operation),
+                mode = action.Mode.ToString(),
+                flags = BuildActionFlags(action),
+                risk = NonDefaultRiskLevel(action.RiskLevel),
+                supportsDryRun = action.SupportsDryRun ? (bool?)null : false,
+                approvalBehavior = SkillsModeManager.ApprovalBehaviorForAction(action),
+                requiresPackages = action.RequiresPackages?.Length > 0 ? action.RequiresPackages : null
+            }, serializer);
+        }
+
+        private static string[] ActionBatchOutputNames() => new[] { "totalItems", "successCount", "failCount", "results" };
+
+        private static HashSet<string> SharedActionParameters(SkillInfo skill) =>
+            new HashSet<string>(skill.SharedParams ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+
+        private static bool IsBatchItemsParameter(SkillActionInfo action, ParameterInfo parameter) =>
+            action.SupportsBatchItems && string.Equals(parameter.Name, "items", StringComparison.OrdinalIgnoreCase);
+
+        private static List<int> GetActionParameterIndices(SkillInfo skill, SkillActionInfo action, HashSet<string> shared)
+        {
+            var indices = new List<int>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            void AddParam(string paramName, bool forceArray)
+            void AddParam(string paramName)
             {
                 if (string.IsNullOrWhiteSpace(paramName) ||
                     string.Equals(paramName, "action", StringComparison.OrdinalIgnoreCase) ||
-                    sharedSet.Contains(paramName) ||
+                    shared.Contains(paramName) ||
                     !seen.Add(paramName))
                 {
                     return;
                 }
-                var idx = FindParameterIndex(s, paramName);
-                if (idx >= 0)
+                int index = FindParameterIndex(skill, paramName);
+                if (index >= 0)
+                    indices.Add(index);
+            }
+
+            foreach (var name in action.Params ?? Array.Empty<string>())
+                AddParam(name);
+            foreach (var name in action.RequiredParams ?? Array.Empty<string>())
+                AddParam(name);
+            if (action.SupportsBatchItems)
+                AddParam("items");
+
+            return indices;
+        }
+
+        // The full schema shares exact types and defaults within each skill and reuses common action policies
+        // across the payload. Descriptions and parameter notes remain in scoped schemas.
+        private static Dictionary<string, object> BuildIndexedActionsSchemaV2(
+            SkillInfo skill, ActionPolicyTable policies, out List<object[]> actionParameters)
+        {
+            var definitions = new List<object[]>();
+            var definitionIndices = new Dictionary<(int Index, bool IsArray), int>();
+            var shared = SharedActionParameters(skill);
+            var actions = new Dictionary<string, object>(StringComparer.Ordinal);
+
+            foreach (var action in SkillsSurfaceProfile.VisibleActions(skill))
+            {
+                var references = new List<int>();
+                foreach (var paramIndex in GetActionParameterIndices(skill, action, shared))
                 {
-                    var p = s.Parameters[idx];
-                    dict[p.Name] = BuildCompactParamEntryV2(s, idx, p, forceArray);
+                    var parameter = skill.Parameters[paramIndex];
+                    bool forceArray = IsBatchItemsParameter(action, parameter);
+                    var key = (paramIndex, forceArray);
+                    if (!definitionIndices.TryGetValue(key, out var reference))
+                    {
+                        reference = definitions.Count;
+                        definitionIndices.Add(key, reference);
+                        var type = forceArray ? "array" : GetJsonType(parameter.ParameterType);
+                        definitions.Add(parameter.HasDefaultValue && parameter.DefaultValue != null
+                            ? new object[] { parameter.Name, type, parameter.DefaultValue }
+                            : new object[] { parameter.Name, type });
+                    }
+                    references.Add(reference);
                 }
+                actions[action.Action] = new
+                {
+                    policy = policies.GetIndex(action),
+                    required = action.RequiredParams?.Length > 0 ? action.RequiredParams : null,
+                    outputs = GetEffectiveOutputs(action.Outputs),
+                    @params = references.Count > 0 ? references : null
+                };
             }
 
-            if (a.Params != null)
-            {
-                foreach (var pName in a.Params)
-                    AddParam(pName, a.SupportsBatchItems && string.Equals(pName, "items", StringComparison.OrdinalIgnoreCase));
-            }
-            if (a.RequiredParams != null)
-            {
-                foreach (var reqName in a.RequiredParams)
-                    AddParam(reqName, a.SupportsBatchItems && string.Equals(reqName, "items", StringComparison.OrdinalIgnoreCase));
-            }
-            if (a.SupportsBatchItems)
-                AddParam("items", forceArray: true);
+            actionParameters = definitions.Count > 0 ? definitions : null;
+            return actions;
+        }
 
-            return dict.Count > 0 ? dict : null;
+        private sealed class ActionPolicyTable
+        {
+            private readonly JsonSerializer _serializer = JsonSerializer.Create(_jsonSettingsV2);
+            private readonly Dictionary<string, int> _indices = new Dictionary<string, int>(StringComparer.Ordinal);
+            public List<JObject> Policies { get; } = new List<JObject>();
+
+            public int GetIndex(SkillActionInfo action)
+            {
+                var policy = BuildActionPolicyV2(action, _serializer);
+                var key = policy.ToString(Formatting.None);
+                if (_indices.TryGetValue(key, out var index))
+                    return index;
+
+                index = Policies.Count;
+                _indices.Add(key, index);
+                Policies.Add(policy);
+                return index;
+            }
         }
 
         private static object BuildCompactParamEntryV2(SkillInfo s, int paramIndex, ParameterInfo p, bool forceArrayType)

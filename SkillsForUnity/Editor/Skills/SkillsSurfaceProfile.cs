@@ -129,7 +129,7 @@ namespace UnitySkills
         /// The authoritative exclusion check for a resolved <see cref="EffectiveSkillPolicy"/>.
         /// Evaluates the action's own <see cref="EffectiveSkillPolicy.ReadOnly"/>,
         /// <see cref="EffectiveSkillPolicy.MutatesScene"/>, category, and escape-hatch key
-        /// (<c>editor:execute_menu</c> / legacy <c>editor_execute_menu</c>).
+        /// (<c>editor:execute_menu</c>).
         /// </summary>
         public static bool IsExcluded(EffectiveSkillPolicy policy)
         {
@@ -384,14 +384,8 @@ namespace UnitySkills
         private static readonly Dictionary<string, SkillCategory[]> _carriedWriteSkills =
             new Dictionary<string, SkillCategory[]>(StringComparer.OrdinalIgnoreCase)
             {
-                ["batch_execute"] = new[] { SkillCategory.GameObject, SkillCategory.Component, SkillCategory.Material },
-                ["batch_retry_failed"] = new[] { SkillCategory.GameObject, SkillCategory.Component, SkillCategory.Material },
                 ["batch_job:execute"] = new[] { SkillCategory.GameObject, SkillCategory.Component, SkillCategory.Material },
                 ["batch_job:retry_failed"] = new[] { SkillCategory.GameObject, SkillCategory.Component, SkillCategory.Material },
-                ["workflow_undo_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
-                ["workflow_redo_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
-                ["workflow_revert_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
-                ["workflow_session_undo"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
                 ["workflow:undo_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
                 ["workflow:redo_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
                 ["workflow:revert_task"] = new[] { SkillCategory.GameObject, SkillCategory.Scene, SkillCategory.Material },
@@ -572,7 +566,7 @@ namespace UnitySkills
         /// Skills hidden by name under every non-full profile — because nothing in their
         /// metadata can express "why they're a problem".
         ///
-        /// <c>editor_execute_menu</c> can execute any Unity menu path. That single parameter
+        /// <c>editor:execute_menu</c> can execute any Unity menu path. That single parameter
         /// reaches GameObject/Create, Edit/Delete, Component/Add — exactly the full set of write
         /// operations every profile exists to withdraw. Its category (Editor) isn't in any hidden
         /// set, and never should be, because the rest of that module is legitimate tooling; so the
@@ -586,7 +580,6 @@ namespace UnitySkills
         /// </summary>
         private static readonly HashSet<string> _alwaysHiddenSkillNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "editor_execute_menu",
             "editor:execute_menu",
         };
 

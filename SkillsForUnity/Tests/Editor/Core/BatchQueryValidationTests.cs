@@ -110,8 +110,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Query_InvalidJson_IsSemanticInvalid_NotInternal()
         {
-            var response = JObject.Parse(SkillRouter.Execute("batch_query_gameobjects",
-                new JObject { ["queryJson"] = "{bad" }.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("batch_job",
+                new JObject { ["action"] = "query_objects", ["queryJson"] = "{bad" }.ToString(Formatting.None)));
 
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), response.ToString(Formatting.None));
             Assert.That(response["retryStrategy"]?.ToString(), Is.EqualTo("fix_and_retry"));

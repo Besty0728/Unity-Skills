@@ -67,7 +67,7 @@ namespace UnitySkills.Tests.Core
             var c = CreateObject("LayoutC", new Vector3(4, 0, 0));
             Selection.objects = new Object[] { a, b, c };
 
-            var response = Execute("smart_scene_layout", @"{""layoutType"":""Circle"",""spacing"":3}");
+            var response = Execute("scene_layout", @"{""action"":""auto_layout"",""layoutType"":""Circle"",""spacing"":3}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);
@@ -82,7 +82,7 @@ namespace UnitySkills.Tests.Core
             var above = CreateObject("AboveGround", new Vector3(0, 5, 0));
             Selection.objects = new Object[] { above };
 
-            var response = Execute("smart_align_to_ground", @"{""maxDistance"":20}");
+            var response = Execute("scene_layout", @"{""action"":""snap_to_ground"",""maxDistance"":20}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);
@@ -100,7 +100,7 @@ namespace UnitySkills.Tests.Core
             var d = CreateObject("DistD", new Vector3(9, 0, 0));
             Selection.objects = new Object[] { a, b, c, d };
 
-            var response = Execute("smart_distribute", @"{""axis"":""X""}");
+            var response = Execute("scene_layout", @"{""action"":""distribute"",""axis"":""X""}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);
@@ -115,7 +115,7 @@ namespace UnitySkills.Tests.Core
             var b = CreateObject("GridB", new Vector3(-0.6f, 0.9f, 3.4f));
             Selection.objects = new Object[] { a, b };
 
-            var response = Execute("smart_snap_to_grid", @"{""gridSize"":1}");
+            var response = Execute("scene_layout", @"{""action"":""grid_snap"",""gridSize"":1}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);
@@ -133,7 +133,7 @@ namespace UnitySkills.Tests.Core
             Selection.objects = new Object[] { a, b };
             var before = a.transform.position;
 
-            var response = Execute("smart_randomize_transform", @"{""posRange"":1,""rotRange"":15,""scaleMin"":0.8,""scaleMax"":1.2}");
+            var response = Execute("scene_layout", @"{""action"":""randomize"",""posRange"":1,""rotRange"":15,""scaleMin"":0.8,""scaleMax"":1.2}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);
@@ -152,7 +152,7 @@ namespace UnitySkills.Tests.Core
             var b = CreateObject("ReplaceB", new Vector3(2, 0, 0));
             Selection.objects = new Object[] { a, b };
 
-            var response = Execute("smart_replace_objects", $@"{{""prefabPath"":""{prefabPath}""}}");
+            var response = Execute("scene_layout", $@"{{""action"":""replace"",""prefabPath"":""{prefabPath}""}}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);
@@ -168,7 +168,7 @@ namespace UnitySkills.Tests.Core
             lightGo.AddComponent<Light>();
             var plain = new GameObject("Plain");
 
-            var response = Execute("smart_select_by_component", @"{""componentName"":""Light""}");
+            var response = Execute("scene_layout", @"{""action"":""select_by_component"",""componentName"":""Light""}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);
@@ -185,7 +185,7 @@ namespace UnitySkills.Tests.Core
             var b = CreateUiChild(canvas.transform, "UiB", new Vector2(50, 20));
             Selection.objects = new Object[] { a, b };
 
-            var response = Execute("ui_align_selected", @"{""alignment"":""Center""}");
+            var response = Execute("ui", @"{""action"":""align"",""alignment"":""Center""}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);
@@ -202,7 +202,7 @@ namespace UnitySkills.Tests.Core
             var c = CreateUiChild(canvas.transform, "UiRight", new Vector2(90, 0));
             Selection.objects = new Object[] { a, b, c };
 
-            var response = Execute("ui_distribute_selected", @"{""direction"":""Horizontal""}");
+            var response = Execute("ui", @"{""action"":""align"",""direction"":""Horizontal""}");
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(response["result"]?["success"]?.Value<bool>(), Is.True);

@@ -53,7 +53,7 @@ namespace UnitySkills.Tests.Core
         [TestCase("/jobs/abc/progress", "?wait=5")]
         [TestCase("/jobs/abc/logs", "?wait=5")]
         [TestCase("/jobs", "?wait=5")]
-        [TestCase("/skill/job_wait", "?wait=5")]
+        [TestCase("/skill/job", "?wait=5")]
         public void TryParseJobWait_LeavesEveryOtherRequestOnTheOldPath(string path, string query)
         {
             Assert.That(SkillsHttpServer.TryParseJobWait(path, query, out _, out _, out _), Is.False);

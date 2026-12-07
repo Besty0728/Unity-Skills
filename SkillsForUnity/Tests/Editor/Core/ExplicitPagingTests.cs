@@ -12,7 +12,7 @@ namespace UnitySkills.Tests.Core
     /// Explicit paging keys used to take effect only with verbose=false, while a body without verbose (the router's
     /// default, true) silently got every item back. They now page whatever verbose says, as
     /// references/protocol-operating-mode.md promises; verbose still governs the automatic truncation alone.
-    /// find_objects_by_name declares no offset/limit/verbose, so every one of those keys reaches the envelope.
+    /// sample:find_objects declares no offset/limit/verbose, so every one of those keys reaches the envelope.
     /// A list under another name is paged when it is the only one the skill declares in its Outputs (prefab:find_instances
     /// instances); with several, the result says why nothing was paged instead of quietly returning everything.
     /// </summary>
@@ -125,7 +125,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void SkillDeclaredLimit_StaysTheSkillsOwnParameter()
         {
-            var response = JObject.Parse(SkillRouter.Execute("asset_find", "{\"searchFilter\":\"\",\"limit\":3}"));
+            var response = JObject.Parse(SkillRouter.Execute("asset", "{\"action\":\"find\",\"searchFilter\":\"\",\"limit\":3}"));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             Assert.That(response["result"]?["assets"], Has.Count.EqualTo(3));
@@ -219,9 +219,9 @@ namespace UnitySkills.Tests.Core
 
         private static JToken FindProbes(JObject extraArgs)
         {
-            var args = new JObject { ["nameContains"] = Probe };
+            var args = new JObject { ["action"] = "find_objects", ["nameContains"] = Probe };
             args.Merge(extraArgs);
-            var response = JObject.Parse(SkillRouter.Execute("find_objects_by_name", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("sample", args.ToString(Formatting.None)));
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             return response["result"];
         }

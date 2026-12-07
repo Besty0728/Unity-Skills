@@ -9,17 +9,235 @@ using System.Collections.Generic;
 namespace UnitySkills
 {
     /// <summary>
-    /// Event management skills: inspect and modify UnityEvents (e.g. Button.onClick).
+    /// Unified UnityEvent skill (<c>unity_event</c>): list UnityEvents and persistent listeners,
+    /// add (single or <c>items</c> batch), replace, remove/clear, copy, change call state, and invoke UnityEvents.
     /// </summary>
     public static class EventSkills
     {
-        [UnitySkill("event_get_listeners", "Get persistent listeners of a UnityEvent. Each listener names its target by name, entityId, instanceId (0 on Unity 6000.4+), scene path or asset path, so same-name targets can be told apart.",
-            Category = SkillCategory.Event, Operation = SkillOperation.Query,
-            Tags = new[] { "event", "listeners", "unityevent", "inspect" },
-            Outputs = new[] { "gameObject", "component", "eventName", "listenerCount", "listeners" },
+        private static readonly string[] ValidActions =
+        {
+            "list", "add", "set", "remove", "copy", "set_state", "invoke"
+        };
+
+        [UnitySkill("unity_event",
+            "Inspect and modify persistent UnityEvent listeners via action (list, add, set, remove, copy, set_state, invoke). Locates emitter GameObjects by name/entityId/instanceId/path; listener targets by targetEntityId > targetInstanceId > targetPath > targetObjectName/targetName; Object arguments by objectArg* / objectReference*.",
+            Category = SkillCategory.Event,
+            Operation = SkillOperation.Query | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
+            Tags = new[] { "event", "unityevent", "listener", "callback", "invoke", "batch" },
+            Outputs = new[] { "success", "gameObject", "component", "eventName", "listeners", "index", "count" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path", "componentName", "eventName" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            RiskLevel = "medium")]
+        [SkillAction("list",
+            "List UnityEvent fields on a component (when eventName is omitted) or inspect persistent listeners and count of a specific UnityEvent (when eventName is given).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            RequiresInput = new[] { "gameObject", "componentName" },
+            Outputs = new[] { "success", "gameObject", "component", "eventName", "count", "events", "listenerCount", "listeners" })]
+        [SkillAction("add",
+            "Add one persistent listener (or multiple via items JSON array) to a UnityEvent. Supports void/int/float/string/bool/object static arguments and targetEntityId/targetInstanceId/targetPath/targetObjectName locators.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[]
+            {
+                "targetObjectName", "targetName", "targetComponentName", "methodName", "mode", "argType",
+                "floatArg", "intArg", "stringArg", "boolArg",
+                "targetInstanceId", "targetEntityId", "targetPath",
+                "objectArgName", "objectArgInstanceId", "objectArgEntityId", "objectArgPath", "objectArgAssetPath", "objectArgType",
+                "items"
+            },
+            RequiredParams = new[] { "methodName" },
+            RequiresInput = new[] { "gameObject", "componentName", "eventName", "targetObjectName|targetName|targetEntityId|targetInstanceId|targetPath", "methodName" },
+            Outputs = new[] { "success", "message", "index", "mode", "target", "targetType", "targetEntityId", "targetInstanceId", "targetPath", "targetAssetPath", "method", "argType", "added", "failed", "total", "results" })]
+        [SkillAction("set",
+            "Replace a persistent UnityEvent listener at index (supports void/int/float/string/bool/object static arguments and targetEntityId/targetInstanceId/targetPath/targetName locators).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[]
+            {
+                "index", "targetName", "targetObjectName", "targetInstanceId", "targetEntityId", "targetPath",
+                "targetComponentName", "methodName", "mode", "argType",
+                "floatArg", "intArg", "stringArg", "boolArg",
+                "objectReferenceName", "objectReferenceInstanceId", "objectReferenceEntityId", "objectReferencePath", "objectAssetPath", "objectType",
+                "objectArgName", "objectArgInstanceId", "objectArgEntityId", "objectArgPath", "objectArgAssetPath", "objectArgType"
+            },
+            RequiredParams = new[] { "componentName", "eventName", "methodName" },
+            RequiresInput = new[] { "gameObject", "componentName", "eventName", "targetObjectName|targetName|targetEntityId|targetInstanceId|targetPath", "methodName" },
+            Outputs = new[] { "success", "index", "target", "targetType", "targetEntityId", "targetInstanceId", "targetPath", "targetAssetPath", "method", "state", "argType" })]
+        [SkillAction("remove",
+            "Remove a persistent listener by index (clearAll=false) or clear all persistent listeners on the event (clearAll=true) (NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "index", "clearAll" },
+            RequiredParams = new[] { "componentName", "eventName" },
             RequiresInput = new[] { "gameObject", "componentName", "eventName" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+            Outputs = new[] { "success", "remainingCount", "removed" })]
+        [SkillAction("copy",
+            "Copy persistent listeners from one UnityEvent to another, preserving each listener's argument type, value, and call state.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[]
+            {
+                "sourceObject", "sourceEntityId", "sourceInstanceId", "sourcePath", "sourceComponent", "sourceEvent",
+                "targetObject", "targetEntityId", "targetInstanceId", "targetPath", "targetComponent", "targetEvent"
+            },
+            Outputs = new[] { "success", "copied", "skipped", "failures" })]
+        [SkillAction("set_state",
+            "Set a persistent listener's call state (Off, RuntimeOnly, or EditorAndRuntime) at index.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "index", "state" },
+            RequiredParams = new[] { "componentName", "eventName", "state" },
+            RequiresInput = new[] { "gameObject", "componentName", "eventName" },
+            Outputs = new[] { "success", "index", "state" })]
+        [SkillAction("invoke",
+            "Invoke a UnityEvent explicitly (outside Play Mode only EditorAndRuntime listeners fire).",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, RiskLevel = "medium",
+            Params = new string[0],
+            RequiredParams = new[] { "componentName", "eventName" },
+            RequiresInput = new[] { "gameObject", "componentName", "eventName" },
+            Outputs = new[] { "success", "message" })]
+        public static object ManageUnityEvent(
+            [SkillParam("Action: list, add, set, remove, copy, set_state, or invoke.")]
+            string action,
+            // Shared emitter locators
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string of the emitter GameObject (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            string componentName = null,
+            string eventName = null,
+            // Listener target locators (add / set / copy)
+            string targetObjectName = null,
+            string targetName = null,
+            string targetComponentName = null,
+            string methodName = null,
+            string mode = "RuntimeOnly",
+            [SkillParam("void, int, float, string, bool or object. object takes its argument from objectArgAssetPath (an asset) or objectArgEntityId / objectArgInstanceId / objectArgPath / objectArgName (a scene object).")]
+            string argType = "void",
+            float floatArg = 0,
+            int intArg = 0,
+            string stringArg = null,
+            bool boolArg = false,
+            [SkillParam("Legacy instance id of the target (always 0 on Unity 6000.4+; use targetEntityId). The first target locator given decides, in this order: targetEntityId, targetInstanceId, targetPath, targetObjectName/targetName; one that finds nothing is an error, never a fallback to the next.")]
+            int targetInstanceId = 0,
+            [SkillParam("Entity id of the target: a GameObject, one of its components (targetComponentName naming its type then binds that exact component) or an asset such as a ScriptableObject. unity_event (action='list') reports it.")]
+            string targetEntityId = null,
+            [SkillParam("Hierarchy path of the target GameObject, e.g. Canvas/Menu; tells same-name objects apart. Used when no id is given.")]
+            string targetPath = null,
+            // Object argument locators (add / set)
+            string objectArgName = null,
+            int objectArgInstanceId = 0,
+            string objectArgEntityId = null,
+            string objectArgPath = null,
+            [SkillParam("Project path of an asset to pass as the Object argument; when given, the scene locators objectArgName / objectArgInstanceId / objectArgEntityId / objectArgPath are ignored.")]
+            string objectArgAssetPath = null,
+            [SkillParam("Type bound for the Object argument: a scene reference is the GameObject unless this names a component (Transform, Rigidbody...), whose own id then binds that exact component; for objectArgAssetPath an asset type (Material...).")]
+            string objectArgType = null,
+            // Legacy/alias Object argument locators (set)
+            string objectReferenceName = null,
+            int objectReferenceInstanceId = 0,
+            string objectReferencePath = null,
+            string objectAssetPath = null,
+            string objectType = null,
+            [SkillParam("Entity id of the scene object passed as the Object argument (alias of objectArgEntityId on set); used when objectAssetPath is empty, and an id that names nothing is an error.")]
+            string objectReferenceEntityId = null,
+            // Index / remove / set_state
+            int index = 0,
+            bool clearAll = false,
+            string state = null,
+            // Copy params
+            string sourceObject = null,
+            int sourceInstanceId = 0,
+            string sourceEntityId = null,
+            string sourcePath = null,
+            string sourceComponent = null,
+            string sourceEvent = null,
+            string targetObject = null,
+            string targetComponent = null,
+            string targetEvent = null,
+            // Batch items (add)
+            [SkillParam("JSON array of {targetObjectName|targetName|targetEntityId|targetInstanceId|targetPath, targetComponentName?, methodName, mode? (default RuntimeOnly), argType? (default void), floatArg?, intArg?, stringArg?, boolArg?, objectArgName|objectArgEntityId|objectArgInstanceId|objectArgPath|objectArgAssetPath?, objectArgType?}, each as in unity_event:add.")]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "list":
+                    return string.IsNullOrEmpty(eventName)
+                        ? EventListEvents(name, instanceId, path, componentName, entityId)
+                        : EventGetListeners(name, instanceId, path, componentName, eventName, entityId);
+
+                case "add":
+                    if (!string.IsNullOrEmpty(items))
+                        return EventAddListenerBatch(name, instanceId, path, componentName, eventName, items, entityId);
+                    return EventAddListener(
+                        name, instanceId, path, componentName, eventName,
+                        targetObjectName ?? targetName, targetComponentName, methodName,
+                        mode, argType, floatArg, intArg, stringArg, boolArg,
+                        targetInstanceId, targetEntityId, targetPath,
+                        objectArgName, objectArgInstanceId, objectArgEntityId, objectArgPath,
+                        objectArgAssetPath, objectArgType, entityId);
+
+                case "set":
+                    return EventSetListener(
+                        name, instanceId, path, componentName, eventName, index,
+                        targetName ?? targetObjectName, targetInstanceId, targetPath,
+                        targetComponentName, methodName, mode, argType,
+                        floatArg, intArg, stringArg, boolArg,
+                        objectReferenceName ?? objectArgName,
+                        objectReferenceInstanceId != 0 ? objectReferenceInstanceId : objectArgInstanceId,
+                        objectReferencePath ?? objectArgPath,
+                        objectAssetPath ?? objectArgAssetPath,
+                        objectType ?? objectArgType,
+                        targetEntityId,
+                        objectReferenceEntityId ?? objectArgEntityId,
+                        entityId);
+
+                case "remove":
+                    return clearAll
+                        ? EventClearListeners(name, instanceId, path, componentName, eventName, entityId)
+                        : EventRemoveListener(name, instanceId, path, componentName, eventName, index, entityId);
+
+                case "copy":
+                {
+                    bool hasSourceLoc = !string.IsNullOrEmpty(sourceObject) || sourceInstanceId != 0 ||
+                                        !string.IsNullOrEmpty(sourcePath) || UnityObjectIdUtility.IsGivenEntityId(sourceEntityId);
+                    return EventCopyListeners(
+                        hasSourceLoc ? sourceObject : name,
+                        hasSourceLoc ? sourceInstanceId : instanceId,
+                        hasSourceLoc ? sourcePath : path,
+                        hasSourceLoc ? sourceEntityId : entityId,
+                        sourceComponent ?? componentName,
+                        sourceEvent ?? eventName,
+                        targetObject ?? targetName ?? targetObjectName,
+                        targetInstanceId,
+                        targetPath,
+                        targetEntityId,
+                        targetComponent ?? targetComponentName,
+                        targetEvent);
+                }
+
+                case "set_state":
+                    return EventSetListenerState(name, instanceId, path, componentName, eventName, index, state, entityId);
+
+                case "invoke":
+                    return EventInvoke(name, instanceId, path, componentName, eventName, entityId);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidActions);
+            }
+        }
+
+        // ============================================================
+        // Action implementations (non-skill C# helpers)
+        // ============================================================
+
         public static object EventGetListeners(string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null, string entityId = null)
         {
             var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
@@ -32,7 +250,7 @@ namespace UnitySkills
             var type = component.GetType();
             var field = type.GetField(eventName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             var property = type.GetProperty(eventName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            
+
             UnityEventBase unityEvent = null;
 
             if (field != null)
@@ -74,36 +292,23 @@ namespace UnitySkills
                 gameObject = go.name,
                 component = componentName,
                 eventName = eventName,
+                count,
                 listenerCount = count,
                 listeners
             };
         }
 
-        [UnitySkill("event_add_listener", "Add a persistent listener to a UnityEvent (Editor time). Supported args: void, int, float, string, bool, Object. mode: Off/EditorAndRuntime/RuntimeOnly. Outside Play Mode only EditorAndRuntime listeners fire; RuntimeOnly listeners do not run. The target is located by the first of targetEntityId, targetInstanceId, targetPath, targetObjectName that is given; an Object argument by the objectArg* parameters.", TracksWorkflow = true,
-            Category = SkillCategory.Event, Operation = SkillOperation.Modify,
-            Tags = new[] { "event", "listener", "add", "callback" },
-            Outputs = new[] { "message", "index", "mode", "target", "targetType", "targetEntityId", "targetInstanceId", "targetPath", "targetAssetPath", "method", "argType" },
-            // Any one of the four target locators in the compound token names the target (a _requiredInputGroups key),
-            // so none of them is wire-required; validation refuses a call that gives none.
-            RequiresInput = new[] { "gameObject", "componentName", "eventName", "targetObjectName|targetEntityId|targetInstanceId|targetPath", "methodName" },
-            MutatesScene = true)]
         public static object EventAddListener(
             string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null,
             string targetObjectName = null, string targetComponentName = null, string methodName = null,
             string mode = "RuntimeOnly",
-            [SkillParam("void, int, float, string, bool or object. object takes its argument from objectArgAssetPath (an asset) or objectArgEntityId / objectArgInstanceId / objectArgPath / objectArgName (a scene object).")]
             string argType = "void",
             float floatArg = 0, int intArg = 0, string stringArg = null, bool boolArg = false,
-            [SkillParam("Legacy instance id of the target (always 0 on Unity 6000.4+; use targetEntityId). The first target locator given decides, in this order: targetEntityId, targetInstanceId, targetPath, targetObjectName; one that finds nothing is an error, never a fallback to the next.")]
             int targetInstanceId = 0,
-            [SkillParam("Entity id of the target: a GameObject, one of its components (targetComponentName naming its type then binds that exact component) or an asset such as a ScriptableObject. event_get_listeners reports it.")]
             string targetEntityId = null,
-            [SkillParam("Hierarchy path of the target GameObject, e.g. Canvas/Menu; tells same-name objects apart. Used when no id is given.")]
             string targetPath = null,
             string objectArgName = null, int objectArgInstanceId = 0, string objectArgEntityId = null, string objectArgPath = null,
-            [SkillParam("Project path of an asset to pass as the Object argument; when given, the scene locators objectArgName / objectArgInstanceId / objectArgEntityId / objectArgPath are ignored.")]
             string objectArgAssetPath = null,
-            [SkillParam("Type bound for the Object argument: a scene reference is the GameObject unless this names a component (Transform, Rigidbody...), whose own id then binds that exact component; for objectArgAssetPath an asset type (Material...).")]
             string objectArgType = null, string entityId = null)
         {
             // mode must be strictly parsed up front: comparing it with two string.Equals calls would
@@ -218,13 +423,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("event_remove_listener", "Remove a persistent listener by index", TracksWorkflow = true,
-            Category = SkillCategory.Event, Operation = SkillOperation.Delete,
-            Tags = new[] { "event", "listener", "remove", "delete" },
-            Outputs = new[] { "remainingCount" },
-            RequiresInput = new[] { "gameObject", "componentName", "eventName" },
-            MutatesScene = true,
-            RiskLevel = "medium")]
         public static object EventRemoveListener(string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null, int index = 0, string entityId = null)
         {
             var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
@@ -249,21 +447,12 @@ namespace UnitySkills
             Undo.RecordObject(component, "Remove Event Listener");
             UnityEventTools.RemovePersistentListener(unityEvent, index);
 
-            return new { success = true, remainingCount = unityEvent.GetPersistentEventCount() };
+            return new { success = true, removed = 1, remainingCount = unityEvent.GetPersistentEventCount() };
         }
 
-        [UnitySkill("event_invoke", "Invoke a UnityEvent explicitly (Runtime only)",
-            Category = SkillCategory.Event, Operation = SkillOperation.Execute,
-            Tags = new[] { "event", "invoke", "trigger", "runtime" },
-            Outputs = new[] { "message" },
-            RequiresInput = new[] { "gameObject", "componentName", "eventName" },
-            // Firing itself writes nothing, but it executes whatever the persistent listeners do to
-            // the scene, with no snapshot and no way to undo it.
-            // Only by declaring this a scene mutation does the surface profile's "no scene edits" guarantee hold up.
-            MutatesScene = true)]
         public static object EventInvoke(string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null, string entityId = null)
         {
-             var (go, goErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
+            var (go, goErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (goErr != null) return goErr;
 
             var component = FindComponentOnGameObject(go, componentName);
@@ -277,12 +466,12 @@ namespace UnitySkills
             if (field != null) unityEvent = field.GetValue(component) as UnityEventBase;
             else if (property != null) unityEvent = property.GetValue(component) as UnityEventBase;
 
-             if (unityEvent == null) return new { error = "UnityEvent not found" };
-            
+            if (unityEvent == null) return new { error = "UnityEvent not found" };
+
             var invokeMethod = unityEvent.GetType().GetMethod("Invoke", BindingFlags.Instance | BindingFlags.Public);
             if (invokeMethod == null)
                 return new { error = "Could not find Invoke method on event" };
-                
+
             try
             {
                 invokeMethod.Invoke(unityEvent, null);
@@ -699,13 +888,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("event_clear_listeners", "Remove all persistent listeners from a UnityEvent", TracksWorkflow = true,
-            Category = SkillCategory.Event, Operation = SkillOperation.Delete,
-            Tags = new[] { "event", "clear", "listeners", "remove" },
-            Outputs = new[] { "removed" },
-            RequiresInput = new[] { "gameObject", "componentName", "eventName" },
-            MutatesScene = true,
-            RiskLevel = "medium")]
         public static object EventClearListeners(string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null, string entityId = null)
         {
             var (evt, comp, err) = FindEvent(name, instanceId, path, componentName, eventName, entityId);
@@ -715,15 +897,9 @@ namespace UnitySkills
             int count = evt.GetPersistentEventCount();
             for (int i = count - 1; i >= 0; i--)
                 UnityEventTools.RemovePersistentListener(evt, i);
-            return new { success = true, removed = count };
+            return new { success = true, removed = count, remainingCount = 0 };
         }
 
-        [UnitySkill("event_set_listener_state", "Set a listener's call state (Off, RuntimeOnly, EditorAndRuntime)", TracksWorkflow = true,
-            Category = SkillCategory.Event, Operation = SkillOperation.Modify,
-            Tags = new[] { "event", "listener", "state", "callstate" },
-            Outputs = new[] { "index", "state" },
-            RequiresInput = new[] { "gameObject", "componentName", "eventName" },
-            MutatesScene = true)]
         public static object EventSetListenerState(string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null, int index = 0, string state = null, string entityId = null)
         {
             var (evt, comp, err) = FindEvent(name, instanceId, path, componentName, eventName, entityId);
@@ -736,13 +912,6 @@ namespace UnitySkills
             return new { success = true, index, state = callState.ToString() };
         }
 
-        [UnitySkill("event_set_listener", "Replace a persistent UnityEvent listener at a specific index. Supports void/int/float/string/bool/Object static arguments. The target is located by the first of targetEntityId, targetInstanceId, targetPath, targetName that is given.",
-            Category = SkillCategory.Event, Operation = SkillOperation.Modify,
-            Tags = new[] { "event", "listener", "set", "replace", "persistent" },
-            Outputs = new[] { "index", "target", "targetEntityId", "targetInstanceId", "targetPath", "targetAssetPath", "method", "state", "argType" },
-            // As for event_add_listener, the target locators are alternatives (a _requiredInputGroups key) and none is wire-required.
-            RequiresInput = new[] { "gameObject", "componentName", "eventName", "targetName|targetEntityId|targetInstanceId|targetPath", "methodName" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object EventSetListener(
             string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null,
             int index = 0,
@@ -753,9 +922,7 @@ namespace UnitySkills
             float floatArg = 0, int intArg = 0, string stringArg = null, bool boolArg = false,
             string objectReferenceName = null, int objectReferenceInstanceId = 0, string objectReferencePath = null,
             string objectAssetPath = null, string objectType = null,
-            [SkillParam("Entity id of the target: a GameObject, one of its components (targetComponentName naming its type then binds that exact component) or an asset such as a ScriptableObject. The first target locator given decides, in this order: targetEntityId, targetInstanceId, targetPath, targetName; one that finds nothing is an error, never a fallback to the next.")]
             string targetEntityId = null,
-            [SkillParam("Entity id of the scene object passed as the Object argument (a component's id with objectType naming its type binds that exact component); used when objectAssetPath is empty, and an id that names nothing is an error.")]
             string objectReferenceEntityId = null, string entityId = null)
         {
             var (evt, comp, err) = FindEvent(name, instanceId, path, componentName, eventName, entityId);
@@ -850,13 +1017,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("event_list_events", "List all UnityEvent fields on a component",
-            Category = SkillCategory.Event, Operation = SkillOperation.Query,
-            Tags = new[] { "event", "list", "fields", "component" },
-            Outputs = new[] { "component", "count", "events" },
-            RequiresInput = new[] { "gameObject", "componentName" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EventListEvents(string name = null, int instanceId = 0, string path = null, string componentName = null, string entityId = null)
         {
             var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
@@ -868,17 +1028,10 @@ namespace UnitySkills
                 .Where(f => typeof(UnityEventBase).IsAssignableFrom(f.FieldType))
                 .Select(f => { var e = f.GetValue(component) as UnityEventBase; return new { name = f.Name, type = f.FieldType.Name, listenerCount = e?.GetPersistentEventCount() ?? 0 }; })
                 .ToArray();
-            return new { success = true, component = componentName, count = events.Length, events };
+            return new { success = true, gameObject = go.name, component = componentName, count = events.Length, events };
         }
 
-        [UnitySkill("event_add_listener_batch", "Add multiple listeners at once. items: JSON array of {targetObjectName, targetComponentName, methodName, mode, argType, floatArg, intArg, stringArg, boolArg, targetEntityId, targetInstanceId, targetPath, objectArgName, objectArgEntityId, objectArgInstanceId, objectArgPath, objectArgAssetPath, objectArgType}", TracksWorkflow = true,
-            Category = SkillCategory.Event, Operation = SkillOperation.Modify,
-            Tags = new[] { "event", "listener", "batch", "bulk" },
-            Outputs = new[] { "added", "total", "failed", "results" },
-            RequiresInput = new[] { "gameObject", "componentName", "eventName", "items" },
-            MutatesScene = true)]
         public static object EventAddListenerBatch(string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null,
-            [SkillParam("JSON array of {targetObjectName|targetEntityId|targetInstanceId|targetPath, targetComponentName?, methodName, mode? (default RuntimeOnly), argType? (default void), floatArg?, intArg?, stringArg?, boolArg?, objectArgName|objectArgEntityId|objectArgInstanceId|objectArgPath|objectArgAssetPath?, objectArgType?}, each as in event_add_listener.")]
             string items = null, string entityId = null)
         {
             var list = Newtonsoft.Json.JsonConvert.DeserializeObject<List<BatchListenerItem>>(items);
@@ -893,9 +1046,10 @@ namespace UnitySkills
                 // (e.g. GameObject.SetActive(bool)), match against a parameterless overload that doesn't
                 // exist, then silently drop the failure below — added doesn't increment, the failure reason
                 // is lost, and the batch still reports success:true.
+                var targetNameResolved = item.targetObjectName ?? item.targetName;
                 var result = EventAddListener(
                     name, instanceId, path, componentName, eventName,
-                    item.targetObjectName, item.targetComponentName, item.methodName,
+                    targetNameResolved, item.targetComponentName, item.methodName,
                     string.IsNullOrEmpty(item.mode) ? "RuntimeOnly" : item.mode,
                     string.IsNullOrEmpty(item.argType) ? "void" : item.argType,
                     item.floatArg, item.intArg, item.stringArg, item.boolArg,
@@ -904,7 +1058,7 @@ namespace UnitySkills
                     objectArgPath: item.objectArgPath, objectArgAssetPath: item.objectArgAssetPath, objectArgType: item.objectArgType,
                     entityId: entityId);
 
-                var label = item.targetObjectName ?? item.targetPath ?? item.targetEntityId ?? (item.targetInstanceId != 0 ? item.targetInstanceId.ToString() : null);
+                var label = targetNameResolved ?? item.targetPath ?? item.targetEntityId ?? (item.targetInstanceId != 0 ? item.targetInstanceId.ToString() : null);
                 if (SkillResultHelper.TryGetError(result, out var itemError))
                 {
                     failed++;
@@ -922,6 +1076,7 @@ namespace UnitySkills
         private class BatchListenerItem
         {
             public string targetObjectName { get; set; }
+            public string targetName { get; set; }
             public string targetComponentName { get; set; }
             public string methodName { get; set; }
             public string mode { get; set; }
@@ -941,18 +1096,20 @@ namespace UnitySkills
             public string objectArgType { get; set; }
         }
 
-        [UnitySkill("event_copy_listeners", "Copy listeners from one event to another, preserving each listener's argument type and value (void/int/float/string/bool/Object)", TracksWorkflow = true,
-            Category = SkillCategory.Event, Operation = SkillOperation.Modify,
-            Tags = new[] { "event", "copy", "listeners", "duplicate" },
-            Outputs = new[] { "copied", "skipped", "failures" },
-            RequiresInput = new[] { "sourceObject", "sourceComponent", "sourceEvent", "targetObject", "targetComponent", "targetEvent" },
-            MutatesScene = true)]
         public static object EventCopyListeners(string sourceObject, string sourceComponent, string sourceEvent,
-            string targetObject, string targetComponent, string targetEvent)
+            string targetObject, string targetComponent, string targetEvent) =>
+            EventCopyListeners(sourceObject, 0, null, null, sourceComponent, sourceEvent,
+                targetObject, 0, null, null, targetComponent, targetEvent);
+
+        public static object EventCopyListeners(
+            string sourceObject, int sourceInstanceId, string sourcePath, string sourceEntityId,
+            string sourceComponent, string sourceEvent,
+            string targetObject, int targetInstanceId, string targetPath, string targetEntityId,
+            string targetComponent, string targetEvent)
         {
-            var (srcEvt, srcComp, srcErr) = FindEvent(sourceObject, 0, null, sourceComponent, sourceEvent);
+            var (srcEvt, srcComp, srcErr) = FindEvent(sourceObject, sourceInstanceId, sourcePath, sourceComponent, sourceEvent, sourceEntityId);
             if (srcErr != null) return srcErr;
-            var (tgtEvt, tgtComp, tgtErr) = FindEvent(targetObject, 0, null, targetComponent, targetEvent);
+            var (tgtEvt, tgtComp, tgtErr) = FindEvent(targetObject, targetInstanceId, targetPath, targetComponent, targetEvent, targetEntityId);
             if (tgtErr != null) return tgtErr;
             if (!(tgtEvt is UnityEvent tgtUnityEvent)) return new { error = "Target must be a standard UnityEvent" };
             WorkflowManager.SnapshotObject(tgtComp);
@@ -1053,13 +1210,6 @@ namespace UnitySkills
             return new { success = failures.Count == 0, copied, skipped = failures.Count, failures };
         }
 
-        [UnitySkill("event_get_listener_count", "Get the number of persistent listeners on a UnityEvent",
-            Category = SkillCategory.Event, Operation = SkillOperation.Query,
-            Tags = new[] { "event", "listener", "count" },
-            Outputs = new[] { "count" },
-            RequiresInput = new[] { "gameObject", "componentName", "eventName" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object EventGetListenerCount(string name = null, int instanceId = 0, string path = null, string componentName = null, string eventName = null, string entityId = null)
         {
             var (evt, comp, err) = FindEvent(name, instanceId, path, componentName, eventName, entityId);

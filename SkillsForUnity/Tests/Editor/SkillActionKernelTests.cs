@@ -93,6 +93,162 @@ namespace UnitySkills.Tests
             GameObjectFinder.InvalidateCache();
         }
 
+        [Test]
+        public void UssRuleRemoval_CannotBypassTheDeleteActionGate()
+        {
+            var path = "Assets/UnitySkillsGuard_" + Guid.NewGuid().ToString("N") + ".uss";
+            const string original = ".guarded { color: red; }\n";
+            File.WriteAllText(path, original);
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
+            try
+            {
+                var disguised = new JObject { ["action"] = "uss_rule", ["mode"] = "remove", ["filePath"] = path, ["selector"] = ".guarded" };
+                var response = JObject.Parse(SkillRouter.Execute("uitoolkit", disguised.ToString()));
+                Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), response.ToString());
+                Assert.That(response.ToString(), Does.Contain("remove_uss_rule"));
+                Assert.That(File.ReadAllText(path), Is.EqualTo(original));
+
+                var explicitRemoval = new JObject { ["action"] = "remove_uss_rule", ["filePath"] = path, ["selector"] = ".guarded" };
+                var forbidden = JObject.Parse(SkillRouter.Execute("uitoolkit", explicitRemoval.ToString()));
+                Assert.That(forbidden["errorCode"]?.ToString(), Is.EqualTo("MODE_FORBIDDEN"), forbidden.ToString());
+                Assert.That(File.ReadAllText(path), Is.EqualTo(original));
+            }
+            finally
+            {
+                File.Delete(path);
+                File.Delete(path + ".meta");
+            }
+        }
+
+        [TestCase("camera", "bookmark", "delete", "bookmark_delete")]
+        [TestCase("lighting", "lightmap_bake", "clear", "clear_lightmaps")]
+        public void DestructiveSubOperations_RequireTheirDeleteAction(string skillName, string ordinaryAction, string operation, string deleteAction)
+        {
+            Assert.That(SkillRouter.TryGetSkill(skillName, out var skill), Is.True);
+            Assert.That(skill.TryGetAction(ordinaryAction, out var ordinary), Is.True);
+            Assert.That(skill.TryGetAction(deleteAction, out var destructive), Is.True);
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(ordinary), Is.False);
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(destructive), Is.True);
+
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
+            var disguised = new JObject { ["action"] = ordinaryAction, ["operation"] = operation };
+            var explicitDelete = new JObject { ["action"] = deleteAction };
+            if (skillName == "camera")
+            {
+                disguised["bookmarkName"] = "Guarded";
+                explicitDelete["bookmarkName"] = "Guarded";
+            }
+
+            var rejected = JObject.Parse(SkillRouter.Execute(skillName, disguised.ToString()));
+            Assert.That(rejected["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), rejected.ToString());
+            var forbidden = JObject.Parse(SkillRouter.Execute(skillName, explicitDelete.ToString()));
+            Assert.That(forbidden["errorCode"]?.ToString(), Is.EqualTo("MODE_FORBIDDEN"), forbidden.ToString());
+        }
+
+        [TestCase("blackboard", "remove_property", "blackboard_remove")]
+        [TestCase("blackboard", "remove_keyword", "blackboard_remove")]
+        [TestCase("node", "remove", "node_remove")]
+        public void ShaderGraphRemoval_UsesADedicatedDeleteAction(string ordinaryAction, string operation, string deleteAction)
+        {
+            Assert.That(SkillRouter.TryGetSkill("shadergraph", out var skill), Is.True);
+            Assert.That(skill.TryGetAction(ordinaryAction, out var ordinary), Is.True);
+            Assert.That(skill.TryGetAction(deleteAction, out var destructive), Is.True);
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(ordinary), Is.False);
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(destructive), Is.True);
+
+            var result = JObject.FromObject(ShaderGraphSkills.ManageShaderGraph(
+                ordinaryAction, assetPath: "Assets/Unused.shadergraph", operation: operation, nodeId: "unused"));
+            Assert.That(result["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), result.ToString());
+            Assert.That(result.ToString(), Does.Contain(deleteAction));
+        }
+
+        [Test]
+        public void SceneDependencyReport_RequiresTheWriteAction()
+        {
+            Assert.That(SkillRouter.TryGetSkill("scene", out var skill), Is.True);
+            Assert.That(skill.TryGetAction("dependencies", out var read), Is.True);
+            Assert.That(skill.TryGetAction("export_dependencies", out var write), Is.True);
+            Assert.That(read.Mode, Is.EqualTo(SkillMode.SemiAuto));
+            Assert.That(read.ReadOnly, Is.True);
+            Assert.That(read.MutatesAssets, Is.False);
+            Assert.That(write.Mode, Is.EqualTo(SkillMode.FullAuto));
+            Assert.That(write.MutatesAssets, Is.True);
+
+            var path = "Assets/UnitySkillsForbiddenDependencyReport_" + Guid.NewGuid().ToString("N") + ".md";
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Approval;
+            var disguised = JObject.Parse(SkillRouter.Execute("scene", new JObject
+            {
+                ["action"] = "dependencies", ["savePath"] = path
+            }.ToString()));
+            Assert.That(disguised["errorCode"]?.ToString(), Is.EqualTo("UNKNOWN_PARAM"), disguised.ToString());
+            var forbidden = JObject.Parse(SkillRouter.Execute("scene", new JObject
+            {
+                ["action"] = "export_dependencies", ["savePath"] = path
+            }.ToString()));
+            Assert.That(forbidden["errorCode"]?.ToString(), Is.EqualTo("MODE_RESTRICTED"), forbidden.ToString());
+            Assert.That(File.Exists(path), Is.False);
+        }
+
+        [Test]
+        public void SceneDependencyReport_WriteActionStillExports()
+        {
+            var path = "Assets/UnitySkillsDependencyReport_" + Guid.NewGuid().ToString("N") + ".md";
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
+            try
+            {
+                var response = JObject.Parse(SkillRouter.Execute("scene", new JObject
+                {
+                    ["action"] = "export_dependencies", ["savePath"] = path
+                }.ToString()));
+                Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString());
+                Assert.That(response["result"]?["savedTo"]?.ToString(), Is.EqualTo(path));
+                Assert.That(File.Exists(path), Is.True);
+            }
+            finally
+            {
+                UnityEditor.AssetDatabase.DeleteAsset(path);
+                if (File.Exists(path)) File.Delete(path);
+                if (File.Exists(path + ".meta")) File.Delete(path + ".meta");
+            }
+        }
+
+        [TestCase("clear_trees")]
+        [TestCase("clear_details")]
+        public void TerrainClearing_UsesADedicatedDeleteAction(string mode)
+        {
+            Assert.That(SkillRouter.TryGetSkill("terrain", out var skill), Is.True);
+            Assert.That(skill.TryGetAction("trees_details", out var ordinary), Is.True);
+            Assert.That(skill.TryGetAction("clear_vegetation", out var destructive), Is.True);
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(ordinary), Is.False);
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(destructive), Is.True);
+
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
+            var disguised = JObject.Parse(SkillRouter.Execute("terrain", new JObject
+            {
+                ["action"] = "trees_details", ["mode"] = mode
+            }.ToString()));
+            Assert.That(disguised["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), disguised.ToString());
+            var forbidden = JObject.Parse(SkillRouter.Execute("terrain", new JObject
+            {
+                ["action"] = "clear_vegetation", ["mode"] = mode
+            }.ToString()));
+            Assert.That(forbidden["errorCode"]?.ToString(), Is.EqualTo("MODE_FORBIDDEN"), forbidden.ToString());
+        }
+
+        [Test]
+        public void UrpFeatureRemoval_UsesADedicatedDeleteAction()
+        {
+            Assert.That(SkillRouter.TryGetSkill("graphics", out var skill), Is.True);
+            Assert.That(skill.TryGetAction("urp_feature", out var ordinary), Is.True);
+            Assert.That(skill.TryGetAction("urp_feature_remove", out var destructive), Is.True);
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(ordinary), Is.False);
+            Assert.That(SkillsModeManager.IsForbiddenInSemi(destructive), Is.True);
+
+            var result = JObject.FromObject(GraphicsSkills.ManageGraphics("urp_feature", operation: "remove"));
+            Assert.That(result["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), result.ToString());
+            Assert.That(result.ToString(), Does.Contain("urp_feature_remove"));
+        }
+
         // ========== Probe Methods (intentionally NOT decorated with [UnitySkill] so TypeCache ignores them) ==========
 
         [SkillAction("find", "Search objects by pattern.",

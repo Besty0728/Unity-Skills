@@ -81,14 +81,12 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRunParameters_CarryTheNote()
         {
-            var skill = AnnotatedSkills().FirstOrDefault();
-            Assert.That(skill, Is.Not.Null, "No skill parameter carries a SkillParam note yet.");
-
-            var dry = JObject.Parse(SkillRouter.DryRun(skill.Name, "{}"));
+            Assert.That(SkillRouter.TryResolvePermissionKey("gameobject:set_transform", out var skill, out var action), Is.True);
+            var dry = JObject.Parse(SkillRouter.DryRun(skill.Name, "{\"action\":\"set_transform\"}"));
             Assert.That(dry["status"]?.ToString(), Is.EqualTo("dryRun"), dry.ToString(Formatting.None));
 
             var parameters = new JArray(((JArray)dry["parameters"]).Where(p => p["synthetic"] == null));
-            AssertNotesMatch(skill, parameters, "dryRun");
+            AssertNotesMatch(skill, parameters, "dryRun", action);
         }
 
         // ---------- helpers ----------
@@ -99,10 +97,11 @@ namespace UnitySkills.Tests.Core
                 .OrderBy(s => s.Name, StringComparer.Ordinal)
                 .ToArray();
 
-        private static void AssertNotesMatch(SkillRouter.SkillInfo skill, JArray parameters, string surface)
+        private static void AssertNotesMatch(SkillRouter.SkillInfo skill, JArray parameters, string surface,
+            SkillActionInfo action = null)
         {
             var byName = parameters.Cast<JObject>().ToDictionary(p => (string)p["name"], StringComparer.Ordinal);
-            foreach (var parameter in skill.Parameters)
+            foreach (var parameter in skill.Parameters.Where(p => action == null || action.AllowedParameterSet.Contains(p.Name)))
             {
                 Assert.That(byName.TryGetValue(parameter.Name, out var entry), Is.True, $"{surface}: {skill.Name}.{parameter.Name} is not listed");
                 var note = parameter.GetCustomAttribute<SkillParamAttribute>()?.Description;

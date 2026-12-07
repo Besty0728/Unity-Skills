@@ -1,53 +1,263 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
 
 namespace UnitySkills
 {
     /// <summary>
-    /// Creation, inspection, and constrained editing skills for Shader Graph assets.
+    /// Consolidated Shader Graph skill (<c>shadergraph</c>, v3.5.0): create (graph/subgraph),
+    /// inspect (info/structure/assets/templates/supported_nodes/properties/keywords),
+    /// blackboard (property &amp; keyword CRUD), node (add/remove/move/set_defaults/set_settings),
+    /// edge (connect/disconnect), validate (compile check &amp; reimport), and target_settings.
     /// </summary>
     public static class ShaderGraphSkills
     {
-        [UnitySkill("shadergraph_list_templates", "List Shader Graph templates shipped by the installed Shader Graph package",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Query,
-            Tags = new[] { "shadergraph", "template", "list", "graph", "subgraph" },
-            Outputs = new[] { "count", "templates" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.shadergraph" },
-            Mode = SkillMode.SemiAuto)]
-        public static object ShaderGraphListTemplates(bool includeSubGraphs = false, string filter = null)
+        private static readonly string[] ValidActions =
         {
-            if (!ShaderGraphReflectionHelper.HasPackageFolder)
-                return ShaderGraphReflectionHelper.NoShaderGraph();
+            "create", "inspect", "blackboard", "blackboard_remove", "node", "node_remove", "edge", "validate", "target_settings"
+        };
 
-            var templates = ShaderGraphReflectionHelper.GetTemplateDescriptors(includeSubGraphs)
-                .Select(Newtonsoft.Json.Linq.JObject.FromObject)
-                .Where(item =>
-                    string.IsNullOrWhiteSpace(filter) ||
-                    item["name"]?.ToString().IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    item["group"]?.ToString().IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
-                .ToArray();
+        #region Consolidated Skill Entry Point
 
-            return new
-            {
-                success = true,
-                count = templates.Length,
-                templates
-            };
-        }
-
-        [UnitySkill("shadergraph_create_graph", "Create a Shader Graph asset from a package template. Falls back to a blank graph when the package has no templates; check creationMode in the response.",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Create,
-            Tags = new[] { "shadergraph", "create", "graph", "template", "asset" },
-            Outputs = new[] { "path", "templatePath", "graph" },
+        [UnitySkill("shadergraph",
+            "Create, inspect, and edit Shader Graph (.shadergraph) and Sub Graph (.shadersubgraph) assets via action (create, inspect, blackboard, blackboard_remove, node, node_remove, edge, validate, target_settings).",
+            Category = SkillCategory.ShaderGraph,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute | SkillOperation.Analyze,
+            Tags = new[] { "shadergraph", "subgraph", "shader", "node", "edge", "blackboard", "property", "keyword", "template" },
+            Outputs = new[] { "path", "assetPath", "graph", "count", "assets", "templates", "nodes", "edges", "properties", "keywords", "node", "edge", "property", "keyword", "targets" },
             TracksWorkflow = true,
             MutatesAssets = true,
+            RiskLevel = "medium")]
+        [SkillAction("create",
+            "Create a Shader Graph asset from a package template (kind='graph', falls back to blank if package has no templates; check creationMode) or a blank Shader Sub Graph (kind='subgraph').",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            RequiresPackages = new[] { "com.unity.shadergraph" },
+            Params = new[] { "savePath", "kind", "templateName", "templatePath", "outputType", "graphPath" },
+            RequiredParams = new[] { "savePath" },
             RequiresInput = new[] { "savePath" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphCreateGraph(string savePath, string templateName = "Unlit Simple", string templatePath = null)
+            Outputs = new[] { "path" })]
+        [SkillAction("inspect",
+            "Read-only inspection of Shader Graph assets, templates, supported nodes, info summary, full topology structure (node/slot IDs), blackboard properties, or keywords (selected by mode).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "mode", "assetPath", "filter", "includeSubGraphs", "limit", "maxNodes", "maxEdges" },
+            Outputs = new[] { "success" })]
+        [SkillAction("blackboard",
+            "Add, update, or list Shader Graph blackboard properties and keywords; use blackboard_remove for removal.",
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            RequiresPackages = new[] { "com.unity.shadergraph" },
+            Params = new[] { "assetPath", "operation", "propertyType", "propertyName", "displayName", "referenceName", "newDisplayName", "newReferenceName", "value", "exposed", "hidden", "keywordType", "definition", "scope", "entries" },
+            RequiredParams = new[] { "assetPath", "operation" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath" })]
+        [SkillAction("blackboard_remove",
+            "Remove a Shader Graph blackboard property or keyword (operation=remove_property or remove_keyword; NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            RequiresPackages = new[] { "com.unity.shadergraph" },
+            Params = new[] { "assetPath", "operation", "propertyName", "displayName", "referenceName" },
+            RequiredParams = new[] { "assetPath", "operation" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath" })]
+        [SkillAction("node",
+            "Edit Shader Graph nodes: operation = add, move, set_defaults, or set_settings; use node_remove for removal.",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            RequiresPackages = new[] { "com.unity.shadergraph" },
+            Params = new[] { "assetPath", "operation", "nodeType", "nodeId", "x", "y", "slotId", "value", "settings" },
+            RequiredParams = new[] { "assetPath", "operation" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "node" })]
+        [SkillAction("node_remove",
+            "Remove a Shader Graph node and its connected edges (NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            RequiresPackages = new[] { "com.unity.shadergraph" },
+            Params = new[] { "assetPath", "nodeId" },
+            RequiredParams = new[] { "assetPath", "nodeId" },
+            RequiresInput = new[] { "assetPath", "nodeId" },
+            Outputs = new[] { "assetPath", "node" })]
+        [SkillAction("edge",
+            "Connect or disconnect an output slot to an input slot in a Shader Graph asset (operation = connect | disconnect).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            RequiresPackages = new[] { "com.unity.shadergraph" },
+            Params = new[] { "assetPath", "operation", "fromNodeId", "fromSlotId", "toNodeId", "toSlotId" },
+            RequiredParams = new[] { "assetPath", "operation", "fromNodeId", "toNodeId" },
+            RequiresInput = new[] { "assetPath", "fromNodeId", "toNodeId" },
+            Outputs = new[] { "assetPath", "edge" })]
+        [SkillAction("validate",
+            "Validate a Shader Graph asset (reads graph structure and checks compiled shader errors); pass reimport=true to force AssetDatabase reimport and refresh first.",
+            Operation = SkillOperation.Analyze | SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "assetPath", "reimport" },
+            RequiredParams = new[] { "assetPath" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "reimported" })]
+        [SkillAction("target_settings",
+            "Inspect active render pipeline target/subtarget settings (surfaceType, alphaClip, twoSided, renderFace, graphPrecision, graphPath) of a Shader Graph asset.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "assetPath" },
+            RequiredParams = new[] { "assetPath" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "targets" })]
+        public static object ManageShaderGraph(
+            [SkillParam("Action: create, inspect, blackboard, blackboard_remove, node, node_remove, edge, validate, or target_settings.")]
+            string action,
+            [SkillParam("Project path to a .shadergraph or .shadersubgraph asset.")]
+            string assetPath = null,
+            [SkillParam("Destination asset path under Assets/ for create.")]
+            string savePath = null,
+            [SkillParam("Asset kind for create: 'graph' (default) or 'subgraph'.")]
+            string kind = "graph",
+            [SkillParam("Template name for create (kind='graph', default 'Unlit Simple').")]
+            string templateName = "Unlit Simple",
+            [SkillParam("Explicit package template path for create (kind='graph').")]
+            string templatePath = null,
+            [SkillParam("Output slot type for create (kind='subgraph', default 'Vector4').")]
+            string outputType = "Vector4",
+            [SkillParam("Shader menu path for create (kind='subgraph', default 'Sub Graphs').")]
+            string graphPath = "Sub Graphs",
+            [SkillParam("Inspection mode for action='inspect': info, structure, assets, templates, supported_nodes, properties, or keywords.")]
+            string mode = null,
+            [SkillParam("Sub-operation for blackboard (add/update/list property or keyword), blackboard_remove (remove_property|remove_keyword), node (add|move|set_defaults|set_settings), or edge (connect|disconnect).")]
+            string operation = null,
+            [SkillParam("Substring filter for inspect (mode='assets' or mode='templates').")]
+            string filter = null,
+            [SkillParam("Include .shadersubgraph entries in inspect (default true for assets, false for templates).")]
+            bool? includeSubGraphs = null,
+            [SkillParam("Max assets returned in inspect mode='assets' (default 100).")]
+            int limit = 100,
+            [SkillParam("Max nodes returned in inspect mode='structure' (default 200).")]
+            int maxNodes = 200,
+            [SkillParam("Max edges returned in inspect mode='structure' (default 200).")]
+            int maxEdges = 200,
+            // Node params
+            [SkillParam("Supported Shader Graph node type name (e.g. Vector1Node, AddNode, PropertyNode) for node operation='add'.")]
+            string nodeType = null,
+            [SkillParam("Node GUID from inspect (mode='structure') for node operations.")]
+            string nodeId = null,
+            [SkillParam("Node X position on the graph canvas (node add/move).")]
+            float x = 0f,
+            [SkillParam("Node Y position on the graph canvas (node add/move).")]
+            float y = 0f,
+            [SkillParam("Target input slot ID for node operation='set_defaults'.")]
+            int slotId = 0,
+            [SkillParam("Whitelisted node settings object/JSON for node add or set_settings.")]
+            object settings = null,
+            // Edge params
+            [SkillParam("Source output node GUID for edge connect/disconnect.")]
+            string fromNodeId = null,
+            [SkillParam("Source output slot ID for edge connect/disconnect.")]
+            int fromSlotId = 0,
+            [SkillParam("Target input node GUID for edge connect/disconnect.")]
+            string toNodeId = null,
+            [SkillParam("Target input slot ID for edge connect/disconnect.")]
+            int toSlotId = 0,
+            // Blackboard property & keyword params
+            [SkillParam("Blackboard property type (float, vector1, vector2, vector3, vector4, color, boolean, texture2d).")]
+            string propertyType = null,
+            [SkillParam("Existing blackboard property display name for update_property/remove_property.")]
+            string propertyName = null,
+            [SkillParam("Display name for blackboard property or keyword.")]
+            string displayName = null,
+            [SkillParam("HLSL reference name (e.g. '_Strength') for blackboard property or keyword.")]
+            string referenceName = null,
+            [SkillParam("New display name for update_property/update_keyword.")]
+            string newDisplayName = null,
+            [SkillParam("New HLSL reference name for update_property/update_keyword.")]
+            string newReferenceName = null,
+            [SkillParam("Value for node set_defaults, blackboard add/update property, or keyword default integer value.")]
+            object value = null,
+            [SkillParam("Whether blackboard property is exposed in the material inspector (default true on add_property).")]
+            bool? exposed = null,
+            [SkillParam("Whether blackboard property is hidden (default false on add_property).")]
+            bool? hidden = null,
+            [SkillParam("Keyword type for add_keyword: 'Boolean' (default) or 'Enum'.")]
+            string keywordType = "Boolean",
+            [SkillParam("Keyword definition: ShaderFeature (default), MultiCompile, Predefined, DynamicBranch.")]
+            string definition = null,
+            [SkillParam("Keyword scope: Local (default) or Global.")]
+            string scope = null,
+            [SkillParam("Comma-separated enum keyword entries for Enum keywords.")]
+            string entries = null,
+            // Validate params
+            [SkillParam("Force AssetDatabase.ImportAsset(ForceUpdate) + Refresh on action='validate' (default false).")]
+            bool reimport = false)
+        {
+            if (Validate.Required(action, "action") is object actionErr) return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return CreateAsset(savePath, kind, templateName, templatePath, outputType, graphPath);
+                case "inspect":
+                    return InspectGraph(mode, assetPath, filter, includeSubGraphs, limit, maxNodes, maxEdges);
+                case "blackboard":
+                    if (string.Equals(operation?.Trim(), "remove_property", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(operation?.Trim(), "remove_keyword", StringComparison.OrdinalIgnoreCase))
+                        return DeleteActionRequired("blackboard_remove");
+                    return ManageBlackboard(assetPath, operation, propertyType, propertyName, displayName, referenceName,
+                        newDisplayName, newReferenceName, value, exposed, hidden, keywordType, definition, scope, entries);
+                case "blackboard_remove":
+                    if (!string.Equals(operation?.Trim(), "remove_property", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(operation?.Trim(), "remove_keyword", StringComparison.OrdinalIgnoreCase))
+                        return SkillParamUtil.InvalidValueError(operation, "operation", new[] { "remove_property", "remove_keyword" });
+                    return ManageBlackboard(assetPath, operation, propertyType, propertyName, displayName, referenceName,
+                        newDisplayName, newReferenceName, value, exposed, hidden, keywordType, definition, scope, entries);
+                case "node":
+                    if (string.Equals(operation?.Trim(), "remove", StringComparison.OrdinalIgnoreCase))
+                        return DeleteActionRequired("node_remove");
+                    return ManageNode(assetPath, operation, nodeType, nodeId, x, y, slotId, value, settings);
+                case "node_remove":
+                    return ManageNode(assetPath, "remove", nodeType, nodeId, x, y, slotId, value, settings);
+                case "edge":
+                    return ManageEdge(assetPath, operation, fromNodeId, fromSlotId, toNodeId, toSlotId);
+                case "validate":
+                    return ValidateAndReimport(assetPath, reimport);
+                case "target_settings":
+                    return GetTargetSettings(assetPath);
+                default:
+                    return new
+                    {
+                        error = $"Unknown shadergraph action '{action}'. Valid actions: {string.Join(", ", ValidActions)}.",
+                        errorCode = SkillParamUtil.SemanticInvalidCode,
+                        retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                        parameter = "action",
+                        validValues = ValidActions
+                    };
+            }
+        }
+
+        private static object DeleteActionRequired(string action) => JObject.Parse(SkillErrorResponse.Build(
+            SkillErrorCode.SemanticInvalid, $"Use shadergraph action '{action}' for removal.", skill: "shadergraph",
+            suggestedFixes: new[]
+            {
+                new SuggestedFix { action = "retry", skill = "shadergraph", args = new { action }, reason = "Removal requires the delete action's permission gate." }
+            }, retryStrategy: SkillErrorResponse.RetryFixAndRetry));
+
+        #endregion
+
+        #region Action: create
+
+        private static object CreateAsset(string savePath, string kind, string templateName, string templatePath, string outputType, string graphPath)
+        {
+            var normalizedKind = string.IsNullOrWhiteSpace(kind) ? "graph" : kind.Trim().ToLowerInvariant();
+            if (normalizedKind == "subgraph")
+                return CreateSubGraph(savePath, outputType, graphPath);
+            if (normalizedKind == "graph")
+                return CreateGraph(savePath, templateName, templatePath);
+
+            return SkillParamUtil.InvalidValueError(kind, "kind", new[] { "graph", "subgraph" });
+        }
+
+        private static object CreateGraph(string savePath, string templateName, string templatePath)
         {
             if (!ShaderGraphReflectionHelper.HasPackageFolder)
                 return ShaderGraphReflectionHelper.NoShaderGraph();
@@ -118,15 +328,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("shadergraph_create_subgraph", "Create a blank Shader Sub Graph asset with a configured output slot",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Create,
-            Tags = new[] { "shadergraph", "create", "subgraph", "asset" },
-            Outputs = new[] { "path", "graph" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "savePath" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphCreateSubGraph(string savePath, string outputType = "Vector4", string graphPath = "Sub Graphs")
+        private static object CreateSubGraph(string savePath, string outputType, string graphPath)
         {
             if (!ShaderGraphReflectionHelper.IsShaderGraphInstalled)
                 return ShaderGraphReflectionHelper.NoShaderGraph();
@@ -139,7 +341,7 @@ namespace UnitySkills
                 return new { error = $"Asset already exists: {resolvedPath}" };
 
             RenderPipelineSkillsCommon.EnsureAssetFolderExists(resolvedPath);
-            if (!ShaderGraphReflectionHelper.TryCreateBlankSubGraph(resolvedPath, outputType, graphPath, out var createError))
+            if (!ShaderGraphReflectionHelper.TryCreateBlankSubGraph(resolvedPath, outputType ?? "Vector4", graphPath ?? "Sub Graphs", out var createError))
                 return new { error = createError };
 
             var asset = AssetDatabase.LoadMainAssetAtPath(resolvedPath);
@@ -157,553 +359,410 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("shadergraph_list_assets", "List Shader Graph and Sub Graph assets in the project",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Query,
-            Tags = new[] { "shadergraph", "list", "assets", "graph", "subgraph" },
-            Outputs = new[] { "count", "assets" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object ShaderGraphListAssets(string filter = null, bool includeSubGraphs = true, int limit = 100)
+        #endregion
+
+        #region Action: inspect
+
+        private static object InspectGraph(string mode, string assetPath, string filter, bool? includeSubGraphs, int limit, int maxNodes, int maxEdges)
         {
-            var searchFilter = string.IsNullOrWhiteSpace(filter) ? string.Empty : filter;
-            var assets = AssetDatabase.FindAssets(searchFilter, new[] { "Assets" })
-                .Select(AssetDatabase.GUIDToAssetPath)
-                .Where(path =>
-                    !string.IsNullOrEmpty(path) &&
-                    (path.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase) ||
-                     (includeSubGraphs && path.EndsWith(".shadersubgraph", StringComparison.OrdinalIgnoreCase))))
-                .Where(path => string.IsNullOrWhiteSpace(filter) || path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
-                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                .Take(Math.Max(1, limit))
-                .Select(path => new
+            var effectiveMode = string.IsNullOrWhiteSpace(mode)
+                ? (!string.IsNullOrWhiteSpace(assetPath) ? "info" : "assets")
+                : mode.Trim().ToLowerInvariant();
+
+            switch (effectiveMode)
+            {
+                case "assets":
                 {
-                    path,
-                    name = Path.GetFileNameWithoutExtension(path),
-                    kind = path.EndsWith(".shadersubgraph", StringComparison.OrdinalIgnoreCase) ? "SubGraph" : "Graph"
-                })
-                .ToArray();
+                    bool includeSub = includeSubGraphs ?? true;
+                    var searchFilter = string.IsNullOrWhiteSpace(filter) ? string.Empty : filter;
+                    var assets = AssetDatabase.FindAssets(searchFilter, new[] { "Assets" })
+                        .Select(AssetDatabase.GUIDToAssetPath)
+                        .Where(p =>
+                            !string.IsNullOrEmpty(p) &&
+                            (p.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase) ||
+                             (includeSub && p.EndsWith(".shadersubgraph", StringComparison.OrdinalIgnoreCase))))
+                        .Where(p => string.IsNullOrWhiteSpace(filter) || p.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                        .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                        .Take(Math.Max(1, limit))
+                        .Select(p => new
+                        {
+                            path = p,
+                            name = Path.GetFileNameWithoutExtension(p),
+                            kind = p.EndsWith(".shadersubgraph", StringComparison.OrdinalIgnoreCase) ? "SubGraph" : "Graph"
+                        })
+                        .ToArray();
 
-            return new
-            {
-                success = true,
-                count = assets.Length,
-                assets
-            };
+                    return new { success = true, count = assets.Length, assets };
+                }
+
+                case "templates":
+                {
+                    if (!ShaderGraphReflectionHelper.HasPackageFolder)
+                        return ShaderGraphReflectionHelper.NoShaderGraph();
+
+                    var templates = ShaderGraphReflectionHelper.GetTemplateDescriptors(includeSubGraphs ?? false)
+                        .Select(JObject.FromObject)
+                        .Where(item =>
+                            string.IsNullOrWhiteSpace(filter) ||
+                            item["name"]?.ToString().IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            item["group"]?.ToString().IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                        .ToArray();
+
+                    return new { success = true, count = templates.Length, templates };
+                }
+
+                case "supported_nodes":
+                {
+                    if (!ShaderGraphReflectionHelper.IsShaderGraphInstalled)
+                        return ShaderGraphReflectionHelper.NoShaderGraph();
+
+                    var nodes = ShaderGraphReflectionHelper.GetSupportedNodes();
+                    return new { success = true, count = nodes.Length, nodes };
+                }
+
+                case "info":
+                {
+                    if (Validate.Required(assetPath, "assetPath") is object err) return err;
+                    if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
+                    if (!ShaderGraphReflectionHelper.TryReadGraphDocument(assetPath, out var document, out var error))
+                        return new { error };
+                    return ShaderGraphReflectionHelper.DescribeGraphInfo(document);
+                }
+
+                case "structure":
+                {
+                    if (Validate.Required(assetPath, "assetPath") is object err) return err;
+                    if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
+                    if (!ShaderGraphReflectionHelper.TryReadGraphDocumentAndLoadGraphData(assetPath, out var document, out var graph, out var error))
+                        return new { error };
+                    return graph != null
+                        ? ShaderGraphReflectionHelper.DescribeGraphStructure(document, graph, maxNodes, maxEdges)
+                        : ShaderGraphReflectionHelper.DescribeGraphStructure(document, maxNodes, maxEdges);
+                }
+
+                case "properties":
+                {
+                    if (Validate.Required(assetPath, "assetPath") is object err) return err;
+                    if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
+                    if (!ShaderGraphReflectionHelper.TryReadGraphDocument(assetPath, out var document, out var error))
+                        return new { error };
+                    var properties = ShaderGraphReflectionHelper.GetProperties(document);
+                    return new { success = true, assetPath, count = properties.Length, properties };
+                }
+
+                case "keywords":
+                {
+                    if (Validate.Required(assetPath, "assetPath") is object err) return err;
+                    if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
+                    if (!ShaderGraphReflectionHelper.TryReadGraphDocument(assetPath, out var document, out var error))
+                        return new { error };
+                    var keywords = ShaderGraphReflectionHelper.GetKeywords(document);
+                    return new { success = true, assetPath, count = keywords.Length, keywords };
+                }
+
+                default:
+                    return SkillParamUtil.InvalidValueError(mode, "mode",
+                        new[] { "info", "structure", "assets", "templates", "supported_nodes", "properties", "keywords" });
+            }
         }
 
-        [UnitySkill("shadergraph_get_info", "Get a high-level summary of a Shader Graph or Sub Graph asset",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Query,
-            Tags = new[] { "shadergraph", "inspect", "info", "graph", "subgraph" },
-            Outputs = new[] { "assetPath", "kind", "propertyCount", "keywordCount", "nodeCount", "edgeCount" },
-            ReadOnly = true,
-            RequiresInput = new[] { "assetPath" },
-            Mode = SkillMode.SemiAuto)]
-        public static object ShaderGraphGetInfo(string assetPath)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
+        #endregion
 
-            if (!ShaderGraphReflectionHelper.TryReadGraphDocument(assetPath, out var document, out var error))
-                return new { error };
+        #region Action: blackboard, node, edge
 
-            return ShaderGraphReflectionHelper.DescribeGraphInfo(document);
-        }
-
-        [UnitySkill("shadergraph_get_structure", "Inspect nodes, edges, properties, and keywords inside a Shader Graph asset. Node and slot IDs for other node skills come from this output; re-read it after topology edits.",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Query,
-            Tags = new[] { "shadergraph", "structure", "nodes", "edges", "inspect" },
-            Outputs = new[] { "nodes", "edges", "properties", "keywords" },
-            ReadOnly = true,
-            RequiresInput = new[] { "assetPath" },
-            Mode = SkillMode.SemiAuto)]
-        public static object ShaderGraphGetStructure(string assetPath, int maxNodes = 200, int maxEdges = 200)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-
-            if (!ShaderGraphReflectionHelper.TryReadGraphDocumentAndLoadGraphData(assetPath, out var document, out var graph, out var error))
-                return new { error };
-
-            if (graph != null)
-                return ShaderGraphReflectionHelper.DescribeGraphStructure(document, graph, maxNodes, maxEdges);
-
-            return ShaderGraphReflectionHelper.DescribeGraphStructure(document, maxNodes, maxEdges);
-        }
-
-        [UnitySkill("shadergraph_list_supported_nodes", "List the constrained Shader Graph node subset that can be safely edited",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Query,
-            Tags = new[] { "shadergraph", "node", "supported", "list", "editing" },
-            Outputs = new[] { "count", "nodes" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.shadergraph" },
-            Mode = SkillMode.SemiAuto)]
-        public static object ShaderGraphListSupportedNodes()
-        {
-            if (!ShaderGraphReflectionHelper.IsShaderGraphInstalled)
-                return ShaderGraphReflectionHelper.NoShaderGraph();
-
-            var nodes = ShaderGraphReflectionHelper.GetSupportedNodes();
-            return new
-            {
-                success = true,
-                count = nodes.Length,
-                nodes
-            };
-        }
-
-        [UnitySkill("shadergraph_add_node", "Add a supported node to a Shader Graph or Sub Graph asset. A PropertyNode binds only to an existing blackboard property; call shadergraph_add_property first.",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Create,
-            Tags = new[] { "shadergraph", "node", "add", "graph", "subgraph" },
-            Outputs = new[] { "assetPath", "node" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath", "nodeType" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphAddNode(string assetPath, string nodeType, float x = 0f, float y = 0f, object settings = null)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.Required(nodeType, "nodeType") is object typeErr) return typeErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryAddNode(assetPath, nodeType, x, y, settings, out var nodeInfo, out var error))
-                return GraphError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                node = nodeInfo
-            };
-        }
-
-        [UnitySkill("shadergraph_remove_node", "Remove a node and its related edges from a Shader Graph or Sub Graph asset",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Delete,
-            Tags = new[] { "shadergraph", "node", "remove", "delete" },
-            Outputs = new[] { "assetPath", "node" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath", "nodeId" },
-            RequiresPackages = new[] { "com.unity.shadergraph" },
-            RiskLevel = "medium")]
-        public static object ShaderGraphRemoveNode(string assetPath, string nodeId)
+        private static object ManageBlackboard(
+            string assetPath, string operation,
+            string propertyType, string propertyName, string displayName, string referenceName,
+            string newDisplayName, string newReferenceName, object value, bool? exposed, bool? hidden,
+            string keywordType, string definition, string scope, string entries)
         {
             if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.Required(nodeId, "nodeId") is object nodeErr) return nodeErr;
+            if (Validate.Required(operation, "operation") is object opErr) return opErr;
             if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
 
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryRemoveNode(assetPath, nodeId, out var removedInfo, out var error))
-                return GraphError(error);
-
-            return new
+            switch (operation.Trim().ToLowerInvariant())
             {
-                success = true,
-                assetPath,
-                node = removedInfo
-            };
+                case "list_properties":
+                    return InspectGraph("properties", assetPath, null, null, 100, 200, 200);
+                case "list_keywords":
+                    return InspectGraph("keywords", assetPath, null, null, 100, 200, 200);
+
+                case "add_property":
+                {
+                    if (Validate.Required(propertyType, "propertyType") is object typeErr) return typeErr;
+                    if (Validate.Required(displayName, "displayName") is object nameErr) return nameErr;
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryAddProperty(assetPath, propertyType, displayName, referenceName, value, exposed ?? true, hidden ?? false, out var propertyInfo, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, property = propertyInfo };
+                }
+
+                case "update_property":
+                {
+                    var effectivePropName = propertyName ?? displayName;
+                    if (string.IsNullOrWhiteSpace(effectivePropName) && string.IsNullOrWhiteSpace(referenceName))
+                        return new { error = "propertyName or referenceName is required" };
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryUpdateProperty(assetPath, effectivePropName, referenceName, newDisplayName, newReferenceName, value, exposed, hidden, out var propertyInfo, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, property = propertyInfo };
+                }
+
+                case "remove_property":
+                {
+                    var effectivePropName = propertyName ?? displayName;
+                    if (string.IsNullOrWhiteSpace(effectivePropName) && string.IsNullOrWhiteSpace(referenceName))
+                        return new { error = "propertyName or referenceName is required" };
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryRemoveProperty(assetPath, effectivePropName, referenceName, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, propertyName = effectivePropName, referenceName };
+                }
+
+                case "add_keyword":
+                {
+                    if (!TryParseOptionalInt(value, out var intVal, out var intErr)) return intErr;
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryAddKeyword(assetPath, keywordType ?? "Boolean", displayName, referenceName, definition ?? "ShaderFeature", scope ?? "Local", entries, intVal ?? 0, out var keywordInfo, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, keyword = keywordInfo };
+                }
+
+                case "update_keyword":
+                {
+                    if (string.IsNullOrWhiteSpace(displayName) && string.IsNullOrWhiteSpace(referenceName))
+                        return new { error = "displayName or referenceName is required" };
+                    if (!TryParseOptionalInt(value, out var intVal, out var intErr)) return intErr;
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryUpdateKeyword(assetPath, displayName, referenceName, newDisplayName, newReferenceName, definition, scope, entries, intVal, out var keywordInfo, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, keyword = keywordInfo };
+                }
+
+                case "remove_keyword":
+                {
+                    if (string.IsNullOrWhiteSpace(displayName) && string.IsNullOrWhiteSpace(referenceName))
+                        return new { error = "displayName or referenceName is required" };
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryRemoveKeyword(assetPath, displayName, referenceName, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, displayName, referenceName };
+                }
+
+                default:
+                    return SkillParamUtil.InvalidValueError(operation, "operation",
+                        new[] { "add_property", "update_property", "remove_property", "list_properties", "add_keyword", "update_keyword", "remove_keyword", "list_keywords" });
+            }
         }
 
-        [UnitySkill("shadergraph_move_node", "Move a node inside a Shader Graph or Sub Graph asset",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Modify,
-            Tags = new[] { "shadergraph", "node", "move", "position" },
-            Outputs = new[] { "assetPath", "node" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath", "nodeId" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphMoveNode(string assetPath, string nodeId, float x, float y)
+        private static object ManageNode(string assetPath, string operation, string nodeType, string nodeId, float x, float y, int slotId, object value, object settings)
         {
             if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.Required(nodeId, "nodeId") is object nodeErr) return nodeErr;
+            if (Validate.Required(operation, "operation") is object opErr) return opErr;
             if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
 
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryMoveNode(assetPath, nodeId, x, y, out var nodeInfo, out var error))
-                return GraphError(error);
-
-            return new
+            switch (operation.Trim().ToLowerInvariant())
             {
-                success = true,
-                assetPath,
-                node = nodeInfo
-            };
+                case "add":
+                {
+                    if (Validate.Required(nodeType, "nodeType") is object typeErr) return typeErr;
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryAddNode(assetPath, nodeType, x, y, settings, out var nodeInfo, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, node = nodeInfo };
+                }
+
+                case "remove":
+                {
+                    if (Validate.Required(nodeId, "nodeId") is object nodeErr) return nodeErr;
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryRemoveNode(assetPath, nodeId, out var removedInfo, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, node = removedInfo };
+                }
+
+                case "move":
+                {
+                    if (Validate.Required(nodeId, "nodeId") is object nodeErr) return nodeErr;
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TryMoveNode(assetPath, nodeId, x, y, out var nodeInfo, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, node = nodeInfo };
+                }
+
+                case "set_defaults":
+                {
+                    if (Validate.Required(nodeId, "nodeId") is object nodeErr) return nodeErr;
+                    if (value == null) return new { error = "value is required for node operation='set_defaults'", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "value" };
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TrySetNodeDefaults(assetPath, nodeId, slotId, value, out var nodeInfo, out var error))
+                        return SetNodeDefaultsError(error);
+                    return new { success = true, assetPath, node = nodeInfo };
+                }
+
+                case "set_settings":
+                {
+                    if (Validate.Required(nodeId, "nodeId") is object nodeErr) return nodeErr;
+                    if (settings == null) return new { error = "settings is required for node operation='set_settings'", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "settings" };
+                    SnapshotGraphAsset(assetPath);
+                    if (!ShaderGraphReflectionHelper.TrySetNodeSettings(assetPath, nodeId, settings, out var nodeInfo, out var error))
+                        return GraphError(error);
+                    return new { success = true, assetPath, node = nodeInfo };
+                }
+
+                default:
+                    return SkillParamUtil.InvalidValueError(operation, "operation",
+                        new[] { "add", "remove", "move", "set_defaults", "set_settings" });
+            }
         }
 
-        [UnitySkill("shadergraph_connect_nodes", "Connect an output slot to an input slot in a Shader Graph or Sub Graph asset",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Modify,
-            Tags = new[] { "shadergraph", "node", "connect", "edge" },
-            Outputs = new[] { "assetPath", "edge" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath", "fromNodeId", "fromSlotId", "toNodeId", "toSlotId" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphConnectNodes(string assetPath, string fromNodeId, int fromSlotId, string toNodeId, int toSlotId)
+        private static object ManageEdge(string assetPath, string operation, string fromNodeId, int fromSlotId, string toNodeId, int toSlotId)
         {
             if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
+            if (Validate.Required(operation, "operation") is object opErr) return opErr;
             if (Validate.Required(fromNodeId, "fromNodeId") is object fromErr) return fromErr;
             if (Validate.Required(toNodeId, "toNodeId") is object toErr) return toErr;
             if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
 
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryConnectNodes(assetPath, fromNodeId, fromSlotId, toNodeId, toSlotId, out var edgeInfo, out var error))
-                return GraphError(error);
-
-            return new
+            var op = operation.Trim().ToLowerInvariant();
+            if (op == "connect")
             {
-                success = true,
-                assetPath,
-                edge = edgeInfo
-            };
+                SnapshotGraphAsset(assetPath);
+                if (!ShaderGraphReflectionHelper.TryConnectNodes(assetPath, fromNodeId, fromSlotId, toNodeId, toSlotId, out var edgeInfo, out var error))
+                    return GraphError(error);
+                return new { success = true, assetPath, edge = edgeInfo };
+            }
+            if (op == "disconnect")
+            {
+                SnapshotGraphAsset(assetPath);
+                if (!ShaderGraphReflectionHelper.TryDisconnectNodes(assetPath, fromNodeId, fromSlotId, toNodeId, toSlotId, out var edgeInfo, out var error))
+                    return GraphError(error);
+                return new { success = true, assetPath, edge = edgeInfo };
+            }
+
+            return SkillParamUtil.InvalidValueError(operation, "operation", new[] { "connect", "disconnect" });
         }
 
-        [UnitySkill("shadergraph_disconnect_nodes", "Disconnect a specific edge in a Shader Graph or Sub Graph asset",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Modify,
-            Tags = new[] { "shadergraph", "node", "disconnect", "edge" },
-            Outputs = new[] { "assetPath", "edge" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath", "fromNodeId", "fromSlotId", "toNodeId", "toSlotId" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphDisconnectNodes(string assetPath, string fromNodeId, int fromSlotId, string toNodeId, int toSlotId)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.Required(fromNodeId, "fromNodeId") is object fromErr) return fromErr;
-            if (Validate.Required(toNodeId, "toNodeId") is object toErr) return toErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
+        #endregion
 
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryDisconnectNodes(assetPath, fromNodeId, fromSlotId, toNodeId, toSlotId, out var edgeInfo, out var error))
-                return GraphError(error);
+        #region Action: validate & target_settings
 
-            return new
-            {
-                success = true,
-                assetPath,
-                edge = edgeInfo
-            };
-        }
-
-        [UnitySkill("shadergraph_set_node_defaults", "Set the default value of an unconnected input slot on a supported node",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Modify,
-            Tags = new[] { "shadergraph", "node", "default", "slot", "value" },
-            Outputs = new[] { "assetPath", "node" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath", "nodeId", "slotId", "value" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphSetNodeDefaults(string assetPath, string nodeId, int slotId, object value)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.Required(nodeId, "nodeId") is object nodeErr) return nodeErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TrySetNodeDefaults(assetPath, nodeId, slotId, value, out var nodeInfo, out var error))
-                return SetNodeDefaultsError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                node = nodeInfo
-            };
-        }
-
-        [UnitySkill("shadergraph_set_node_settings", "Set whitelisted settings on a supported Shader Graph node",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Modify,
-            Tags = new[] { "shadergraph", "node", "settings", "edit" },
-            Outputs = new[] { "assetPath", "node" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath", "nodeId", "settings" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphSetNodeSettings(string assetPath, string nodeId, object settings)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.Required(nodeId, "nodeId") is object nodeErr) return nodeErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TrySetNodeSettings(assetPath, nodeId, settings, out var nodeInfo, out var error))
-                return GraphError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                node = nodeInfo
-            };
-        }
-
-        [UnitySkill("shadergraph_list_properties", "List exposed graph properties defined in a Shader Graph asset",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Query,
-            Tags = new[] { "shadergraph", "property", "list", "inspect" },
-            Outputs = new[] { "count", "properties" },
-            ReadOnly = true,
-            RequiresInput = new[] { "assetPath" },
-            Mode = SkillMode.SemiAuto)]
-        public static object ShaderGraphListProperties(string assetPath)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-
-            if (!ShaderGraphReflectionHelper.TryReadGraphDocument(assetPath, out var document, out var error))
-                return new { error };
-
-            var properties = ShaderGraphReflectionHelper.GetProperties(document);
-            return new
-            {
-                success = true,
-                assetPath,
-                count = properties.Length,
-                properties
-            };
-        }
-
-        [UnitySkill("shadergraph_add_property", "Add a constrained Shader Graph blackboard property to an existing graph",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Create,
-            Tags = new[] { "shadergraph", "property", "add", "blackboard" },
-            Outputs = new[] { "assetPath", "property" },
-            RequiredParams = new[] { "propertyType", "displayName" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphAddProperty(
-            string assetPath,
-            string propertyType,
-            string displayName,
-            string referenceName = null,
-            object value = null,
-            bool exposed = true,
-            bool hidden = false)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.Required(propertyType, "propertyType") is object typeErr) return typeErr;
-            if (Validate.Required(displayName, "displayName") is object nameErr) return nameErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryAddProperty(assetPath, propertyType, displayName, referenceName, value, exposed, hidden, out var propertyInfo, out var error))
-                return GraphError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                property = propertyInfo
-            };
-        }
-
-        [UnitySkill("shadergraph_update_property", "Update a constrained Shader Graph blackboard property",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Modify,
-            Tags = new[] { "shadergraph", "property", "update", "blackboard" },
-            Outputs = new[] { "assetPath", "property" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphUpdateProperty(
-            string assetPath,
-            string propertyName = null,
-            string referenceName = null,
-            string newDisplayName = null,
-            string newReferenceName = null,
-            object value = null,
-            bool? exposed = null,
-            bool? hidden = null)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-            if (string.IsNullOrWhiteSpace(propertyName) && string.IsNullOrWhiteSpace(referenceName))
-                return new { error = "propertyName or referenceName is required" };
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryUpdateProperty(assetPath, propertyName, referenceName, newDisplayName, newReferenceName, value, exposed, hidden, out var propertyInfo, out var error))
-                return GraphError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                property = propertyInfo
-            };
-        }
-
-        [UnitySkill("shadergraph_remove_property", "Remove a Shader Graph blackboard property from an existing graph",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Delete,
-            Tags = new[] { "shadergraph", "property", "remove", "blackboard" },
-            Outputs = new[] { "assetPath", "propertyName", "referenceName" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath" },
-            RequiresPackages = new[] { "com.unity.shadergraph" },
-            RiskLevel = "medium")]
-        public static object ShaderGraphRemoveProperty(string assetPath, string propertyName = null, string referenceName = null)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-            if (string.IsNullOrWhiteSpace(propertyName) && string.IsNullOrWhiteSpace(referenceName))
-                return new { error = "propertyName or referenceName is required" };
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryRemoveProperty(assetPath, propertyName, referenceName, out var error))
-                return GraphError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                propertyName,
-                referenceName
-            };
-        }
-
-        [UnitySkill("shadergraph_list_keywords", "List Shader Graph keywords defined in a graph asset",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Query,
-            Tags = new[] { "shadergraph", "keyword", "list", "inspect" },
-            Outputs = new[] { "count", "keywords" },
-            ReadOnly = true,
-            RequiresInput = new[] { "assetPath" },
-            Mode = SkillMode.SemiAuto)]
-        public static object ShaderGraphListKeywords(string assetPath)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object err) return err;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-
-            if (!ShaderGraphReflectionHelper.TryReadGraphDocument(assetPath, out var document, out var error))
-                return new { error };
-
-            var keywords = ShaderGraphReflectionHelper.GetKeywords(document);
-            return new
-            {
-                success = true,
-                assetPath,
-                count = keywords.Length,
-                keywords
-            };
-        }
-
-        [UnitySkill("shadergraph_add_keyword", "Add a Shader Graph keyword to an existing graph",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Create,
-            Tags = new[] { "shadergraph", "keyword", "add", "blackboard" },
-            Outputs = new[] { "assetPath", "keyword" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphAddKeyword(
-            string assetPath,
-            string keywordType = "Boolean",
-            string displayName = null,
-            string referenceName = null,
-            string definition = "ShaderFeature",
-            string scope = "Local",
-            string entries = null,
-            int value = 0)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryAddKeyword(assetPath, keywordType, displayName, referenceName, definition, scope, entries, value, out var keywordInfo, out var error))
-                return GraphError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                keyword = keywordInfo
-            };
-        }
-
-        [UnitySkill("shadergraph_update_keyword", "Update a Shader Graph keyword on an existing graph",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Modify,
-            Tags = new[] { "shadergraph", "keyword", "update", "blackboard" },
-            Outputs = new[] { "assetPath", "keyword" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath" },
-            RequiresPackages = new[] { "com.unity.shadergraph" })]
-        public static object ShaderGraphUpdateKeyword(
-            string assetPath,
-            string displayName = null,
-            string referenceName = null,
-            string newDisplayName = null,
-            string newReferenceName = null,
-            string definition = null,
-            string scope = null,
-            string entries = null,
-            int? value = null)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-            if (string.IsNullOrWhiteSpace(displayName) && string.IsNullOrWhiteSpace(referenceName))
-                return new { error = "displayName or referenceName is required" };
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryUpdateKeyword(assetPath, displayName, referenceName, newDisplayName, newReferenceName, definition, scope, entries, value, out var keywordInfo, out var error))
-                return GraphError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                keyword = keywordInfo
-            };
-        }
-
-        [UnitySkill("shadergraph_remove_keyword", "Remove a Shader Graph keyword from an existing graph",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Delete,
-            Tags = new[] { "shadergraph", "keyword", "remove", "blackboard" },
-            Outputs = new[] { "assetPath", "displayName", "referenceName" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath" },
-            RequiresPackages = new[] { "com.unity.shadergraph" },
-            RiskLevel = "medium")]
-        public static object ShaderGraphRemoveKeyword(string assetPath, string displayName = null, string referenceName = null)
-        {
-            if (Validate.Required(assetPath, "assetPath") is object assetErr) return assetErr;
-            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
-            if (string.IsNullOrWhiteSpace(displayName) && string.IsNullOrWhiteSpace(referenceName))
-                return new { error = "displayName or referenceName is required" };
-
-            SnapshotGraphAsset(assetPath);
-            if (!ShaderGraphReflectionHelper.TryRemoveKeyword(assetPath, displayName, referenceName, out var error))
-                return GraphError(error);
-
-            return new
-            {
-                success = true,
-                assetPath,
-                displayName,
-                referenceName
-            };
-        }
-
-        [UnitySkill("shadergraph_reimport", "Force reimport of a Shader Graph or Sub Graph asset after external edits",
-            Category = SkillCategory.ShaderGraph, Operation = SkillOperation.Execute,
-            Tags = new[] { "shadergraph", "reimport", "refresh", "asset" },
-            Outputs = new[] { "assetPath" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "assetPath" })]
-        public static object ShaderGraphReimport(string assetPath)
+        private static object ValidateAndReimport(string assetPath, bool reimport)
         {
             if (Validate.Required(assetPath, "assetPath") is object err) return err;
             if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
             if (!File.Exists(Path.GetFullPath(assetPath)))
-                return new { error = $"Asset not found: {assetPath}" };
+                return new { error = $"Asset not found: {assetPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
 
-            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-            AssetDatabase.Refresh();
+            if (reimport)
+            {
+                SnapshotGraphAsset(assetPath);
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+                AssetDatabase.Refresh();
+            }
+
+            if (!ShaderGraphReflectionHelper.TryReadGraphDocument(assetPath, out var document, out var readError))
+                return new { success = false, assetPath, reimported = reimport, valid = false, error = readError };
+
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(assetPath);
+            int messageCount = shader != null ? ShaderUtil.GetShaderMessageCount(shader) : 0;
+
             return new
             {
                 success = true,
-                assetPath
+                assetPath,
+                reimported = reimport,
+                valid = messageCount == 0,
+                hasErrors = messageCount > 0,
+                messageCount,
+                graph = ShaderGraphReflectionHelper.DescribeGraphInfo(document)
             };
+        }
+
+        private static object GetTargetSettings(string assetPath)
+        {
+            if (Validate.Required(assetPath, "assetPath") is object err) return err;
+            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
+
+            if (!ShaderGraphReflectionHelper.TryReadGraphDocument(assetPath, out var document, out var readError))
+                return new { error = readError };
+
+            var targets = new List<object>();
+            var activeTargetsToken = document.Root["m_ActiveTargets"] as JArray;
+            if (activeTargetsToken != null)
+            {
+                foreach (var entry in activeTargetsToken)
+                {
+                    var id = entry?["m_Id"]?.ToString();
+                    if (string.IsNullOrEmpty(id) || !document.ObjectsById.TryGetValue(id, out var targetObj))
+                        continue;
+
+                    string subTargetType = null;
+                    var subId = targetObj["m_ActiveSubTarget"]?["m_Id"]?.ToString();
+                    if (!string.IsNullOrEmpty(subId) && document.ObjectsById.TryGetValue(subId, out var subObj))
+                        subTargetType = ShortType(subObj["m_Type"]?.ToString());
+
+                    targets.Add(new
+                    {
+                        id,
+                        targetType = ShortType(targetObj["m_Type"]?.ToString()),
+                        subTargetType,
+                        surfaceType = targetObj["m_SurfaceType"]?.ToObject<int?>(),
+                        alphaMode = targetObj["m_AlphaMode"]?.ToObject<int?>(),
+                        renderFace = targetObj["m_RenderFace"]?.ToObject<int?>(),
+                        alphaClip = targetObj["m_AlphaClip"]?.ToObject<bool?>(),
+                        twoSided = targetObj["m_TwoSided"]?.ToObject<bool?>(),
+                        castShadows = targetObj["m_CastShadows"]?.ToObject<bool?>(),
+                        zWriteControl = targetObj["m_ZWriteControl"]?.ToObject<int?>(),
+                        zTestMode = targetObj["m_ZTestMode"]?.ToObject<int?>()
+                    });
+                }
+            }
+
+            return new
+            {
+                success = true,
+                assetPath,
+                graphPath = document.Root["m_Path"]?.ToString(),
+                precision = document.Root["m_GraphPrecision"]?.ToObject<int?>(),
+                previewMode = document.Root["m_PreviewMode"]?.ToObject<int?>(),
+                targetCount = targets.Count,
+                targets
+            };
+        }
+
+        #endregion
+
+        #region Helpers
+
+        private static string ShortType(string fullType)
+        {
+            if (string.IsNullOrWhiteSpace(fullType)) return null;
+            var dot = fullType.LastIndexOf('.');
+            return dot >= 0 && dot + 1 < fullType.Length ? fullType.Substring(dot + 1) : fullType;
+        }
+
+        private static bool TryParseOptionalInt(object raw, out int? result, out object error)
+        {
+            result = null;
+            error = null;
+            if (raw == null) return true;
+            try
+            {
+                if (raw is JToken token)
+                {
+                    if (token.Type == JTokenType.Null) return true;
+                    result = token.ToObject<int>();
+                    return true;
+                }
+                result = Convert.ToInt32(raw, CultureInfo.InvariantCulture);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = new { error = $"Invalid integer value: {ex.Message}", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "value" };
+                return false;
+            }
         }
 
         private static void SnapshotGraphAsset(string assetPath)
@@ -713,49 +772,22 @@ namespace UnitySkills
                 WorkflowManager.SnapshotObject(asset);
         }
 
-        /// <summary>
-        /// Wraps a <c>ShaderGraphReflectionHelper</c> failure into the router's first-tier error contract
-        /// (<c>SkillResultHelper.TryGetErrorContext</c>). Every node/slot/edge/property/keyword failure here is
-        /// about the graph's own internal state — a nodeId, slotId, propertyName, or keyword that doesn't exist
-        /// in this asset, unrelated to a scene GameObject or a material's exposed shader properties. If left to
-        /// the router's message-pattern classifier (<see cref="SkillErrorClassifier"/>), "Node 'x' was not
-        /// found" and "Keyword not found: x" would be read as a generic not-found and paired with relatedSkills
-        /// = gameobject_find/scene_get_hierarchy; "Property not found: x" would be read as PropertyNotOnTarget
-        /// and paired with material_get_properties — both would send the caller off digging through the
-        /// scene/material system for something that only exists inside this graph asset. Explicitly declaring
-        /// relatedSkills/suggestedFixes here unconditionally overrides that guess
-        /// (<c>errorContext.RelatedSkills ?? classified.RelatedSkills</c>); errorCode is still left to the
-        /// classifier to infer from the message text, since for these messages it already infers correctly
-        /// (TARGET_NOT_FOUND / SEMANTIC_INVALID / MISSING_PACKAGE).
-        /// </summary>
         private static object GraphError(string error) => new
         {
             error,
-            relatedSkills = new[] { "shadergraph_get_structure", "shadergraph_get_info" },
+            relatedSkills = new[] { "shadergraph" },
             suggestedFixes = new[]
             {
                 new
                 {
                     action = "find_target",
-                    skill = "shadergraph_get_structure",
+                    skill = "shadergraph",
+                    args = new { action = "inspect", mode = "structure" },
                     reason = "List the graph's actual nodes, slots, edges, properties, and keywords, then retry with an id/name from that structure."
                 }
             }
         };
 
-        /// <summary>
-        /// <c>shadergraph_set_node_defaults</c> hands <paramref name="value"/> to
-        /// <c>ShaderGraphReflectionHelper.TrySetNodeDefaults</c>, which converts it via <c>Convert.ToSingle</c>
-        /// and similar based on the slot's CLR type. When the shape doesn't match — passing an object
-        /// (<c>{"x":3.14}</c>) to a Vector1 slot that just wants a bare number, or conversely a bare number to a
-        /// DynamicVector slot — the conversion throws <c>InvalidCastException</c> internally, and the helper
-        /// catches it and passes <c>ex.Message</c> straight through as-is: "Specified cast is not valid.",
-        /// which names neither the parameter, nor the slot, nor the expected shape. That text also doesn't
-        /// match any rule in <see cref="SkillErrorClassifier"/>, so it falls through to SKILL_ERROR + abort —
-        /// effectively telling the caller to give up instead of retrying with a different shape. Matching here
-        /// is done by substring, since the exact wording is a runtime message rather than a contract; every
-        /// other helper error still goes through <see cref="GraphError"/>.
-        /// </summary>
         private static object SetNodeDefaultsError(string error)
         {
             if (!string.IsNullOrEmpty(error) && error.IndexOf("cast is not valid", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -765,13 +797,14 @@ namespace UnitySkills
                     error = "The 'value' shape does not match this slot's default value type. A Vector1 (float) slot needs a bare number, e.g. 3.14. A Vector2/Vector3/Vector4/Color slot needs an object with matching component keys (x/y/z/w or r/g/b/a), a JSON array, or a comma-separated string. A boolean slot needs true/false.",
                     errorCode = SkillParamUtil.SemanticInvalidCode,
                     parameter = "value",
-                    relatedSkills = new[] { "shadergraph_get_structure" },
+                    relatedSkills = new[] { "shadergraph" },
                     suggestedFixes = new[]
                     {
                         new
                         {
                             action = "fix_param",
-                            skill = "shadergraph_get_structure",
+                            skill = "shadergraph",
+                            args = new { action = "inspect", mode = "structure" },
                             reason = "Inspect the target slot's concreteValueType/slot kind, then retry with a value shaped for that type."
                         }
                     }
@@ -780,6 +813,8 @@ namespace UnitySkills
 
             return GraphError(error);
         }
+
+        #endregion
     }
 }
 

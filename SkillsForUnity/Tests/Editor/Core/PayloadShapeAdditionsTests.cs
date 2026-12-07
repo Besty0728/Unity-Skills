@@ -86,7 +86,7 @@ namespace UnitySkills.Tests.Core
         {
             var jobId = CreateCompletedJobWithResult();
 
-            var payload = Payload("job_status", "{\"jobId\":\"" + jobId + "\"}");
+            var payload = Payload("job", "{\"action\":\"status\",\"jobId\":\"" + jobId + "\"}");
 
             Assert.That(payload["resultAvailable"]?.Value<bool>(), Is.True,
                 "The job has a result payload; a caller must be able to learn that without receiving it.");
@@ -106,7 +106,7 @@ namespace UnitySkills.Tests.Core
         {
             var jobId = CreateCompletedJobWithResult();
 
-            var payload = Payload("job_status", "{\"jobId\":\"" + jobId + "\",\"includeDetails\":true}");
+            var payload = Payload("job", "{\"action\":\"status\",\"jobId\":\"" + jobId + "\",\"includeDetails\":true}");
 
             Assert.That(payload["details"]?.Type, Is.EqualTo(JTokenType.Object),
                 "includeDetails=true is the documented escape hatch back to the pre-2.7 shape.");
@@ -123,7 +123,7 @@ namespace UnitySkills.Tests.Core
             // The negative case is what makes resultAvailable meaningful -- an always-true impl would also pass the assertion above.
             var jobId = CreateJob("running", withResult: false);
 
-            var payload = Payload("job_status", "{\"jobId\":\"" + jobId + "\"}");
+            var payload = Payload("job", "{\"action\":\"status\",\"jobId\":\"" + jobId + "\"}");
 
             Assert.That(payload["resultAvailable"]?.Value<bool>(), Is.False);
             Assert.That(payload["details"]?.Type ?? JTokenType.Null, Is.EqualTo(JTokenType.Null));
@@ -136,19 +136,19 @@ namespace UnitySkills.Tests.Core
             // job_wait then switches to job_status shouldn't be forced to relearn the response shape.
             var jobId = CreateCompletedJobWithResult();
 
-            var withheld = Payload("job_wait", "{\"jobId\":\"" + jobId + "\",\"timeoutMs\":100}");
+            var withheld = Payload("job", "{\"action\":\"wait\",\"jobId\":\"" + jobId + "\",\"timeoutMs\":100}");
             Assert.That(withheld["resultAvailable"]?.Value<bool>(), Is.True);
             Assert.That(withheld["resultHint"]?.ToString(), Is.Not.Null.And.Not.Empty);
             Assert.That(withheld.Property("details"), Is.Not.Null);
             Assert.That(withheld["details"].Type, Is.EqualTo(JTokenType.Null));
 
-            var inlined = Payload("job_wait",
-                "{\"jobId\":\"" + jobId + "\",\"timeoutMs\":100,\"includeDetails\":true}");
+            var inlined = Payload("job",
+                "{\"action\":\"wait\",\"jobId\":\"" + jobId + "\",\"timeoutMs\":100,\"includeDetails\":true}");
             Assert.That(inlined["details"]?.Type, Is.EqualTo(JTokenType.Object));
         }
 
         /// <summary>
-        /// A test job's hint must name <c>test_get_result</c> specifically. The generic fallback hint
+        /// A test job's hint must name <c>test:result</c> specifically. The generic fallback hint
         /// ("call again with includeDetails=true") isn't wrong, just wasteful, and actively bad advice
         /// for test runs: the dedicated skill returns parsed totals and failure detail, not a raw blob.
         /// </summary>
@@ -157,9 +157,9 @@ namespace UnitySkills.Tests.Core
         {
             var jobId = CreateJob("completed", withResult: true, kind: "test");
 
-            var payload = Payload("job_status", "{\"jobId\":\"" + jobId + "\"}");
+            var payload = Payload("job", "{\"action\":\"status\",\"jobId\":\"" + jobId + "\"}");
 
-            Assert.That(payload["resultHint"]?.ToString(), Does.Contain("test_get_result"),
+            Assert.That(payload["resultHint"]?.ToString(), Does.Contain("test:result"),
                 $"A test job should be pointed at its own result skill: {payload["resultHint"]}");
         }
 
@@ -176,8 +176,8 @@ namespace UnitySkills.Tests.Core
         {
             var jobId = CreateDiscoveryJob(testCount: 5, testMode: "PlayMode");
 
-            var payload = Payload("test_discover_get_result",
-                "{\"jobId\":\"" + jobId + "\",\"limit\":2}");
+            var payload = Payload("test",
+                "{\"action\":\"discovery_result\",\"jobId\":\"" + jobId + "\",\"limit\":2}");
 
             Assert.That(payload["count"]?.Value<int>(), Is.EqualTo(5),
                 "count keeps its v1 meaning here: the pre-truncation total.");
@@ -194,8 +194,8 @@ namespace UnitySkills.Tests.Core
         {
             var jobId = CreateDiscoveryJob(testCount: 3, testMode: "PlayMode");
 
-            var payload = Payload("test_discover_get_result",
-                "{\"jobId\":\"" + jobId + "\",\"limit\":100}");
+            var payload = Payload("test",
+                "{\"action\":\"discovery_result\",\"jobId\":\"" + jobId + "\",\"limit\":100}");
 
             Assert.That(payload["count"]?.Value<int>(), Is.EqualTo(3));
             Assert.That(payload["returned"]?.Value<int>(), Is.EqualTo(3));
@@ -209,8 +209,8 @@ namespace UnitySkills.Tests.Core
             // The property that lets `count` serve as a "total": it must not move when the caller changes how much it asks for.
             var jobId = CreateDiscoveryJob(testCount: 6, testMode: "PlayMode");
 
-            var narrow = Payload("test_discover_get_result", "{\"jobId\":\"" + jobId + "\",\"limit\":1}");
-            var wide = Payload("test_discover_get_result", "{\"jobId\":\"" + jobId + "\",\"limit\":50}");
+            var narrow = Payload("test", "{\"action\":\"discovery_result\",\"jobId\":\"" + jobId + "\",\"limit\":1}");
+            var wide = Payload("test", "{\"action\":\"discovery_result\",\"jobId\":\"" + jobId + "\",\"limit\":50}");
 
             Assert.That(narrow["count"]?.Value<int>(), Is.EqualTo(wide["count"]?.Value<int>()),
                 "count is the discovered total, so limit must not change it.");
@@ -223,7 +223,7 @@ namespace UnitySkills.Tests.Core
         {
             var jobId = CreateDiscoveryJob(testCount: 5, testMode: "PlayMode");
 
-            var payload = Payload("test_list", "{\"testMode\":\"PlayMode\",\"limit\":2}");
+            var payload = Payload("test", "{\"action\":\"list\",\"testMode\":\"PlayMode\",\"limit\":2}");
 
             // If a completed PlayMode discovery job produced elsewhere with a newer timestamp exists,
             // it would win the lookup and this test would read someone else's data. Skip in that case rather than asserting on it.
@@ -241,7 +241,7 @@ namespace UnitySkills.Tests.Core
         {
             var jobId = CreateDiscoveryJob(testCount: 4, testMode: "PlayMode");
 
-            var payload = Payload("test_list", "{\"testMode\":\"PlayMode\",\"limit\":100}");
+            var payload = Payload("test", "{\"action\":\"list\",\"testMode\":\"PlayMode\",\"limit\":100}");
 
             if (payload["total"]?.Value<int>() != 4)
                 Assert.Ignore($"A different PlayMode discovery job won the lookup (job {jobId} not selected).");
@@ -269,7 +269,7 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
 
                 // maxDepth 1: the root's children are walked, but the children's children are not.
-                var payload = Payload("scene_get_hierarchy", "{\"maxDepth\":1}");
+                var payload = Payload("scene", "{\"action\":\"get_hierarchy\",\"maxDepth\":1}");
                 var rootNode = FindNode(payload["hierarchy"] as JArray, "__hier_root__");
                 Assert.That(rootNode, Is.Not.Null, "Probe root missing from the hierarchy.");
 
@@ -298,7 +298,7 @@ namespace UnitySkills.Tests.Core
             {
                 GameObjectFinder.InvalidateCache();
 
-                var payload = Payload("scene_get_hierarchy", "{\"maxDepth\":3}");
+                var payload = Payload("scene", "{\"action\":\"get_hierarchy\",\"maxDepth\":3}");
                 var node = FindNode(payload["hierarchy"] as JArray, "__hier_leaf__");
 
                 Assert.That(node, Is.Not.Null);
@@ -325,7 +325,7 @@ namespace UnitySkills.Tests.Core
                 b.transform.SetParent(root.transform);
                 GameObjectFinder.InvalidateCache();
 
-                var payload = Payload("scene_get_hierarchy", "{\"maxDepth\":5}");
+                var payload = Payload("scene", "{\"action\":\"get_hierarchy\",\"maxDepth\":5}");
                 var node = FindNode(payload["hierarchy"] as JArray, "__hier_two__");
 
                 Assert.That(node, Is.Not.Null);

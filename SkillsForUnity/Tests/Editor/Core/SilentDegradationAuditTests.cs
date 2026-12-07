@@ -73,8 +73,8 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
 
             // Used to fall through as "no filter" and return every object in range.
-            AssertSemanticInvalid(Run("scene_spatial_query", new JObject { ["componentFilter"] = "MeshRendrer", ["radius"] = 100 }), "componentFilter");
-            var filtered = Run("scene_spatial_query", new JObject { ["componentFilter"] = "MeshRenderer", ["radius"] = 100 });
+            AssertSemanticInvalid(Run("scene_query", new JObject { ["action"] = "spatial", ["componentFilter"] = "MeshRendrer", ["radius"] = 100 }), "componentFilter");
+            var filtered = Run("scene_query", new JObject { ["action"] = "spatial", ["componentFilter"] = "MeshRenderer", ["radius"] = 100 });
             Assert.That(filtered["status"]?.ToString(), Is.EqualTo("success"), filtered.ToString());
         }
 
@@ -85,9 +85,9 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
 
             // An undefined tag made CompareTag log an error and match nothing: success with count 0, as if no object had it.
-            AssertSemanticInvalid(Run("scene_find_objects", new JObject { ["tag"] = "R6NoSuchTag" }), "tag");
-            AssertSemanticInvalid(Run("scene_find_objects", new JObject { ["componentType"] = "MeshRendrer" }), "componentType");
-            var untagged = Run("scene_find_objects", new JObject { ["tag"] = "Untagged" });
+            AssertSemanticInvalid(Run("scene_query", new JObject { ["action"] = "find", ["tag"] = "R6NoSuchTag" }), "tag");
+            AssertSemanticInvalid(Run("scene_query", new JObject { ["action"] = "find", ["componentType"] = "MeshRendrer" }), "componentType");
+            var untagged = Run("scene_query", new JObject { ["action"] = "find", ["tag"] = "Untagged" });
             Assert.That(untagged["status"]?.ToString(), Is.EqualTo("success"), untagged.ToString());
             Assert.That(untagged["result"]?["count"]?.Value<int>(), Is.EqualTo(1));
         }
@@ -114,15 +114,15 @@ namespace UnitySkills.Tests.Core
             LogAssert.ignoreFailingMessages = true;
 
             // All three used to discard SaveScene's result (and CloseScene's) and answer success.
-            var save = Run("scene_save", new JObject { ["scenePath"] = $"{locked}/R6Saved.unity" });
+            var save = Run("scene", new JObject { ["action"] = "save", ["scenePath"] = $"{locked}/R6Saved.unity" });
             Assert.That(save["status"]?.ToString(), Is.EqualTo("error"), save.ToString());
             Assert.That(File.Exists($"{locked}/R6Saved.unity"), Is.False);
 
-            var unload = Run("scene_unload", new JObject { ["sceneName"] = "R6Extra" });
+            var unload = Run("scene", new JObject { ["action"] = "unload", ["sceneName"] = "R6Extra" });
             Assert.That(unload["status"]?.ToString(), Is.EqualTo("error"), unload.ToString());
             Assert.That(extra.isLoaded, Is.True, "A scene whose unsaved edits could not be written must stay loaded.");
 
-            var create = Run("scene_create", new JObject { ["scenePath"] = $"{locked}/R6Created.unity" });
+            var create = Run("scene", new JObject { ["action"] = "create", ["scenePath"] = $"{locked}/R6Created.unity" });
             Assert.That(create["status"]?.ToString(), Is.EqualTo("error"), create.ToString());
             Assert.That(File.Exists($"{locked}/R6Created.unity"), Is.False);
         }
@@ -135,7 +135,7 @@ namespace UnitySkills.Tests.Core
             AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<GUISkin>(), path);
 
             // GUISkin.settings is get-only: the write was skipped and the call still answered success.
-            AssertSemanticInvalid(Run("scriptableobject_set", new JObject { ["assetPath"] = path, ["fieldName"] = "settings", ["value"] = "{}" }), "fieldName");
+            AssertSemanticInvalid(Run("scriptable_object", new JObject { ["action"] = "set", ["assetPath"] = path, ["fieldName"] = "settings", ["value"] = "{}" }), "fieldName");
         }
 
         [Test]
@@ -146,13 +146,13 @@ namespace UnitySkills.Tests.Core
             AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<GUISkin>(), path);
 
             // A missing JSON file escaped as FileNotFoundException (INTERNAL).
-            var import = Run("scriptableobject_import_json", new JObject { ["assetPath"] = path, ["jsonFilePath"] = $"{ProbeFolder}/Nope.json" });
+            var import = Run("scriptable_object", new JObject { ["action"] = "import_json", ["assetPath"] = path, ["jsonFilePath"] = $"{ProbeFolder}/Nope.json" });
             Assert.That(import["status"]?.ToString(), Is.EqualTo("error"), import.ToString());
             Assert.That(import["errorCode"]?.ToString(), Is.Not.EqualTo("INTERNAL"), import.ToString());
 
             // A missing parent folder escaped as DirectoryNotFoundException; it is created like every other writer does.
             var target = $"{ProbeFolder}/Export/Nested/r6.json";
-            var export = Run("scriptableobject_export_json", new JObject { ["assetPath"] = path, ["savePath"] = target });
+            var export = Run("scriptable_object", new JObject { ["action"] = "export_json", ["assetPath"] = path, ["savePath"] = target });
             Assert.That(export["status"]?.ToString(), Is.EqualTo("success"), export.ToString());
             Assert.That(File.Exists(target), Is.True);
         }
@@ -161,9 +161,9 @@ namespace UnitySkills.Tests.Core
         public void UICreateImageAndRawImage_UnresolvablePaths_AreRejectedBeforeCreatingAnything()
         {
             // Both used to create a Canvas and an empty Image / RawImage and report success.
-            var image = Run("ui_create_image", new JObject { ["name"] = "R6Icon", ["spritePath"] = "Assets/R6Nope.png" });
+            var image = Run("ui", new JObject { ["action"] = "create", ["type"] = "image", ["name"] = "R6Icon", ["spritePath"] = "Assets/R6Nope.png" });
             Assert.That(image["status"]?.ToString(), Is.EqualTo("error"), image.ToString());
-            var raw = Run("ui_create_rawimage", new JObject { ["name"] = "R6Raw", ["texturePath"] = "Assets/R6Nope.png" });
+            var raw = Run("ui", new JObject { ["action"] = "create", ["type"] = "rawimage", ["name"] = "R6Raw", ["texturePath"] = "Assets/R6Nope.png" });
             Assert.That(raw["status"]?.ToString(), Is.EqualTo("error"), raw.ToString());
             Assert.That(SceneManager.GetActiveScene().rootCount, Is.Zero, "A rejected call must not create a Canvas or element.");
         }
@@ -176,7 +176,7 @@ namespace UnitySkills.Tests.Core
             var controller = AnimatorController.CreateAnimatorControllerAtPath(path);
 
             // Used to add a state without motion and report success.
-            var json = Run("animator_add_state", new JObject { ["controllerPath"] = path, ["stateName"] = "Walk", ["clipPath"] = "Assets/R6Nope.anim" });
+            var json = Run("animator", new JObject { ["action"] = "state", ["mode"] = "add", ["controllerPath"] = path, ["stateName"] = "Walk", ["clipPath"] = "Assets/R6Nope.anim" });
             Assert.That(json["status"]?.ToString(), Is.EqualTo("error"), json.ToString());
             Assert.That(controller.layers[0].stateMachine.states, Is.Empty);
         }

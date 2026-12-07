@@ -15,13 +15,20 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class TimelineSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "timeline_list_tracks";
+        protected override string ProbeSkill => "timeline";
+        protected override JObject ProbeArgs => new JObject { ["action"] = "get_info" };
+
+        private static JObject RunTimeline(string action, JObject args)
+        {
+            args["action"] = action;
+            return Run("timeline", args);
+        }
 
         [Test]
         public void Create_CreatesDirectorWithTimelineAsset()
         {
             EnsureProbeFolder();
-            var result = Ok(Run("timeline_create", new JObject { ["name"] = "R6Timeline", ["folder"] = ProbeFolder }));
+            var result = Ok(RunTimeline("create", new JObject { ["name"] = "R6Timeline", ["folder"] = ProbeFolder }));
             Assert.That(result["gameObjectName"]?.ToString(), Is.EqualTo("R6Timeline"), result.ToString());
             var assetPath = result["assetPath"]?.ToString();
             Assert.That(assetPath, Does.StartWith(ProbeFolder), result.ToString());
@@ -40,17 +47,17 @@ namespace UnitySkills.Tests.OptionalPackages
         public void AddAudioTrackAndClip_ListedByListTracksAndAssetOutputCount()
         {
             EnsureProbeFolder();
-            var create = Ok(Run("timeline_create", new JObject { ["name"] = "R6Timeline2", ["folder"] = ProbeFolder }));
+            var create = Ok(RunTimeline("create", new JObject { ["name"] = "R6Timeline2", ["folder"] = ProbeFolder }));
             var goName = create["gameObjectName"]?.ToString();
 
-            var track = Ok(Run("timeline_add_audio_track", new JObject { ["name"] = goName, ["trackName"] = "R6Audio" }));
+            var track = Ok(RunTimeline("track", new JObject { ["name"] = goName, ["trackName"] = "R6Audio", ["trackType"] = "audio" }));
             Assert.That(track["trackName"]?.ToString(), Is.EqualTo("R6Audio"), track.ToString());
 
-            var clip = Ok(Run("timeline_add_clip", new JObject { ["name"] = goName, ["trackName"] = "R6Audio", ["start"] = 1.5, ["duration"] = 2.5 }));
+            var clip = Ok(RunTimeline("clip", new JObject { ["name"] = goName, ["trackName"] = "R6Audio", ["start"] = 1.5, ["duration"] = 2.5 }));
             Assert.That(clip["clipStart"]?.Value<double>(), Is.EqualTo(1.5).Within(1e-6), clip.ToString());
             Assert.That(clip["clipDuration"]?.Value<double>(), Is.EqualTo(2.5).Within(1e-6), clip.ToString());
 
-            var listed = Ok(Run("timeline_list_tracks", new JObject { ["name"] = goName }));
+            var listed = Ok(RunTimeline("get_info", new JObject { ["name"] = goName }));
             Assert.That(listed["count"]?.Value<int>(), Is.EqualTo(1), listed.ToString());
             var trackJson = listed["tracks"]?[0];
             Assert.That(trackJson?["name"]?.ToString(), Is.EqualTo("R6Audio"));
@@ -67,10 +74,10 @@ namespace UnitySkills.Tests.OptionalPackages
         public void SetDuration_WritesFixedDurationAndWrapMode_ReadsBackOnDirectorAndAsset()
         {
             EnsureProbeFolder();
-            var create = Ok(Run("timeline_create", new JObject { ["name"] = "R6Timeline3", ["folder"] = ProbeFolder }));
+            var create = Ok(RunTimeline("create", new JObject { ["name"] = "R6Timeline3", ["folder"] = ProbeFolder }));
             var goName = create["gameObjectName"]?.ToString();
 
-            var result = Ok(Run("timeline_set_duration", new JObject { ["name"] = goName, ["duration"] = 12.5, ["wrapMode"] = "Loop" }));
+            var result = Ok(RunTimeline("duration", new JObject { ["name"] = goName, ["duration"] = 12.5, ["wrapMode"] = "Loop" }));
             Assert.That(result["duration"]?.Value<double>(), Is.EqualTo(12.5).Within(1e-9), result.ToString());
             Assert.That(result["wrapMode"]?.ToString(), Is.EqualTo("Loop"), result.ToString());
 
@@ -87,7 +94,7 @@ namespace UnitySkills.Tests.OptionalPackages
         public void SetDuration_InvalidWrapMode_IsRejectedBeforeAnyWrite()
         {
             EnsureProbeFolder();
-            var create = Ok(Run("timeline_create", new JObject { ["name"] = "R6Timeline4", ["folder"] = ProbeFolder }));
+            var create = Ok(RunTimeline("create", new JObject { ["name"] = "R6Timeline4", ["folder"] = ProbeFolder }));
             var goName = create["gameObjectName"]?.ToString();
 
             var director = ComponentNamed(Find(goName), "PlayableDirector");
@@ -95,7 +102,7 @@ namespace UnitySkills.Tests.OptionalPackages
             var durationBefore = (double)Member(asset, "duration");
             var wrapModeBefore = Member(director, "extrapolationMode").ToString();
 
-            AssertSemanticInvalid(Run("timeline_set_duration", new JObject { ["name"] = goName, ["duration"] = 42, ["wrapMode"] = "Bogus" }), "wrapMode");
+            AssertSemanticInvalid(RunTimeline("duration", new JObject { ["name"] = goName, ["duration"] = 42, ["wrapMode"] = "Bogus" }), "wrapMode");
 
             Assert.That((double)Member(asset, "duration"), Is.EqualTo(durationBefore).Within(1e-9));
             Assert.That(Member(director, "extrapolationMode").ToString(), Is.EqualTo(wrapModeBefore));
@@ -105,19 +112,45 @@ namespace UnitySkills.Tests.OptionalPackages
         public void RemoveTrack_ItIsGoneFromListTracksAndAssetOutputCount()
         {
             EnsureProbeFolder();
-            var create = Ok(Run("timeline_create", new JObject { ["name"] = "R6Timeline5", ["folder"] = ProbeFolder }));
+            var create = Ok(RunTimeline("create", new JObject { ["name"] = "R6Timeline5", ["folder"] = ProbeFolder }));
             var goName = create["gameObjectName"]?.ToString();
-            Ok(Run("timeline_add_audio_track", new JObject { ["name"] = goName, ["trackName"] = "R6Audio" }));
+            Ok(RunTimeline("track", new JObject { ["name"] = goName, ["trackName"] = "R6Audio", ["trackType"] = "audio" }));
 
-            var removed = Ok(Run("timeline_remove_track", new JObject { ["name"] = goName, ["trackName"] = "R6Audio" }));
+            var removed = Ok(RunTimeline("remove_track", new JObject { ["name"] = goName, ["trackName"] = "R6Audio" }));
             Assert.That(removed["removed"]?.ToString(), Is.EqualTo("R6Audio"), removed.ToString());
 
-            var listed = Ok(Run("timeline_list_tracks", new JObject { ["name"] = goName }));
+            var listed = Ok(RunTimeline("get_info", new JObject { ["name"] = goName }));
             Assert.That(listed["count"]?.Value<int>(), Is.EqualTo(0), listed.ToString());
 
             var director = ComponentNamed(Find(goName), "PlayableDirector");
             var asset = (UnityEngine.Object)Member(director, "playableAsset");
             Assert.That(Member(asset, "outputTrackCount"), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TrackRemoval_RequiresTheDeleteActionAndItsPermissionGate()
+        {
+            EnsureProbeFolder();
+            var create = Ok(RunTimeline("create", new JObject { ["name"] = "R6TimelineGate", ["folder"] = ProbeFolder }));
+            var name = create["gameObjectName"]?.ToString();
+            Ok(RunTimeline("track", new JObject { ["name"] = name, ["trackName"] = "Guarded", ["trackType"] = "audio" }));
+
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
+            try
+            {
+                var hiddenRemoval = RunTimeline("track", new JObject { ["name"] = name, ["trackName"] = "Guarded", ["mode"] = "remove" });
+                AssertSemanticInvalid(hiddenRemoval, "remove_track");
+
+                var forbidden = RunTimeline("remove_track", new JObject { ["name"] = name, ["trackName"] = "Guarded" });
+                Assert.That(forbidden["errorCode"]?.ToString(), Is.EqualTo("MODE_FORBIDDEN"), forbidden.ToString());
+
+                var listed = Ok(RunTimeline("get_info", new JObject { ["name"] = name }));
+                Assert.That(listed["count"]?.Value<int>(), Is.EqualTo(1), listed.ToString());
+            }
+            finally
+            {
+                SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
+            }
         }
     }
 }

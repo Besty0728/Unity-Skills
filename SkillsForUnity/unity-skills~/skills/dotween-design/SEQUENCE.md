@@ -6,7 +6,7 @@ type: reference
 
 # DOTween Sequences
 
-Sub-doc of [dotween-design](./MODULE.md). Sequences are where tweens get composed in time. Most confusion is about Append vs Join vs Insert vs Prepend.
+Sub-doc of [dotween-design](MODULE.md). Sequences are where tweens get composed in time. Most confusion is about Append vs Join vs Insert vs Prepend.
 
 ## Creating a Sequence
 
@@ -167,4 +167,4 @@ DOTween.Sequence()
 - [ ] Sequence-level `SetAutoKill(false)` used for replayable Sequences; inner tweens transient.
 - [ ] `nestedTweenFailureBehaviour` chosen deliberately when parent sequence depends on inner completion semantics.
 
-See [PITFALLS.md](./PITFALLS.md) for sequence bugs (Append-when-should-Join, infinite-loop OnComplete, etc.).
+See [PITFALLS.md](PITFALLS.md) for sequence bugs (Append-when-should-Join, infinite-loop OnComplete, etc.).

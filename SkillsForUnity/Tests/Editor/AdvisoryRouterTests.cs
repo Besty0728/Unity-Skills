@@ -24,11 +24,7 @@ namespace UnitySkills.Tests
             "pico-design",
             "unitask-design",
             "qframework-design",
-            "shadergraph-design"
-        };
-
-        private static readonly string[] PlannedPhase2DesignIds =
-        {
+            "shadergraph-design",
             "hybridclr-design",
             "cinemachine-design",
             "inputsystem-design",
@@ -40,14 +36,14 @@ namespace UnitySkills.Tests
             "fmod-design"
         };
 
-        // ---------- Registry & Phase 2 forward-compatibility ----------
+        // ---------- Registry & doc availability ----------
 
         [Test]
         public void Registry_CoversAll18DesignDocsAndExistingAdvisoryModules_WithoutDuplicates()
         {
             var registry = AdvisoryRouter.Registry;
             Assert.That(registry, Is.Not.Null);
-            Assert.That(registry.Count, Is.EqualTo(39), "Expected 9 shipped + 9 planned *-design + 21 general advisory docs.");
+            Assert.That(registry.Count, Is.EqualTo(39), "Expected 18 design docs and 21 general advisory docs.");
 
             var duplicateIds = registry
                 .GroupBy(e => e.Id, StringComparer.OrdinalIgnoreCase)
@@ -63,17 +59,10 @@ namespace UnitySkills.Tests
                 Assert.That(entry.IsPlanned, Is.False);
             }
 
-            foreach (var id in PlannedPhase2DesignIds)
-            {
-                Assert.That(AdvisoryRouter.TryGetEntry(id, out var entry), Is.True, $"Missing Phase 2 design doc: {id}");
-                Assert.That(entry.IsDesignDoc, Is.True);
-                Assert.That(entry.IsPlanned, Is.True);
-            }
-
             var templateRoot = ResolveTemplateRootForTest();
             Assert.That(Directory.Exists(templateRoot), Is.True, $"Template root not found: {templateRoot}");
 
-            foreach (var entry in registry.Where(e => !e.IsPlanned))
+            foreach (var entry in registry)
             {
                 var docFile = Path.Combine(templateRoot, entry.DocPath.Replace('/', Path.DirectorySeparatorChar));
                 Assert.That(File.Exists(docFile), Is.True, $"Shipped advisory doc missing on disk: {entry.DocPath}");
@@ -86,7 +75,7 @@ namespace UnitySkills.Tests
         }
 
         [Test]
-        public void AnalyzeProject_PlannedPhase2Docs_OmittedWhenMissingOnDisk_ButTrackedInOptionalPackages()
+        public void AnalyzeProject_MissingDocsAreOmittedWhilePackagesRemainDetected()
         {
             const string manifest = @"{
                 ""dependencies"": {
@@ -96,7 +85,7 @@ namespace UnitySkills.Tests
                 }
             }";
 
-            // Simulate Phase 1 disk state: only shipped netcode-design exists on disk; Phase 2 docs do not.
+            // Simulate an incomplete installed template.
             var snapshot = AdvisoryRouter.AnalyzeProject(new AdvisoryRouter.ProjectDetectionInput
             {
                 ManifestJson = manifest,
@@ -105,7 +94,7 @@ namespace UnitySkills.Tests
             });
 
             Assert.That(snapshot.ActiveDesignDocs.Select(d => d.Id), Is.EqualTo(new[] { "netcode-design" }),
-                "Planned Phase 2 docs missing on disk must never be emitted as broken activeDesignDocs.");
+                "Docs missing on disk must never be emitted as activeDesignDocs.");
 
             var byId = snapshot.DetectedOptionalPackages.ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
             Assert.That(byId.ContainsKey("hybridclr"), Is.True);
@@ -122,7 +111,7 @@ namespace UnitySkills.Tests
         }
 
         [Test]
-        public void AnalyzeProject_PlannedPhase2Docs_AutoActivateOnceDocExistsOnDisk()
+        public void AnalyzeProject_DetectsPackagesWithNewlyShippedDocs()
         {
             const string manifest = @"{
                 ""dependencies"": {
@@ -222,7 +211,7 @@ namespace UnitySkills.Tests
             var yoo2 = snapV2.ActiveDesignDocs[0];
             Assert.That(yoo2.Doc, Is.EqualTo("skills/yooasset-design/MODULE.md"));
             Assert.That(yoo2.InstalledVersion, Is.EqualTo("2.3.18"));
-            Assert.That(yoo2.AnchoredVersion, Is.EqualTo("2.3.18"));
+            Assert.That(yoo2.AnchoredVersion, Is.EqualTo("2.3.19"));
             Assert.That(yoo2.Drift, Is.False);
         }
 
@@ -294,7 +283,7 @@ namespace UnitySkills.Tests
                 ""dependencies"": {
                     ""com.tuyoogame.yooasset"": { ""version"": ""3.2.0"", ""source"": ""registry"" },
                     ""com.unity.netcode.gameobjects"": { ""version"": ""3.0.0"", ""source"": ""registry"" },
-                    ""com.unity.addressables"": { ""version"": ""3.1.0"", ""source"": ""registry"" }
+                    ""com.unity.addressables"": { ""version"": ""6.0.0"", ""source"": ""registry"" }
                 }
             }";
 
@@ -315,7 +304,27 @@ namespace UnitySkills.Tests
             StringAssert.Contains("3.0.0", active["netcode-design"].DriftNote);
 
             Assert.That(active["addressables-design"].Drift, Is.True);
-            StringAssert.Contains("3.1.0", active["addressables-design"].DriftNote);
+            StringAssert.Contains("6.0.0", active["addressables-design"].DriftNote);
+        }
+
+        [TestCase("com.unity.addressables", "addressables-design", "1.29.0", "5.0.0")]
+        [TestCase("com.unity.addressables", "addressables-design", "5.0.0", "5.0.0")]
+        [TestCase("com.focus-creative-games.luban", "luban-design", "5.1.0", "5.1.0")]
+        public void AnalyzeProject_RefreshedVersionRangesAcceptDocumentedVersions(
+            string packageId, string docId, string version, string anchor)
+        {
+            var snapshot = AdvisoryRouter.AnalyzeProject(new AdvisoryRouter.ProjectDetectionInput
+            {
+                ManifestJson = JsonConvert.SerializeObject(new
+                {
+                    dependencies = new Dictionary<string, string> { { packageId, version } }
+                }),
+                DocExistsPredicate = _ => true
+            });
+
+            var doc = snapshot.ActiveDesignDocs.Single(d => d.Id == docId);
+            Assert.That(doc.AnchoredVersion, Is.EqualTo(anchor));
+            Assert.That(doc.Drift, Is.False);
         }
 
         // ---------- RecommendDocs (Trigger Point 2) ----------

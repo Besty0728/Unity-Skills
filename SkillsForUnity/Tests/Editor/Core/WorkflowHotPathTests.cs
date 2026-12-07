@@ -585,8 +585,8 @@ namespace UnitySkills.Tests.Core
                 {
                     new GameObject("HotPathJobProbeA");
                     new GameObject("HotPathJobProbeB");
-                    var preview = Payload(SkillRouter.Execute("batch_preview_rename", new JObject
-                    {
+                    var preview = Payload(SkillRouter.Execute("batch_job", new JObject
+                    { ["action"] = "preview_rename",
                         ["queryJson"] = new JObject { ["name"] = "HotPathJobProbe" }.ToString(Formatting.None),
                         ["mode"] = "prefix",
                         ["prefix"] = "Ren_",
@@ -596,8 +596,8 @@ namespace UnitySkills.Tests.Core
                     JObject accepted;
                     using (SkillsAuditLog.BeginRequestContext(-1, "JobOwner", true))
                     {
-                        accepted = Payload(SkillRouter.Execute("batch_execute", new JObject
-                        {
+                        accepted = Payload(SkillRouter.Execute("batch_job", new JObject
+                        { ["action"] = "execute",
                             ["confirmToken"] = preview["confirmToken"]?.ToString(),
                             ["runAsync"] = true,
                             ["chunkSize"] = 1,

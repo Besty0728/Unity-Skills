@@ -24,12 +24,163 @@ namespace UnitySkills
             public int count;
         }
 
-        [UnitySkill("validate_scene", "Validate current scene for common issues",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "validation", "scene", "health", "check", "issues" },
-            Outputs = new[] { "scene", "totalIssues", "summary", "issues" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("project_validate", "Audit project assets and the open scene, and explicitly request cleanup or repairs.",
+            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze | SkillOperation.Delete | SkillOperation.Query | SkillOperation.Execute | SkillOperation.Modify,
+            Tags = new[] { "validation", "repair", "clean", "missing", "duplicate" })]
+        [SkillAction("check_all", "Validate current scene for common issues",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "checkMissingScripts", "checkMissingPrefabs", "checkDuplicateNames", "checkEmptyGameObjects" },
+            Outputs = new[] { "scene", "totalIssues", "summary", "issues" })]
+        [SkillAction("missing_scripts", "Find all GameObjects with missing scripts",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "searchInPrefabs" }, Outputs = new[] { "totalFound", "objects" })]
+        [SkillAction("check_empty_folders", "Find and optionally delete empty folders",
+            Operation = SkillOperation.Analyze | SkillOperation.Delete, TracksWorkflow = true, MutatesAssets = true,
+            RiskLevel = "medium", Params = new[] { "rootPath", "dryRun" },
+            Outputs = new[] { "dryRun", "emptyFolderCount", "folders", "message" })]
+        [SkillAction("unused_assets", "Find potentially unused assets",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetType", "limit" }, Outputs = new[] { "assetType", "potentiallyUnusedCount", "assets" })]
+        [SkillAction("texture_sizes", "Find textures that may need optimization",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "maxRecommendedSize", "limit" },
+            Outputs = new[] { "maxRecommendedSize", "largeTextureCount", "textures" })]
+        [SkillAction("structure", "Get overview of project structure",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "rootPath", "maxDepth" }, Outputs = new[] { "rootPath", "assetCounts", "structure" })]
+        [SkillAction("fix_missing_scripts", "Remove missing script components from GameObjects",
+            Operation = SkillOperation.Execute | SkillOperation.Delete, TracksWorkflow = true, MutatesScene = true,
+            RiskLevel = "medium", Params = new[] { "dryRun" },
+            Outputs = new[] { "dryRun", "fixedCount", "objects", "message" })]
+        [SkillAction("broken_refs", "Find null/missing object references on components in the scene",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "count", "issues" })]
+        [SkillAction("mesh_colliders", "Find non-convex MeshColliders (potential performance issue)",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "count", "nonConvexColliders" })]
+        [SkillAction("shader_errors", "Find shaders with compilation errors",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "count", "shaders" })]
+        [SkillAction("scan_unused_assets", "Find potentially unused assets of a specific type",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetType", "searchPath", "limit" },
+            Outputs = new[] { "assetType", "potentiallyUnusedCount", "assets" })]
+        [SkillAction("duplicate_files", "Find duplicate files by content hash",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetType", "searchPath", "limit" },
+            Outputs = new[] { "duplicateGroupCount", "totalWastedBytes", "totalWastedMB", "groups", "skipped" })]
+        [SkillAction("scene_missing_references", "Find components with missing script or asset references",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "includeInactive" },
+            Outputs = new[] { "issueCount", "missingScripts", "missingReferences", "issues" })]
+        [SkillAction("delete_assets", "Delete specified assets. Step 1: Call without confirmToken to preview. Step 2: Call with confirmToken to execute.",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, RiskLevel = "high",
+            Params = new[] { "paths", "confirmToken" },
+            Outputs = new[] { "action", "deletedCount", "totalMB", "confirmToken", "assetsToDelete" })]
+        [SkillAction("asset_usage", "Find what objects reference a specific asset",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetPath", "limit" }, RequiredParams = new[] { "assetPath" },
+            Outputs = new[] { "asset", "usedByCount", "usedBy" })]
+        [SkillAction("empty_folders", "Find empty folders in the project",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "searchPath" }, Outputs = new[] { "count", "folders" })]
+        [SkillAction("large_assets", "Find largest assets by file size",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "searchPath", "limit", "minSizeBytes" }, Outputs = new[] { "count", "assets" })]
+        [SkillAction("delete_empty_folders", "Delete all empty folders",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, RiskLevel = "medium",
+            Params = new[] { "searchPath" }, Outputs = new[] { "deleted", "total" })]
+        [SkillAction("fix_scene_scripts", "Remove missing script components from GameObjects",
+            Operation = SkillOperation.Execute | SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            RiskLevel = "medium", Params = new[] { "includeInactive" }, Outputs = new[] { "removedComponents" })]
+        [SkillAction("dependency_tree", "Get dependency tree for an asset",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetPath", "recursive" }, RequiredParams = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "dependencyCount", "dependencies" })]
+        [SkillAction("preview_fix_missing_scripts", "Preview batch removal of missing scripts. Execute with batch_job:execute(confirmToken).",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "queryJson", "sampleLimit" },
+            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" })]
+        [SkillAction("standardize_naming", "Preview standardizing names by trimming whitespace and normalizing separators. Execute with batch_job:execute(confirmToken).",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "queryJson", "separator", "sampleLimit" },
+            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" })]
+        [SkillAction("validate_scene_objects", "Analyze scene objects for missing scripts, missing references, duplicate names, and empty objects.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "issueLimit" }, Outputs = new[] { "summary", "scene", "missingReferences" })]
+        [SkillAction("cleanup_temp", "Preview deleting temporary helper objects by common temp-name patterns. Execute with batch_job:execute(confirmToken).",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "queryJson", "patternsCsv", "sampleLimit" },
+            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" })]
+        public static object ValidateProject(string action,
+            bool checkMissingScripts = true, bool checkMissingPrefabs = true, bool checkDuplicateNames = true,
+            bool checkEmptyGameObjects = false, bool searchInPrefabs = true, string rootPath = "Assets",
+            bool dryRun = true, string assetType = null, int? limit = null, int maxRecommendedSize = 2048,
+            int maxDepth = 2, string searchPath = "Assets", bool includeInactive = true, string[] paths = null,
+            string confirmToken = null, string assetPath = null, long minSizeBytes = 0, bool recursive = true,
+            [SkillParam(BatchSkills.QueryJsonNote)] string queryJson = null,
+            [SkillParam("Maximum preview changes returned. Defaults to 10.")] int? sampleLimit = null,
+            string separator = "_",
+            int issueLimit = 100,
+            [SkillParam("Comma- or semicolon-separated, case-insensitive name substrings. Defaults to temp, tmp, preview, _copy, (clone).")]
+            string patternsCsv = null)
+        {
+            switch (action?.ToLowerInvariant())
+            {
+                case "check_all":
+                    return ValidateScene(
+                        checkMissingScripts, checkMissingPrefabs, checkDuplicateNames, checkEmptyGameObjects);
+                case "missing_scripts":
+                    return ValidateFindMissingScripts(searchInPrefabs);
+                case "check_empty_folders":
+                    return ValidateCleanupEmptyFolders(rootPath, dryRun);
+                case "unused_assets":
+                    return ValidateFindUnusedAssets(assetType ?? "Material", limit ?? 100);
+                case "texture_sizes":
+                    return ValidateTextureSizes(maxRecommendedSize, limit ?? 50);
+                case "structure":
+                    return ValidateProjectStructure(rootPath, maxDepth);
+                case "fix_missing_scripts":
+                    return ValidateFixMissingScripts(dryRun);
+                case "broken_refs":
+                    return ValidateMissingReferences(limit ?? 50);
+                case "mesh_colliders":
+                    return ValidateMeshColliderConvex(limit ?? 50);
+                case "shader_errors":
+                    return ValidateShaderErrors(limit ?? 50);
+                case "scan_unused_assets":
+                    return CleanerSkills.CleanerFindUnusedAssets(assetType ?? "Material", searchPath, limit ?? 100);
+                case "duplicate_files":
+                    return CleanerSkills.CleanerFindDuplicates(assetType ?? "Texture2D", searchPath, limit ?? 50);
+                case "scene_missing_references":
+                    return CleanerSkills.CleanerFindMissingReferences(includeInactive);
+                case "delete_assets":
+                    return CleanerSkills.CleanerDeleteAssets(paths, confirmToken);
+                case "asset_usage":
+                    return CleanerSkills.CleanerGetAssetUsage(assetPath, limit ?? 50);
+                case "empty_folders":
+                    return CleanerSkills.CleanerFindEmptyFolders(searchPath);
+                case "large_assets":
+                    return CleanerSkills.CleanerFindLargeAssets(searchPath, limit ?? 20, minSizeBytes);
+                case "delete_empty_folders":
+                    return CleanerSkills.CleanerDeleteEmptyFolders(searchPath);
+                case "fix_scene_scripts":
+                    return CleanerSkills.CleanerFixMissingScripts(includeInactive);
+                case "dependency_tree":
+                    return CleanerSkills.CleanerGetDependencyTree(assetPath, recursive);
+                case "preview_fix_missing_scripts":
+                    return BatchSkills.BatchFixMissingScripts(queryJson, sampleLimit ?? BatchSkills.DefaultSampleLimit);
+                case "standardize_naming":
+                    return BatchSkills.BatchStandardizeNaming(queryJson, separator, sampleLimit ?? BatchSkills.DefaultSampleLimit);
+                case "validate_scene_objects":
+                    return BatchSkills.BatchValidateSceneObjects(issueLimit);
+                case "cleanup_temp":
+                    return BatchSkills.BatchCleanupTempObjects(queryJson, patternsCsv, sampleLimit ?? BatchSkills.DefaultSampleLimit);
+                default:
+                    return new { error = $"Unknown project_validate action: {action}." };
+            }
+        }
+
         public static object ValidateScene(bool checkMissingScripts = true, bool checkMissingPrefabs = true, bool checkDuplicateNames = true, bool checkEmptyGameObjects = false)
         {
             var issues = new List<ValidationIssue>();
@@ -127,12 +278,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("validate_find_missing_scripts", "Find all GameObjects with missing scripts",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "validation", "missing", "scripts", "prefab" },
-            Outputs = new[] { "totalFound", "objects" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ValidateFindMissingScripts(bool searchInPrefabs = true)
         {
             var results = new List<object>();
@@ -185,11 +330,6 @@ namespace UnitySkills
             return new { totalFound = results.Count, objects = results };
         }
 
-        [UnitySkill("validate_cleanup_empty_folders", "Find and optionally delete empty folders",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze | SkillOperation.Delete,
-            Tags = new[] { "validation", "cleanup", "folders", "empty" },
-            Outputs = new[] { "dryRun", "emptyFolderCount", "folders", "message" },
-            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium")]
         public static object ValidateCleanupEmptyFolders(string rootPath = "Assets", bool dryRun = true)
         {
             if (Validate.SafePath(rootPath, "rootPath") is object pathErr) return pathErr;
@@ -243,12 +383,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("validate_find_unused_assets", "Find potentially unused assets",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "validation", "unused", "assets", "cleanup" },
-            Outputs = new[] { "assetType", "potentiallyUnusedCount", "assets" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ValidateFindUnusedAssets(string assetType = "Material", int limit = 100)
         {
             var filter = $"t:{assetType}";
@@ -296,12 +430,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("validate_texture_sizes", "Find textures that may need optimization",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "validation", "texture", "size", "optimization" },
-            Outputs = new[] { "maxRecommendedSize", "largeTextureCount", "textures" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ValidateTextureSizes(int maxRecommendedSize = 2048, int limit = 50)
         {
             var largeTextures = new List<object>();
@@ -341,12 +469,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("validate_project_structure", "Get overview of project structure",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Query,
-            Tags = new[] { "validation", "project", "structure", "overview" },
-            Outputs = new[] { "rootPath", "assetCounts", "structure" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ValidateProjectStructure(string rootPath = "Assets", int maxDepth = 2)
         {
             var structure = GetFolderStructure(rootPath, 0, maxDepth);
@@ -386,12 +508,6 @@ namespace UnitySkills
             return subDirs;
         }
 
-        [UnitySkill("validate_fix_missing_scripts", "Remove missing script components from GameObjects",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Execute | SkillOperation.Delete,
-            Tags = new[] { "validation", "fix", "missing", "scripts" },
-            Outputs = new[] { "dryRun", "fixedCount", "objects", "message" },
-            TracksWorkflow = true,
-            RiskLevel = "medium", MutatesScene = true)]
         public static object ValidateFixMissingScripts(bool dryRun = true)
         {
             var fixedObjects = new List<object>();
@@ -427,12 +543,6 @@ namespace UnitySkills
                 objects = fixedObjects
             };
         }
-        [UnitySkill("validate_missing_references", "Find null/missing object references on components in the scene",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "validation", "missing", "references", "null" },
-            Outputs = new[] { "count", "issues" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ValidateMissingReferences(int limit = 50)
         {
             var results = new List<object>();
@@ -458,12 +568,6 @@ namespace UnitySkills
             return new { success = true, count = results.Count, issues = results };
         }
 
-        [UnitySkill("validate_mesh_collider_convex", "Find non-convex MeshColliders (potential performance issue)",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "validation", "mesh", "collider", "convex", "performance" },
-            Outputs = new[] { "count", "nonConvexColliders" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ValidateMeshColliderConvex(int limit = 50)
         {
             var colliders = FindHelper.FindAll<MeshCollider>()
@@ -475,12 +579,6 @@ namespace UnitySkills
             return new { success = true, count = colliders.Length, nonConvexColliders = colliders };
         }
 
-        [UnitySkill("validate_shader_errors", "Find shaders with compilation errors",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "validation", "shader", "errors", "compilation" },
-            Outputs = new[] { "count", "shaders" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ValidateShaderErrors(int limit = 50)
         {
             var guids = AssetDatabase.FindAssets("t:Shader");

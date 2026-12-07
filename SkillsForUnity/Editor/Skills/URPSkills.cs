@@ -11,90 +11,44 @@ using UnityEngine.Rendering.Universal;
 namespace UnitySkills
 {
     /// <summary>
-    /// URP-specific asset and Renderer Feature skills.
+    /// Internal URP asset and Renderer Feature helpers invoked by the consolidated <c>graphics</c>
+    /// and <c>decal</c> skills. Compiles to <see cref="RenderPipelineSkillsCommon.NoURP"/> stubs
+    /// when <c>com.unity.render-pipelines.universal</c> is not installed.
     /// </summary>
-    public static class URPSkills
+    internal static class URPSkills
     {
 #if !URP
-        [UnitySkill("urp_get_info", "Get information about the active URP asset and renderer setup",
-            Category = SkillCategory.URP, Operation = SkillOperation.Query,
-            Tags = new[] { "urp", "asset", "renderer", "info" },
-            Outputs = new[] { "asset", "renderers" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object URPGetInfo(string assetPath = null) => RenderPipelineSkillsCommon.NoURP();
+        internal static object GetInfo(string assetPath = null) => RenderPipelineSkillsCommon.NoURP();
 
-        [UnitySkill("urp_set_asset_settings", "Modify key settings on a URP asset",
-            Category = SkillCategory.URP, Operation = SkillOperation.Modify,
-            Tags = new[] { "urp", "asset", "settings", "modify" },
-            Outputs = new[] { "asset" },
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object URPSetAssetSettings(string assetPath = null, bool? supportsHDR = null, int? msaaSampleCount = null,
-            float? renderScale = null, bool? supportsMainLightShadows = null, bool? supportsAdditionalLightShadows = null,
-            bool? supportsCameraDepthTexture = null, bool? supportsCameraOpaqueTexture = null, float? shadowDistance = null) => RenderPipelineSkillsCommon.NoURP();
+        internal static object SetAssetSettings(
+            string assetPath = null,
+            bool? supportsHDR = null,
+            int? msaaSampleCount = null,
+            float? renderScale = null,
+            bool? supportsMainLightShadows = null,
+            bool? supportsAdditionalLightShadows = null,
+            bool? supportsCameraDepthTexture = null,
+            bool? supportsCameraOpaqueTexture = null,
+            float? shadowDistance = null) => RenderPipelineSkillsCommon.NoURP();
 
-        [UnitySkill("urp_list_renderers", "List renderer data assets on a URP asset",
-            Category = SkillCategory.URP, Operation = SkillOperation.Query,
-            Tags = new[] { "urp", "renderers", "list" },
-            Outputs = new[] { "count", "renderers" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object URPListRenderers(string assetPath = null) => RenderPipelineSkillsCommon.NoURP();
+        internal static object ListRenderers(string assetPath = null) => RenderPipelineSkillsCommon.NoURP();
 
-        [UnitySkill("urp_list_renderer_features", "List renderer features on a URP renderer",
-            Category = SkillCategory.URP, Operation = SkillOperation.Query,
-            Tags = new[] { "urp", "renderer feature", "list" },
-            Outputs = new[] { "count", "features" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object URPListRendererFeatures(string assetPath = null, int rendererIndex = -1, string rendererDataPath = null) => RenderPipelineSkillsCommon.NoURP();
+        internal static object ListRendererFeatures(string assetPath = null, int rendererIndex = -1, string rendererDataPath = null) =>
+            RenderPipelineSkillsCommon.NoURP();
 
-        [UnitySkill("urp_add_renderer_feature", "Add a safe built-in renderer feature to a URP renderer",
-            Category = SkillCategory.URP, Operation = SkillOperation.Create,
-            Tags = new[] { "urp", "renderer feature", "add" },
-            Outputs = new[] { "feature", "renderer" },
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "featureType" },
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object URPAddRendererFeature(string featureType, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, string featureName = null, bool active = true) => RenderPipelineSkillsCommon.NoURP();
+        internal static object AddRendererFeature(string featureType, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, string featureName = null, bool active = true) =>
+            RenderPipelineSkillsCommon.NoURP();
 
-        [UnitySkill("urp_remove_renderer_feature", "Remove a renderer feature from a URP renderer",
-            Category = SkillCategory.URP, Operation = SkillOperation.Delete,
-            Tags = new[] { "urp", "renderer feature", "remove" },
-            Outputs = new[] { "removedFeature", "renderer" },
-            RiskLevel = "medium",
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object URPRemoveRendererFeature(string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, int featureIndex = -1, string featureName = null, string featureType = null) => RenderPipelineSkillsCommon.NoURP();
+        internal static object RemoveRendererFeature(string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, int featureIndex = -1, string featureName = null, string featureType = null) =>
+            RenderPipelineSkillsCommon.NoURP();
 
-        [UnitySkill("urp_set_renderer_feature_active", "Enable or disable a renderer feature on a URP renderer",
-            Category = SkillCategory.URP, Operation = SkillOperation.Modify,
-            Tags = new[] { "urp", "renderer feature", "active" },
-            Outputs = new[] { "feature", "active" },
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object URPSetRendererFeatureActive(bool active, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, int featureIndex = -1, string featureName = null, string featureType = null) => RenderPipelineSkillsCommon.NoURP();
+        internal static object SetRendererFeatureActive(bool active, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, int featureIndex = -1, string featureName = null, string featureType = null) =>
+            RenderPipelineSkillsCommon.NoURP();
+
+        internal static object EnsureRendererFeature(string featureType, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, string featureName = null, bool active = true) =>
+            RenderPipelineSkillsCommon.NoURP();
 #else
-        [UnitySkill("urp_get_info", "Get information about the active URP asset and renderer setup",
-            Category = SkillCategory.URP, Operation = SkillOperation.Query,
-            Tags = new[] { "urp", "asset", "renderer", "info" },
-            Outputs = new[] { "asset", "renderers" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object URPGetInfo(string assetPath = null)
+        internal static object GetInfo(string assetPath = null)
         {
             var asset = LoadAssetOrError(assetPath, out var error);
             if (error != null) return error;
@@ -110,14 +64,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("urp_set_asset_settings", "Modify key settings on a URP asset",
-            Category = SkillCategory.URP, Operation = SkillOperation.Modify,
-            Tags = new[] { "urp", "asset", "settings", "modify" },
-            Outputs = new[] { "asset" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object URPSetAssetSettings(
+        internal static object SetAssetSettings(
             string assetPath = null,
             bool? supportsHDR = null,
             int? msaaSampleCount = null,
@@ -131,15 +78,6 @@ namespace UnitySkills
             var asset = LoadAssetOrError(assetPath, out var error);
             if (error != null) return error;
 
-            // All values are validated before touching the SerializedObject. The three properties
-            // below do have public C# setters that clamp/reject
-            // (UniversalRenderPipelineAsset.msaaSampleCount just casts straight to the
-            // MsaaQuality enum with no range check at all; .renderScale and .shadowDistance clamp
-            // to [minRenderScale, maxRenderScale] and [0, +inf) respectively), but this skill
-            // writes the underlying serialized fields directly through SerializedObject
-            // (m_MSAA/m_RenderScale/m_ShadowDistance), bypassing every setter: msaaSampleCount=3
-            // would be accepted and echoed back as-is (URP only supports 1/2/4/8 samples), and a
-            // negative renderScale or shadowDistance would likewise be written as-is.
             if (msaaSampleCount.HasValue)
             {
                 var msaa = msaaSampleCount.Value;
@@ -156,8 +94,6 @@ namespace UnitySkills
             if (shadowDistance.HasValue && shadowDistance.Value < 0f)
                 return SkillParamUtil.InvalidValueError(SkillParamUtil.FormatFloatR(shadowDistance.Value), "shadowDistance", new[] { ">= 0" });
 
-            // These are private field names (all eight exist in URP 14 and 17): a renamed one used to be skipped
-            // silently, so nothing is applied unless every requested field was found.
             var serializedObject = new SerializedObject(asset);
             var missing = new List<string>();
             SetIfProvided(serializedObject, "m_SupportsHDR", supportsHDR, "supportsHDR", missing);
@@ -184,14 +120,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("urp_list_renderers", "List renderer data assets on a URP asset",
-            Category = SkillCategory.URP, Operation = SkillOperation.Query,
-            Tags = new[] { "urp", "renderers", "list" },
-            Outputs = new[] { "count", "renderers" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object URPListRenderers(string assetPath = null)
+        internal static object ListRenderers(string assetPath = null)
         {
             var asset = LoadAssetOrError(assetPath, out var error);
             if (error != null) return error;
@@ -206,14 +135,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("urp_list_renderer_features", "List renderer features on a URP renderer",
-            Category = SkillCategory.URP, Operation = SkillOperation.Query,
-            Tags = new[] { "urp", "renderer feature", "list" },
-            Outputs = new[] { "count", "features" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object URPListRendererFeatures(string assetPath = null, int rendererIndex = -1, string rendererDataPath = null)
+        internal static object ListRendererFeatures(string assetPath = null, int rendererIndex = -1, string rendererDataPath = null)
         {
             var asset = LoadAssetOrError(assetPath, out var error);
             if (error != null) return error;
@@ -245,21 +167,13 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("urp_add_renderer_feature", "Add a safe built-in renderer feature to a URP renderer",
-            Category = SkillCategory.URP, Operation = SkillOperation.Create,
-            Tags = new[] { "urp", "renderer feature", "add" },
-            Outputs = new[] { "feature", "renderer" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "featureType" },
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object URPAddRendererFeature(string featureType, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, string featureName = null, bool active = true)
+        internal static object AddRendererFeature(string featureType, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, string featureName = null, bool active = true)
         {
             if (Validate.Required(featureType, "featureType") is object err) return err;
 
             var descriptor = URPRendererFeatureHelper.FindCreatableFeature(featureType);
             if (descriptor == null)
-                return new { error = $"Unsupported featureType '{featureType}'. Use urp_get_info to inspect supported values." };
+                return new { error = $"Unsupported featureType '{featureType}'. Use graphics (action='urp_asset') to inspect supported values." };
 
             var asset = LoadAssetOrError(assetPath, out var error);
             if (error != null) return error;
@@ -295,15 +209,34 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("urp_remove_renderer_feature", "Remove a renderer feature from a URP renderer",
-            Category = SkillCategory.URP, Operation = SkillOperation.Delete,
-            Tags = new[] { "urp", "renderer feature", "remove" },
-            Outputs = new[] { "removedFeature", "renderer" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            RiskLevel = "medium")]
-        public static object URPRemoveRendererFeature(string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, int featureIndex = -1, string featureName = null, string featureType = null)
+        internal static object EnsureRendererFeature(string featureType, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, string featureName = null, bool active = true)
+        {
+            if (Validate.Required(featureType, "featureType") is object err) return err;
+
+            var asset = LoadAssetOrError(assetPath, out var error);
+            if (error != null) return error;
+
+            if (!URPRendererFeatureHelper.TryGetRendererData(asset, rendererIndex, rendererDataPath, out var rendererData, out var resolvedIndex, out var resolveError))
+                return new { error = resolveError };
+
+            var existing = rendererData.rendererFeatures.FirstOrDefault(x =>
+                x != null && string.Equals(x.GetType().Name, featureType, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                return new
+                {
+                    success = true,
+                    alreadyExists = true,
+                    rendererIndex = resolvedIndex,
+                    renderer = rendererData.name,
+                    feature = existing.name
+                };
+            }
+
+            return AddRendererFeature(featureType, assetPath, rendererIndex, rendererDataPath, featureName, active);
+        }
+
+        internal static object RemoveRendererFeature(string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, int featureIndex = -1, string featureName = null, string featureType = null)
         {
             var asset = LoadAssetOrError(assetPath, out var error);
             if (error != null) return error;
@@ -334,14 +267,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("urp_set_renderer_feature_active", "Enable or disable a renderer feature on a URP renderer",
-            Category = SkillCategory.URP, Operation = SkillOperation.Modify,
-            Tags = new[] { "urp", "renderer feature", "active" },
-            Outputs = new[] { "feature", "active" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object URPSetRendererFeatureActive(bool active, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, int featureIndex = -1, string featureName = null, string featureType = null)
+        internal static object SetRendererFeatureActive(bool active, string assetPath = null, int rendererIndex = -1, string rendererDataPath = null, int featureIndex = -1, string featureName = null, string featureType = null)
         {
             var asset = LoadAssetOrError(assetPath, out var error);
             if (error != null) return error;
@@ -485,38 +411,26 @@ namespace UnitySkills
 
         private static void SetIfProvided(SerializedObject serializedObject, string propertyName, bool? value, string label, List<string> missing)
         {
-            if (!value.HasValue)
-                return;
-
+            if (!value.HasValue) return;
             var property = serializedObject.FindProperty(propertyName);
-            if (property != null)
-                property.boolValue = value.Value;
-            else
-                missing.Add(label);
+            if (property != null) property.boolValue = value.Value;
+            else missing.Add(label);
         }
 
         private static void SetIfProvided(SerializedObject serializedObject, string propertyName, int? value, string label, List<string> missing)
         {
-            if (!value.HasValue)
-                return;
-
+            if (!value.HasValue) return;
             var property = serializedObject.FindProperty(propertyName);
-            if (property != null)
-                property.intValue = value.Value;
-            else
-                missing.Add(label);
+            if (property != null) property.intValue = value.Value;
+            else missing.Add(label);
         }
 
         private static void SetIfProvided(SerializedObject serializedObject, string propertyName, float? value, string label, List<string> missing)
         {
-            if (!value.HasValue)
-                return;
-
+            if (!value.HasValue) return;
             var property = serializedObject.FindProperty(propertyName);
-            if (property != null)
-                property.floatValue = value.Value;
-            else
-                missing.Add(label);
+            if (property != null) property.floatValue = value.Value;
+            else missing.Add(label);
         }
 #endif
     }

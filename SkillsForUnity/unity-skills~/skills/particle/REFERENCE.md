@@ -1,19 +1,19 @@
 # Particle Reference
 
-Detail behind [MODULE.md](./MODULE.md): payload shapes, value types, references, limits, recipes and troubleshooting. The authoritative field list of the running Editor is `particle_get_capabilities` (`module=` scopes it); the tables at the end are a snapshot of it.
+Detail behind [MODULE.md](MODULE.md): payload shapes, value types, references, limits, recipes and troubleshooting. The authoritative field list of the running Editor is `particle` (`action:"capabilities"`, optional `module`); the tables at the end are a snapshot of it.
 
 ## Payloads
 
-| Skill | Parameter | Shape |
+| Skill & Action | Parameter | Shape |
 |---|---|---|
-| `particle_configure`, `particle_create`, `particle_add_system` | `configJson` | `{"schemaVersion": 1, "system"?: {field: value}, "modules"?: {"<module>": {field: value}}}` |
-| `particle_set_renderer` | `configJson` | `{"schemaVersion": 1, "renderer": {field: value}}` |
-| `particle_set_bursts` | `burstsJson` | `[Burst, ...]`, the complete list (at most 8); `[]` clears it |
-| `particle_set_sub_emitters` | `subEmittersJson` | `[SubEmitter, ...]`, the complete list (at most 16); `[]` clears it |
-| `particle_analyze` | `thresholdsJson` | `{threshold: number}` overrides, see [Diagnosis](#diagnosis-particle_analyze) |
-| `*_batch` | `items` | `[{...the single skill's parameters...}]`, at most 100 items, one item per target, unknown item keys rejected |
+| `particle` (`configure`, `create`, `add_system`) | `configJson` | `{"schemaVersion": 1, "system"?: {field: value}, "modules"?: {"<module>": {field: value}}}` |
+| `particle` (`set_renderer`) | `configJson` | `{"schemaVersion": 1, "renderer": {field: value}}` |
+| `particle` (`set_bursts`) | `burstsJson` | `[Burst, ...]`, the complete list (at most 8); `[]` clears it |
+| `particle` (`set_sub_emitters`) | `subEmittersJson` | `[SubEmitter, ...]`, the complete list (at most 16); `[]` clears it |
+| `particle` (`analyze`) | `thresholdsJson` | `{threshold: number}` overrides, see [Diagnosis](#diagnosis-particle-analyze) |
+| Batch actions (`items`) | `items` | `[{...the action's per-item parameters...}]`, at most 100 items, one item per target, unknown item keys rejected |
 
-- `schemaVersion` is required and must be `1`. An empty `particle_configure` / `particle_set_renderer` patch is rejected; `particle_create` / `particle_add_system` may omit `configJson`.
+- `schemaVersion` is required and must be `1`. An empty `configure` / `set_renderer` patch is rejected; `create` / `add_system` may omit `configJson`.
 - A payload may be a JSON object/array or a string holding one. Every key must be unique (a repeated key is rejected rather than "last one wins").
 - `system` holds ParticleSystem properties (`useAutoRandomSeed`, `randomSeed`), not Main module fields. `randomSeed` needs `"useAutoRandomSeed": false` in the same patch (Unity would switch it off as a side effect).
 
@@ -81,7 +81,7 @@ A field's min/max apply to the constants; curve key values are any finite number
 - Project asset: `"Assets/FX/Fire.mat"`, `{"assetPath": "Assets/FX/Fire.mat"}` or `{"guid": "..."}`; add `"name"` to pick one sub-asset when a file holds several of the type (meshes in a model).
 - Built-in assets: `{"assetPath": "Resources/unity_builtin_extra", "name": "Default-ParticleSystem"}`, `{"assetPath": "Library/unity default resources", "name": "Cube"}` (Sphere, Capsule, Cylinder, Plane, Quad, ...).
 - `null` clears the field. Readback adds `guid`, `type` and `builtin`, and the whole object is accepted back as input.
-- The renderer uses the **shared** material: a material is referenced, never instanced or edited. Material and shader choice follow the project's render pipeline (`material` / `shader` modules); `particle_create` assigns the pipeline's default particle material.
+- The renderer uses the **shared** material: a material is referenced, never instanced or edited. Material and shader choice follow the project's render pipeline (`material` / `shader` modules); `particle` (`action:"create"`) assigns the pipeline's default particle material.
 
 ### Burst
 
@@ -100,10 +100,10 @@ A field's min/max apply to the constants; curve key values are any finite number
 
 ## Sub Emitters
 
-- `particle_set_sub_emitters` replaces the whole list; `particle_get_sub_emitters` reads it. `modules.subEmitters` holds only `enabled` (written by `particle_configure`) and the read-only `subEmittersCount`; a list on a disabled module is stored and warned about.
-- Refused, with the path of the entry: the system itself, an object without a ParticleSystem, a system in another scene or outside the open scenes, the same system twice with the same type, more than 16 entries, and any entry that closes a cycle (A -> B -> A, also indirect). Cycles are judged on the graph the call leaves behind: in `particle_set_sub_emitters_batch` every item's new list counts, so a chain built in one call is fine and a loop that only the whole batch closes is refused (dryRun reports it too).
+- `particle` (`action:"set_sub_emitters"`) replaces the whole list; `particle` (`action:"get_sub_emitters"`) reads it. `modules.subEmitters` holds only `enabled` (written by `particle` `action:"configure"`) and the read-only `subEmittersCount`; a list on a disabled module is stored and warned about.
+- Refused, with the path of the entry: the system itself, an object without a ParticleSystem, a system in another scene or outside the open scenes, the same system twice with the same type, more than 16 entries, and any entry that closes a cycle (A -> B -> A, also indirect). Cycles are judged on the graph the call leaves behind: in a `set_sub_emitters` `items` batch every item's new list counts, so a chain built in one call is fine and a loop that only the whole batch closes is refused (dryRun reports it too).
 - Warned about, never changed: a sub emitter that is not a child of the parent (Unity's Inspector expects children; use `gameobject` (`action:"set_parent"`) to move it), Collision / Trigger entries while that module is disabled, Manual entries.
-- Nothing is created, reparented or enabled. Undo and `workflow_undo_task` restore the previous list with its references, also after the scene is saved and reopened.
+- Nothing is created, reparented or enabled. Undo and `workflow:undo_task` restore the previous list with its references, also after the scene is saved and reopened.
 
 ## Units
 
@@ -127,7 +127,7 @@ A field's min/max apply to the constants; curve key values are any finite number
 ## Preconditions and Rollback
 
 - Writes run in Edit Mode on objects of open scenes (prefab instances get instance overrides; prefab assets and Prefab Mode objects are refused) and need a stopped system. A selected system plays in the Scene view preview: press Stop in the Particle Effect overlay or deselect it.
-- One write = one Undo step (`editor_undo` / Ctrl+Z restores it) and one workflow task: `workflow_undo_task` restores every field, curve, gradient, burst and the renderer material, also after a scene reload. `particle_create` registers the created object; `particle_add_system` registers both the system and the renderer Unity adds with it.
+- One write = one Undo step (`editor:undo` / Ctrl+Z restores it) and one workflow task: `workflow:undo_task` restores every field, curve, gradient, burst and the renderer material, also after a scene reload. `particle` (`action:"create"`) registers the created object; `particle` (`action:"add_system"`) registers both the system and the renderer Unity adds with it.
 - Batches validate every item before writing anything; if an item fails while applying, every item already applied is rolled back (`rolledBack: true`). Inside `POST /skills/batch?mode=transactional` a later failing step rolls back particle steps the same way; playback steps are refused there (see Playback).
 - `?diff=1` reports the changed ParticleSystem / ParticleSystemRenderer fields.
 
@@ -135,26 +135,26 @@ A field's min/max apply to the constants; curve key values are any finite number
 
 These are starting points, not finished art: the look also depends on texture, shader, colour space and post-processing.
 
-**Fire** (on `particle_create`): main `startLifetime` TwoConstants 0.7-1.2, `startSpeed` 1.5, `startSize` 0.35, `startColor` Color (1, 0.4, 0.05), `simulationSpace` World; emission `rateOverTime` 40; shape Cone angle 12 radius 0.15; colorOverLifetime Gradient (orange -> dark grey, alpha 0 -> 1 -> 0); sizeOverLifetime Curve 1 -> 0.2.
+**Fire** (on `particle` `action:"create"`): main `startLifetime` TwoConstants 0.7-1.2, `startSpeed` 1.5, `startSize` 0.35, `startColor` Color (1, 0.4, 0.05), `simulationSpace` World; emission `rateOverTime` 40; shape Cone angle 12 radius 0.15; colorOverLifetime Gradient (orange -> dark grey, alpha 0 -> 1 -> 0); sizeOverLifetime Curve 1 -> 0.2.
 
 **Smoke**: main `startLifetime` TwoConstants 3-5, `startSpeed` 0.5, `startSize` TwoConstants 0.8-1.5, `startRotation` TwoConstants 0-6.28 (radians); emission 8; colorOverLifetime grey with alpha 0 -> 0.5 -> 0; sizeOverLifetime Curve 0.5 -> 1.5; noise enabled strength 0.3 frequency 0.4.
 
 **Rain**: main `startLifetime` 1.2, `startSpeed` 12, `startSize` 0.05, `maxParticles` 3000, `simulationSpace` World; emission 800; shape Box (scale 20, 1, 20); renderer `renderMode` Stretch, `lengthScale` 4.
 
-**Explosion**: main `loop` false, `duration` 1, `startLifetime` TwoConstants 0.3-0.8, `startSpeed` TwoConstants 4-10; emission `rateOverTime` 0 with `particle_set_bursts` `[{"time": 0, "count": {"mode": "TwoConstants", "min": 40, "max": 60}}]`; shape Sphere radius 0.2.
+**Explosion**: main `loop` false, `duration` 1, `startLifetime` TwoConstants 0.3-0.8, `startSpeed` TwoConstants 4-10; emission `rateOverTime` 0 with `particle` (`action:"set_bursts"`) `[{"time": 0, "count": {"mode": "TwoConstants", "min": 40, "max": 60}}]`; shape Sphere radius 0.2.
 
-**Firework** (rocket -> explosion -> sparks): `particle_create` the rocket (main `startSpeed` 15, `startLifetime` 1, emission `rateOverTime` 1), then the explosion and the sparks as its children (`parentEntityId`), each with `particle_set_bursts` `[{"time": 0, "count": 40}]` and main `loop` false; `particle_set_sub_emitters_batch` with items `{rocket: [{system: explosion, type: Death, properties: ["InheritColor"]}]}` and `{explosion: [{system: sparks, type: Death}]}`; enable `modules.subEmitters` on the rocket and the explosion with `particle_configure_batch`.
+**Firework** (rocket -> explosion -> sparks): `particle` (`action:"create"`) the rocket (main `startSpeed` 15, `startLifetime` 1, emission `rateOverTime` 1), then the explosion and the sparks as its children (`parentEntityId`), each with `particle` (`action:"set_bursts"`) `[{"time": 0, "count": 40}]` and main `loop` false; `particle` (`action:"set_sub_emitters"`, `items`) with `{rocket: [{system: explosion, type: Death, properties: ["InheritColor"]}]}` and `{explosion: [{system: sparks, type: Death}]}`; enable `modules.subEmitters` on the rocket and the explosion with `particle` (`action:"configure"`, `items`).
 **Tumbling debris**: main `gravityModifier` 1, `startSpeed` TwoConstants 3-7; `rotationOverLifetime` `separateAxes` true with `x`, `y` and `z` TwoConstants -6.28..6.28 (radians/second, one mode for all three); `limitVelocityOverLifetime` `limit` 8, `dampen` 0.1 (a new module has dampen 0, which disables the limit), `drag` 0.3.
 
 **Wind-driven ash**: main `simulationSpace` World; `forceOverLifetime` `space` World, `x` TwoConstants 0.5-1.5 with `y` and `z` TwoConstants 0..0 (the axes share one mode); `noise` enabled strength 0.3; `sizeBySpeed` Curve 1 -> 0.5 over `range` 0..3 to shrink fast particles.
 
-**Lower the cost of every rain emitter**: `particle_find_all` (root = the weather group) -> `particle_configure_batch` items setting `main.maxParticles` and `emission.rateOverTime` -> dryRun -> execute; any invalid item rejects the whole batch.
+**Lower the cost of every rain emitter**: `particle` (`action:"find"`, root = the weather group) -> `particle` (`action:"configure"`, `items`) setting `main.maxParticles` and `emission.rateOverTime` -> dryRun -> execute; any invalid item rejects the whole batch.
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| Nothing visible | Run `particle_analyze` on it. By hand: `renderer.enabled`, a `material` (null renders nothing), `emission.enabled` and a rate or burst, `startSize` / `startLifetime` > 0, alpha of `startColor` / colour over lifetime, the camera's culling mask. |
+| Nothing visible | Run `particle` (`action:"analyze"`) on it. By hand: `renderer.enabled`, a `material` (null renders nothing), `emission.enabled` and a rate or burst, `startSize` / `startLifetime` > 0, alpha of `startColor` / colour over lifetime, the camera's culling mask. |
 | Write refused "is playing" | The system plays (Scene view preview of a selected system, or a script). Stop it there or deselect it; writes never stop it themselves. |
 | `startSizeY` refused | Send `"startSize3D": true` in the same patch; with it off only `startSize` applies. |
 | "must share one curve mode" | Velocity x/y/z (and other X/Y/Z triplets) take one mode together; send all three. |
@@ -162,10 +162,10 @@ These are starting points, not finished art: the look also depends on texture, s
 | Speed limit does nothing | `limitVelocityOverLifetime.dampen` is 0 in a new system, which disables the limit; raise it (1 clamps hard). Drag works regardless. |
 | Inherit Velocity does nothing | It acts only in World simulation space (`main.simulationSpace`), and `main.emitterVelocityMode` decides where the velocity comes from. |
 | Spin is far too fast or slow | Rotation over lifetime / by speed are radians per second: 6.28 is one turn per second, 1 is about 57 degrees per second. |
-| Pink / magenta particles | The material's shader does not match the render pipeline (`particle_analyze` reports `SHADER_PIPELINE_MISMATCH` / `SHADER_ERROR` with a fix); pick a pipeline particle shader with the `material` module. |
+| Pink / magenta particles | The material's shader does not match the render pipeline (`particle` `action:"analyze"` reports `SHADER_PIPELINE_MISMATCH` / `SHADER_ERROR` with a fix); pick a pipeline particle shader with the `material` module. |
 | Sub emitter never fires | `modules.subEmitters.enabled`; Collision / Trigger types need their module; Manual needs a script; the parent must emit and its particles must die (Death) or collide. |
 
-## Diagnosis (particle_analyze)
+## Diagnosis (particle analyze)
 
 Static, read-only checks of the configuration; no frame times, GPU cost or overdraw. Scope: one system (`entityId` / `name` / `path` / `instanceId`), every system under a root (`root*`), or the open scenes. Each finding is `{code, severity, system, field, message, evidence?, fix?}`; `fix` names a skill and, where one call fixes it, its `args`. Findings come most severe first; `limit` pages them, `counts` and `findingCount` cover all.
 
@@ -193,11 +193,11 @@ Static, read-only checks of the configuration; no frame times, GPU cost or overd
 
 ## Playback
 
-`particle_play`, `particle_pause`, `particle_stop`, `particle_simulate`, `particle_emit` and their batches drive the live state of a system: playback flags, time and particles. None of it is serialized, so:
+`particle_control` (`play`, `pause`, `stop`, `simulate`, `emit`, single or `items` batch) drives the live state of a system: playback flags, time and particles. None of it is serialized, so:
 
-- Nothing is saved with the scene and nothing reaches the Undo stack or the workflow (`undoable: false`; `TracksWorkflow` is false on purpose); reopening the scene starts every system stopped again. `particle_stop` with `StopEmittingAndClear` brings a system back to stopped and empty.
+- Nothing is saved with the scene and nothing reaches the Undo stack or the workflow (`undoable: false`; `TracksWorkflow` is false on purpose); reopening the scene starts every system stopped again. `particle_control` (`action:"stop"`, `stopBehavior:"StopEmittingAndClear"`) brings a system back to stopped and empty.
 - `POST /skills/batch?mode=transactional` refuses a batch with a playback step (`400 SEMANTIC_INVALID`, `details.violations`) before anything runs: a rollback could not undo it. Plain `/skills/batch` runs them.
-- The skills never enter or leave Play Mode. In Edit Mode they drive a preview: Unity advances a playing system only while the Scene view previews it (a selected system), so `particle_play` sets the flags and `particle_simulate` moves time. In Play Mode they drive the running system and your scripts keep running (a script may react to the change).
+- The skill never enters or leaves Play Mode. In Edit Mode it drives a preview: Unity advances a playing system only while the Scene view previews it (a selected system), so `play` sets the flags and `simulate` moves time. In Play Mode it drives the running system and your scripts keep running (a script may react to the change).
 - A system selected in the Editor is driven by the Scene view's Particle Effect preview, which can override a call; the result warns about it.
 
 **Results** read every value back from Unity: `playback` `{isPlaying, isPaused, isStopped, isEmitting, particleCount, time, totalTime}` of the target and `systems` with the same for every reached system (target first). Simulate also reports `time`, `totalTime`, `particleCount` and `isPaused` at the top: Unity leaves a simulated system **paused**, not playing.
@@ -211,7 +211,7 @@ Static, read-only checks of the configuration; no frame times, GPU cost or overd
 | A trigger action set to `Callback` | `OnParticleTrigger` on the system's scripts | play, simulate, emit |
 | A running script implementing `OnParticleUpdateJobScheduled` | Called while the system updates (in Edit Mode only `[ExecuteAlways]` / `[ExecuteInEditMode]` scripts run) | play, simulate, emit |
 
-`particle_pause` runs no user code and is never refused for these. To preview such a system, set `main.stopAction` to `None` with `particle_configure` (`workflow_undo_task` restores it) or change the others in the Inspector.
+`particle_control` (`action:"pause"`) runs no user code and is never refused for these. To preview such a system, set `main.stopAction` to `None` with `particle` (`action:"configure"`) (`workflow:undo_task` restores it) or change the others in the Inspector.
 
 **`withChildren`** (play, pause, stop, simulate) is `false` by default; `true` adds every ParticleSystem below the target, inactive ones included, in Hierarchy order. A dryRun lists them under `changes.modify`. A batch refuses two items that reach the same system (their order would decide the result).
 
@@ -219,7 +219,7 @@ Static, read-only checks of the configuration; no frame times, GPU cost or overd
 
 - `seconds` rounds to whole steps of `Time.fixedDeltaTime` (`fixedTimeStep=true`, default; 0.02 s unless the project changed it). `fixedTimeStep=false` simulates the exact time, which Unity splits into updates of at most `Time.maximumParticleDeltaTime`; the step budget counts those. `steps` reports the steps taken.
 - `restart=true` starts from time 0; `restart=false` continues from the current state (a paused system goes on where it is), so a long preview can be taken in parts.
-- A fixed random seed (`particle_configure` `system.useAutoRandomSeed: false` + `randomSeed`) and fixed steps repeat the same particles in the same Editor and project; nothing promises identical trajectories across Unity versions, physics settings or render pipelines.
+- A fixed random seed (`particle` `action:"configure"`, `system.useAutoRandomSeed: false` + `randomSeed`) and fixed steps repeat the same particles in the same Editor and project; nothing promises identical trajectories across Unity versions, physics settings or render pipelines.
 
 | Limit (product limit, not a Unity limit) | Value | Exceeded |
 |---|---|---|
@@ -229,21 +229,21 @@ Static, read-only checks of the configuration; no frame times, GPU cost or overd
 | Steps x systems per call | 3000 | `SEMANTIC_INVALID` on `items` |
 | Inline work (steps x summed `maxParticles`) | 3000000 | needs `runAsync=true` |
 | Systems reached by a play / pause / stop item | 50 | `SEMANTIC_INVALID` on `target` |
-| Particles per `particle_emit` / per call | 10000 / 100000 | `SEMANTIC_INVALID` on `count` / `items` |
+| Particles per `emit` / per call | 10000 / 100000 | `SEMANTIC_INVALID` on `count` / `items` |
 
-`particle_get_capabilities` reports them under `limits.playback`. A dryRun of `particle_simulate` reports `steps`, `particleBudget`, `estimatedWork` and `runsAs` under `playback`.
+`particle` (`action:"capabilities"`) reports them under `limits.playback`. A dryRun of `particle_control` (`action:"simulate"`) reports `steps`, `particleBudget`, `estimatedWork` and `runsAs` under `playback`.
 
-**Simulation jobs** (`runAsync=true`): the call validates everything and answers at once `{status: "accepted", jobId, kind: "particle_simulate", waitUrl, steps, ...}`. The job advances a slice per editor tick (about 10 ms of main-thread time), so `/health` and `/jobs` keep answering. Poll `GET /jobs/{id}` (or `job_status`): when `status` is `completed`, `resultData` holds the result an inline call returns (the batch envelope for `particle_simulate_batch`). It fails honestly, with `doneSteps` / `totalSteps`, when a domain reload or Editor restart ends it (`interrupted`, never resumed), when Play Mode changes, or when something else plays, stops or moves the system between slices. `job_cancel` stops it; the systems stay paused where it stopped. Other playback calls on a system a job still simulates are refused until it ends; the configuration skills refuse it anyway (it is paused).
+**Simulation jobs** (`runAsync=true`): the call validates everything and answers at once `{status: "accepted", jobId, kind: "particle_simulate", waitUrl, steps, ...}`. The job advances a slice per editor tick (about 10 ms of main-thread time), so `/health` and `/jobs` keep answering. Poll `GET /jobs/{id}` (or `job:status`): when `status` is `completed`, `resultData` holds the result an inline call returns (the batch envelope when `items` is passed). It fails honestly, with `doneSteps` / `totalSteps`, when a domain reload or Editor restart ends it (`interrupted`, never resumed), when Play Mode changes, or when something else plays, stops or moves the system between slices. `job:cancel` stops it; the systems stay paused where it stopped. Other playback calls on a system a job still simulates are refused until it ends; the configuration actions refuse it anyway (it is paused).
 
-**Emit**: `count` 1-10000 particles at once with the system's current settings (no per-particle `EmitParams`). `emitted` is what Unity kept (at most `main.maxParticles` alive), `particleCount` the count after. Emitting is not idempotent: after a timeout or a dropped connection the call may have run, so read `particleCount` with `particle_get_info` before sending it again, and never resend a whole `particle_emit_batch`.
+**Emit**: `count` 1-10000 particles at once with the system's current settings (no per-particle `EmitParams`). `emitted` is what Unity kept (at most `main.maxParticles` alive), `particleCount` the count after. Emitting is not idempotent: after a timeout or a dropped connection the call may have run, so read `particleCount` with `particle` (`action:"get_info"`) before sending it again, and never resend a whole `emit` `items` batch.
 
-**Batches** validate every item through the single skill's checks plus the cross-item ones (overlap, per-call budgets), and run **nothing** when any item is invalid (each valid item reports `executed: false`). Then the items run in order through the standard batch envelope with `atomic: false`: an item that fails at run time is reported failed, the ones that ran stay as they are (`executedCount`, `undoable: false`). Resend only the failed items.
+**Batches** validate every item through the action's checks plus the cross-item ones (overlap, per-call budgets), and run **nothing** when any item is invalid (each valid item reports `executed: false`). Then the items run in order through the standard batch envelope with `atomic: false`: an item that fails at run time is reported failed, the ones that ran stay as they are (`executedCount`, `undoable: false`). Resend only the failed items.
 
-**Preview a fire effect**: `particle_simulate {entityId, seconds: 1}` -> check `particleCount` and the `systems` states -> `particle_get_info` or a screenshot -> `particle_stop {entityId}` before the next `particle_configure`.
+**Preview a fire effect**: `particle_control` (`{action: "simulate", entityId, seconds: 1}`) -> check `particleCount` and the `systems` states -> `particle` (`action:"get_info"`) or a screenshot -> `particle_control` (`{action: "stop", entityId}`) before the next `particle` (`action:"configure"`).
 
 ## Field Tables
 
-Snapshot of `particle_get_capabilities` (schemaVersion 1, Unity 6000.3 and 2022.3 report the same table). Ranges are
+Snapshot of `particle` (`action:"capabilities"`, schemaVersion 1; Unity 6000.3 and 2022.3 report the same table). Ranges are
 inclusive unless marked `>`; a MinMaxCurve's range applies to its constants. Modules marked read-only report their
 `enabled` flag only and refuse writes (they arrive with the later P1 packages).
 
@@ -310,7 +310,7 @@ One curve mode for `startRotationX`, `startRotationY`, `startRotationZ` (when `s
 | `enabled` | bool |  |  | Whether the module is enabled. |
 | `rateOverTime` | MinMaxCurve | particles/second | >= 0 | Particles emitted per second. |
 | `rateOverDistance` | MinMaxCurve | particles/unit | >= 0 | Particles emitted per unit the emitter moves. |
-| `burstCount` | int |  |  | **read-only**: Bursts are written with particle_set_bursts. Number of bursts. |
+| `burstCount` | int |  |  | **read-only**: Bursts are written with `particle` (`action:"set_bursts"`). Number of bursts. |
 
 ### Module `shape`
 
@@ -459,7 +459,7 @@ One curve mode for `remapX`, `remapY`, `remapZ` (when `separateAxes` is true).
 | Field | Type | Unit | Range | Notes |
 |---|---|---|---|---|
 | `enabled` | bool |  |  | Whether the module is enabled. |
-| `subEmittersCount` | int |  |  | **read-only**: The list is written with particle_set_sub_emitters. Number of sub-emitter entries, broken ones included (as the Inspector lists them). |
+| `subEmittersCount` | int |  |  | **read-only**: The list is written with `particle` (`action:"set_sub_emitters"`). Number of sub-emitter entries, broken ones included (as the Inspector lists them). |
 
 ### Module `textureSheetAnimation` (read-only, P1)
 

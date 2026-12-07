@@ -6,14 +6,312 @@ using System.Collections.Generic;
 namespace UnitySkills
 {
     /// <summary>
-    /// Terrain skills — create, modify, and query TerrainData.
+    /// Unified Terrain skill (<c>terrain</c>): create terrain, inspect info and heights, edit heightmaps
+    /// (single point, rectangular region, smooth hill, or batch items), generate Perlin noise, smooth,
+    /// flatten, paint texture layers, and manage trees/details.
     /// </summary>
     public static class TerrainSkills
     {
-        [UnitySkill("terrain_create", "Create a new Terrain with TerrainData asset", TracksWorkflow = true,
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Create,
-            Tags = new[] { "terrain", "heightmap", "landscape", "create" },
-            Outputs = new[] { "success", "name", "instanceId", "terrainDataPath", "size", "position" }, MutatesScene = true, MutatesAssets = true)]
+        private static readonly string[] ValidActions =
+        {
+            "create", "get_info", "get_height", "heightmap", "perlin", "smooth", "flatten", "paint_texture", "trees_details", "clear_vegetation"
+        };
+
+        private static readonly string[] HeightmapModes = { "get", "set", "set_batch", "add_hill" };
+        private static readonly string[] TreesDetailsModes = { "info", "add_tree", "clear_trees", "set_detail", "clear_details" };
+
+        private class TerrainHeightmapItem
+        {
+            public string name { get; set; }
+            public int instanceId { get; set; }
+            public string entityId { get; set; }
+            public string path { get; set; }
+            public string mode { get; set; }
+            public float? worldX { get; set; }
+            public float? worldZ { get; set; }
+            public float? normalizedX { get; set; }
+            public float? normalizedZ { get; set; }
+            public float? height { get; set; }
+            public int? startX { get; set; }
+            public int? startZ { get; set; }
+            public float[][] heights { get; set; }
+            public float? radius { get; set; }
+            public float? smoothness { get; set; }
+        }
+
+        [UnitySkill("terrain",
+            "Create, inspect, sculpt, paint, and populate Unity Terrains via action (create, get_info, get_height, heightmap, perlin, smooth, flatten, paint_texture, trees_details, clear_vegetation). Existing-terrain actions locate targets by name/entityId/instanceId/path (defaulting to the first scene Terrain when no locator is supplied).",
+            Category = SkillCategory.Terrain,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Execute | SkillOperation.Delete,
+            Tags = new[] { "terrain", "heightmap", "landscape", "sculpt", "perlin", "splat", "trees", "details" },
+            Outputs = new[] { "success", "name", "entityId", "instanceId", "height" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            MutatesAssets = true,
+            RiskLevel = "low")]
+        [SkillAction("create",
+            "Create a new Terrain GameObject and its TerrainData asset.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "width", "length", "height", "heightmapResolution", "x", "y", "z" },
+            Outputs = new[] { "success", "name", "entityId", "instanceId", "terrainDataPath", "size", "position" })]
+        [SkillAction("get_info",
+            "Get Terrain dimensions, resolutions, layers, and tree/detail prototype counts (also samples height when worldX and worldZ are provided).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "worldX", "worldZ" },
+            Outputs = new[] { "success", "name", "entityId", "instanceId", "position", "size", "heightmapResolution", "alphamapResolution", "detailResolution", "terrainLayerCount", "layers" })]
+        [SkillAction("get_height",
+            "Sample Terrain height and world Y elevation at world coordinates (worldX, worldZ).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "worldX", "worldZ" },
+            RequiredParams = new[] { "worldX", "worldZ" },
+            Outputs = new[] { "success", "worldX", "worldZ", "height", "worldY" })]
+        [SkillAction("heightmap",
+            "Query or sculpt heightmap: mode='get' (worldX/worldZ), 'set' (normalizedX/Z + height 0-1), 'set_batch' (pixel startX/Z + 2D heights [z][x]), 'add_hill' (normalizedX/Z + radius + height + smoothness), or batch items JSON array.",
+            Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "mode", "worldX", "worldZ", "normalizedX", "normalizedZ", "height", "startX", "startZ", "heights", "radius", "smoothness", "items" },
+            Outputs = new[] { "success", "height", "worldY", "normalizedX", "normalizedZ", "pixelX", "pixelZ", "startX", "startZ", "modifiedWidth", "modifiedLength", "totalPointsModified", "centerX", "centerZ", "radius", "affectedArea", "results" })]
+        [SkillAction("perlin",
+            "Generate procedural terrain heights using multi-octave Perlin noise.",
+            Operation = SkillOperation.Execute | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "scale", "heightMultiplier", "octaves", "persistence", "lacunarity", "seed" },
+            Outputs = new[] { "success", "resolution", "scale", "heightMultiplier", "octaves", "persistence", "lacunarity", "seed" })]
+        [SkillAction("smooth",
+            "Smooth terrain heightmap in a circular region around normalized coordinates (normalizedX, normalizedZ).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "normalizedX", "normalizedZ", "radius", "iterations" },
+            RequiredParams = new[] { "normalizedX", "normalizedZ" },
+            Outputs = new[] { "success", "centerX", "centerZ", "radius", "iterations", "affectedArea" })]
+        [SkillAction("flatten",
+            "Flatten terrain toward targetHeight in a circular region around normalized coordinates (normalizedX, normalizedZ).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "normalizedX", "normalizedZ", "targetHeight", "radius", "strength" },
+            RequiredParams = new[] { "normalizedX", "normalizedZ" },
+            Outputs = new[] { "success", "centerX", "centerZ", "targetHeight", "radius", "strength" })]
+        [SkillAction("paint_texture",
+            "Paint a terrain texture layer (by 0-based layerIndex) at normalized coordinates (normalizedX, normalizedZ).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "normalizedX", "normalizedZ", "layerIndex", "strength", "brushSize" },
+            RequiredParams = new[] { "normalizedX", "normalizedZ", "layerIndex" },
+            Outputs = new[] { "success", "layerIndex", "layerName", "centerX", "centerZ", "brushSize", "strength" })]
+        [SkillAction("trees_details",
+            "Inspect or edit Terrain trees and detail layers: mode='info' (default), 'add_tree', or 'set_detail'. Use clear_vegetation to clear instances.",
+            Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "mode", "prototypeIndex", "normalizedX", "normalizedZ", "widthScale", "heightScale", "rotation", "density", "brushSize" },
+            Outputs = new[] { "success", "mode", "treePrototypeCount", "treeInstanceCount", "detailPrototypeCount", "detailResolution" })]
+        [SkillAction("clear_vegetation",
+            "Clear all terrain trees or detail instances (mode='clear_trees' or 'clear_details'; NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "mode", "prototypeIndex" }, RequiredParams = new[] { "mode" },
+            Outputs = new[] { "success", "mode", "treePrototypeCount", "treeInstanceCount", "detailPrototypeCount", "detailResolution" })]
+        public static object ManageTerrain(
+            [SkillParam("Action: create, get_info, get_height, heightmap, perlin, smooth, flatten, paint_texture, trees_details, or clear_vegetation.")]
+            string action,
+            // Shared target locators
+            [SkillParam("Terrain name (default 'Terrain' on create; locates scene Terrain on other actions).")]
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            // create
+            int width = 500,
+            int length = 500,
+            [SkillParam("On create: terrain height in world units (default 100). On heightmap:set/add_hill: normalized height 0-1 (default 0.5 on add_hill).")]
+            float? height = null,
+            int heightmapResolution = 513,
+            float x = 0, float y = 0, float z = 0,
+            // sub-mode
+            [SkillParam("Sub-mode: 'get'|'set'|'set_batch'|'add_hill' for heightmap (auto-inferred); 'info'|'add_tree'|'set_detail' for trees_details (default 'info'); 'clear_trees'|'clear_details' for clear_vegetation.")]
+            string mode = null,
+            // height sampling / heightmap
+            float? worldX = null,
+            float? worldZ = null,
+            float? normalizedX = null,
+            float? normalizedZ = null,
+            int startX = 0,
+            int startZ = 0,
+            [SkillParam("2D height array [z][x] of normalized 0-1 values for heightmap:set_batch.")]
+            float[][] heights = null,
+            float? radius = null,
+            float? smoothness = null,
+            // perlin
+            float scale = 20f,
+            float heightMultiplier = 0.3f,
+            int octaves = 4,
+            float persistence = 0.5f,
+            float lacunarity = 2f,
+            int seed = 0,
+            // smooth / flatten / paint_texture
+            int iterations = 1,
+            float targetHeight = 0.5f,
+            float strength = 1f,
+            int? layerIndex = null,
+            int brushSize = 10,
+            // trees_details
+            int? prototypeIndex = null,
+            float widthScale = 1f,
+            float heightScale = 1f,
+            float rotation = 0f,
+            int density = 1,
+            // batch items (heightmap)
+            [SkillParam("JSON array of heightmap edit item objects for heightmap batch execution.")]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return TerrainCreate(
+                        string.IsNullOrEmpty(name) ? "Terrain" : name,
+                        width, length,
+                        height.HasValue ? Mathf.RoundToInt(height.Value) : 100,
+                        heightmapResolution, x, y, z);
+
+                case "get_info":
+                    return TerrainGetInfo(name, instanceId, path, entityId, worldX, worldZ);
+
+                case "get_height":
+                    if (!worldX.HasValue) return Validate.Required(null, "worldX");
+                    if (!worldZ.HasValue) return Validate.Required(null, "worldZ");
+                    return TerrainGetHeight(worldX.Value, worldZ.Value, name, instanceId, path, entityId);
+
+                case "heightmap":
+                    if (!string.IsNullOrEmpty(items))
+                        return ExecuteHeightmapItemsBatch(items, name, instanceId, path, entityId);
+                    return DispatchHeightmap(mode, name, instanceId, path, entityId,
+                        worldX, worldZ, normalizedX, normalizedZ, height, startX, startZ, heights, radius, smoothness);
+
+                case "perlin":
+                    return TerrainGeneratePerlin(scale, heightMultiplier, octaves, persistence, lacunarity, seed, name, instanceId, path, entityId);
+
+                case "smooth":
+                    if (!normalizedX.HasValue) return Validate.Required(null, "normalizedX");
+                    if (!normalizedZ.HasValue) return Validate.Required(null, "normalizedZ");
+                    return TerrainSmooth(normalizedX.Value, normalizedZ.Value, radius ?? 0.1f, iterations, name, instanceId, path, entityId);
+
+                case "flatten":
+                    if (!normalizedX.HasValue) return Validate.Required(null, "normalizedX");
+                    if (!normalizedZ.HasValue) return Validate.Required(null, "normalizedZ");
+                    return TerrainFlatten(normalizedX.Value, normalizedZ.Value, targetHeight, radius ?? 0.1f, strength, name, instanceId, path, entityId);
+
+                case "paint_texture":
+                    if (!normalizedX.HasValue) return Validate.Required(null, "normalizedX");
+                    if (!normalizedZ.HasValue) return Validate.Required(null, "normalizedZ");
+                    if (!layerIndex.HasValue) return Validate.Required(null, "layerIndex");
+                    return TerrainPaintTexture(normalizedX.Value, normalizedZ.Value, layerIndex.Value, strength, brushSize, name, instanceId, path, entityId);
+
+                case "trees_details":
+                    if (string.Equals(mode?.Trim(), "clear_trees", System.StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(mode?.Trim(), "clear_details", System.StringComparison.OrdinalIgnoreCase))
+                        return Newtonsoft.Json.Linq.JObject.Parse(SkillErrorResponse.Build(
+                            SkillErrorCode.SemanticInvalid, "Use terrain action 'clear_vegetation' to clear trees or details.",
+                            skill: "terrain", suggestedFixes: new[]
+                            {
+                                new SuggestedFix { action = "retry", skill = "terrain", args = new { action = "clear_vegetation", mode }, reason = "Clearing vegetation requires the delete action's permission gate." }
+                            }, retryStrategy: SkillErrorResponse.RetryFixAndRetry));
+                    return TerrainTreesDetails(mode, name, instanceId, path, entityId,
+                        prototypeIndex, normalizedX, normalizedZ, widthScale, heightScale, rotation, density, brushSize);
+
+                case "clear_vegetation":
+                    if (!string.Equals(mode?.Trim(), "clear_trees", System.StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(mode?.Trim(), "clear_details", System.StringComparison.OrdinalIgnoreCase))
+                        return SkillParamUtil.InvalidValueError(mode, "mode", new[] { "clear_trees", "clear_details" });
+                    return TerrainTreesDetails(mode, name, instanceId, path, entityId,
+                        prototypeIndex, normalizedX, normalizedZ, widthScale, heightScale, rotation, density, brushSize);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidActions);
+            }
+        }
+
+        private static object DispatchHeightmap(
+            string mode, string name, int instanceId, string path, string entityId,
+            float? worldX, float? worldZ, float? normalizedX, float? normalizedZ, float? height,
+            int startX, int startZ, float[][] heights, float? radius, float? smoothness)
+        {
+            string resolvedMode;
+            if (!string.IsNullOrWhiteSpace(mode))
+            {
+                resolvedMode = mode.Trim().ToLowerInvariant();
+            }
+            else if (heights != null)
+            {
+                resolvedMode = "set_batch";
+            }
+            else if (worldX.HasValue || worldZ.HasValue)
+            {
+                resolvedMode = "get";
+            }
+            else if (radius.HasValue || smoothness.HasValue)
+            {
+                resolvedMode = "add_hill";
+            }
+            else
+            {
+                resolvedMode = "set";
+            }
+
+            switch (resolvedMode)
+            {
+                case "get":
+                    if (!worldX.HasValue) return Validate.Required(null, "worldX");
+                    if (!worldZ.HasValue) return Validate.Required(null, "worldZ");
+                    return TerrainGetHeight(worldX.Value, worldZ.Value, name, instanceId, path, entityId);
+
+                case "set":
+                    if (!normalizedX.HasValue) return Validate.Required(null, "normalizedX");
+                    if (!normalizedZ.HasValue) return Validate.Required(null, "normalizedZ");
+                    if (!height.HasValue) return Validate.Required(null, "height");
+                    return TerrainSetHeight(normalizedX.Value, normalizedZ.Value, height.Value, name, instanceId, path, entityId);
+
+                case "set_batch":
+                    return TerrainSetHeightsBatch(startX, startZ, heights, name, instanceId, path, entityId);
+
+                case "add_hill":
+                    if (!normalizedX.HasValue) return Validate.Required(null, "normalizedX");
+                    if (!normalizedZ.HasValue) return Validate.Required(null, "normalizedZ");
+                    return TerrainAddHill(normalizedX.Value, normalizedZ.Value, radius ?? 0.2f, height ?? 0.5f, smoothness ?? 1f, name, instanceId, path, entityId);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(mode, "mode", HeightmapModes);
+            }
+        }
+
+        private static object ExecuteHeightmapItemsBatch(string items, string defaultName, int defaultInstanceId, string defaultPath, string defaultEntityId)
+        {
+            return BatchExecutor.Execute<TerrainHeightmapItem>(
+                items,
+                item =>
+                {
+                    bool itemHasLocator = !string.IsNullOrEmpty(item.name) || item.instanceId != 0 ||
+                                          !string.IsNullOrEmpty(item.path) || UnityObjectIdUtility.IsGivenEntityId(item.entityId);
+                    var tName = itemHasLocator ? item.name : defaultName;
+                    var tId = itemHasLocator ? item.instanceId : defaultInstanceId;
+                    var tPath = itemHasLocator ? item.path : defaultPath;
+                    var tEntityId = itemHasLocator ? item.entityId : defaultEntityId;
+                    return DispatchHeightmap(
+                        item.mode, tName, tId, tPath, tEntityId,
+                        item.worldX, item.worldZ, item.normalizedX, item.normalizedZ, item.height,
+                        item.startX ?? 0, item.startZ ?? 0, item.heights, item.radius, item.smoothness);
+                },
+                item => item.mode ?? (item.heights != null ? "set_batch" : (item.radius.HasValue ? "add_hill" : "set")));
+        }
+
+        // ============================================================
+        // Action implementations (non-skill C# helpers)
+        // ============================================================
+
         public static object TerrainCreate(
             string name = "Terrain",
             int width = 500,
@@ -50,14 +348,8 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("terrain_get_info", "Get terrain information including size, resolution, and layers",
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Query,
-            Tags = new[] { "terrain", "info", "resolution", "layers" },
-            Outputs = new[] { "name", "size", "heightmapResolution", "terrainLayerCount", "layers" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object TerrainGetInfo(string name = null, int instanceId = 0, string path = null, string entityId = null)
+        public static object TerrainGetInfo(string name = null, int instanceId = 0, string path = null, string entityId = null,
+            float? worldX = null, float? worldZ = null)
         {
             var (terrain, findError) = FindTerrain(name, instanceId, path, entityId);
             if (findError != null)
@@ -65,7 +357,7 @@ namespace UnitySkills
 
             var data = terrain.terrainData;
             var layers = new List<object>();
-            
+
             if (data.terrainLayers != null)
             {
                 foreach (var layer in data.terrainLayers)
@@ -82,6 +374,13 @@ namespace UnitySkills
                 }
             }
 
+            object sampledHeight = null;
+            if (worldX.HasValue && worldZ.HasValue)
+            {
+                var h = terrain.SampleHeight(new Vector3(worldX.Value, 0, worldZ.Value));
+                sampledHeight = new { worldX = worldX.Value, worldZ = worldZ.Value, height = h, worldY = h + terrain.transform.position.y };
+            }
+
             return new
             {
                 success = true,
@@ -94,17 +393,14 @@ namespace UnitySkills
                 alphamapResolution = data.alphamapResolution,
                 detailResolution = data.detailResolution,
                 terrainLayerCount = data.terrainLayers?.Length ?? 0,
-                layers
+                layers,
+                treePrototypeCount = data.treePrototypes?.Length ?? 0,
+                treeInstanceCount = data.treeInstanceCount,
+                detailPrototypeCount = data.detailPrototypes?.Length ?? 0,
+                sampledHeight
             };
         }
 
-        [UnitySkill("terrain_get_height", "Get terrain height at world position",
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Query,
-            Tags = new[] { "terrain", "height", "sample", "elevation" },
-            Outputs = new[] { "height", "worldY" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object TerrainGetHeight(float worldX, float worldZ, string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (terrain, findError) = FindTerrain(name, instanceId, path, entityId);
@@ -112,7 +408,7 @@ namespace UnitySkills
                 return findError;
 
             var height = terrain.SampleHeight(new Vector3(worldX, 0, worldZ));
-            
+
             return new
             {
                 success = true,
@@ -123,11 +419,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("terrain_set_height", "Set terrain height at normalized coordinates (0-1)", TracksWorkflow = true,
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Modify,
-            Tags = new[] { "terrain", "height", "heightmap", "sculpt" },
-            Outputs = new[] { "success", "normalizedX", "normalizedZ", "height", "pixelX", "pixelZ" },
-            RequiresInput = new[] { "gameObject" }, MutatesAssets = true)]
         public static object TerrainSetHeight(
             float normalizedX, float normalizedZ, float height,
             string name = null, int instanceId = 0, string path = null, string entityId = null)
@@ -159,15 +450,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("terrain_set_heights_batch", "Set terrain heights in a rectangular region. Heights is a 2D array [z][x]; values outside 0-1 are clamped. startX/startZ are heightmap pixel indexes, not world units, clamped to the resolution, and the region is cut at the terrain edge.", TracksWorkflow = true,
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Modify,
-            Tags = new[] { "terrain", "height", "batch", "heightmap", "region" },
-            Outputs = new[] { "success", "startX", "startZ", "modifiedWidth", "modifiedLength", "totalPointsModified" },
-            RequiresInput = new[] { "gameObject" },
-            RequiredParams = new[] { "heights" },
-            // SetHeights writes to the TerrainData asset (created by terrain_create via AssetDatabase.CreateAsset);
-            // the scene's Terrain component is unaffected.
-            MutatesAssets = true)]
         public static object TerrainSetHeightsBatch(
             int startX, int startZ,
             float[][] heights,
@@ -177,7 +459,7 @@ namespace UnitySkills
             if (findError != null)
                 return findError;
 
-            if (heights == null || heights.Length == 0)
+            if (heights == null || heights.Length == 0 || heights[0] == null || heights[0].Length == 0)
                 return new { success = false, error = "Heights array is empty" };
 
             var data = terrain.terrainData;
@@ -199,7 +481,7 @@ namespace UnitySkills
             {
                 for (int x = 0; x < xSize; x++)
                 {
-                    if (x < heights[z].Length)
+                    if (heights[z] != null && x < heights[z].Length)
                         heightData[z, x] = Mathf.Clamp01(heights[z][x]);
                 }
             }
@@ -217,11 +499,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("terrain_add_hill", "Add a smooth hill to the terrain at normalized position with radius and height",
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Modify,
-            Tags = new[] { "terrain", "hill", "sculpt", "heightmap" },
-            Outputs = new[] { "success", "centerX", "centerZ", "radius", "height", "affectedArea" },
-            RequiresInput = new[] { "gameObject" }, MutatesAssets = true)]
         public static object TerrainAddHill(
             float normalizedX, float normalizedZ,
             float radius = 0.2f,
@@ -287,11 +564,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("terrain_generate_perlin", "Generate terrain using Perlin noise for natural-looking landscapes",
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Execute,
-            Tags = new[] { "terrain", "perlin", "noise", "procedural", "generation" },
-            Outputs = new[] { "success", "resolution", "scale", "heightMultiplier", "octaves" },
-            RequiresInput = new[] { "gameObject" }, MutatesAssets = true)]
         public static object TerrainGeneratePerlin(
             float scale = 20f,
             float heightMultiplier = 0.3f,
@@ -357,11 +629,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("terrain_smooth", "Smooth terrain heights in a region to reduce sharp edges",
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Modify,
-            Tags = new[] { "terrain", "smooth", "heightmap", "sculpt" },
-            Outputs = new[] { "success", "centerX", "centerZ", "radius", "iterations", "affectedArea" },
-            RequiresInput = new[] { "gameObject" }, MutatesAssets = true)]
         public static object TerrainSmooth(
             float normalizedX, float normalizedZ,
             float radius = 0.1f,
@@ -425,11 +692,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("terrain_flatten", "Flatten terrain to a specific height in a region",
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Modify,
-            Tags = new[] { "terrain", "flatten", "heightmap", "level" },
-            Outputs = new[] { "success", "centerX", "centerZ", "targetHeight", "radius" },
-            RequiresInput = new[] { "gameObject" }, MutatesAssets = true)]
         public static object TerrainFlatten(
             float normalizedX, float normalizedZ,
             float targetHeight = 0.5f,
@@ -448,7 +710,7 @@ namespace UnitySkills
             int resolution = data.heightmapResolution;
             int centerX = Mathf.RoundToInt(normalizedX * (resolution - 1));
             int centerZ = Mathf.RoundToInt(normalizedZ * (resolution - 1));
-            int radiusPixels = Mathf.RoundToInt(radius * resolution);
+            int radiusPixels = Mathf.Max(1, Mathf.RoundToInt(radius * resolution));
 
             int startX = Mathf.Max(0, centerX - radiusPixels);
             int startZ = Mathf.Max(0, centerZ - radiusPixels);
@@ -492,13 +754,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("terrain_paint_texture", "Paint terrain texture layer at normalized position. Requires terrain layers to be set up.", TracksWorkflow = true,
-            Category = SkillCategory.Terrain, Operation = SkillOperation.Modify,
-            Tags = new[] { "terrain", "paint", "texture", "splat", "layer" },
-            Outputs = new[] { "success", "layerIndex", "layerName", "brushSize", "strength" },
-            // "terrainLayer" is dropped: layerIndex is a non-nullable int with no CLR default, so it's already
-            // auto-required by IsParameterRequired's value-type rule - the token enforced nothing extra.
-            RequiresInput = new[] { "gameObject" }, MutatesAssets = true)]
         public static object TerrainPaintTexture(
             float normalizedX, float normalizedZ,
             int layerIndex,
@@ -511,7 +766,7 @@ namespace UnitySkills
                 return findError;
 
             var data = terrain.terrainData;
-            
+
             // A negative index used to pass this check, repaint every layer toward zero, then crash reading the name.
             if (data.terrainLayers == null || layerIndex < 0 || layerIndex >= data.terrainLayers.Length)
                 return new
@@ -522,13 +777,14 @@ namespace UnitySkills
                     parameter = "layerIndex",
                 };
 
+            WorkflowManager.SnapshotObject(data);
             Undo.RegisterCompleteObjectUndo(data, "Paint Terrain Texture");
 
             int alphamapRes = data.alphamapResolution;
             int centerX = Mathf.RoundToInt(normalizedX * (alphamapRes - 1));
             int centerZ = Mathf.RoundToInt(normalizedZ * (alphamapRes - 1));
 
-            int halfBrush = brushSize / 2;
+            int halfBrush = Mathf.Max(1, brushSize / 2);
             int startX = Mathf.Clamp(centerX - halfBrush, 0, alphamapRes - 1);
             int startZ = Mathf.Clamp(centerZ - halfBrush, 0, alphamapRes - 1);
             int endX = Mathf.Clamp(centerX + halfBrush, 0, alphamapRes - 1);
@@ -582,6 +838,208 @@ namespace UnitySkills
             };
         }
 
+        public static object TerrainTreesDetails(
+            string mode, string name, int instanceId, string path, string entityId,
+            int? prototypeIndex, float? normalizedX, float? normalizedZ,
+            float widthScale, float heightScale, float rotation, int density, int brushSize)
+        {
+            var (terrain, findError) = FindTerrain(name, instanceId, path, entityId);
+            if (findError != null)
+                return findError;
+
+            var data = terrain.terrainData;
+            var resolvedMode = string.IsNullOrWhiteSpace(mode) ? "info" : mode.Trim().ToLowerInvariant();
+
+            switch (resolvedMode)
+            {
+                case "info":
+                {
+                    var treePrototypes = (data.treePrototypes ?? System.Array.Empty<TreePrototype>())
+                        .Select((p, idx) => new { index = idx, prefab = p.prefab != null ? p.prefab.name : null })
+                        .ToArray();
+                    var detailPrototypes = (data.detailPrototypes ?? System.Array.Empty<DetailPrototype>())
+                        .Select((p, idx) => new
+                        {
+                            index = idx,
+                            prototype = p.prototype != null ? p.prototype.name : null,
+                            prototypeTexture = p.prototypeTexture != null ? p.prototypeTexture.name : null,
+                            usePrototypeMesh = p.usePrototypeMesh
+                        })
+                        .ToArray();
+
+                    return new
+                    {
+                        success = true,
+                        mode = "info",
+                        treePrototypeCount = treePrototypes.Length,
+                        treePrototypes,
+                        treeInstanceCount = data.treeInstanceCount,
+                        detailPrototypeCount = detailPrototypes.Length,
+                        detailPrototypes,
+                        detailResolution = data.detailResolution
+                    };
+                }
+
+                case "add_tree":
+                {
+                    int protoCount = data.treePrototypes?.Length ?? 0;
+                    int idx = prototypeIndex ?? 0;
+                    if (protoCount == 0 || idx < 0 || idx >= protoCount)
+                        return new
+                        {
+                            success = false,
+                            error = $"Tree prototype index {idx} out of range. Terrain has {protoCount} tree prototypes.",
+                            errorCode = SkillParamUtil.SemanticInvalidCode,
+                            parameter = "prototypeIndex"
+                        };
+                    if (!normalizedX.HasValue) return Validate.Required(null, "normalizedX");
+                    if (!normalizedZ.HasValue) return Validate.Required(null, "normalizedZ");
+
+                    float nx = Mathf.Clamp01(normalizedX.Value);
+                    float nz = Mathf.Clamp01(normalizedZ.Value);
+                    float ny = data.GetInterpolatedHeight(nx, nz) / Mathf.Max(0.0001f, data.size.y);
+
+                    WorkflowManager.SnapshotObject(data);
+                    Undo.RegisterCompleteObjectUndo(data, "Add Terrain Tree");
+                    var tree = new TreeInstance
+                    {
+                        prototypeIndex = idx,
+                        position = new Vector3(nx, ny, nz),
+                        widthScale = widthScale,
+                        heightScale = heightScale,
+                        rotation = rotation * Mathf.Deg2Rad,
+                        color = Color.white,
+                        lightmapColor = Color.white
+                    };
+                    terrain.AddTreeInstance(tree);
+                    terrain.Flush();
+
+                    return new
+                    {
+                        success = true,
+                        mode = "add_tree",
+                        prototypeIndex = idx,
+                        treePrototypeCount = protoCount,
+                        treeInstanceCount = data.treeInstanceCount,
+                        detailPrototypeCount = data.detailPrototypes?.Length ?? 0,
+                        detailResolution = data.detailResolution
+                    };
+                }
+
+                case "clear_trees":
+                {
+                    int removed = data.treeInstanceCount;
+                    WorkflowManager.SnapshotObject(data);
+                    Undo.RegisterCompleteObjectUndo(data, "Clear Terrain Trees");
+                    data.treeInstances = System.Array.Empty<TreeInstance>();
+                    terrain.Flush();
+
+                    return new
+                    {
+                        success = true,
+                        mode = "clear_trees",
+                        removed,
+                        treePrototypeCount = data.treePrototypes?.Length ?? 0,
+                        treeInstanceCount = data.treeInstanceCount,
+                        detailPrototypeCount = data.detailPrototypes?.Length ?? 0,
+                        detailResolution = data.detailResolution
+                    };
+                }
+
+                case "set_detail":
+                {
+                    int detailCount = data.detailPrototypes?.Length ?? 0;
+                    int idx = prototypeIndex ?? 0;
+                    if (detailCount == 0 || idx < 0 || idx >= detailCount)
+                        return new
+                        {
+                            success = false,
+                            error = $"Detail prototype index {idx} out of range. Terrain has {detailCount} detail prototypes.",
+                            errorCode = SkillParamUtil.SemanticInvalidCode,
+                            parameter = "prototypeIndex"
+                        };
+                    if (!normalizedX.HasValue) return Validate.Required(null, "normalizedX");
+                    if (!normalizedZ.HasValue) return Validate.Required(null, "normalizedZ");
+
+                    int detailRes = data.detailResolution;
+                    if (detailRes <= 0)
+                        return new { success = false, error = "Terrain detailResolution is 0." };
+
+                    int cx = Mathf.Clamp(Mathf.RoundToInt(Mathf.Clamp01(normalizedX.Value) * (detailRes - 1)), 0, detailRes - 1);
+                    int cz = Mathf.Clamp(Mathf.RoundToInt(Mathf.Clamp01(normalizedZ.Value) * (detailRes - 1)), 0, detailRes - 1);
+                    int half = Mathf.Max(0, brushSize / 2);
+                    int sx = Mathf.Clamp(cx - half, 0, detailRes - 1);
+                    int sz = Mathf.Clamp(cz - half, 0, detailRes - 1);
+                    int ex = Mathf.Clamp(cx + half, 0, detailRes - 1);
+                    int ez = Mathf.Clamp(cz + half, 0, detailRes - 1);
+                    int w = ex - sx + 1;
+                    int h = ez - sz + 1;
+                    int clampedDensity = Mathf.Max(0, density);
+
+                    WorkflowManager.SnapshotObject(data);
+                    Undo.RegisterCompleteObjectUndo(data, "Paint Terrain Detail");
+                    var layer = data.GetDetailLayer(sx, sz, w, h, idx);
+                    for (int dz = 0; dz < h; dz++)
+                        for (int dx = 0; dx < w; dx++)
+                            layer[dz, dx] = clampedDensity;
+                    data.SetDetailLayer(sx, sz, idx, layer);
+                    terrain.Flush();
+
+                    return new
+                    {
+                        success = true,
+                        mode = "set_detail",
+                        prototypeIndex = idx,
+                        density = clampedDensity,
+                        treePrototypeCount = data.treePrototypes?.Length ?? 0,
+                        treeInstanceCount = data.treeInstanceCount,
+                        detailPrototypeCount = detailCount,
+                        detailResolution = detailRes
+                    };
+                }
+
+                case "clear_details":
+                {
+                    int detailCount = data.detailPrototypes?.Length ?? 0;
+                    int detailRes = data.detailResolution;
+                    if (prototypeIndex.HasValue && (prototypeIndex.Value < 0 || prototypeIndex.Value >= detailCount))
+                        return new
+                        {
+                            success = false,
+                            error = $"Detail prototype index {prototypeIndex.Value} out of range. Terrain has {detailCount} detail prototypes.",
+                            errorCode = SkillParamUtil.SemanticInvalidCode,
+                            parameter = "prototypeIndex"
+                        };
+
+                    WorkflowManager.SnapshotObject(data);
+                    Undo.RegisterCompleteObjectUndo(data, "Clear Terrain Details");
+                    if (detailRes > 0 && detailCount > 0)
+                    {
+                        var zeros = new int[detailRes, detailRes];
+                        if (prototypeIndex.HasValue)
+                            data.SetDetailLayer(0, 0, prototypeIndex.Value, zeros);
+                        else
+                            for (int i = 0; i < detailCount; i++)
+                                data.SetDetailLayer(0, 0, i, zeros);
+                    }
+                    terrain.Flush();
+
+                    return new
+                    {
+                        success = true,
+                        mode = "clear_details",
+                        treePrototypeCount = data.treePrototypes?.Length ?? 0,
+                        treeInstanceCount = data.treeInstanceCount,
+                        detailPrototypeCount = detailCount,
+                        detailResolution = detailRes
+                    };
+                }
+
+                default:
+                    return SkillParamUtil.InvalidValueError(mode, "mode", TreesDetailsModes);
+            }
+        }
+
         /// <summary>
         /// The terrain the locators name (entityId, instanceId, path, name, as GameObjectFinder orders them), or with no
         /// locator at all the first terrain in the open scenes. A locator that names nothing is an error, never that fallback.
@@ -590,9 +1048,9 @@ namespace UnitySkills
         {
             if (string.IsNullOrEmpty(name) && instanceId == 0 && string.IsNullOrEmpty(path) && !UnityObjectIdUtility.IsGivenEntityId(entityId))
             {
-                var any = Object.FindAnyObjectByType<Terrain>();
+                var any = UnityEngine.Object.FindAnyObjectByType<Terrain>();
                 if (any == null)
-                    return (null, new { success = false, error = "Terrain not found; create one with terrain_create first." });
+                    return (null, new { success = false, error = "Terrain not found; create one with terrain (action='create') first." });
                 return (any, null);
             }
 
@@ -602,7 +1060,7 @@ namespace UnitySkills
 
             var terrain = go.GetComponent<Terrain>();
             if (terrain == null)
-                return (null, new { success = false, error = $"No Terrain component on {go.name}; create one with terrain_create first." });
+                return (null, new { success = false, error = $"No Terrain component on {go.name}; create one with terrain (action='create') first." });
             return (terrain, null);
         }
     }

@@ -87,7 +87,7 @@ public void SetDebugSimulatorParameters(int packetDelay, int packetJitter, int d
 
 Since NGO 2.2.0 (CHANGELOG: the Debug Simulator section of the Unity Transport component was removed) both members compile but do nothing, and in 3.x they are `[Obsolete(error: true)]`, so a call no longer compiles. Do not generate code that uses them.
 
-To test latency, jitter and packet loss, use the Network Simulator from the Multiplayer Tools package (`com.unity.multiplayer.tools`). `UnityTransport` wires the simulator stage in itself when that package is present (`:550-559`). The `netcode_set_debug_simulator` skill only reports this and writes nothing.
+To test latency, jitter and packet loss, use the Network Simulator from the Multiplayer Tools package (`com.unity.multiplayer.tools`). `UnityTransport` wires the simulator stage in itself when that package is present (`:550-559`). The `netcode:simulator` skill only reports this and writes nothing.
 
 ## Secrets (DTLS / TLS)
 

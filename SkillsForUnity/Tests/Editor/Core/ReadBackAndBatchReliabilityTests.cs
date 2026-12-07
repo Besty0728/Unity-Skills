@@ -461,7 +461,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(json["error"], Is.Null, json.ToString(Formatting.None));
             Assert.That(json["cacheReady"], Is.Not.Null);
             var dependents = json["dependentSkills"]?.Values<string>().ToList();
-            Assert.That(dependents, Does.Contain("probuilder_create_shape").And.Contain("probuilder_extrude_faces").And.Contain("probuilder_get_info"),
+            Assert.That(dependents, Does.Contain("probuilder:create_shape").And.Contain("probuilder_mesh:extrude_faces").And.Contain("probuilder:get_info"),
                 "Every ProBuilder skill declares the package, so each one must be listed.");
         }
 

@@ -18,10 +18,211 @@ using UnitySkills.Internal;
 namespace UnitySkills
 {
     /// <summary>
-    /// Scene understanding skills: help AI quickly perceive project state.
+    /// Consolidated Scene Query &amp; Perception skill (<c>scene_query</c>): 16 read-only query, inspection,
+    /// health, contract, stack detection (with AdvisoryRouter), spatial, SQL-style component property,
+    /// material, and script API analysis actions. Also hosts static scene report/dependency/diff helpers
+    /// delegated by <c>scene</c>.
     /// </summary>
     public static class PerceptionSkills
     {
+        private static readonly string[] ValidQueryActions =
+        {
+            "find", "spatial", "sql", "analyze", "summarize", "context",
+            "health_check", "hotspots", "performance_hints", "tag_layer_stats",
+            "stack_detect", "describe_hierarchy", "component_stats",
+            "contract_validate", "materials", "script_analyze"
+        };
+
+        [UnitySkill("scene_query",
+            "Read-only scene perception, search, diagnostics, and project stack detection via action (find, spatial, sql, analyze, summarize, context, health_check, hotspots, performance_hints, tag_layer_stats, stack_detect, describe_hierarchy, component_stats, contract_validate, materials, script_analyze).",
+            Category = SkillCategory.Perception,
+            Operation = SkillOperation.Query | SkillOperation.Analyze,
+            Tags = new[] { "scene", "query", "perception", "analyze", "health", "spatial", "stack", "advisory", "hierarchy", "diagnostics" },
+            Outputs = new[] { "sceneName" },
+            ReadOnly = true,
+            Mode = SkillMode.SemiAuto,
+            RiskLevel = "low")]
+        [SkillAction("find",
+            "Search scene GameObjects by case-insensitive name substring, tag, or component type.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "namePattern", "tag", "componentType", "limit" },
+            Outputs = new[] { "count", "totalMatched", "truncated", "objects" })]
+        [SkillAction("spatial",
+            "Find scene objects within a radius of (x, y, z) or near another object, optionally filtered by component (set usePhysics=true for Physics.OverlapSphere collider query).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "x", "y", "z", "radius", "nearObject", "componentFilter", "maxResults", "limit", "usePhysics" },
+            Outputs = new[] { "center", "radius", "totalFound", "count", "results" })]
+        [SkillAction("sql",
+            "Query active scene objects by component property comparison (componentName, propertyName, op: ==/!=/>/</>=/<=/contains, value).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "componentName", "propertyName", "op", "value", "limit", "query" },
+            RequiredParams = new[] { "componentName", "propertyName" },
+            RequiresInput = new[] { "componentName", "propertyName" },
+            Outputs = new[] { "count", "query", "results" })]
+        [SkillAction("analyze",
+            "Analyze the active scene and project context in one pass (summary, component stats, health findings, contract validation, stack detection, recommendations, suggestedNextSkills).",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "topComponentsLimit", "issueLimit", "deepHierarchyThreshold", "largeChildCountThreshold" },
+            Outputs = new[] { "summary", "stats", "findings", "recommendations", "suggestedNextSkills" })]
+        [SkillAction("summarize",
+            "Get a structured summary of the active scene (object counts, component stats, hierarchy depth).",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "includeComponentStats", "topComponentsLimit" },
+            Outputs = new[] { "sceneName", "scenePath", "stats", "topComponents" })]
+        [SkillAction("context",
+            "Generate a comprehensive scene snapshot for AI coding assistance (hierarchy, components, script fields, references, UI layout, optional code dependencies).",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "maxDepth", "maxObjects", "rootPath", "includeValues", "includeReferences", "includeCodeDeps" },
+            Outputs = new[] { "sceneName", "totalObjects", "exportedObjects", "objects", "references", "codeDependencies" })]
+        [SkillAction("health_check",
+            "Run a read-only scene health report: missing scripts, missing references, duplicate names, empty nodes, deep hierarchy, and missing infrastructure.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "issueLimit", "deepHierarchyThreshold", "largeChildCountThreshold" },
+            Outputs = new[] { "sceneName", "summary", "findings", "hotspots", "suggestedNextSkills" })]
+        [SkillAction("hotspots",
+            "Find deep hierarchies, large child groups, duplicate-name clusters, and empty-node hotspots in the current scene.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "deepHierarchyThreshold", "largeChildCountThreshold", "maxResults" },
+            Outputs = new[] { "sceneName", "hotspotCount", "hotspots" })]
+        [SkillAction("performance_hints",
+            "Diagnose scene performance issues (shadow lights, non-static renderers, high-poly meshes without LOD, duplicate materials, particle counts) with prioritized suggestions.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "hintCount", "hints" })]
+        [SkillAction("tag_layer_stats",
+            "Get Tag and Layer usage statistics and highlight untagged objects or unused defined layers.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "totalObjects", "untaggedCount", "tags", "layers", "emptyDefinedLayers" })]
+        [SkillAction("stack_detect",
+            "Detect render pipeline, UI route, input system, installed optional packages, active design docs (AdvisoryRouter), and project folder conventions.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "unityVersion", "renderPipeline", "ui", "input", "packages", "installedOptionalPackages", "activeDesignDocs", "projectProfile" })]
+        [SkillAction("describe_hierarchy",
+            "Get a compact human-readable text tree of the active scene hierarchy.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "maxDepth", "includeInactive", "maxItemsPerLevel" },
+            Outputs = new[] { "sceneName", "hierarchy", "totalObjectsShown" })]
+        [SkillAction("component_stats",
+            "Get detailed scene component statistics and key infrastructure counts.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "topComponentsLimit" },
+            Outputs = new[] { "sceneName", "stats", "keyFacilities", "topComponents" })]
+        [SkillAction("contract_validate",
+            "Validate default or custom scene conventions (required root GameObjects, UI EventSystem, tags, and layers).",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "requiredRootsJson", "requiredTagsJson", "requiredLayersJson", "requireEventSystemForUi" },
+            Outputs = new[] { "sceneName", "summary", "findings", "checkedRoots" })]
+        [SkillAction("materials",
+            "Get an overview of all materials and shaders used in the current scene.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "includeProperties" },
+            Outputs = new[] { "totalMaterials", "totalShaders", "shaders" })]
+        [SkillAction("script_analyze",
+            "Analyze a loaded C# script type's public/private fields, properties, methods, and Unity lifecycle callbacks.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "scriptName", "includePrivate" },
+            RequiredParams = new[] { "scriptName" },
+            RequiresInput = new[] { "scriptName" },
+            Outputs = new[] { "script", "fullName", "kind", "fields", "properties", "methods", "unityCallbacks" })]
+        public static object SceneQuery(
+            [SkillParam("Action: find, spatial, sql, analyze, summarize, context, health_check, hotspots, performance_hints, tag_layer_stats, stack_detect, describe_hierarchy, component_stats, contract_validate, materials, or script_analyze.")]
+            string action,
+            // find params
+            [SkillParam("Case-insensitive substring match for find (not regex; for regex use gameobject action='find').")]
+            string namePattern = null,
+            string tag = null,
+            string componentType = null,
+            [SkillParam("Max objects returned (default 50 on find/sql/spatial).")]
+            int? limit = null,
+            // spatial params
+            float x = 0, float y = 0, float z = 0,
+            float radius = 10f,
+            string nearObject = null,
+            string componentFilter = null,
+            [SkillParam("Max results returned (default 50 on spatial, 20 on hotspots).")]
+            int? maxResults = null,
+            [SkillParam("When true on spatial, uses Physics.OverlapSphere collider query instead of Transform distance.")]
+            bool usePhysics = false,
+            // sql params
+            string componentName = null,
+            string propertyName = null,
+            [SkillParam("Comparison operator for sql: ==, !=, >, <, >=, <=, or contains.")]
+            string op = "==",
+            string value = null,
+            string query = null,
+            // analyze / summarize / component_stats / health_check / hotspots params
+            [SkillParam("Max top components reported (default 15 on component_stats, 10 on analyze/summarize).")]
+            int? topComponentsLimit = null,
+            int issueLimit = 100,
+            int deepHierarchyThreshold = 8,
+            int largeChildCountThreshold = 25,
+            bool includeComponentStats = true,
+            // context / describe_hierarchy params
+            [SkillParam("Max hierarchy depth (default 10 on context, 5 on describe_hierarchy).")]
+            int? maxDepth = null,
+            int maxObjects = 200,
+            string rootPath = null,
+            bool includeValues = false,
+            bool includeReferences = true,
+            bool includeCodeDeps = false,
+            [SkillParam("Include inactive roots and children in the hierarchy description.")] bool includeInactive = false,
+            [SkillParam("Maximum number of sibling objects shown per level, including scene roots.")] int maxItemsPerLevel = 20,
+            // contract_validate params
+            string requiredRootsJson = null,
+            string requiredTagsJson = null,
+            string requiredLayersJson = null,
+            bool requireEventSystemForUi = true,
+            // materials / script_analyze params
+            bool includeProperties = false,
+            string scriptName = null,
+            bool includePrivate = false)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "find":
+                    return SceneSkills.SceneFindObjects(namePattern, tag, componentType, limit ?? 50);
+                case "spatial":
+                    return usePhysics
+                        ? SmartSkills.SmartSceneQuerySpatial(x, y, z, radius, componentFilter, limit ?? maxResults ?? 50)
+                        : SceneSpatialQuery(x, y, z, radius, nearObject, componentFilter, maxResults ?? limit ?? 50);
+                case "sql":
+                    return SmartSkills.SmartSceneQuery(componentName, propertyName, op, value, limit ?? 50, query);
+                case "analyze":
+                    return SceneAnalyze(topComponentsLimit ?? 10, issueLimit, deepHierarchyThreshold, largeChildCountThreshold);
+                case "summarize":
+                    return SceneSummarize(includeComponentStats, topComponentsLimit ?? 10);
+                case "context":
+                    return SceneContext(maxDepth ?? 10, maxObjects, rootPath, includeValues, includeReferences, includeCodeDeps);
+                case "health_check":
+                    return SceneHealthCheck(issueLimit, deepHierarchyThreshold, largeChildCountThreshold);
+                case "hotspots":
+                    return SceneFindHotspots(deepHierarchyThreshold, largeChildCountThreshold, maxResults ?? 20);
+                case "performance_hints":
+                    return ScenePerformanceHints();
+                case "tag_layer_stats":
+                    return SceneTagLayerStats();
+                case "stack_detect":
+                    return ProjectStackDetect();
+                case "describe_hierarchy":
+                    return HierarchyDescribe(maxDepth ?? 5, includeInactive, maxItemsPerLevel);
+                case "component_stats":
+                    return SceneComponentStats(topComponentsLimit ?? 15);
+                case "contract_validate":
+                    return SceneContractValidate(requiredRootsJson, requiredTagsJson, requiredLayersJson, requireEventSystemForUi);
+                case "materials":
+                    return SceneMaterials(includeProperties);
+                case "script_analyze":
+                    return ScriptAnalyze(scriptName, includePrivate);
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidQueryActions);
+            }
+        }
+
         private sealed class CodeDependencyScriptInfo
         {
             public string Path;
@@ -456,26 +657,26 @@ namespace UnitySkills
 
             var suggestions = new List<object>
             {
-                new { skill = "scene_context", reason = "Export a deeper scene snapshot for follow-up coding or review.", priority = 3 }
+                new { skill = "scene_query", action = "context", reason = "Export a deeper scene snapshot for follow-up coding or review.", priority = 3 }
             };
 
             if (findingTypes.Contains("MissingScript") || findingTypes.Contains("MissingReference"))
-                suggestions.Add(new { skill = "batch_fix_missing_scripts", reason = "Use the validation output as input to preview missing-script cleanup.", priority = 1 });
+                suggestions.Add(new { skill = "project_validate", action = "fix_missing_scripts", reason = "Use the validation output as input to preview missing-script cleanup.", priority = 1 });
 
             if (findingTypes.Contains("DuplicateName") || findingTypes.Contains("DuplicateNameCluster"))
-                suggestions.Add(new { skill = "batch_standardize_naming", reason = "Normalize duplicate or inconsistent object names before more automation.", priority = 2 });
+                suggestions.Add(new { skill = "project_validate", action = "standardize_naming", reason = "Normalize duplicate or inconsistent object names before more automation.", priority = 2 });
 
             if (findingTypes.Contains("EmptyGameObject") || findingTypes.Contains("EmptyLeafCluster"))
-                suggestions.Add(new { skill = "batch_cleanup_temp_objects", reason = "Preview cleanup for empty or temporary helper objects.", priority = 2 });
+                suggestions.Add(new { skill = "project_validate", action = "cleanup_temp", reason = "Preview cleanup for empty or temporary helper objects.", priority = 2 });
 
             if (findingTypes.Contains("MissingEventSystem") || findingTypes.Contains("MissingCanvas"))
-                suggestions.Add(new { skill = "ui_create_canvas", reason = "Repair missing UI infrastructure before adding more UI automation.", priority = 1 });
+                suggestions.Add(new { skill = "ui", action = "create", reason = "Repair missing UI infrastructure before adding more UI automation.", priority = 1 });
 
             if (findingTypes.Contains("MissingRoot") || findingTypes.Contains("MissingTagDefinition") || findingTypes.Contains("MissingLayerDefinition"))
-                suggestions.Add(new { skill = "scene_contract_validate", reason = "Re-run contract validation after aligning scene conventions.", priority = 2 });
+                suggestions.Add(new { skill = "scene_query", action = "contract_validate", reason = "Re-run contract validation after aligning scene conventions.", priority = 2 });
 
             return suggestions
-                .GroupBy(s => GetPropertyValue<string>(s, "skill", string.Empty), StringComparer.OrdinalIgnoreCase)
+                .GroupBy(s => $"{GetPropertyValue<string>(s, "skill", string.Empty)}:{GetPropertyValue<string>(s, "action", string.Empty)}", StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.OrderBy(s => GetPropertyValue<int>(s, "priority", 99)).First())
                 .Where(s => SkillRouter.HasSkill(GetPropertyValue<string>(s, "skill", string.Empty)))
                 .OrderBy(s => GetPropertyValue<int>(s, "priority", 99))
@@ -502,12 +703,6 @@ namespace UnitySkills
             return result;
         }
 
-        [UnitySkill("scene_component_stats", "Get detailed scene component statistics and key infrastructure counts.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "scene", "components", "statistics", "overview" },
-            Outputs = new[] { "sceneName", "stats", "keyFacilities", "topComponents" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneComponentStats(int topComponentsLimit = 15)
         {
             var metrics = CollectSceneMetrics(includeComponentStats: true);
@@ -549,12 +744,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_find_hotspots", "Find deep hierarchies, large child groups, duplicate-name clusters, and empty-node hotspots in the current scene.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "scene", "hotspots", "hierarchy", "diagnostics" },
-            Outputs = new[] { "sceneName", "hotspotCount", "hotspots" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneFindHotspots(int deepHierarchyThreshold = 8, int largeChildCountThreshold = 25, int maxResults = 20)
         {
             var metrics = CollectSceneMetrics(includeComponentStats: false);
@@ -583,12 +772,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_health_check", "Run a read-only scene health report: missing scripts, missing references, duplicate names, empty nodes, deep hierarchy, and missing infrastructure.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "scene", "health", "validation", "diagnostics" },
-            Outputs = new[] { "sceneName", "summary", "findings", "hotspots", "suggestedNextSkills" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneHealthCheck(int issueLimit = 100, int deepHierarchyThreshold = 8, int largeChildCountThreshold = 25)
         {
             var metrics = CollectSceneMetrics(includeComponentStats: false);
@@ -725,12 +908,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_contract_validate", "Validate default scene conventions (Systems/Managers/UIRoot/Gameplay, UI infrastructure, tags, and layers).",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "scene", "contract", "convention", "validation" },
-            Outputs = new[] { "sceneName", "summary", "findings", "checkedRoots" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneContractValidate(
             string requiredRootsJson = null,
             string requiredTagsJson = null,
@@ -861,12 +1038,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("project_stack_detect", "Detect the current project's render pipeline, UI route, input system, installed optional packages, active design docs, and common folder conventions.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "project", "stack", "detect", "pipeline", "packages", "advisory" },
-            Outputs = new[] { "unityVersion", "renderPipeline", "ui", "input", "packages", "installedOptionalPackages", "activeDesignDocs", "projectProfile" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProjectStackDetect()
         {
             var metrics = CollectSceneMetrics(includeComponentStats: true);
@@ -976,12 +1147,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_analyze", "Analyze the active scene and project context in one pass. Returns summary, health findings, stack detection, recommendations, and suggested next skills.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "scene", "analyze", "overview", "context", "recommendations" },
-            Outputs = new[] { "summary", "stats", "findings", "recommendations", "suggestedNextSkills" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneAnalyze(int topComponentsLimit = 10, int issueLimit = 100, int deepHierarchyThreshold = 8, int largeChildCountThreshold = 25)
         {
             var metrics = CollectSceneMetrics(includeComponentStats: true);
@@ -1033,12 +1198,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_summarize", "Get a structured summary of the current scene (object counts, component stats, hierarchy depth)",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "scene", "summary", "statistics", "overview" },
-            Outputs = new[] { "sceneName", "scenePath", "stats", "topComponents" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneSummarize(bool includeComponentStats = true, int topComponentsLimit = 10)
         {
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
@@ -1110,18 +1269,9 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("hierarchy_describe", "Get a text tree of the scene hierarchy (like 'tree' command). Returns human-readable text. For JSON structure use scene_get_hierarchy. Always the whole active scene: there is no rootPath parameter; for one parent's children use batch_query_gameobjects (queryJson parentPath).",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Query,
-            Tags = new[] { "hierarchy", "tree", "scene", "structure" },
-            Outputs = new[] { "sceneName", "hierarchy", "totalObjectsShown" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object HierarchyDescribe(
-            [SkillParam("Levels listed below the root objects (0 = roots only); deeper objects are omitted.")]
             int maxDepth = 5,
-            [SkillParam("false skips inactive objects together with their children; true lists them, marked [inactive].")]
             bool includeInactive = false,
-            [SkillParam("Max root objects, and max children per object, listed; the rest collapse into a '... and N more' line.")]
             int maxItemsPerLevel = 20)
         {
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
@@ -1277,15 +1427,9 @@ namespace UnitySkills
             return "";
         }
 
-        [UnitySkill("script_analyze", "Analyze a script's public API (MonoBehaviour, ScriptableObject, or plain class)",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "script", "analyze", "api", "reflection" },
-            Outputs = new[] { "script", "fullName", "kind", "fields", "properties", "methods", "unityCallbacks" },
-            RequiresInput = new[] { "scriptName" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ScriptAnalyze(string scriptName, bool includePrivate = false)
         {
+            if (Validate.Required(scriptName, "scriptName") is object reqErr) return reqErr;
             var type = SkillsCommon.GetAllLoadedTypes()
                 .FirstOrDefault(t => t.Name.Equals(scriptName, StringComparison.OrdinalIgnoreCase) &&
                                      (typeof(MonoBehaviour).IsAssignableFrom(t) ||
@@ -1359,12 +1503,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_spatial_query", "Find objects within a radius of a point, or near another object",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Query,
-            Tags = new[] { "spatial", "radius", "proximity", "search" },
-            Outputs = new[] { "center", "radius", "totalFound", "results" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneSpatialQuery(
             float x = 0, float y = 0, float z = 0,
             float radius = 10f,
@@ -1430,12 +1568,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_materials", "Get an overview of all materials and shaders used in the current scene",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Query,
-            Tags = new[] { "material", "shader", "scene", "overview" },
-            Outputs = new[] { "totalMaterials", "totalShaders", "shaders" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneMaterials(bool includeProperties = false)
         {
             var renderers = FindHelper.FindAll<Renderer>();
@@ -1510,12 +1642,6 @@ namespace UnitySkills
             public List<object> properties;
         }
 
-        [UnitySkill("scene_context", "Generate a comprehensive scene snapshot for AI coding assistance (hierarchy, components, script fields, references, UI layout). Best for initial context gathering before editing code or complex scene work.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "scene", "context", "snapshot", "comprehensive", "ai" },
-            Outputs = new[] { "sceneName", "totalObjects", "exportedObjects", "objects", "references", "codeDependencies" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneContext(
             int maxDepth = 10,
             int maxObjects = 200,
@@ -1816,11 +1942,6 @@ namespace UnitySkills
             return null;
         }
 
-        [UnitySkill("scene_export_report", "Export complete scene structure and script dependency report as markdown file. Use when user asks to: export scene report, generate scene document, save scene overview, create scene context file. Writes Assets/Docs/SceneReport.md by default and imports it as a project asset.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze | SkillOperation.Execute,
-            Tags = new[] { "scene", "report", "export", "markdown", "documentation" },
-            Outputs = new[] { "savedTo", "objectCount", "userScriptCount", "referenceCount" },
-            MutatesAssets = true)]
         public static object SceneExportReport(
             string savePath = "Assets/Docs/SceneReport.md",
             int maxDepth = 10,
@@ -2399,16 +2520,6 @@ namespace UnitySkills
             return edges;
         }
 
-        [UnitySkill("scene_dependency_analyze", "Analyze object dependency graph and impact of changes. Use ONLY when user explicitly asks about: dependency analysis, impact analysis, what depends on, what references, safe to delete/disable/remove, refactoring impact, reference check. Without savePath it only returns analysis; with savePath it writes a markdown file and imports it as a project asset.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "dependency", "impact", "reference", "analysis", "graph" },
-            Outputs = new[] { "sceneName", "target", "totalReferences", "objectsAnalyzed", "analysis", "savedTo", "markdown" },
-            // Cannot mark ReadOnly: passing savePath makes this skill run Directory.CreateDirectory +
-            // File.WriteAllText + AssetDatabase.ImportAsset, producing a new project asset.
-            // ReadOnly is never hidden by the surface profile and also skips the router's diff
-            // capture, so a single optional parameter could bypass both gates to write into the project.
-            MutatesAssets = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneDependencyAnalyze(
             string targetPath = null,
             string savePath = null)
@@ -2476,15 +2587,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("script_dependency_graph",
-            "Given an entry script, return its N-hop dependency closure as structured JSON. "
-            + "Shows which scripts to read to understand or safely modify a feature.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "script", "dependency", "graph", "closure", "analysis" },
-            Outputs = new[] { "entryScript", "totalScriptsReached", "scripts", "edges", "suggestedReadOrder" },
-            RequiresInput = new[] { "scriptName" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ScriptDependencyGraph(
             string scriptName,
             int maxHops = 2,
@@ -2792,12 +2894,6 @@ namespace UnitySkills
             return type.Name;
         }
 
-        [UnitySkill("scene_tag_layer_stats", "Get Tag/Layer usage stats and find potential issues (untagged objects, unused layers)",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "tag", "layer", "statistics", "usage" },
-            Outputs = new[] { "totalObjects", "untaggedCount", "tags", "layers", "emptyDefinedLayers" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneTagLayerStats()
         {
             var allObjects = GameObjectFinder.GetSceneObjects();
@@ -2832,12 +2928,6 @@ namespace UnitySkills
                 emptyDefinedLayers = emptyLayers.ToArray() };
         }
 
-        [UnitySkill("scene_performance_hints", "Diagnose scene performance issues with prioritized actionable suggestions",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "performance", "optimization", "diagnostics", "hints" },
-            Outputs = new[] { "hintCount", "hints" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ScenePerformanceHints()
         {
             var hints = new List<object>();
@@ -2847,14 +2937,14 @@ namespace UnitySkills
             var shadowLights = lights.Where(l => l.shadows != LightShadows.None).ToArray();
             if (shadowLights.Length > 4)
                 hints.Add(new { priority = 1, category = "Lighting", issue = $"{shadowLights.Length} shadow-casting lights",
-                    suggestion = "Reduce to ≤4 or use baked lighting", fixSkill = "light_set_properties" });
+                    suggestion = "Reduce to <=4 or use baked lighting", fixSkill = "light" });
 
             // 2. Non-static renderers
             var renderers = FindHelper.FindAll<Renderer>();
             int nonStaticCount = renderers.Count(r => !r.gameObject.isStatic);
             if (nonStaticCount > 100)
                 hints.Add(new { priority = 2, category = "Batching", issue = $"{nonStaticCount} non-static renderers",
-                    suggestion = "Mark static objects with optimize_set_static_flags", fixSkill = "optimize_set_static_flags" });
+                    suggestion = "Mark static objects with project_optimize (action='static_flags')", fixSkill = "project_optimize" });
 
             // 3. High-poly meshes without LOD
             var meshFilters = FindHelper.FindAll<MeshFilter>();
@@ -2862,7 +2952,7 @@ namespace UnitySkills
                 && mf.GetComponent<LODGroup>() == null).ToArray();
             if (highPoly.Length > 0)
                 hints.Add(new { priority = 2, category = "Geometry", issue = $"{highPoly.Length} high-poly meshes (>10k tris) without LOD",
-                    suggestion = "Add LOD groups", fixSkill = "optimize_set_lod_group" });
+                    suggestion = "Add LOD groups via project_optimize (action='lod')", fixSkill = "project_optimize" });
 
             // 4. Duplicate materials
             var mats = renderers.SelectMany(r => r.sharedMaterials).Where(m => m != null).ToArray();
@@ -2870,7 +2960,7 @@ namespace UnitySkills
             var duplicateCount = mats.Length - mats.Select(UnityObjectIdUtility.GetEntityId).Distinct().Count();
             if (duplicateCount > 10)
                 hints.Add(new { priority = 3, category = "Materials", issue = $"{duplicateCount} duplicate material references",
-                    suggestion = "Consolidate materials", fixSkill = "optimize_find_duplicate_materials" });
+                    suggestion = "Consolidate materials via project_optimize (action='duplicate_materials')", fixSkill = "project_optimize" });
 
             // 5. Particle systems (a project without the built-in Particle System module has none to count)
 #if COM_UNITY_MODULES_PARTICLESYSTEM
@@ -2891,12 +2981,6 @@ namespace UnitySkills
         // Scene diff
         // ==================================================================================
 
-        [UnitySkill("scene_diff", "Compare current scene against a previous snapshot to see what changed. Call without snapshotJson to capture a snapshot; call with snapshotJson to compare.",
-            Category = SkillCategory.Perception, Operation = SkillOperation.Analyze,
-            Tags = new[] { "scene", "diff", "compare", "before-after", "changes", "snapshot" },
-            Outputs = new[] { "mode", "snapshot", "added", "removed", "modified", "summary" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneDiff(string snapshotJson = null)
         {
             if (string.IsNullOrWhiteSpace(snapshotJson))

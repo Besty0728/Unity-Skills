@@ -36,14 +36,14 @@ namespace UnitySkills
             return PrepareBursts(bursts, Codec.Join(prefix, "burstsJson"), binding != null ? PrepareTarget.Live(binding) : PrepareTarget.Unknown, problems, warnings);
         }
 
-        /// <summary>particle_add_system refuses an object that already has a system: an existing configuration is never reset.</summary>
+        /// <summary>particle (action='add_system') refuses an object that already has a system: an existing configuration is never reset.</summary>
         internal static Patch PrepareAdd(GameObject go, JToken config, string prefix, Problems problems, List<string> warnings)
         {
             var targetPath = Codec.Join(prefix, "target");
             CheckWritable(go, null, targetPath, problems);
             if (go != null && go.GetComponent<ParticleSystem>() != null)
             {
-                problems.Add(targetPath, $"'{GameObjectFinder.GetPath(go)}' already has a ParticleSystem; particle_add_system never resets an existing one. Change it with particle_configure.");
+                problems.Add(targetPath, $"'{GameObjectFinder.GetPath(go)}' already has a ParticleSystem; particle (action='add_system') never resets an existing one. Change it with particle (action='configure').");
             }
             else if (go != null && go.GetComponent<ParticleSystemRenderer>() != null)
             {
@@ -101,7 +101,7 @@ namespace UnitySkills
             var warnings = new List<string>();
             var plan = PrepareCreate(name, new Vector3(x, y, z), new Vector3(rotX, rotY, rotZ), space, parentGo, PayloadToken(configJson), "", problems, warnings);
             if (problems.Any)
-                return ProblemsError("particle_create", problems);
+                return ProblemsError("particle:create", problems);
             return ParticleSkills.CreateSystem(plan, warnings);
         }
 
@@ -115,7 +115,7 @@ namespace UnitySkills
             var warnings = new List<string>();
             var patch = PrepareAdd(go, PayloadToken(configJson), "", problems, warnings);
             if (problems.Any)
-                return ProblemsError("particle_add_system", problems);
+                return ProblemsError("particle:add_system", problems);
             return ParticleSkills.AddSystem(go, patch, warnings);
         }
 
@@ -129,7 +129,7 @@ namespace UnitySkills
             var warnings = new List<string>();
             var patch = PrepareConfigure(binding, PayloadToken(configJson), "", problems, warnings);
             if (problems.Any)
-                return ProblemsError("particle_configure", problems);
+                return ProblemsError("particle:configure", problems);
             return ParticleSkills.WritePatch(binding, patch, $"Particle: configure {binding.GameObject.name}", warnings);
         }
 
@@ -143,7 +143,7 @@ namespace UnitySkills
             var warnings = new List<string>();
             var patch = PrepareRenderer(binding, PayloadToken(configJson), "", problems, warnings);
             if (problems.Any)
-                return ProblemsError("particle_set_renderer", problems);
+                return ProblemsError("particle:set_renderer", problems);
             return ParticleSkills.WritePatch(binding, patch, $"Particle: set renderer of {binding.GameObject.name}", warnings);
         }
 
@@ -157,7 +157,7 @@ namespace UnitySkills
             var warnings = new List<string>();
             var bursts = PrepareBurstList(binding, PayloadToken(burstsJson), "", problems, warnings);
             if (problems.Any)
-                return ProblemsError("particle_set_bursts", problems);
+                return ProblemsError("particle:set_bursts", problems);
             return ParticleSkills.WriteBursts(binding, bursts, $"Particle: set bursts of {binding.GameObject.name}", warnings);
         }
 
@@ -326,7 +326,7 @@ namespace UnitySkills
         }
 
         internal static object CreateBatchCore(string items) =>
-            RunBatch<BatchParticleCreateItem>(items, "particle_create_batch", BatchItemKeys.Create, atomic: true,
+            RunBatch<BatchParticleCreateItem>(items, "particle:create", BatchItemKeys.Create, atomic: true,
                 prepare: (item, prep) =>
                 {
                     var prefix = Codec.Index("items", prep.Index);
@@ -351,7 +351,7 @@ namespace UnitySkills
                 describe: item => item.name ?? DefaultSystemName);
 
         internal static object AddSystemBatchCore(string items) =>
-            RunBatch<BatchParticleConfigItem>(items, "particle_add_system_batch", BatchItemKeys.TargetConfig, atomic: true,
+            RunBatch<BatchParticleConfigItem>(items, "particle:add_system", BatchItemKeys.TargetConfig, atomic: true,
                 prepare: (item, prep) =>
                 {
                     var (go, error) = FindTarget(item.Locator);
@@ -369,7 +369,7 @@ namespace UnitySkills
                 describe: item => item.Locator.Describe());
 
         internal static object ConfigureBatchCore(string items) =>
-            RunBatch<BatchParticleConfigItem>(items, "particle_configure_batch", BatchItemKeys.TargetConfig, atomic: true,
+            RunBatch<BatchParticleConfigItem>(items, "particle:configure", BatchItemKeys.TargetConfig, atomic: true,
                 prepare: (item, prep) =>
                 {
                     BindItem(item.Locator, prep, out var binding);
@@ -381,7 +381,7 @@ namespace UnitySkills
                 describe: item => item.Locator.Describe());
 
         internal static object SetRendererBatchCore(string items) =>
-            RunBatch<BatchParticleConfigItem>(items, "particle_set_renderer_batch", BatchItemKeys.TargetConfig, atomic: true,
+            RunBatch<BatchParticleConfigItem>(items, "particle:set_renderer", BatchItemKeys.TargetConfig, atomic: true,
                 prepare: (item, prep) =>
                 {
                     BindItem(item.Locator, prep, out var binding);
@@ -393,7 +393,7 @@ namespace UnitySkills
                 describe: item => item.Locator.Describe());
 
         internal static object SetBurstsBatchCore(string items) =>
-            RunBatch<BatchParticleBurstsItem>(items, "particle_set_bursts_batch", BatchItemKeys.TargetBursts, atomic: true,
+            RunBatch<BatchParticleBurstsItem>(items, "particle:set_bursts", BatchItemKeys.TargetBursts, atomic: true,
                 prepare: (item, prep) =>
                 {
                     BindItem(item.Locator, prep, out var binding);

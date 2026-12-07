@@ -56,10 +56,85 @@ namespace UnitySkills
             return EditorPrefs.GetBool(prefFallbackKey, false);
         }
 
-        [UnitySkill("console_start_capture", "Start capturing console logs. Only records a cursor and never clears retained history; console_clear is the only skill that deletes history.",
-            Category = SkillCategory.Console, Operation = SkillOperation.Execute,
-            Tags = new[] { "console", "capture", "logs", "start" },
-            Outputs = new[] { "message" })]
+        [UnitySkill("console", "Read Console logs or statistics, control capture and Console flags, and export logs.",
+            Category = SkillCategory.Console, Operation = SkillOperation.Query | SkillOperation.Execute | SkillOperation.Modify,
+            Tags = new[] { "console", "logs", "errors", "capture", "flags" })]
+        [SkillAction("get_logs", "Get continuously captured Unity Console logs. Filter type/content/time, use stable cursors for fixed snapshots, and collapse duplicate full type/message/stack groups by default. Follow nextCursor until hasMore is false; complete false means the result is incomplete evidence.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "type", "filter", "limit", "collapse", "fromUtc", "toUtc", "groupId", "cursor", "includeStackTrace" },
+            Outputs = new[] { "count", "logs", "cursor", "nextCursor", "totalMatched", "hasMore", "complete", "dropped", "coverage" })]
+        [SkillAction("get_errors", "Get only errors and exceptions from Unity Console logs. Reads existing console history directly (no setup needed). For all log types use console:get_logs.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "count", "logs" })]
+        [SkillAction("get_stack_trace", "Get stack trace for a log entry by index",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "entryIndex" },
+            RequiredParams = new[] { "entryIndex" }, Outputs = new[] { "index", "message", "stackTrace" })]
+        [SkillAction("stats", "Get statistics for retained console log history, including bounded-retention completeness. Check truncated first: a zero error count is not evidence of a clean run when truncated is true.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "total", "logs", "warnings", "errors", "source", "complete", "dropped" })]
+        [SkillAction("clear", "Clear the Unity console",
+            Operation = SkillOperation.Execute, Outputs = new[] { "message" })]
+        [SkillAction("export", "Export retained console log history to a file, including timestamps and stack traces when available. Reports whether bounded retention truncated the export.",
+            Operation = SkillOperation.Execute, Params = new[] { "savePath" },
+            Outputs = new[] { "path", "count", "source" })]
+        [SkillAction("start_capture", "Start capturing console logs. Only records a cursor and never clears retained history; console:clear is the only skill that deletes history.",
+            Operation = SkillOperation.Execute, Outputs = new[] { "message" })]
+        [SkillAction("stop_capture", "Stop capturing console logs",
+            Operation = SkillOperation.Execute, Outputs = new[] { "message", "capturedCount" })]
+        [SkillAction("log", "Write a message to the console",
+            Operation = SkillOperation.Execute, Params = new[] { "message", "type" },
+            RequiredParams = new[] { "message" }, Outputs = new[] { "logged", "warning" })]
+        [SkillAction("pause_on_error", "Enable or disable Error Pause in Play mode",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, Params = new[] { "enabled" },
+            Outputs = new[] { "enabled" })]
+        [SkillAction("collapse", "Set console log collapse mode",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, Params = new[] { "enabled" },
+            RequiredParams = new[] { "enabled" }, Outputs = new[] { "setting", "enabled" })]
+        [SkillAction("clear_on_play", "Set clear on play mode",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, Params = new[] { "enabled" },
+            RequiredParams = new[] { "enabled" }, Outputs = new[] { "setting", "enabled" })]
+        public static object ManageConsole(string action,
+            [SkillParam("All (default), Error, Warning or Log, case-insensitive. Combine types with commas. Error includes exceptions and assertions.")]
+            string type = null, string filter = null, int? limit = null, bool collapse = true,
+            [SkillParam("Inclusive lower time bound in ISO-8601 UTC ending in Z, e.g. 2026-11-05T13:24:01Z. Entries without timestamps are excluded when either bound is set.")] string fromUtc = null,
+            [SkillParam("Exclusive upper time bound in ISO-8601 UTC ending in Z, later than fromUtc.")] string toUtc = null,
+            string groupId = null, string cursor = null, bool includeStackTrace = false,
+            int? entryIndex = null, string savePath = "Assets/console_log.txt", string message = null,
+            bool? enabled = null)
+        {
+            switch (action?.ToLowerInvariant())
+            {
+                case "get_logs":
+                    return ConsoleGetLogs(
+                        type ?? "All", filter, limit ?? 100, collapse, fromUtc, toUtc, groupId, cursor,
+                        includeStackTrace);
+                case "get_errors":
+                    return DebugSkills.DebugGetErrors(limit ?? 50);
+                case "get_stack_trace":
+                    return DebugSkills.DebugGetStackTrace(entryIndex.GetValueOrDefault());
+                case "stats":
+                    return ConsoleGetStats();
+                case "clear":
+                    return ConsoleClear();
+                case "export":
+                    return ConsoleExport(savePath);
+                case "start_capture":
+                    return ConsoleStartCapture();
+                case "stop_capture":
+                    return ConsoleStopCapture();
+                case "log":
+                    return ConsoleLog(message, type ?? "log");
+                case "pause_on_error":
+                    return ConsoleSetPauseOnError(enabled ?? true);
+                case "collapse":
+                    return ConsoleSetCollapse(enabled.GetValueOrDefault());
+                case "clear_on_play":
+                    return ConsoleSetClearOnPlay(enabled.GetValueOrDefault());
+                default:
+                    return new { error = $"Unknown console action: {action}." };
+            }
+        }
+
         public static object ConsoleStartCapture()
         {
             // Capture remains a compatibility marker for callers that bracket a Play run. Managed
@@ -68,29 +143,16 @@ namespace UnitySkills
             return new { success = true, message = "Console capture session started", cursor = ConsoleLogHistoryService.GetCurrentSeq() };
         }
 
-        [UnitySkill("console_stop_capture", "Stop capturing console logs",
-            Category = SkillCategory.Console, Operation = SkillOperation.Execute,
-            Tags = new[] { "console", "capture", "logs", "stop" },
-            Outputs = new[] { "message", "capturedCount" })]
         public static object ConsoleStopCapture()
         {
             int count = ConsoleLogHistoryService.StopCaptureSession();
             return new { success = true, message = "Console capture stopped", capturedCount = count };
         }
 
-        [UnitySkill("console_get_logs", "Get continuously captured Unity Console logs. Filter type/content/time, use stable cursors for fixed snapshots, and collapse duplicate full type/message/stack groups by default. Follow nextCursor until hasMore is false; complete false means the result is incomplete evidence.",
-            Category = SkillCategory.Console, Operation = SkillOperation.Query,
-            Tags = new[] { "console", "logs", "filter", "errors" },
-            Outputs = new[] { "count", "logs", "cursor", "nextCursor", "totalMatched", "hasMore", "complete", "dropped", "coverage" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ConsoleGetLogs(
-            [SkillParam("All (default), Error, Warning or Log, case-insensitive; 'Error,Warning' combines. Exception and Assert entries are returned under Error; those words are not valid values.")]
             string type = "All", string filter = null, int limit = 100,
             bool collapse = true,
-            [SkillParam("Inclusive lower time bound, ISO-8601 UTC ending in Z, e.g. 2026-11-05T13:24:01Z; other formats are rejected. Entries without a recorded time are left out once either bound is set.")]
             string fromUtc = null,
-            [SkillParam("Exclusive upper time bound, same format as fromUtc and later than it.")]
             string toUtc = null, string groupId = null,
             string cursor = null, bool includeStackTrace = false)
         {
@@ -113,7 +175,7 @@ namespace UnitySkills
             long captureStart = capturing ? ConsoleLogHistoryService.CaptureStartSeq : 0;
             var page = ConsoleLogHistoryService.ReadPage(targetMask, filter, limit, collapse, fromUtc, toUtc, groupId, cursor, includeStackTrace, captureStart);
             if (!string.IsNullOrEmpty(page.errorParameter))
-                return SkillParamUtil.InvalidValueError(cursor, page.errorParameter, new[] { "a cursor returned by console_get_logs" });
+                return SkillParamUtil.InvalidValueError(cursor, page.errorParameter, new[] { "a cursor returned by console:get_logs" });
             var suggestedDocs = SuggestDocsForLogs(page.logs);
             if (suggestedDocs.Count > 0)
             {
@@ -181,10 +243,6 @@ namespace UnitySkills
                    string.Equals(logType, "Assert", StringComparison.OrdinalIgnoreCase);
         }
 
-        [UnitySkill("console_clear", "Clear the Unity console",
-            Category = SkillCategory.Console, Operation = SkillOperation.Execute,
-            Tags = new[] { "console", "clear", "logs" },
-            Outputs = new[] { "message" })]
         public static object ConsoleClear()
         {
             var assembly = System.Reflection.Assembly.GetAssembly(typeof(SceneView));
@@ -196,11 +254,6 @@ namespace UnitySkills
             return new { success = true, message = "Console cleared" };
         }
 
-        [UnitySkill("console_log", "Write a message to the console",
-            Category = SkillCategory.Console, Operation = SkillOperation.Execute,
-            Tags = new[] { "console", "log", "debug", "message" },
-            Outputs = new[] { "logged", "warning" },
-            RequiresInput = new[] { "message" })]
         public static object ConsoleLog(string message, string type = "log")
         {
             string normalized = type?.ToLower() ?? "log";
@@ -227,10 +280,6 @@ namespace UnitySkills
         }
 
 
-        [UnitySkill("console_set_pause_on_error", "Enable or disable Error Pause in Play mode", TracksWorkflow = true,
-            Category = SkillCategory.Console, Operation = SkillOperation.Modify,
-            Tags = new[] { "console", "pause", "error", "playmode" },
-            Outputs = new[] { "enabled" })]
         public static object ConsoleSetPauseOnError(bool enabled = true)
         {
             if (WorkflowManager.IsRecording)
@@ -248,10 +297,6 @@ namespace UnitySkills
             return new { success = true, enabled };
         }
 
-        [UnitySkill("console_export", "Export retained console log history to a file, including timestamps and stack traces when available. Reports whether bounded retention truncated the export.",
-            Category = SkillCategory.Console, Operation = SkillOperation.Execute,
-            Tags = new[] { "console", "export", "file", "logs" },
-            Outputs = new[] { "path", "count", "source" })]
         public static object ConsoleExport(string savePath = "Assets/console_log.txt")
         {
             if (Validate.SafePath(savePath, "savePath") is object pathErr) return pathErr;
@@ -267,12 +312,6 @@ namespace UnitySkills
             return new { success = true, path = savePath, count = logs.Count, source = capturing ? "capture_session" : "history", complete, dropped, truncated = !complete };
         }
 
-        [UnitySkill("console_get_stats", "Get statistics for retained console log history, including bounded-retention completeness. Check truncated first: a zero error count is not evidence of a clean run when truncated is true.",
-            Category = SkillCategory.Console, Operation = SkillOperation.Query,
-            Tags = new[] { "console", "stats", "count", "summary" },
-            Outputs = new[] { "total", "logs", "warnings", "errors", "source", "complete", "dropped" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ConsoleGetStats()
         {
             bool capturing = ConsoleLogHistoryService.IsCapturing;
@@ -313,10 +352,6 @@ namespace UnitySkills
             return true;
         }
 
-        [UnitySkill("console_set_collapse", "Set console log collapse mode", TracksWorkflow = true,
-            Category = SkillCategory.Console, Operation = SkillOperation.Modify,
-            Tags = new[] { "console", "collapse", "settings" },
-            Outputs = new[] { "setting", "enabled" })]
         public static object ConsoleSetCollapse(bool enabled)
         {
             if (WorkflowManager.IsRecording)
@@ -327,10 +362,6 @@ namespace UnitySkills
             return SetConsoleFlag(FlagCollapse, enabled, "Collapse");
         }
 
-        [UnitySkill("console_set_clear_on_play", "Set clear on play mode", TracksWorkflow = true,
-            Category = SkillCategory.Console, Operation = SkillOperation.Modify,
-            Tags = new[] { "console", "clear", "playmode", "settings" },
-            Outputs = new[] { "setting", "enabled" })]
         public static object ConsoleSetClearOnPlay(bool enabled)
         {
             if (WorkflowManager.IsRecording)

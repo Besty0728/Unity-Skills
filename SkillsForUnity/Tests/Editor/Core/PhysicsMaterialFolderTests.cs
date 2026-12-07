@@ -83,9 +83,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ThroughTheRouter_ANewFolderSucceeds()
         {
-            var args = new JObject { ["name"] = "Routed", ["savePath"] = TempRoot + "/Routed/Sub" };
+            var args = new JObject { ["action"] = "material", ["mode"] = "create", ["name"] = "Routed", ["savePath"] = TempRoot + "/Routed/Sub" };
 
-            var response = JObject.Parse(SkillRouter.Execute("physics_create_material", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("physics", args.ToString(Formatting.None)));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             AssertSaved((string)response["result"]["path"]);
@@ -160,9 +160,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void APackagePath_ThroughTheRouter_AnswersWithTheStructuredError()
         {
-            var args = new JObject { ["name"] = "Routed", ["savePath"] = "Packages/com.unity.modules.physics/PhysicsMaterialProbe" };
+            var args = new JObject { ["action"] = "material", ["mode"] = "create", ["name"] = "Routed", ["savePath"] = "Packages/com.unity.modules.physics/PhysicsMaterialProbe" };
 
-            var response = JObject.Parse(SkillRouter.Execute("physics_create_material", args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillRouter.Execute("physics", args.ToString(Formatting.None)));
 
             Assert.That(response["status"]?.ToString(), Is.EqualTo("error"), response.ToString(Formatting.None));
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"));

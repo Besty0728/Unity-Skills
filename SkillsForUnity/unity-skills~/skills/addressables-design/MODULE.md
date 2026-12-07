@@ -1,105 +1,67 @@
 # Addressables - Design Rules
 
-**Version scope:** Addressables 1.22.3 (Unity 2022) and 2.9.1 (Unity 6). The migration table below lists the cross-version differences.
+<!-- version-anchor: pkg=com.unity.addressables ver=5.0.0 source=unity-registry -->
 
-Advisory module. Every rule is distilled from Unity Addressables source at two versions:
-- **1.22.3** — `com.unity.addressables@1.22.3` (Unity 2022, min 2019.4)
-- **2.9.1** — `com.unity.addressables@8460f1c9c927` (Unity 6, min 2023.1)
+**Version scope:** Addressables **1.22.3–1.29.0** (Unity 2022.3 LTS), **2.9.1–2.11.2** (Unity 6000.0+), and **3.x / 4.x / 5.0.0** (Unity 6000.0+ modern line).
 
-Each rule cites a concrete file/line so the reasoning is auditable and the AI does not improvise against stale memory.
+Advisory module. Base runtime rules are source-anchored to `com.unity.addressables@1.22.3` and `@2.9.1`; the 3.x–5.0.0 delta table tracks the Unity 6 package evolution through `5.0.0` (2026-11-24). Always verify the installed version via the `addressables` check-installed skill or `Packages/manifest.json` before choosing version-gated APIs.
 
 ## When to use
 
 Load before writing or reviewing any of:
-
 - `Addressables.InitializeAsync()` / `LoadContentCatalogAsync()` bootstrap code
-- `LoadAssetAsync<T>` / `LoadAssetsAsync<T>` / `InstantiateAsync` and their handle release
-- `LoadSceneAsync` / `UnloadSceneAsync` — especially with `SceneReleaseMode` (2.9.1)
-- `CheckForCatalogUpdates` → `UpdateCatalogs` → `CleanBundleCache` patch flow
+- `LoadAssetAsync<T>` / `LoadAssetsAsync<T>` / `InstantiateAsync` and handle release ownership
+- `LoadSceneAsync` / `UnloadSceneAsync` (especially `SceneReleaseMode` on 2.x+)
+- `CheckForCatalogUpdates` -> `UpdateCatalogs` -> `CleanBundleCache` patch flow
 - `GetDownloadSizeAsync` / `DownloadDependenciesAsync` / `ClearDependencyCacheAsync`
 - `AssetReference` / `AssetReferenceT<T>` field declarations and load/release
-- Any code that calls `WaitForCompletion()` or uses `AsyncOperationHandle` directly
-- Migration from 1.22.3 to 2.9.1 — removed APIs, changed overload signatures
+- `ToAwaitable()` / `CancellationToken` integration (4.x+) or Content Directories builds (4.x/5.0)
+- Migration across 1.x (2022.3 LTS) -> 2.x -> 3.x/4.x/5.x (Unity 6)
 
-## Version Difference Matrix
+## Version Difference Matrix (1.x -> 2.x -> 3.x–5.0)
 
-| Area | 1.22.3 (Unity 2022) | 2.9.1 (Unity 6) |
-|------|---------------------|-----------------|
-| Non-Async variants (`LoadAsset`, `Instantiate`, `LoadScene`, etc.) | `[Obsolete]` — compile warning | **Removed** — compile error |
-| `IList<object>` multi-key overloads | Present | Replaced by `IEnumerable` |
-| `SceneReleaseMode` enum | Does not exist | **New** — controls bundle lifetime on scene unload |
-| `LoadSceneAsync` `releaseMode` param | Absent | `SceneReleaseMode.ReleaseSceneWhenSceneUnloaded` default |
-| `LoadAssetsAsync<T>(string key, ...)` | Does not exist | **New** string-key overload |
-| `UpdateCatalogs(bool autoCleanBundleCache, ...)` | Does not exist | **New** overload |
-| `LegacyResourcesLocator` / `LegacyResourcesProvider` | Present | **Removed** |
-| `DiagnosticEvent` / `DiagnosticEventCollector` | Present | **Removed** |
-| `ResourceManagerEventCollector` | Present | **Removed** |
-| `ResourceManager.RegisterDiagnosticCallback()` | `[Obsolete]` | **Removed** |
-| `InitializationOperation` property | `[Obsolete]`, returns `default` | **Removed** |
-| `BinaryCatalogInitializationData` | Does not exist | **New** |
-| `CachedFileProvider` | Does not exist | **New** |
+| Area | 1.22.3–1.29.0 (2022.3 LTS) | 2.9.1–2.11.2 (Unity 6) | 3.x / 4.x / 5.0.0 (Unity 6) |
+|------|----------------------------|------------------------|-----------------------------|
+| Non-Async APIs (`LoadAsset`, `Instantiate`, `LoadScene`, ...) | `[Obsolete]` warning | **Removed** (compile error) | **Removed** |
+| Multi-key overloads | `IList<object>` | `IEnumerable` (breaking) | `IEnumerable` |
+| `SceneReleaseMode` on `LoadSceneAsync` | Absent | **New** (default `ReleaseSceneWhenSceneUnloaded`) | Present |
+| `UpdateCatalogs(bool autoCleanBundleCache, ...)` | Absent | **New** | Present |
+| `LegacyResources*` & `DiagnosticEvent*` / `RegisterDiagnosticCallback` | Present (`[Obsolete]`) | **Removed** | **Removed** |
+| `Addressables.WarnOnAddressablesUsageOutsidePlaymode` | Absent | Absent | **New in 3.0.0** — warns on EditMode Addressables loads |
+| `handle.ToAwaitable([CancellationToken \| MonoBehaviour])` & direct `await handle` | Absent (use `.Task`) | Absent (use `.Task`) | **New in 4.0+**: throws `AsyncOperationHandleException` on failure (unlike `.Task` returning `null`); canceling token **auto-releases** the handle! |
+| **Content Directories** backend (per-asset artifacts vs AssetBundles) | Absent | Absent | **New in 4.0 / full in 5.0.0**: local builds only (remote/CDN still uses AssetBundles); single `AddressableRootAsset` O(1) lookup (`4.0.2+`); convert schemas via Groups context menu + clear build cache |
+| Binary catalog & content-state compatibility | JSON catalog | `BinaryCatalogInitializationData` | **4.0+** fixed `.NET` corelib type names (`mscorlib`/`System.Private.CoreLib`) -> **Clean Build required**; **5.0** invalidates old `addressables_content_state.bin` |
 
 ## Critical Rule Summary
 
 | # | Rule | Version | Source anchor |
 |---|------|---------|---------------|
-| 1 | All non-Async variants (`LoadAsset`, `Instantiate`, `LoadScene`, `UnloadScene`, `GetDownloadSize`, `DownloadDependencies`, `Initialize`, `LoadContentCatalog`) are `[Obsolete]` in 1.22.3 and **removed** in 2.9.1. Always use the `*Async` form. | Both | `Addressables.cs:1.22.3:862-2226`, `Addressables.cs:2.9.1` (absent) |
-| 2 | Every `AsyncOperationHandle` returned by a Load/Instantiate call MUST be released via `Addressables.Release(handle)`. Forgetting leaks the AssetBundle in memory indefinitely — even after the scene unloads. | Both | `AsyncOperationHandle.cs:2.9.1:178-203` |
-| 3 | `WaitForCompletion()` blocks the calling thread synchronously. On WebGL it is **unsupported** and throws. Never call it on the main thread in production; use `await handle.Task` or the `Completed` event instead. | Both | `AsyncOperationHandle.cs:2.9.1:178-203` |
-| 4 | `LoadSceneAsync` in 2.9.1 adds `SceneReleaseMode releaseMode` (default `ReleaseSceneWhenSceneUnloaded`). If a Single-mode load unloads your additive scene and you need the bundle to stay alive, pass `OnlyReleaseSceneOnHandleRelease` and release the handle manually. | 2.9.1 | `ISceneProvider.cs:2.9.1:14-26`, `Addressables.cs:2.9.1:1914` |
-| 5 | Multi-key overloads changed from `IList<object>` to `IEnumerable` in 2.9.1. The old `IList<object>` overloads no longer exist — pass `IEnumerable` or `string[]`. | 2.9.1 | `Addressables.cs:2.9.1:1148,1566,1636` |
-| 6 | `LegacyResourcesLocator` and `LegacyResourcesProvider` were removed in 2.9.1. Do not reference them in code targeting Unity 6. | 2.9.1 | `Runtime/ResourceLocators/` (absent in 2.9.1) |
-| 7 | `ResourceManager.RegisterDiagnosticCallback()` was `[Obsolete]` in 1.22.3 and removed in 2.9.1. Use the Addressables Profiler window instead. | 2.9.1 | `ResourceManager.cs:1.22.3:353` (absent in 2.9.1) |
-| 8 | Catalog update flow is strictly ordered: `CheckForCatalogUpdates → UpdateCatalogs`. In 2.9.1, `UpdateCatalogs(bool autoCleanBundleCache, ...)` can auto-clean stale bundles in one call. | Both | `Addressables.cs:2.9.1:2092-2147` |
-| 9 | `AssetReference.LoadAssetAsync<T>()` returns a handle that must be released via `assetRef.ReleaseAsset()`, NOT `Addressables.Release(handle)`. Mixing the two causes double-release exceptions. | Both | `AssetReference.cs:1.22.3:44-46` |
-| 10 | `InitializationOperation` property (1.22.3) is `[Obsolete]` and returns `default`. Do not await it. Use `await Addressables.InitializeAsync()` instead. | 1.22.3 | `Addressables.cs:1.22.3:981-982` |
+| 1 | Never call non-Async variants (`LoadAsset`, `Instantiate`, `LoadScene`, `UnloadScene`, `GetDownloadSize`, `DownloadDependencies`, `Initialize`, `LoadContentCatalog`) — `[Obsolete]` in 1.x, **removed** in 2.x+. | All | `Addressables.cs:1.22.3:862-2226` |
+| 2 | Every `AsyncOperationHandle` returned by Load/Instantiate **must** be released via `Addressables.Release(handle)` (or `ReleaseInstance`). Unreleased handles pin AssetBundles indefinitely, even across scene unloads. | All | `AsyncOperationHandle.cs:2.9.1:178-203` |
+| 3 | `WaitForCompletion()` blocks the main thread and **throws on WebGL**. Never use on production hot paths; prefer `await handle.ToAwaitable(destroyCancellationToken)` (4.x+) or `await handle.Task` / `Completed` event (1.x–3.x). | All | `AsyncOperationHandle.cs:2.9.1:178-203` |
+| 4 | On **4.x/5.x**, `await handle` / `handle.ToAwaitable()` **throws `AsyncOperationHandleException`** on load failure (unlike `handle.Task`, which resolves to `null`/`default`), and `ToAwaitable(CancellationToken)` **auto-releases the handle on cancellation** — do not double-release in a `catch (OperationCanceledException)` block. | 4.x–5.x | Addressables 4.0–5.0 release notes |
+| 5 | `LoadSceneAsync` (2.x+) adds `SceneReleaseMode` (default `ReleaseSceneWhenSceneUnloaded`). Pass `OnlyReleaseSceneOnHandleRelease` when an additive scene's bundle must outlive a Single-mode scene load. | 2.x–5.x | `ISceneProvider.cs:2.9.1:14-26`, `Addressables.cs:2.9.1:1914` |
+| 6 | Multi-key overloads take `IEnumerable` (2.x+), not `IList<object>` (1.x). Pass `string[]` or `IEnumerable<object>` for cross-version code. | 2.x–5.x | `Addressables.cs:2.9.1:1148,1566,1636` |
+| 7 | `AssetReference.LoadAssetAsync<T>()` must be released via `assetRef.ReleaseAsset()`, **never** `Addressables.Release(handle)`. Mixing both causes double-release exceptions. | All | `AssetReference.cs:1.22.3:44-46` |
+| 8 | Catalog patch flow is strictly ordered: `CheckForCatalogUpdates -> UpdateCatalogs`. On 2.x+, `UpdateCatalogs(autoCleanBundleCache: true, ...)` cleans stale bundles in one step. | All | `Addressables.cs:2.9.1:2092-2147` |
+| 9 | On **3.x+**, EditMode scripts loading Addressables trigger warnings unless `Addressables.WarnOnAddressablesUsageOutsidePlaymode` is intentionally handled; prefer `AssetDatabase` in Editor tooling. | 3.x–5.x | Addressables 3.0.0 release notes |
+| 10 | On **4.x/5.x Content Directories**, only **local** player builds are supported (remote CDN groups must stay AssetBundle-backed). After major upgrades (3.x -> 4.x/5.x), clear build cache and rebuild a fresh `addressables_content_state.bin`. | 4.x–5.x | Addressables 4.0/5.0 release notes |
 
 ## Sub-doc Routing
 
 | Sub-doc | When to read |
 |---------|--------------|
-| [INIT.md](./INIT.md) | `InitializeAsync` / `LoadContentCatalogAsync` / catalog loading order / `autoReleaseHandle` semantics |
-| [HANDLES.md](./HANDLES.md) | `AsyncOperationHandle<T>` lifecycle — `Completed`, `WaitForCompletion`, `Release`, `IsDone`, `Status`, `OperationException`, ref-counting |
-| [LOADING.md](./LOADING.md) | `LoadAssetAsync`, `LoadAssetsAsync` (all overloads + version diff), `MergeMode`, `InstantiateAsync`, `ReleaseInstance` |
-| [SCENE.md](./SCENE.md) | `LoadSceneAsync` / `UnloadSceneAsync` / `SceneInstance.ActivateAsync` / `SceneReleaseMode` (2.9.1) / `activateOnLoad=false` pattern |
-| [UPDATE.md](./UPDATE.md) | `CheckForCatalogUpdates` → `UpdateCatalogs` flow / `autoCleanBundleCache` (2.9.1) / `CleanBundleCache` / `ResourceLocatorInfo` |
-| [DOWNLOAD.md](./DOWNLOAD.md) | `GetDownloadSizeAsync` / `DownloadDependenciesAsync` / `ClearDependencyCacheAsync` / `DownloadStatus` struct |
-| [ASSETREF.md](./ASSETREF.md) | `AssetReference` / `AssetReferenceT<T>` / `LoadAssetAsync` / `ReleaseAsset` / `OperationHandle` property / `IsDone` guard |
-| [PITFALLS.md](./PITFALLS.md) | 30 concrete hallucination pitfalls with version tags + legacy API migration section |
+| [INIT.md](INIT.md) | `InitializeAsync`, `LoadContentCatalogAsync`, catalog order, `autoReleaseHandle` |
+| [HANDLES.md](HANDLES.md) | `AsyncOperationHandle<T>` lifecycle, `Completed`, `WaitForCompletion`, ref-counting |
+| [LOADING.md](LOADING.md) | `LoadAssetAsync`, `LoadAssetsAsync` (1.x vs 2.x+ overloads), `MergeMode`, `InstantiateAsync`, `ReleaseInstance` |
+| [SCENE.md](SCENE.md) | `LoadSceneAsync` / `UnloadSceneAsync` / `SceneInstance.ActivateAsync` / `SceneReleaseMode` |
+| [UPDATE.md](UPDATE.md) | `CheckForCatalogUpdates -> UpdateCatalogs`, `autoCleanBundleCache`, `CleanBundleCache` |
+| [DOWNLOAD.md](DOWNLOAD.md) | `GetDownloadSizeAsync`, `DownloadDependenciesAsync`, `ClearDependencyCacheAsync`, `DownloadStatus` |
+| [ASSETREF.md](ASSETREF.md) | `AssetReference` / `AssetReferenceT<T>`, `OperationHandle`, `ReleaseAsset`, `IsDone` guard |
+| [PITFALLS.md](PITFALLS.md) | 30 concrete hallucination pitfalls + legacy 1.x -> 2.x migration table |
 
 ## Routing to Other Modules
 
-- Asmdef layout for Addressables consumers → load [asmdef](../asmdef/MODULE.md)
-- Async orchestration across multiple Addressables operations → load [async](../async/MODULE.md)
-- Architecture-level decisions (Addressables vs YooAsset, group strategy) → load [architecture](../architecture/MODULE.md)
-- Performance review of load/release hot paths → load [performance](../performance/MODULE.md)
+- Asmdef layout → [asmdef](../asmdef/MODULE.md) · Async orchestration → [async](../async/MODULE.md) · Architecture (Addressables vs YooAsset) → [architecture](../architecture/MODULE.md) · Performance → [performance](../performance/MODULE.md) · Hot-update assembly loading → [hybridclr-design](../hybridclr-design/MODULE.md)
 
-## Version Scope
-
-This document targets two versions:
-- **1.22.3** — shipped with Unity 2022 LTS. Contains `[Obsolete]` non-Async variants still present for migration.
-- **2.9.1** — shipped with Unity 6 (2023.1+). All `[Obsolete]` APIs removed. New `SceneReleaseMode`, binary catalog format, `AutoGroupGenerator`.
-
-When a rule applies to only one version it is tagged `[1.22.3]` or `[2.9.1]`. Untagged rules apply to both.
-
-## Migration Notes (hallucination shield)
-
-| Legacy API | Status | Replacement | Source |
-|------------|--------|-------------|--------|
-| `Addressables.Initialize()` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `Addressables.InitializeAsync()` | `Addressables.cs:1.22.3:862-864` |
-| `Addressables.LoadAsset<T>(key)` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `Addressables.LoadAssetAsync<T>(key)` | `Addressables.cs:1.22.3:992-1007` |
-| `Addressables.LoadAssets<T>(keys, cb, mode)` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `Addressables.LoadAssetsAsync<T>(keys, cb, mode)` | `Addressables.cs:1.22.3:1242-1276` |
-| `Addressables.Instantiate(key, ...)` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `Addressables.InstantiateAsync(key, ...)` | `Addressables.cs:1.22.3:1892-1972` |
-| `Addressables.LoadScene(key, ...)` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `Addressables.LoadSceneAsync(key, ...)` | `Addressables.cs:1.22.3:2090-2106` |
-| `Addressables.UnloadScene(handle, ...)` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `Addressables.UnloadSceneAsync(handle, ...)` | `Addressables.cs:1.22.3:2180-2226` |
-| `Addressables.GetDownloadSize(key)` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `Addressables.GetDownloadSizeAsync(key)` | `Addressables.cs:1.22.3:1547` |
-| `Addressables.DownloadDependencies(key)` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `Addressables.DownloadDependenciesAsync(key)` | `Addressables.cs:1.22.3:1608` |
-| `Addressables.InitializationOperation` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | `await Addressables.InitializeAsync()` | `Addressables.cs:1.22.3:981-982` |
-| `LoadResourceLocationsAsync(IList<object> keys, ...)` | Present in 1.22.3, **removed** in 2.9.1 | `LoadResourceLocationsAsync(IEnumerable keys, ...)` | `Addressables.cs:2.9.1:1148` |
-| `GetDownloadSizeAsync(IList<object> keys)` | Present in 1.22.3, **removed** in 2.9.1 | `GetDownloadSizeAsync(IEnumerable keys)` | `Addressables.cs:2.9.1:1566` |
-| `DownloadDependenciesAsync(IList<object> keys, mode, ...)` | Present in 1.22.3, **removed** in 2.9.1 | `DownloadDependenciesAsync(IEnumerable keys, mode, ...)` | `Addressables.cs:2.9.1:1636` |
-| `LegacyResourcesLocator` / `LegacyResourcesProvider` | Present in 1.22.3, **removed** in 2.9.1 | Use Addressables groups for all assets | `Runtime/ResourceLocators/LegacyResourcesLocator.cs:1.22.3` |
-| `ResourceManager.RegisterDiagnosticCallback(...)` | `[Obsolete]` in 1.22.3, **removed** in 2.9.1 | Addressables Profiler window | `ResourceManager.cs:1.22.3:353` |
-| `DiagnosticEvent` / `DiagnosticEventCollector` | Present in 1.22.3, **removed** in 2.9.1 | Addressables Profiler / custom IProfilerEmitter | `Runtime/ResourceManager/Diagnostics/:1.22.3` |
-
-When in doubt, read the cited source — not your memory.
+When in doubt, read the cited sub-doc or installed package source — not memory.

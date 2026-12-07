@@ -1,6 +1,6 @@
 # CodeGenKit & UIKit
 
-Sub-doc of [qframework-design](./MODULE.md). Covers code generation (ViewController + Bind) and the UI panel/element workflow built on top of it.
+Sub-doc of [qframework-design](MODULE.md). Covers code generation (ViewController + Bind) and the UI panel/element workflow built on top of it.
 
 ## CodeGenKit: two-phase generation
 
@@ -167,4 +167,4 @@ By default, `UIKit.Config.PanelLoaderPool` is set to use ResKit by `UIKitWithRes
 
 ## See also
 
-- For BindableList / BindableDictionary binding queries, see [BINDABLE_QUERY.md](./BINDABLE_QUERY.md).
+- For BindableList / BindableDictionary binding queries, see [BINDABLE_QUERY.md](BINDABLE_QUERY.md).

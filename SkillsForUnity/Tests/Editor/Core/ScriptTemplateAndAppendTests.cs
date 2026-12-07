@@ -9,8 +9,8 @@ using NUnit.Framework;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// script_create's template rule (known names ignore case and spaces, a bare unknown name is rejected before
-    /// anything is written, text containing code stays a literal template) and script_append's placement plan, as
+    /// script:create's template rule (known names ignore case and spaces, a bare unknown name is rejected before
+    /// anything is written, text containing code stays a literal template) and script:append's placement plan, as
     /// pure functions; nothing here imports a script, so no domain reload is triggered.
     /// </summary>
     [TestFixture]
@@ -31,7 +31,7 @@ namespace UnitySkills.Tests.Core
             try { Directory.Delete(_tempRoot, true); } catch { }
         }
 
-        // ---------- script_create: template ----------
+        // ---------- script:create: template ----------
 
         [TestCase("monobehaviour", ": MonoBehaviour")]
         [TestCase(" Editor ", ": Editor")]
@@ -93,7 +93,7 @@ namespace UnitySkills.Tests.Core
         {
             const string folder = "Assets/__RB_NoSuchFolder__";
 
-            var json = ToJson(ScriptSkills.ScriptCreate("RB_Probe", folder: folder, template: "Monobehavior"));
+            var json = ToJson(ScriptSkills.ManageScript("create", scriptName: "RB_Probe", folder: folder, template: "Monobehavior"));
 
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), json.ToString(Formatting.None));
             Assert.That(Directory.Exists(folder), Is.False, "A rejected template must not create the folder.");
@@ -102,8 +102,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ScriptCreateBatch_BareUnknownTemplate_KeepsTheStructuredError()
         {
-            var json = ToJson(ScriptSkills.ScriptCreateBatch(
-                "[{\"scriptName\":\"RB_BatchProbe\",\"folder\":\"Assets/__RB_NoSuchBatchFolder__\",\"template\":\"SO\"}]"));
+            var json = ToJson(ScriptSkills.ManageScript("create",
+                items: "[{\"scriptName\":\"RB_BatchProbe\",\"folder\":\"Assets/__RB_NoSuchBatchFolder__\",\"template\":\"SO\"}]"));
 
             var item = json["results"]?[0];
             Assert.That(item?["success"]?.Value<bool>(), Is.False, json.ToString(Formatting.None));
@@ -116,8 +116,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_RejectsBareUnknownTemplate_WithTheExecutionMessage()
         {
-            var dry = JObject.Parse(SkillRouter.DryRun("script_create", "{\"scriptName\":\"RB_DryProbe\",\"template\":\"Monobehavior\"}"));
-            var executed = ToJson(ScriptSkills.ScriptCreate("RB_DryProbe", template: "Monobehavior"));
+            var dry = JObject.Parse(SkillRouter.DryRun("script", "{\"action\":\"create\",\"scriptName\":\"RB_DryProbe\",\"template\":\"Monobehavior\"}"));
+            var executed = ToJson(ScriptSkills.ManageScript("create", scriptName: "RB_DryProbe", template: "Monobehavior"));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             var error = dry["validation"]?["semanticErrors"]?.FirstOrDefault(e => e["field"]?.ToString() == "template");
@@ -128,8 +128,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_WithContent_IgnoresTheTemplate()
         {
-            var dry = JObject.Parse(SkillRouter.DryRun("script_create",
-                "{\"scriptName\":\"RB_DryProbe\",\"template\":\"Monobehavior\",\"content\":\"public class RB_DryProbe {}\"}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("script",
+                "{\"action\":\"create\",\"scriptName\":\"RB_DryProbe\",\"template\":\"Monobehavior\",\"content\":\"public class RB_DryProbe {}\"}"));
 
             var semantic = dry["validation"]?["semanticErrors"] as JArray;
             Assert.That(semantic?.Any(e => e["field"]?.ToString() == "template") ?? false, Is.False, dry.ToString(Formatting.None));
@@ -138,13 +138,13 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_EditorTemplate_PredictsTheEditorFolder()
         {
-            var dry = JObject.Parse(SkillRouter.DryRun("script_create", "{\"scriptName\":\"RB_DryEditor\",\"template\":\"Editor Window\"}"));
+            var dry = JObject.Parse(SkillRouter.DryRun("script", "{\"action\":\"create\",\"scriptName\":\"RB_DryEditor\",\"template\":\"Editor Window\"}"));
 
             Assert.That(dry["changes"]?["create"]?[0]?["path"]?.ToString(), Is.EqualTo("Assets/Editor/RB_DryEditor.cs"),
-                "script_create writes an Editor/EditorWindow template to Assets/Editor when folder is the default.");
+                "script:create writes an Editor/EditorWindow template to Assets/Editor when folder is the default.");
         }
 
-        // ---------- script_append: placement ----------
+        // ---------- script:append: placement ----------
 
         [Test]
         public void PlanAppend_NoNamespace_MemberGoesBeforeClassBrace()

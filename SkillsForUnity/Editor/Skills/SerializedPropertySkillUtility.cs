@@ -475,7 +475,7 @@ namespace UnitySkills
             error = message,
             errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
             retryStrategy = SkillErrorResponse.RetryFindAndRetry,
-            relatedSkills = new[] { "gameobject", "scene_get_hierarchy" },
+            relatedSkills = new[] { "gameobject", "scene:get_hierarchy" },
             suggestedFixes = new[] { new SuggestedFix { action = "find_target", skill = "gameobject", args = new { action = "find" }, reason = "Locate the target GameObject before retrying." } }
         };
 

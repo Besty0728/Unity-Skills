@@ -8,21 +8,361 @@ using System.Linq;
 namespace UnitySkills
 {
     /// <summary>
-    /// Asset management skills: import, create, delete, find.
+    /// Consolidated Asset management skill (<c>asset</c>, v3.5.0): find, get_info, import, move, copy,
+    /// rename, delete, create_folder, refresh, labels, and dependencies.
+    /// Write actions support batching via an <c>items</c> JSON array.
     /// </summary>
     public static class AssetSkills
     {
-        [UnitySkill("asset_import", "Import an asset from external path",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Create,
-            Tags = new[] { "import", "copy", "external" },
-            Outputs = new[] { "imported" },
-            RequiredParams = new[] { "sourcePath", "destinationPath" },
+        private const int MaxListedScriptChanges = 20;
+
+        internal static Action RefreshOverrideForTests;
+
+        private static readonly string[] ValidActions =
+        {
+            "find", "get_info", "import", "move", "copy", "rename",
+            "delete", "create_folder", "refresh", "labels", "dependencies"
+        };
+
+        #region Consolidated Skill Entry Point
+
+        [UnitySkill("asset",
+            "Manage project assets via action (find, get_info, import, move, copy, rename, delete, create_folder, refresh, labels, dependencies). Write actions support batch execution via an items JSON array.",
+            Category = SkillCategory.Asset,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
+            Tags = new[] { "asset", "import", "move", "copy", "rename", "delete", "folder", "refresh", "labels", "dependencies", "find" },
+            Outputs = new[] { "count", "totalFound", "assets", "path", "name", "type", "guid", "labels", "imported", "from", "to", "original", "copy", "deleted", "message", "compileTriggered", "dependencies" },
             TracksWorkflow = true,
-            MutatesAssets = true, RiskLevel = "high")]
-        public static object AssetImport(
-            [SkillParam("Any real filesystem path, absolute or relative to the project root; unlike destinationPath it need not be inside Assets/.")]
-            string sourcePath,
-            string destinationPath)
+            MutatesAssets = true,
+            RiskLevel = "medium")]
+        [SkillAction("find",
+            "Find assets by Unity FindAssets filter, optional assetType (e.g. Texture2D, Model, Material), optional folder scope, or texture dimension range (minSize/maxSize in pixels).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "searchFilter", "assetType", "folder", "minSize", "maxSize", "limit" },
+            Outputs = new[] { "count", "totalFound", "assets" })]
+        [SkillAction("get_info",
+            "Get detailed metadata about an asset (path, name, type, guid, labels; plus dimensions/format/memory for Texture2D or clip details for AudioClip).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "assetPath" },
+            RequiredParams = new[] { "assetPath" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "path", "name", "type", "guid", "labels" })]
+        [SkillAction("import",
+            "Import one or more files from external filesystem paths into Assets/ (supports items batch of {sourcePath, destinationPath}).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "high",
+            Params = new[] { "sourcePath", "destinationPath", "items" },
+            RequiredParams = new[] { "sourcePath", "destinationPath" },
+            Outputs = new[] { "imported" })]
+        [SkillAction("move",
+            "Move or rename one or more assets (supports items batch of {sourcePath, destinationPath}).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "sourcePath", "destinationPath", "items" },
+            RequiredParams = new[] { "sourcePath", "destinationPath" },
+            Outputs = new[] { "from", "to" })]
+        [SkillAction("copy",
+            "Duplicate or copy an asset to a unique sibling path (or explicit destinationPath). Supports items batch of {assetPath, destinationPath?}.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "assetPath", "destinationPath", "items" },
+            RequiredParams = new[] { "assetPath" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "original", "copy" })]
+        [SkillAction("rename",
+            "Rename an asset in place within its folder (preserves file extension when omitted). Supports items batch of {assetPath, newName}.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "assetPath", "newName", "items" },
+            RequiredParams = new[] { "assetPath", "newName" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "from", "to", "newName" })]
+        [SkillAction("delete",
+            "Delete one or more assets to trash with workflow rollback snapshot (NeverInSemi; supports items batch of {assetPath} or {path}).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "high",
+            Params = new[] { "assetPath", "path", "items" },
+            Outputs = new[] { "deleted" })]
+        [SkillAction("create_folder",
+            "Create one or more folders under Assets/ (parent must exist; supports items batch of {folderPath}).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "folderPath", "items" },
+            RequiredParams = new[] { "folderPath" },
+            Outputs = new[] { "path", "guid" })]
+        [SkillAction("refresh",
+            "Refresh the Asset Database (no parameters) so Unity imports files changed outside the Editor. When script compilation starts, returns compileTriggered:true with jobId and waitUrl (/jobs/<jobId>?wait=90).",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "message", "compileTriggered", "jobId", "waitUrl" })]
+        [SkillAction("labels",
+            "Read or set Unity asset labels. Omit labels to read current labels; pass comma-separated labels (or empty string to clear) to update. Supports items batch of {assetPath, labels}.",
+            Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "assetPath", "labels", "items" },
+            RequiredParams = new[] { "assetPath" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "labels" })]
+        [SkillAction("dependencies",
+            "List asset dependencies via AssetDatabase.GetDependencies (recursive by default).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "assetPath", "recursive", "limit" },
+            RequiredParams = new[] { "assetPath" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "totalCount", "count", "dependencies" })]
+        public static object ManageAsset(
+            [SkillParam("Action to perform: find, get_info, import, move, copy, rename, delete, create_folder, refresh, labels, or dependencies.")]
+            string action,
+            [SkillParam("Project asset path under Assets/ (e.g. Assets/Materials/Red.mat).")]
+            string assetPath = null,
+            [SkillParam("Alias for assetPath on delete.")]
+            string path = null,
+            [SkillParam("Source filesystem path (import: any real path, absolute or project-relative) or project asset path (move).")]
+            string sourcePath = null,
+            [SkillParam("Destination project path under Assets/ (import, move, optional copy target).")]
+            string destinationPath = null,
+            [SkillParam("New asset name without directory separators for rename.")]
+            string newName = null,
+            [SkillParam("Project folder path starting with Assets/ (forward slashes), e.g. Assets/Art/Models. Parent must already exist.")]
+            string folderPath = null,
+            [SkillParam("Unity FindAssets syntax: name substrings and/or 't:Type' (e.g. t:Material), 'l:Label'; spaces act as AND.")]
+            string searchFilter = "",
+            [SkillParam("Optional Unity type filter for find (e.g. Texture2D, Model, Material, AudioClip, Prefab).")]
+            string assetType = null,
+            [SkillParam("Optional folder scope under Assets/ for find.")]
+            string folder = null,
+            [SkillParam("Minimum texture max-dimension in pixels for find (implies Texture2D filtering when no assetType/searchFilter is set).")]
+            int? minSize = null,
+            [SkillParam("Maximum texture max-dimension in pixels for find (implies Texture2D filtering when no assetType/searchFilter is set).")]
+            int? maxSize = null,
+            [SkillParam("Comma-separated asset labels to write on action='labels' (omit to read; empty string clears all labels).")]
+            string labels = null,
+            [SkillParam("Include transitive dependencies on action='dependencies' (default true).")]
+            bool recursive = true,
+            [SkillParam("Maximum number of results returned (default 50 for find; default 200 for dependencies).")]
+            int? limit = null,
+            [SkillParam("JSON array of per-item objects for batch execution on import, move, copy, rename, delete, create_folder, and labels.")]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr) return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "find":
+                    return FindAssets(searchFilter, assetType, folder, minSize, maxSize, limit ?? 50);
+                case "get_info":
+                    return GetAssetInfo(assetPath);
+                case "import":
+                    return !string.IsNullOrEmpty(items)
+                        ? ImportBatch(items)
+                        : ImportSingle(sourcePath, destinationPath);
+                case "move":
+                    return !string.IsNullOrEmpty(items)
+                        ? MoveBatch(items)
+                        : MoveSingle(sourcePath, destinationPath);
+                case "copy":
+                    return !string.IsNullOrEmpty(items)
+                        ? CopyBatch(items)
+                        : CopySingle(assetPath, destinationPath);
+                case "rename":
+                    return !string.IsNullOrEmpty(items)
+                        ? RenameBatch(items)
+                        : RenameSingle(assetPath, newName);
+                case "delete":
+                    return !string.IsNullOrEmpty(items)
+                        ? DeleteBatch(items)
+                        : DeleteSingle(assetPath ?? path);
+                case "create_folder":
+                    return !string.IsNullOrEmpty(items)
+                        ? CreateFolderBatch(items)
+                        : CreateFolderSingle(folderPath);
+                case "refresh":
+                    return RefreshDatabase();
+                case "labels":
+                    return !string.IsNullOrEmpty(items)
+                        ? LabelsBatch(items)
+                        : LabelsSingle(assetPath, labels);
+                case "dependencies":
+                    return GetDependencies(assetPath, recursive, limit ?? 200);
+                default:
+                    return new
+                    {
+                        error = $"Unknown asset action '{action}'. Valid actions: {string.Join(", ", ValidActions)}.",
+                        errorCode = SkillParamUtil.SemanticInvalidCode,
+                        retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                        parameter = "action",
+                        validValues = ValidActions
+                    };
+            }
+        }
+
+        #endregion
+
+        #region Action: find & get_info & dependencies
+
+        private static object FindAssets(string searchFilter, string assetType, string folder, int? minSize, int? maxSize, int limit)
+        {
+            if (limit < 1)
+                return new { error = "limit must be positive", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "limit" };
+
+            string[] searchFolders = null;
+            if (!string.IsNullOrEmpty(folder))
+            {
+                if (Validate.SafePath(folder, "folder") is object folderErr) return folderErr;
+                var normalizedFolder = folder.Replace('\\', '/').TrimEnd('/');
+                if (!AssetDatabase.IsValidFolder(normalizedFolder))
+                    return new { error = $"Folder not found: {normalizedFolder}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+                searchFolders = new[] { normalizedFolder };
+            }
+
+            bool sizeFilterActive = minSize.HasValue || maxSize.HasValue;
+            var filterParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(assetType))
+            {
+                var trimmedType = assetType.Trim();
+                filterParts.Add(trimmedType.StartsWith("t:", StringComparison.OrdinalIgnoreCase) ? trimmedType : "t:" + trimmedType);
+            }
+            else if (sizeFilterActive && (string.IsNullOrWhiteSpace(searchFilter) || searchFilter.IndexOf("t:", StringComparison.OrdinalIgnoreCase) < 0))
+            {
+                filterParts.Add("t:Texture2D");
+            }
+            if (!string.IsNullOrWhiteSpace(searchFilter))
+                filterParts.Add(searchFilter.Trim());
+
+            var effectiveFilter = string.Join(" ", filterParts);
+            var guids = searchFolders != null
+                ? AssetDatabase.FindAssets(effectiveFilter, searchFolders)
+                : AssetDatabase.FindAssets(effectiveFilter);
+
+            var results = new List<object>();
+            int totalMatched = 0;
+            int minDim = minSize ?? 0;
+            int maxDim = maxSize ?? int.MaxValue;
+
+            foreach (var guid in guids)
+            {
+                var assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                if (sizeFilterActive)
+                {
+                    var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+                    if (tex == null) continue;
+                    int dim = Mathf.Max(tex.width, tex.height);
+                    if (dim < minDim || dim > maxDim) continue;
+                    totalMatched++;
+                    if (results.Count < limit)
+                        results.Add(new { path = assetPath, name = tex.name, type = nameof(Texture2D), width = tex.width, height = tex.height });
+                }
+                else
+                {
+                    totalMatched++;
+                    if (results.Count >= limit) continue;
+                    var asset = AssetDatabase.LoadMainAssetAtPath(assetPath);
+                    if (asset is Texture2D tex)
+                    {
+                        results.Add(new { path = assetPath, name = tex.name, type = nameof(Texture2D), width = tex.width, height = tex.height });
+                    }
+                    else
+                    {
+                        results.Add(new
+                        {
+                            path = assetPath,
+                            name = asset != null ? asset.name : Path.GetFileNameWithoutExtension(assetPath),
+                            type = asset?.GetType().Name
+                        });
+                    }
+                }
+            }
+
+            return new
+            {
+                success = true,
+                count = results.Count,
+                totalFound = totalMatched,
+                truncated = totalMatched > results.Count,
+                assets = results
+            };
+        }
+
+        private static object GetAssetInfo(string assetPath)
+        {
+            if (Validate.Required(assetPath, "assetPath") is object reqErr) return reqErr;
+
+            var asset = AssetDatabase.LoadMainAssetAtPath(assetPath);
+            if (asset == null)
+                return new { error = $"Asset not found: {assetPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+            var result = new Dictionary<string, object>
+            {
+                ["success"] = true,
+                ["path"] = assetPath,
+                ["name"] = asset.name,
+                ["type"] = asset.GetType().Name,
+                ["guid"] = AssetDatabase.AssetPathToGUID(assetPath),
+                ["labels"] = AssetDatabase.GetLabels(asset)
+            };
+
+            if (asset is Texture2D tex)
+            {
+                long memSize = UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(tex);
+                result["width"] = tex.width;
+                result["height"] = tex.height;
+                result["format"] = tex.format.ToString();
+                result["mipmapCount"] = tex.mipmapCount;
+                result["isReadable"] = tex.isReadable;
+                result["filterMode"] = tex.filterMode.ToString();
+                result["wrapMode"] = tex.wrapMode.ToString();
+                result["memorySizeKB"] = memSize / 1024f;
+            }
+            else if (asset is AudioClip clip)
+            {
+                result["length"] = clip.length;
+                result["channels"] = clip.channels;
+                result["frequency"] = clip.frequency;
+                result["samples"] = clip.samples;
+                result["loadType"] = clip.loadType.ToString();
+                result["ambisonic"] = clip.ambisonic;
+            }
+
+            return result;
+        }
+
+        private static object GetDependencies(string assetPath, bool recursive, int limit)
+        {
+            if (Validate.Required(assetPath, "assetPath") is object reqErr) return reqErr;
+            if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
+            if (limit < 1)
+                return new { error = "limit must be positive", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "limit" };
+            if (!SkillsCommon.PathExists(assetPath))
+                return new { error = $"Asset not found: {assetPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+            var allDeps = AssetDatabase.GetDependencies(assetPath, recursive)
+                .Where(d => !string.Equals(d, assetPath, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            var slice = allDeps.Take(limit).Select(dep =>
+            {
+                var mainType = AssetDatabase.GetMainAssetTypeAtPath(dep);
+                return new { path = dep, type = mainType != null ? mainType.Name : null };
+            }).ToArray();
+
+            return new
+            {
+                success = true,
+                assetPath,
+                recursive,
+                totalCount = allDeps.Length,
+                count = slice.Length,
+                truncated = allDeps.Length > slice.Length,
+                dependencies = slice
+            };
+        }
+
+        #endregion
+
+        #region Action: import
+
+        private static object ImportSingle(string sourcePath, string destinationPath)
         {
             if (Validate.Required(sourcePath, "sourcePath") is object sourceErr) return sourceErr;
             if (Validate.Required(destinationPath, "destinationPath") is object destErr) return destErr;
@@ -60,126 +400,22 @@ namespace UnitySkills
                 ["imported"] = destinationPath
             };
 
-            if (ServerAvailabilityHelper.AffectsScriptDomain(destinationPath))
-            {
-                ServerAvailabilityHelper.AttachTransientUnavailableNotice(
-                    result,
-                    $"Imported script-domain asset: {destinationPath}. Unity may briefly reload the script domain.",
-                    alwaysInclude: true);
-            }
-            else
-            {
-                ServerAvailabilityHelper.AttachTransientUnavailableNotice(
-                    result,
-                    $"Asset import completed: {destinationPath}. Unity may still be refreshing assets.",
-                    alwaysInclude: false);
-            }
+            AttachAssetAvailabilityNotice(result, destinationPath,
+                $"Imported script-domain asset: {destinationPath}. Unity may briefly reload the script domain.",
+                $"Asset import completed: {destinationPath}. Unity may still be refreshing assets.");
 
             return result;
         }
 
-        [UnitySkill("asset_delete", "Delete an asset",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Delete,
-            Tags = new[] { "delete", "remove", "cleanup" },
-            Outputs = new[] { "deleted" },
-            RequiresInput = new[] { "assetPath" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesAssets = true, RiskLevel = "medium")]
-        public static object AssetDelete(string assetPath)
-        {
-            if (Validate.SafePath(assetPath, "assetPath", isDelete: true) is object err) return err;
-            if (!SkillsCommon.PathExists(assetPath))
-                return new { error = $"Asset not found: {assetPath}" };
-
-            // DeleteAssetToTrash backs the file (including .meta) into the content-addressed store
-            // and records a Deleted snapshot on its own, so no explicit pre-snapshot is needed here.
-            if (!WorkflowManager.DeleteAssetToTrash(assetPath))
-                return new { error = $"Failed to delete asset: {assetPath}" };
-
-            var result = new Dictionary<string, object>
-            {
-                ["success"] = true,
-                ["deleted"] = assetPath
-            };
-
-            if (ServerAvailabilityHelper.AffectsScriptDomain(assetPath))
-            {
-                ServerAvailabilityHelper.AttachTransientUnavailableNotice(
-                    result,
-                    $"Deleted script-domain asset: {assetPath}. Unity may briefly reload the script domain.",
-                    alwaysInclude: true);
-            }
-            else
-            {
-                ServerAvailabilityHelper.AttachTransientUnavailableNotice(
-                    result,
-                    $"Asset deletion completed: {assetPath}. Unity may still be refreshing assets.",
-                    alwaysInclude: false);
-            }
-
-            return result;
-        }
-
-        [UnitySkill("asset_move", "Move or rename an asset",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Modify,
-            Tags = new[] { "move", "rename", "reorganize" },
-            Outputs = new[] { "from", "to" },
-            RequiredParams = new[] { "sourcePath", "destinationPath" },
-            RequiresInput = new[] { "assetPath" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesAssets = true, RiskLevel = "medium")]
-        public static object AssetMove(string sourcePath, string destinationPath)
-        {
-            if (Validate.SafePath(sourcePath, "sourcePath") is object err1) return err1;
-            if (Validate.SafePath(destinationPath, "destinationPath") is object err2) return err2;
-
-            // Lightweight Moved snapshot (stores just the two paths); undo moves the asset back to its original location.
-            WorkflowManager.SnapshotAssetMove(sourcePath, destinationPath);
-
-            var error = AssetDatabase.MoveAsset(sourcePath, destinationPath);
-            if (!string.IsNullOrEmpty(error))
-                return new { error };
-
-            var result = new Dictionary<string, object>
-            {
-                ["success"] = true,
-                ["from"] = sourcePath,
-                ["to"] = destinationPath
-            };
-
-            if (ServerAvailabilityHelper.AffectsScriptDomain(sourcePath) || ServerAvailabilityHelper.AffectsScriptDomain(destinationPath))
-            {
-                ServerAvailabilityHelper.AttachTransientUnavailableNotice(
-                    result,
-                    $"Moved script-domain asset: {sourcePath} -> {destinationPath}. Unity may briefly reload the script domain.",
-                    alwaysInclude: true);
-            }
-            else
-            {
-                ServerAvailabilityHelper.AttachTransientUnavailableNotice(
-                    result,
-                    $"Asset move completed: {destinationPath}. Unity may still be refreshing assets.",
-                    alwaysInclude: false);
-            }
-
-            return result;
-        }
-
-        [UnitySkill("asset_import_batch", "Import multiple assets. items: JSON array of {sourcePath, destinationPath}",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Create,
-            Tags = new[] { "import", "copy", "external", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesAssets = true,
-            RiskLevel = "high")]
-        public static object AssetImportBatch(
-            [SkillParam("JSON array of {sourcePath, destinationPath}; each copies sourcePath's file to destinationPath, as asset_import.")]
-            string items)
+        private static object ImportBatch(string items)
         {
             return BatchExecutor.Execute<BatchImportItem>(items, item =>
             {
-                if (Validate.SafePath(item.destinationPath, "destinationPath") is object dstErr)
-                    return dstErr;
+                if (Validate.Required(item.sourcePath, "sourcePath") is object srcReq) return srcReq;
+                if (Validate.Required(item.destinationPath, "destinationPath") is object dstReq) return dstReq;
+                if (Validate.SafePath(item.destinationPath, "destinationPath") is object dstErr) return dstErr;
+                if (Directory.Exists(item.sourcePath))
+                    return new { error = $"Source path must be a file, not a directory: {item.sourcePath}", target = item.sourcePath };
                 if (!File.Exists(item.sourcePath))
                     return new { error = "Source file not found", target = item.sourcePath };
 
@@ -187,7 +423,6 @@ namespace UnitySkills
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                     Directory.CreateDirectory(dir);
 
-                // Back up the existing asset before overwriting, so the old content can be restored on undo.
                 bool overwriting = File.Exists(item.destinationPath);
                 if (overwriting)
                 {
@@ -207,85 +442,68 @@ namespace UnitySkills
                 return new
                 {
                     target = item.destinationPath,
+                    imported = item.destinationPath,
                     success = true,
-                    serverAvailability = ServerAvailabilityHelper.AffectsScriptDomain(item.destinationPath)
-                        ? ServerAvailabilityHelper.CreateTransientUnavailableNotice(
-                            $"Imported script-domain asset: {item.destinationPath}. Unity may briefly reload the script domain.",
-                            alwaysInclude: true)
-                        : ServerAvailabilityHelper.CreateTransientUnavailableNotice(
-                            $"Asset import completed: {item.destinationPath}. Unity may still be refreshing assets.",
-                            alwaysInclude: false)
+                    serverAvailability = BuildAvailabilityNotice(item.destinationPath,
+                        $"Imported script-domain asset: {item.destinationPath}. Unity may briefly reload the script domain.",
+                        $"Asset import completed: {item.destinationPath}. Unity may still be refreshing assets.")
                 };
             }, item => item.destinationPath ?? item.sourcePath,
             setup: () => AssetDatabase.StartAssetEditing(),
             teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
         }
 
-        private class BatchImportItem { public string sourcePath; public string destinationPath; }
-
-        [UnitySkill("asset_delete_batch", "Delete multiple assets. items: JSON array of {path}",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Delete,
-            Tags = new[] { "delete", "remove", "cleanup", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
-            RiskLevel = "medium")]
-        public static object AssetDeleteBatch(
-            [SkillParam("JSON array of {path}; each path is deleted as in asset_delete.")]
-            string items)
+        private class BatchImportItem
         {
-            return BatchExecutor.Execute<BatchDeleteItem>(items, item =>
-            {
-                if (Validate.SafePath(item.path, "path", isDelete: true) is object pathErr)
-                    return pathErr;
-
-                // DeleteAssetToTrash backs up and snapshots Deleted on its own; no pre-snapshot needed.
-                if (!WorkflowManager.DeleteAssetToTrash(item.path))
-                    return new { error = "Delete failed", target = item.path };
-
-                return new
-                {
-                    target = item.path,
-                    success = true,
-                    serverAvailability = ServerAvailabilityHelper.AffectsScriptDomain(item.path)
-                        ? ServerAvailabilityHelper.CreateTransientUnavailableNotice(
-                            $"Deleted script-domain asset: {item.path}. Unity may briefly reload the script domain.",
-                            alwaysInclude: true)
-                        : ServerAvailabilityHelper.CreateTransientUnavailableNotice(
-                            $"Asset deletion completed: {item.path}. Unity may still be refreshing assets.",
-                            alwaysInclude: false)
-                };
-            }, item => item.path,
-            setup: () => AssetDatabase.StartAssetEditing(),
-            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
+            public string sourcePath;
+            public string destinationPath;
         }
 
-        private class BatchDeleteItem { public string path; }
+        #endregion
 
-        [UnitySkill("asset_move_batch", "Move multiple assets. items: JSON array of {sourcePath, destinationPath}",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Modify,
-            Tags = new[] { "move", "rename", "reorganize", "batch" },
-            Outputs = new[] { "from", "to" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
-            RiskLevel = "medium")]
-        public static object AssetMoveBatch(
-            [SkillParam("JSON array of {sourcePath, destinationPath}; each moves/renames as in asset_move.")]
-            string items)
+        #region Action: move, copy, rename, delete
+
+        private static object MoveSingle(string sourcePath, string destinationPath)
+        {
+            if (Validate.Required(sourcePath, "sourcePath") is object srcReq) return srcReq;
+            if (Validate.Required(destinationPath, "destinationPath") is object dstReq) return dstReq;
+            if (Validate.SafePath(sourcePath, "sourcePath") is object err1) return err1;
+            if (Validate.SafePath(destinationPath, "destinationPath") is object err2) return err2;
+
+            WorkflowManager.SnapshotAssetMove(sourcePath, destinationPath);
+
+            var error = AssetDatabase.MoveAsset(sourcePath, destinationPath);
+            if (!string.IsNullOrEmpty(error))
+                return new { error };
+
+            var result = new Dictionary<string, object>
+            {
+                ["success"] = true,
+                ["from"] = sourcePath,
+                ["to"] = destinationPath
+            };
+
+            AttachMoveAvailabilityNotice(result, sourcePath, destinationPath,
+                $"Moved script-domain asset: {sourcePath} -> {destinationPath}. Unity may briefly reload the script domain.",
+                $"Asset move completed: {destinationPath}. Unity may still be refreshing assets.");
+
+            return result;
+        }
+
+        private static object MoveBatch(string items)
         {
             return BatchExecutor.Execute<BatchMoveItem>(items, item =>
             {
-                if (Validate.SafePath(item.sourcePath, "sourcePath") is object srcErr)
-                    return srcErr;
-                if (Validate.SafePath(item.destinationPath, "destinationPath") is object dstErr)
-                    return dstErr;
+                if (Validate.Required(item.sourcePath, "sourcePath") is object srcReq) return srcReq;
+                if (Validate.Required(item.destinationPath, "destinationPath") is object dstReq) return dstReq;
+                if (Validate.SafePath(item.sourcePath, "sourcePath") is object srcErr) return srcErr;
+                if (Validate.SafePath(item.destinationPath, "destinationPath") is object dstErr) return dstErr;
 
-                // Lightweight Moved snapshot (stores just the two paths); undo moves the asset back to its original location.
                 WorkflowManager.SnapshotAssetMove(item.sourcePath, item.destinationPath);
 
                 string error = AssetDatabase.MoveAsset(item.sourcePath, item.destinationPath);
                 if (!string.IsNullOrEmpty(error))
-                    return new { error = error, target = item.sourcePath };
+                    return new { error, target = item.sourcePath };
 
                 return new
                 {
@@ -293,40 +511,42 @@ namespace UnitySkills
                     success = true,
                     from = item.sourcePath,
                     to = item.destinationPath,
-                    serverAvailability =
-                        (ServerAvailabilityHelper.AffectsScriptDomain(item.sourcePath) || ServerAvailabilityHelper.AffectsScriptDomain(item.destinationPath))
-                            ? ServerAvailabilityHelper.CreateTransientUnavailableNotice(
-                                $"Moved script-domain asset: {item.sourcePath} -> {item.destinationPath}. Unity may briefly reload the script domain.",
-                                alwaysInclude: true)
-                            : ServerAvailabilityHelper.CreateTransientUnavailableNotice(
-                                $"Asset move completed: {item.destinationPath}. Unity may still be refreshing assets.",
-                                alwaysInclude: false)
+                    serverAvailability = BuildMoveAvailabilityNotice(item.sourcePath, item.destinationPath,
+                        $"Moved script-domain asset: {item.sourcePath} -> {item.destinationPath}. Unity may briefly reload the script domain.",
+                        $"Asset move completed: {item.destinationPath}. Unity may still be refreshing assets.")
                 };
             }, item => item.sourcePath ?? item.destinationPath,
             setup: () => AssetDatabase.StartAssetEditing(),
             teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
         }
 
-        private class BatchMoveItem { public string sourcePath; public string destinationPath; }
-
-        [UnitySkill("asset_duplicate", "Duplicate an asset",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Create,
-            Tags = new[] { "duplicate", "copy", "clone" },
-            Outputs = new[] { "original", "copy" },
-            RequiresInput = new[] { "assetPath" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true)]
-        public static object AssetDuplicate(string assetPath)
+        private class BatchMoveItem
         {
+            public string sourcePath;
+            public string destinationPath;
+        }
+
+        private static object CopySingle(string assetPath, string destinationPath)
+        {
+            if (Validate.Required(assetPath, "assetPath") is object reqErr) return reqErr;
             if (Validate.SafePath(assetPath, "assetPath") is object err) return err;
 
-            var newPath = AssetDatabase.GenerateUniqueAssetPath(assetPath);
+            string newPath;
+            if (!string.IsNullOrWhiteSpace(destinationPath))
+            {
+                if (Validate.SafePath(destinationPath, "destinationPath") is object dstErr) return dstErr;
+                newPath = destinationPath.Replace('\\', '/');
+                RenderPipelineSkillsCommon.EnsureAssetFolderExists(newPath);
+            }
+            else
+            {
+                newPath = AssetDatabase.GenerateUniqueAssetPath(assetPath);
+            }
 
-            // CopyAsset's bool return value must be checked: if the source doesn't exist (or copy fails
-            // for any other reason) it just returns false; ignoring that reports success:true with an original/copy pair never written to disk.
             if (!AssetDatabase.CopyAsset(assetPath, newPath))
                 return new
                 {
-                    error = $"Failed to duplicate asset (source may not exist): {assetPath}",
+                    error = $"Failed to copy asset (source may not exist or destination exists): {assetPath}",
                     errorCode = SkillErrorCode.TargetNotFound.ToWireString()
                 };
 
@@ -340,62 +560,159 @@ namespace UnitySkills
                 ["copy"] = newPath
             };
 
-            if (ServerAvailabilityHelper.AffectsScriptDomain(assetPath) || ServerAvailabilityHelper.AffectsScriptDomain(newPath))
-            {
-                ServerAvailabilityHelper.AttachTransientUnavailableNotice(
-                    result,
-                    $"Duplicated script-domain asset: {assetPath} -> {newPath}. Unity may briefly reload the script domain.",
-                    alwaysInclude: true);
-            }
-            else
-            {
-                ServerAvailabilityHelper.AttachTransientUnavailableNotice(
-                    result,
-                    $"Asset duplication completed: {newPath}. Unity may still be refreshing assets.",
-                    alwaysInclude: false);
-            }
+            AttachMoveAvailabilityNotice(result, assetPath, newPath,
+                $"Duplicated script-domain asset: {assetPath} -> {newPath}. Unity may briefly reload the script domain.",
+                $"Asset copy completed: {newPath}. Unity may still be refreshing assets.");
 
             return result;
         }
 
-        [UnitySkill("asset_find", "Find assets by name, type, or label across the whole project. There is no folder parameter: to search inside one folder use batch_query_assets (folder).",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Query,
-            Tags = new[] { "search", "filter", "database" },
-            Outputs = new[] { "count", "totalFound", "assets" },
-            RequiresInput = new[] { "searchFilter" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object AssetFind(
-            [SkillParam("Unity FindAssets syntax: name substrings and/or 't:Type' (e.g. t:Material), 'l:Label'; combine with spaces as AND. Not a path or glob.")]
-            string searchFilter,
-            int limit = 50)
+        private static object CopyBatch(string items)
         {
-            var guids = AssetDatabase.FindAssets(searchFilter);
-            var results = guids.Take(limit).Select(guid =>
+            return BatchExecutor.Execute<BatchCopyItem>(items, item =>
             {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                var asset = AssetDatabase.LoadMainAssetAtPath(path);
-                return new
-                {
-                    path,
-                    name = asset?.name,
-                    type = asset?.GetType().Name
-                };
-            }).ToArray();
-
-            return new { count = results.Length, totalFound = guids.Length, assets = results };
+                var result = CopySingle(item.assetPath, item.destinationPath);
+                if (SkillResultHelper.TryGetError(result, out _))
+                    return result;
+                return result;
+            }, item => item.assetPath,
+            setup: () => AssetDatabase.StartAssetEditing(),
+            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
         }
 
-        [UnitySkill("asset_create_folder", "Create a new folder in Assets",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Create,
-            Tags = new[] { "folder", "directory", "organize" },
-            Outputs = new[] { "path", "guid" },
-            RequiresInput = new[] { "folderPath" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true)]
-        public static object AssetCreateFolder(
-            [SkillParam("Project path starting with Assets/ (forward slashes), e.g. Assets/Art/Models. Parent folders are not created: the parent must already exist. If it already exists the call fails with 'Folder already exists' and changes nothing; that folder is ready to use.")]
-            string folderPath)
+        private class BatchCopyItem
         {
+            public string assetPath;
+            public string destinationPath;
+        }
+
+        private static object RenameSingle(string assetPath, string newName)
+        {
+            if (Validate.Required(assetPath, "assetPath") is object pathReq) return pathReq;
+            if (Validate.Required(newName, "newName") is object nameReq) return nameReq;
+            if (Validate.SafePath(assetPath, "assetPath") is object safeErr) return safeErr;
+
+            if (newName.Contains("/") || newName.Contains("\\") || newName.Contains(".."))
+                return new
+                {
+                    error = "newName must not contain path separators",
+                    errorCode = SkillParamUtil.SemanticInvalidCode,
+                    parameter = "newName"
+                };
+
+            if (!SkillsCommon.PathExists(assetPath))
+                return new { error = $"Asset not found: {assetPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+            var normalized = assetPath.Replace('\\', '/');
+            var dir = Path.GetDirectoryName(normalized)?.Replace('\\', '/') ?? "Assets";
+            var ext = Path.GetExtension(normalized);
+            var targetFileName = string.IsNullOrEmpty(ext) || newName.EndsWith(ext, StringComparison.OrdinalIgnoreCase)
+                ? newName
+                : newName + ext;
+            var newPath = $"{dir}/{targetFileName}";
+            if (Validate.SafePath(newPath, "newName") is object newPathErr) return newPathErr;
+
+            WorkflowManager.SnapshotAssetMove(normalized, newPath);
+
+            var renameName = Path.GetFileNameWithoutExtension(targetFileName);
+            var error = AssetDatabase.RenameAsset(normalized, renameName);
+            if (!string.IsNullOrEmpty(error))
+                return new { error };
+
+            var result = new Dictionary<string, object>
+            {
+                ["success"] = true,
+                ["from"] = normalized,
+                ["to"] = newPath,
+                ["newName"] = renameName
+            };
+
+            AttachMoveAvailabilityNotice(result, normalized, newPath,
+                $"Renamed script-domain asset: {normalized} -> {newPath}. Unity may briefly reload the script domain.",
+                $"Asset rename completed: {newPath}. Unity may still be refreshing assets.");
+
+            return result;
+        }
+
+        private static object RenameBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchRenameItem>(items, item => RenameSingle(item.assetPath, item.newName),
+                item => item.assetPath,
+                setup: () => AssetDatabase.StartAssetEditing(),
+                teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
+        }
+
+        private class BatchRenameItem
+        {
+            public string assetPath;
+            public string newName;
+        }
+
+        private static object DeleteSingle(string assetPath)
+        {
+            if (Validate.Required(assetPath, "assetPath") is object reqErr) return reqErr;
+            if (Validate.SafePath(assetPath, "assetPath", isDelete: true) is object err) return err;
+            if (!SkillsCommon.PathExists(assetPath))
+                return new { error = $"Asset not found: {assetPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+            // DeleteAssetToTrash backs the file (including .meta) into the content-addressed store
+            // and records a Deleted snapshot on its own, so no explicit pre-snapshot is needed here.
+            if (!WorkflowManager.DeleteAssetToTrash(assetPath))
+                return new { error = $"Failed to delete asset: {assetPath}" };
+
+            var result = new Dictionary<string, object>
+            {
+                ["success"] = true,
+                ["deleted"] = assetPath
+            };
+
+            AttachAssetAvailabilityNotice(result, assetPath,
+                $"Deleted script-domain asset: {assetPath}. Unity may briefly reload the script domain.",
+                $"Asset deletion completed: {assetPath}. Unity may still be refreshing assets.");
+
+            return result;
+        }
+
+        private static object DeleteBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchDeleteItem>(items, item =>
+            {
+                var targetPath = item.assetPath ?? item.path;
+                if (Validate.Required(targetPath, "assetPath") is object reqErr) return reqErr;
+                if (Validate.SafePath(targetPath, "assetPath", isDelete: true) is object pathErr) return pathErr;
+                if (!SkillsCommon.PathExists(targetPath))
+                    return new { error = $"Asset not found: {targetPath}", target = targetPath, errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+                if (!WorkflowManager.DeleteAssetToTrash(targetPath))
+                    return new { error = "Delete failed", target = targetPath };
+
+                return new
+                {
+                    target = targetPath,
+                    deleted = targetPath,
+                    success = true,
+                    serverAvailability = BuildAvailabilityNotice(targetPath,
+                        $"Deleted script-domain asset: {targetPath}. Unity may briefly reload the script domain.",
+                        $"Asset deletion completed: {targetPath}. Unity may still be refreshing assets.")
+                };
+            }, item => item.assetPath ?? item.path,
+            setup: () => AssetDatabase.StartAssetEditing(),
+            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
+        }
+
+        private class BatchDeleteItem
+        {
+            public string assetPath;
+            public string path;
+        }
+
+        #endregion
+
+        #region Action: create_folder, refresh, labels
+
+        private static object CreateFolderSingle(string folderPath)
+        {
+            if (Validate.Required(folderPath, "folderPath") is object reqErr) return reqErr;
             if (Validate.SafePath(folderPath, "folderPath") is object pathErr) return pathErr;
             if (Directory.Exists(folderPath))
                 return new { error = "Folder already exists" };
@@ -404,8 +721,6 @@ namespace UnitySkills
             var name = Path.GetFileName(folderPath);
             var guid = AssetDatabase.CreateFolder(parent, name);
 
-            // AssetDatabase.CreateFolder just returns an empty guid and logs its own message on failure
-            // (e.g. parent directory missing); without this check, a never-created directory would be reported success with a workflow snapshot recorded.
             if (string.IsNullOrEmpty(guid))
                 return new { error = $"Failed to create folder '{folderPath}'. The parent folder may not exist." };
 
@@ -414,20 +729,12 @@ namespace UnitySkills
             return new { success = true, path = folderPath, guid };
         }
 
-        [UnitySkill("asset_create_folder_batch", "Create multiple folders. items: JSON array of {folderPath}",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Create,
-            Tags = new[] { "folder", "directory", "organize", "batch" },
-            Outputs = new[] { "path", "guid" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true)]
-        public static object AssetCreateFolderBatch(
-            [SkillParam("JSON array of {folderPath}; each creates one folder as in asset_create_folder.")]
-            string items)
+        private static object CreateFolderBatch(string items)
         {
             return BatchExecutor.Execute<BatchFolderItem>(items, item =>
             {
-                if (Validate.SafePath(item.folderPath, "folderPath") is object pathErr)
-                    return pathErr;
+                if (Validate.Required(item.folderPath, "folderPath") is object reqErr) return reqErr;
+                if (Validate.SafePath(item.folderPath, "folderPath") is object pathErr) return pathErr;
                 if (Directory.Exists(item.folderPath))
                     return new { error = "Folder already exists", target = item.folderPath };
 
@@ -445,17 +752,12 @@ namespace UnitySkills
             teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
         }
 
-        private class BatchFolderItem { public string folderPath; }
+        private class BatchFolderItem
+        {
+            public string folderPath;
+        }
 
-        private const int MaxListedScriptChanges = 20;
-
-        internal static Action RefreshOverrideForTests;
-
-        [UnitySkill("asset_refresh", "Refresh the Asset Database (no parameters) so Unity imports files changed outside the Editor, e.g. a .cs you wrote with your own file tools. When the refresh starts a script compilation it returns compileTriggered:true with jobId and waitUrl: GET the waitUrl (/jobs/<jobId>?wait=90) to get the compile result in one call.",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Execute,
-            Tags = new[] { "refresh", "reimport", "database" },
-            Outputs = new[] { "message", "compileTriggered", "jobId", "waitUrl" })]
-        public static object AssetRefresh()
+        internal static object RefreshDatabase()
         {
             long refreshStartedUtcTicks = DateTime.UtcNow.Ticks;
             int compilationStartsBefore = CompilationResultService.CompilationStartCount;
@@ -469,8 +771,6 @@ namespace UnitySkills
                 scriptChanges = capture.Paths;
             }
 
-            // Unity either compiles inside the refresh or queues the compilation right behind it, so any of the three
-            // signals means one is underway.
             bool compileTriggered = scriptChanges.Length > 0 ||
                                     CompilationResultService.CompilationStartCount != compilationStartsBefore ||
                                     ServerAvailabilityHelper.IsCompilationInProgress();
@@ -501,28 +801,84 @@ namespace UnitySkills
             return result;
         }
 
-        [UnitySkill("asset_get_info", "Get information about an asset",
-            Category = SkillCategory.Asset, Operation = SkillOperation.Query,
-            Tags = new[] { "info", "metadata", "inspect" },
-            Outputs = new[] { "path", "name", "type", "guid", "labels" },
-            RequiresInput = new[] { "assetPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object AssetGetInfo(string assetPath)
+        private static object LabelsSingle(string assetPath, string labels)
         {
+            if (Validate.Required(assetPath, "assetPath") is object reqErr) return reqErr;
             var asset = AssetDatabase.LoadMainAssetAtPath(assetPath);
             if (asset == null)
-                return new { error = $"Asset not found: {assetPath}" };
+                return new { error = $"Asset not found: {assetPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
 
-            return new
+            if (labels == null)
             {
-                path = assetPath,
-                name = asset.name,
-                type = asset.GetType().Name,
-                guid = AssetDatabase.AssetPathToGUID(assetPath),
-                labels = AssetDatabase.GetLabels(asset)
-            };
+                return new { success = true, assetPath, labels = AssetDatabase.GetLabels(asset) };
+            }
+
+            WorkflowManager.SnapshotObject(asset);
+            var labelArray = labels.Split(',').Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+            AssetDatabase.SetLabels(asset, labelArray);
+            return new { success = true, assetPath, labels = labelArray };
         }
+
+        private static object LabelsBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchLabelsItem>(items, item =>
+            {
+                if (Validate.Required(item.assetPath, "assetPath") is object reqErr) return reqErr;
+                var asset = AssetDatabase.LoadMainAssetAtPath(item.assetPath);
+                if (asset == null)
+                    return new { error = $"Asset not found: {item.assetPath}", target = item.assetPath };
+
+                if (item.labels == null)
+                    return new { target = item.assetPath, success = true, assetPath = item.assetPath, labels = AssetDatabase.GetLabels(asset) };
+
+                WorkflowManager.SnapshotObject(asset);
+                var labelArray = item.labels.Split(',').Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+                AssetDatabase.SetLabels(asset, labelArray);
+                return new { target = item.assetPath, success = true, assetPath = item.assetPath, labels = labelArray };
+            }, item => item.assetPath);
+        }
+
+        private class BatchLabelsItem
+        {
+            public string assetPath;
+            public string labels;
+        }
+
+        #endregion
+
+        #region Helpers
+
+        private static void AttachAssetAvailabilityNotice(Dictionary<string, object> result, string assetPath, string scriptMsg, string genericMsg)
+        {
+            if (ServerAvailabilityHelper.AffectsScriptDomain(assetPath))
+                ServerAvailabilityHelper.AttachTransientUnavailableNotice(result, scriptMsg, alwaysInclude: true);
+            else
+                ServerAvailabilityHelper.AttachTransientUnavailableNotice(result, genericMsg, alwaysInclude: false);
+        }
+
+        private static void AttachMoveAvailabilityNotice(Dictionary<string, object> result, string sourcePath, string destinationPath, string scriptMsg, string genericMsg)
+        {
+            if (ServerAvailabilityHelper.AffectsScriptDomain(sourcePath) || ServerAvailabilityHelper.AffectsScriptDomain(destinationPath))
+                ServerAvailabilityHelper.AttachTransientUnavailableNotice(result, scriptMsg, alwaysInclude: true);
+            else
+                ServerAvailabilityHelper.AttachTransientUnavailableNotice(result, genericMsg, alwaysInclude: false);
+        }
+
+        private static object BuildAvailabilityNotice(string assetPath, string scriptMsg, string genericMsg)
+        {
+            return ServerAvailabilityHelper.AffectsScriptDomain(assetPath)
+                ? ServerAvailabilityHelper.CreateTransientUnavailableNotice(scriptMsg, alwaysInclude: true)
+                : ServerAvailabilityHelper.CreateTransientUnavailableNotice(genericMsg, alwaysInclude: false);
+        }
+
+        private static object BuildMoveAvailabilityNotice(string sourcePath, string destinationPath, string scriptMsg, string genericMsg)
+        {
+            return (ServerAvailabilityHelper.AffectsScriptDomain(sourcePath) || ServerAvailabilityHelper.AffectsScriptDomain(destinationPath))
+                ? ServerAvailabilityHelper.CreateTransientUnavailableNotice(scriptMsg, alwaysInclude: true)
+                : ServerAvailabilityHelper.CreateTransientUnavailableNotice(genericMsg, alwaysInclude: false);
+        }
+
+        #endregion
     }
 }
 

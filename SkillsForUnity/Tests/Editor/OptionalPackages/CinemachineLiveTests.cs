@@ -14,12 +14,12 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class CinemachineSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "cinemachine_list_components";
+        protected override string ProbeSkill => "cinemachine:list_components";
 
         [Test]
         public void CreateVCam_IsInspectableWithDefaultPriority()
         {
-            var result = Ok(Run("cinemachine_create_vcam", new JObject { ["name"] = "R6VCam" }));
+            var result = Ok(Run("cinemachine", new JObject { ["action"] = "create", ["name"] = "R6VCam" }));
             Assert.That(result["gameObjectName"]?.ToString(), Is.EqualTo("R6VCam"), result.ToString());
 #if UNITY_6000_4_OR_NEWER
             // Unity 6000.4+ has no legacy instance ids (instanceId is always 0), so check the entityId the skill returns.
@@ -30,7 +30,7 @@ namespace UnitySkills.Tests.OptionalPackages
             Assert.That(result["instanceId"]?.Value<int>(), Is.Not.EqualTo(0), result.ToString());
 #endif
 
-            var info = Ok(Run("cinemachine_inspect_vcam", new JObject { ["vcamName"] = "R6VCam" }));
+            var info = Ok(Run("cinemachine", new JObject { ["action"] = "get_info", ["vcamName"] = "R6VCam" }));
             Assert.That(info["name"]?.ToString(), Is.EqualTo("R6VCam"), info.ToString());
             Assert.That(info["priority"]?.Value<int>(), Is.EqualTo(10), info.ToString());
             Assert.That(info["follow"]?.ToString(), Is.EqualTo("None"), info.ToString());
@@ -39,15 +39,15 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void SetLens_WritesFovAndClipPlanes_ReadBackByInspectVCam()
         {
-            Ok(Run("cinemachine_create_vcam", new JObject { ["name"] = "R6VCam" }));
+            Ok(Run("cinemachine", new JObject { ["action"] = "create", ["name"] = "R6VCam" }));
 
-            var result = Ok(Run("cinemachine_set_lens", new JObject
-            {
+            var result = Ok(Run("cinemachine", new JObject
+            { ["action"] = "set_lens",
                 ["vcamName"] = "R6VCam", ["fov"] = 55.5, ["nearClip"] = 0.3, ["farClip"] = 800,
             }));
             Assert.That(result["success"]?.Value<bool>(), Is.True, result.ToString());
 
-            var info = Ok(Run("cinemachine_inspect_vcam", new JObject { ["vcamName"] = "R6VCam" }));
+            var info = Ok(Run("cinemachine", new JObject { ["action"] = "get_info", ["vcamName"] = "R6VCam" }));
             var lens = info["lens"];
             Assert.That(lens?["FieldOfView"]?.Value<float>(), Is.EqualTo(55.5f).Within(1e-3f), info.ToString());
             Assert.That(lens?["NearClipPlane"]?.Value<float>(), Is.EqualTo(0.3f).Within(1e-3f), info.ToString());
@@ -57,7 +57,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void ListComponents_ReturnsCinemachineComponentNames()
         {
-            var result = Ok(Run("cinemachine_list_components", new JObject()));
+            var result = Ok(Run("cinemachine", new JObject { ["action"] = "list_components" }));
             Assert.That(result["count"]?.Value<int>(), Is.GreaterThan(0), result.ToString());
             Assert.That(result.ToString(), Does.Contain("Cinemachine"), result.ToString());
         }
@@ -67,18 +67,18 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             var brain = CreateMainCameraWithBrain();
 
-            Ok(Run("cinemachine_set_blend", new JObject { ["style"] = "HardIn", ["time"] = 1.25 }));
+            Ok(Run("cinemachine_rig", new JObject { ["action"] = "blend", ["style"] = "HardIn", ["time"] = 1.25 }));
             var beforeStyle = DefaultBlendStyle(brain);
             var beforeTime = DefaultBlendTime(brain);
             Assert.That(beforeStyle, Is.EqualTo("HardIn"));
 
-            AssertSemanticInvalid(Run("cinemachine_set_blend", new JObject { ["style"] = "Smoothe", ["time"] = 9 }), "style");
+            AssertSemanticInvalid(Run("cinemachine_rig", new JObject { ["action"] = "blend", ["style"] = "Smoothe", ["time"] = 9 }), "style");
 
             Assert.That(DefaultBlendStyle(brain), Is.EqualTo(beforeStyle),
                 "A rejected style must not silently reset the brain's default blend (previously became Cut).");
             Assert.That(DefaultBlendTime(brain), Is.EqualTo(beforeTime).Within(1e-5f));
 
-            var applied = Ok(Run("cinemachine_set_blend", new JObject { ["style"] = "EaseInOut", ["time"] = 3.5 }));
+            var applied = Ok(Run("cinemachine_rig", new JObject { ["action"] = "blend", ["style"] = "EaseInOut", ["time"] = 3.5 }));
             Assert.That(applied["message"]?.ToString(), Does.Contain("EaseInOut"), applied.ToString());
             Assert.That(DefaultBlendStyle(brain), Is.EqualTo("EaseInOut"));
             Assert.That(DefaultBlendTime(brain), Is.EqualTo(3.5f).Within(1e-5f));
@@ -89,10 +89,10 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             var brain = CreateMainCameraWithBrain();
 
-            var baseline = Ok(Run("cinemachine_set_brain", new JObject { ["updateMethod"] = "FixedUpdate" }));
+            var baseline = Ok(Run("cinemachine_rig", new JObject { ["action"] = "configure_brain", ["updateMethod"] = "FixedUpdate" }));
             Assert.That(baseline["settings"]?["updateMethod"]?.ToString(), Is.EqualTo("FixedUpdate"), baseline.ToString());
 
-            AssertSemanticInvalid(Run("cinemachine_set_brain", new JObject { ["updateMethod"] = "Blah" }), "updateMethod");
+            AssertSemanticInvalid(Run("cinemachine_rig", new JObject { ["action"] = "configure_brain", ["updateMethod"] = "Blah" }), "updateMethod");
 
             Assert.That(MemberEither(brain, "UpdateMethod", "m_UpdateMethod").ToString(), Is.EqualTo("FixedUpdate"));
         }
@@ -102,12 +102,12 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             var brain = CreateMainCameraWithBrain();
 
-            Ok(Run("cinemachine_set_brain", new JObject { ["defaultBlendStyle"] = "HardOut", ["defaultBlendTime"] = 1.75 }));
+            Ok(Run("cinemachine_rig", new JObject { ["action"] = "configure_brain", ["defaultBlendStyle"] = "HardOut", ["defaultBlendTime"] = 1.75 }));
             var beforeStyle = DefaultBlendStyle(brain);
             var beforeTime = DefaultBlendTime(brain);
             Assert.That(beforeStyle, Is.EqualTo("HardOut"));
 
-            AssertSemanticInvalid(Run("cinemachine_set_brain", new JObject { ["defaultBlendStyle"] = "Smoothe" }), "defaultBlendStyle");
+            AssertSemanticInvalid(Run("cinemachine_rig", new JObject { ["action"] = "configure_brain", ["defaultBlendStyle"] = "Smoothe" }), "defaultBlendStyle");
 
             Assert.That(DefaultBlendStyle(brain), Is.EqualTo(beforeStyle));
             Assert.That(DefaultBlendTime(brain), Is.EqualTo(beforeTime).Within(1e-5f));
@@ -119,8 +119,8 @@ namespace UnitySkills.Tests.OptionalPackages
             CreatePlain("R6FollowTarget");
             CreatePlain("R6LookAtTarget");
 
-            var result = Ok(Run("cinemachine_create_freelook", new JObject
-            {
+            var result = Ok(Run("cinemachine_rig", new JObject
+            { ["action"] = "freelook",
                 ["name"] = "R6FreeLook", ["followName"] = "R6FollowTarget", ["lookAtName"] = "R6LookAtTarget",
             }));
             Assert.That(result["gameObjectName"]?.ToString(), Is.EqualTo("R6FreeLook"), result.ToString());
@@ -133,7 +133,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void CreateFreeLook_UnresolvedFollowName_CreatesNothing()
         {
-            AssertError(Run("cinemachine_create_freelook", new JObject { ["name"] = "R6FreeLook", ["followName"] = "R6NoSuchTarget" }));
+            AssertError(Run("cinemachine_rig", new JObject { ["action"] = "freelook", ["name"] = "R6FreeLook", ["followName"] = "R6NoSuchTarget" }));
 
             AssertNoGameObject("R6FreeLook");
         }
@@ -143,8 +143,8 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             CreatePlain("R6PlainTarget");
 
-            AssertSemanticInvalid(Run("cinemachine_create_state_driven_camera", new JObject
-            {
+            AssertSemanticInvalid(Run("cinemachine_rig", new JObject
+            { ["action"] = "state_driven",
                 ["name"] = "R6StateDriven", ["targetAnimatorName"] = "R6PlainTarget",
             }), "targetAnimatorName");
 
@@ -154,13 +154,13 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void ConfigureCameraManager_ClearShotWithAnimatorName_RejectsWithoutWritingBlend()
         {
-            Ok(Run("cinemachine_create_clear_shot", new JObject { ["name"] = "R6ClearShot" }));
+            Ok(Run("cinemachine_rig", new JObject { ["action"] = "clearshot", ["name"] = "R6ClearShot" }));
             var clearShot = ComponentNamed(Find("R6ClearShot"), "CinemachineClearShot");
             var beforeStyle = DefaultBlendStyle(clearShot);
             var beforeTime = DefaultBlendTime(clearShot);
 
-            AssertSemanticInvalid(Run("cinemachine_configure_camera_manager", new JObject
-            {
+            AssertSemanticInvalid(Run("cinemachine_rig", new JObject
+            { ["action"] = "configure_manager",
                 ["cameraName"] = "R6ClearShot",
                 ["animatorName"] = "R6DoesNotExist", // StateDriven-only parameter; a ClearShot must reject it structurally.
                 ["defaultBlendStyle"] = "Linear",
@@ -170,8 +170,8 @@ namespace UnitySkills.Tests.OptionalPackages
             Assert.That(DefaultBlendStyle(clearShot), Is.EqualTo(beforeStyle), "A rejected call must not write the blend either.");
             Assert.That(DefaultBlendTime(clearShot), Is.EqualTo(beforeTime).Within(1e-5f));
 
-            var applied = Ok(Run("cinemachine_configure_camera_manager", new JObject
-            {
+            var applied = Ok(Run("cinemachine_rig", new JObject
+            { ["action"] = "configure_manager",
                 ["cameraName"] = "R6ClearShot", ["defaultBlendStyle"] = "Linear", ["defaultBlendTime"] = 9.5,
             }));
             Assert.That(applied["message"]?.ToString(), Does.Contain("Linear"), applied.ToString());
@@ -182,35 +182,35 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void ConfigureBody_OnlyUnusableParameter_IsAnError()
         {
-            Ok(Run("cinemachine_create_vcam", new JObject { ["name"] = "R6VCam" }));
-            Ok(Run("cinemachine_set_component", new JObject { ["vcamName"] = "R6VCam", ["stage"] = "Body", ["componentType"] = "HardLockToTarget" }));
+            Ok(Run("cinemachine", new JObject { ["action"] = "create", ["name"] = "R6VCam" }));
+            Ok(Run("cinemachine", new JObject { ["action"] = "set_component", ["vcamName"] = "R6VCam", ["stage"] = "Body", ["componentType"] = "HardLockToTarget" }));
 
             // "radius" only applies to OrbitalFollow/OrbitalTransposer bodies; HardLockToTarget matches no
             // branch in cinemachine_configure_body, so it has nothing to apply the parameter to.
-            AssertError(Run("cinemachine_configure_body", new JObject { ["vcamName"] = "R6VCam", ["radius"] = 5f }));
+            AssertError(Run("cinemachine", new JObject { ["action"] = "body", ["vcamName"] = "R6VCam", ["radius"] = 5f }));
         }
 
         [Test]
         public void ConfigureExtension_WrongExtensionName_IsRejectedInsteadOfFallingBackToFirst()
         {
-            Ok(Run("cinemachine_create_vcam", new JObject { ["name"] = "R6VCam" }));
-            Ok(Run("cinemachine_add_extension", new JObject { ["vcamName"] = "R6VCam", ["extensionName"] = "FollowZoom" }));
+            Ok(Run("cinemachine", new JObject { ["action"] = "create", ["name"] = "R6VCam" }));
+            Ok(Run("cinemachine_rig", new JObject { ["action"] = "add_extension", ["vcamName"] = "R6VCam", ["extensionName"] = "FollowZoom" }));
 
             var zoom = ComponentNamed(Find("R6VCam"), "CinemachineFollowZoom");
             Assert.That(zoom, Is.Not.Null);
             var beforeDamping = (float)MemberEither(zoom, "Damping", "m_Damping");
 
             // "Deoccluder" is a real, different extension type that this vcam does not have attached.
-            AssertSemanticInvalid(Run("cinemachine_configure_extension", new JObject
-            {
+            AssertSemanticInvalid(Run("cinemachine_rig", new JObject
+            { ["action"] = "configure_extension",
                 ["vcamName"] = "R6VCam", ["extensionName"] = "Deoccluder", ["damping"] = 4.5,
             }), "extensionName");
 
             Assert.That((float)MemberEither(zoom, "Damping", "m_Damping"), Is.EqualTo(beforeDamping).Within(1e-5f),
                 "A rejected extensionName must not fall back to configuring the vcam's only extension.");
 
-            var applied = Ok(Run("cinemachine_configure_extension", new JObject
-            {
+            var applied = Ok(Run("cinemachine_rig", new JObject
+            { ["action"] = "configure_extension",
                 ["vcamName"] = "R6VCam", ["extensionName"] = "FollowZoom", ["width"] = 3.5, ["damping"] = 2.5,
             }));
             Assert.That(applied["warnings"]?.Type, Is.EqualTo(JTokenType.Array), applied.ToString());
@@ -271,17 +271,17 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void SetVCamProperty_LensShortcut_EntityId_ReachesTheSecondOfTwoSameNameVCams()
         {
-            var first = Ok(Run("cinemachine_create_vcam", new JObject { ["name"] = "R6Twin" }))["entityId"]?.ToString();
-            var second = Ok(Run("cinemachine_create_vcam", new JObject { ["name"] = "R6Twin" }))["entityId"]?.ToString();
-            var firstFov = Ok(Run("cinemachine_inspect_vcam", new JObject { ["entityId"] = first }))["lens"]?["FieldOfView"]?.Value<float>();
+            var first = Ok(Run("cinemachine", new JObject { ["action"] = "create", ["name"] = "R6Twin" }))["entityId"]?.ToString();
+            var second = Ok(Run("cinemachine", new JObject { ["action"] = "create", ["name"] = "R6Twin" }))["entityId"]?.ToString();
+            var firstFov = Ok(Run("cinemachine", new JObject { ["action"] = "get_info", ["entityId"] = first }))["lens"]?["FieldOfView"]?.Value<float>();
             Assert.That(firstFov, Is.Not.EqualTo(33.5f).Within(1e-3f));
 
             // fov without propertyName is routed to cinemachine_set_lens, which has to receive the entityId as well.
-            Ok(Run("cinemachine_set_vcam_property", new JObject { ["entityId"] = second, ["fov"] = 33.5 }));
+            Ok(Run("cinemachine", new JObject { ["action"] = "configure", ["entityId"] = second, ["fov"] = 33.5 }));
 
-            var secondInfo = Ok(Run("cinemachine_inspect_vcam", new JObject { ["entityId"] = second }));
+            var secondInfo = Ok(Run("cinemachine", new JObject { ["action"] = "get_info", ["entityId"] = second }));
             Assert.That(secondInfo["lens"]?["FieldOfView"]?.Value<float>(), Is.EqualTo(33.5f).Within(1e-3f), secondInfo.ToString());
-            var firstInfo = Ok(Run("cinemachine_inspect_vcam", new JObject { ["entityId"] = first }));
+            var firstInfo = Ok(Run("cinemachine", new JObject { ["action"] = "get_info", ["entityId"] = first }));
             Assert.That(firstInfo["lens"]?["FieldOfView"]?.Value<float>(), Is.EqualTo(firstFov).Within(1e-3f), firstInfo.ToString());
         }
 

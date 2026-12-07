@@ -6,7 +6,7 @@ type: reference
 
 # DOTween Lifetime & Ownership
 
-Sub-doc of [dotween-design](./MODULE.md). This is where most DOTween bugs live: tweens running on destroyed targets, tween pool exhaustion, tweens surviving scene load.
+Sub-doc of [dotween-design](MODULE.md). This is where most DOTween bugs live: tweens running on destroyed targets, tween pool exhaustion, tweens surviving scene load.
 
 ## `SetTarget` — grouping by owner
 
@@ -233,4 +233,4 @@ Shrinks the pool back to capacity, discarding pooled-but-unused tweens. Useful f
 - [ ] Safe Mode stays ON in release; deliberately OFF for bug hunts.
 - [ ] Test Runner tests call `DOTween.Clear(true)` in `[TearDown]`.
 
-See [PITFALLS.md](./PITFALLS.md) for lifetime bugs (dangling tweens on pooled GameObjects, Safe Mode hiding NREs, pool exhaustion).
+See [PITFALLS.md](PITFALLS.md) for lifetime bugs (dangling tweens on pooled GameObjects, Safe Mode hiding NREs, pool exhaustion).

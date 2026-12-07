@@ -18,6 +18,32 @@ namespace UnitySkills.Tests.Core
     /// their test seams, never a real preference. Every test starts in Bypass mode
     /// on an empty scene with the full surface profile, so the only gate in play is the one under test.
     /// </summary>
+    internal static class SkillActionTestCall
+    {
+        internal static string Execute(string key, string json)
+        {
+            var request = Parse(key, json);
+            return SkillRouter.Execute(request.name, request.body);
+        }
+
+        internal static string DryRun(string key, string json)
+        {
+            var request = Parse(key, json);
+            return SkillRouter.DryRun(request.name, request.body);
+        }
+
+        private static (string name, string body) Parse(string key, string json)
+        {
+            int split = key.IndexOf(':');
+            if (split < 0)
+                return (key, json);
+
+            var args = SkillsCommon.ParseObjectKeepingStrings(json);
+            args["action"] = key.Substring(split + 1);
+            return (key.Substring(0, split), args.ToString(Formatting.None));
+        }
+    }
+
     internal sealed class DryRunPolicyTestHarness
     {
         private static readonly string[] StringPrefKeys =
@@ -174,7 +200,7 @@ namespace UnitySkills.Tests.Core
             DryRunPolicyTestHarness.Spawn("OffProbe");
             var calls = new (string Skill, string Body)[]
             {
-                ("scene_get_info", "{}"),
+                ("scene", "{\"action\":\"get_info\"}"),
                 ("gameobject", "{\"action\":\"find\",\"name\":\"NoSuchObjectForDryRunTests\"}"),
                 ("gameobject", "{\"action\":\"create\",\"bogus\":1}"),
                 ("gameobject", "{\"action\":\"delete\",\"name\":\"NoSuchObjectForDryRunTests\"}"),
@@ -201,11 +227,12 @@ namespace UnitySkills.Tests.Core
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.AllWrites;
 
-            var (_, read) = DryRunPolicyTestHarness.Send("POST", "/skill/scene_get_info", "", "{}");
-            Assert.That(read, Is.EqualTo(SkillRouter.Execute("scene_get_info", "{}")), "read-only skills are never gated");
+            var (_, read) = DryRunPolicyTestHarness.Send("POST", "/skill/scene", "", "{\"action\":\"get_info\"}");
+            Assert.That(read, Is.EqualTo(SkillRouter.Execute("scene", "{\"action\":\"get_info\"}")), "read-only skills are never gated");
+            Assert.That(JObject.Parse(read)["status"]?.ToString(), Is.EqualTo("success"), read);
 
-            var (_, readPreview) = DryRunPolicyTestHarness.Send("POST", "/skill/scene_get_info", "?mode=dryRun", "{}");
-            Assert.That(readPreview, Is.EqualTo(SkillRouter.DryRun("scene_get_info", "{}")));
+            var (_, readPreview) = DryRunPolicyTestHarness.Send("POST", "/skill/scene", "?mode=dryRun", "{\"action\":\"get_info\"}");
+            Assert.That(readPreview, Is.EqualTo(SkillRouter.DryRun("scene", "{\"action\":\"get_info\"}")));
 
             // An invalid preview never carries a token: a call that fails validation can not run anyway.
             var (_, invalidPreview) = DryRunPolicyTestHarness.Send("POST", "/skill/gameobject", "?mode=dryRun", "{\"action\":\"create\"}");
@@ -251,7 +278,7 @@ namespace UnitySkills.Tests.Core
         {
             DryRunPolicyService.OverrideForTests = DryRunPolicy.HighRisk;
 
-            Assert.That(DryRunPolicyTestHarness.Post("/skill/scene_get_info", "", "{}")["status"]?.ToString(), Is.EqualTo("success"));
+            Assert.That(DryRunPolicyTestHarness.Post("/skill/scene", "", "{\"action\":\"get_info\"}")["status"]?.ToString(), Is.EqualTo("success"));
             var created = DryRunPolicyTestHarness.Post("/skill/gameobject", "", Body("PlainWrite"));
             Assert.That(created["status"]?.ToString(), Is.EqualTo("success"), created.ToString(Formatting.None));
             Assert.That(DryRunPolicyTestHarness.Exists("PlainWrite"), Is.True);
@@ -520,7 +547,7 @@ namespace UnitySkills.Tests.Core
             var status = JObject.Parse(statusJson);
             Assert.That(status["dryRunPolicy"]?.ToString(), Is.EqualTo("allWrites"), statusJson);
 
-            var diagnose = JObject.Parse(SkillRouter.Execute("unity_diagnose", "{\"includeRecentJobs\":false}"));
+            var diagnose = JObject.Parse(SkillRouter.Execute("debug", "{\"action\":\"diagnose\",\"includeRecentJobs\":false}"));
             Assert.That(diagnose["result"]?["server"]?["dryRunPolicy"]?.ToString(), Is.EqualTo("allWrites"), diagnose.ToString(Formatting.None));
         }
 

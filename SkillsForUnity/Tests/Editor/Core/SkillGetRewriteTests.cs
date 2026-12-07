@@ -16,31 +16,31 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GetOnARegisteredSkill_Is405_WithTheExactPostRewrite()
         {
-            var job = ProcessRequest("GET", "/skill/script_list", "?folder=Assets%2FScripts&limit=5&mode=dryRun");
+            var job = ProcessRequest("GET", "/skill/script", "?action=list&folder=Assets%2FScripts&limit=5&mode=dryRun");
             var body = JObject.Parse(job.ResponseJson);
 
             Assert.That(job.StatusCode, Is.EqualTo(405), job.ResponseJson);
             Assert.That(job.AllowHeader, Is.EqualTo("POST"));
             Assert.That(body["errorCode"]?.ToString(), Is.EqualTo("METHOD_NOT_ALLOWED"));
             Assert.That(body["retryStrategy"]?.ToString(), Is.EqualTo("fix_and_retry"));
-            StringAssert.Contains("POST /skill/script_list", body["error"]?.ToString());
+            StringAssert.Contains("POST /skill/script", body["error"]?.ToString());
 
             var converted = (JObject)body["details"]?["body"];
-            Assert.That(converted?.ToString(Formatting.None), Is.EqualTo("{\"folder\":\"Assets/Scripts\",\"limit\":5}"),
+            Assert.That(converted?.ToString(Formatting.None), Is.EqualTo("{\"action\":\"list\",\"folder\":\"Assets/Scripts\",\"limit\":5}"),
                 "limit is an int parameter, so it must arrive as a JSON number; mode stays a request-level key.");
 
             string curl = body["details"]?["curl"]?.ToString();
             StringAssert.StartsWith("curl -s -X POST 'http://localhost:", curl);
-            StringAssert.Contains("/skill/script_list?mode=dryRun' -H 'Content-Type: application/json'", curl);
-            StringAssert.EndsWith("-d '{\"folder\":\"Assets/Scripts\",\"limit\":5}'", curl);
+            StringAssert.Contains("/skill/script?mode=dryRun' -H 'Content-Type: application/json'", curl);
+            StringAssert.EndsWith("-d '{\"action\":\"list\",\"folder\":\"Assets/Scripts\",\"limit\":5}'", curl);
 
             string powershell = body["details"]?["powershell"]?.ToString();
             StringAssert.StartsWith("Invoke-RestMethod -Method Post -Uri 'http://localhost:", powershell);
-            StringAssert.Contains("/skill/script_list?mode=dryRun' -ContentType 'application/json; charset=utf-8'", powershell);
-            StringAssert.EndsWith("-Body '{\"folder\":\"Assets/Scripts\",\"limit\":5}'", powershell);
+            StringAssert.Contains("/skill/script?mode=dryRun' -ContentType 'application/json; charset=utf-8'", powershell);
+            StringAssert.EndsWith("-Body '{\"action\":\"list\",\"folder\":\"Assets/Scripts\",\"limit\":5}'", powershell);
 
             var fix = body["suggestedFixes"]?[0];
-            Assert.That(fix?["skill"]?.ToString(), Is.EqualTo("script_list"));
+            Assert.That(fix?["skill"]?.ToString(), Is.EqualTo("script"));
             Assert.That(JToken.DeepEquals(fix?["args"], converted), Is.True);
             StringAssert.Contains(curl, fix?["reason"]?.ToString());
             StringAssert.DoesNotContain("Invoke-RestMethod", fix?["reason"]?.ToString(),
@@ -115,7 +115,7 @@ namespace UnitySkills.Tests.Core
         public void Curl_QuotesSingleQuotesForTheShell()
         {
             var body = JObject.Parse(SkillsHttpServer.BuildMethodNotAllowedResponse(
-                "script_list", "?filter=it's", ProbeParameters(), 8090));
+                "script", "?filter=it's", ProbeParameters(), 8090));
 
             StringAssert.Contains("'\\''", body["details"]?["curl"]?.ToString(),
                 "A single quote inside the single-quoted -d argument must be closed, escaped and reopened.");

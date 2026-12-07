@@ -6,7 +6,7 @@ type: reference
 
 # UniTask Triggers
 
-Sub-doc of [unitask-design](./MODULE.md). Triggers let you `await` Unity lifecycle events and UI callbacks as UniTasks / AsyncEnumerables. Source lives in `Runtime/Triggers/*.cs`.
+Sub-doc of [unitask-design](MODULE.md). Triggers let you `await` Unity lifecycle events and UI callbacks as UniTasks / AsyncEnumerables. Source lives in `Runtime/Triggers/*.cs`.
 
 ## Core types
 
@@ -124,4 +124,4 @@ Each `AsyncTriggerBase<T>` derivative is a `MonoBehaviour` added as a **hidden c
 - [ ] Stream-style trigger consumption uses `.WithCancellation(ct)` on the AsyncEnumerable.
 - [ ] Triggers on pooled GameObjects are reused safely across activate/deactivate cycles (they re-bind when the GO is active).
 
-See [PITFALLS.md](./PITFALLS.md) for trigger-related bugs (stale triggers after pooling, fake-null edge cases).
+See [PITFALLS.md](PITFALLS.md) for trigger-related bugs (stale triggers after pooling, fake-null edge cases).

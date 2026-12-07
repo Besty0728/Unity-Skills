@@ -1,8 +1,11 @@
 ﻿using UnityEngine;
 using UnityEditor;
+using System;
 using System.Linq;
 using System.Collections.Generic;
+using Newtonsoft.Json;
 using UnitySkills.Internal;
+using Object = UnityEngine.Object;
 
 namespace UnitySkills.Internal
 {
@@ -115,15 +118,667 @@ namespace UnitySkills.Internal
 namespace UnitySkills
 {
     /// <summary>
-    /// Camera skills: control the Scene View camera and game cameras.
+    /// Consolidated Camera &amp; Visual Capture skills (<c>camera</c>, <c>visual_capture</c>):
+    /// manage Game Cameras, Scene View navigation/shading, EditorPrefs-persisted bookmarks,
+    /// and Game View / Camera / Scene View screenshots.
     /// </summary>
     public static class CameraSkills
     {
-        [UnitySkill("camera_align_view_to_object", "Align Scene View camera to look at an object.",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Execute,
-            Tags = new[] { "scene-view", "align", "look-at", "focus" },
-            Outputs = new[] { "message" },
-            RequiresInput = new[] { "gameObject" })]
+        private const string BookmarksPrefsKey = "UnitySkills_Bookmarks";
+        private static readonly string[] ValidCameraActions =
+        {
+            "create", "get_info", "list", "configure", "delete",
+            "sceneview_control", "sceneview_shading", "bookmark", "bookmark_list", "bookmark_delete"
+        };
+        private static readonly string[] ValidVisualCaptureActions = { "screenshot", "sceneview_screenshot" };
+        private static readonly string[] ValidSceneViewModes = { "get_info", "set_transform", "look_at", "align_to_object" };
+        private static readonly string[] ValidBookmarkOps = { "set", "goto", "list" };
+        private static readonly string[] ValidScreenshotSources = { "camera", "game_view" };
+
+        private static readonly Dictionary<string, DrawCameraMode> ShadingModeMap =
+            new Dictionary<string, DrawCameraMode>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Shaded"] = DrawCameraMode.Textured,
+                ["Textured"] = DrawCameraMode.Textured,
+                ["Wireframe"] = DrawCameraMode.Wireframe,
+                ["ShadedWireframe"] = DrawCameraMode.TexturedWire,
+                ["TexturedWire"] = DrawCameraMode.TexturedWire,
+                ["ShadowCascades"] = DrawCameraMode.ShadowCascades,
+                ["RenderPaths"] = DrawCameraMode.RenderPaths,
+                ["AlphaChannel"] = DrawCameraMode.AlphaChannel,
+                ["Overdraw"] = DrawCameraMode.Overdraw,
+                ["Mipmaps"] = DrawCameraMode.Mipmaps,
+                ["DeferredDiffuse"] = DrawCameraMode.DeferredDiffuse,
+                ["DeferredSpecular"] = DrawCameraMode.DeferredSpecular,
+                ["DeferredSmoothness"] = DrawCameraMode.DeferredSmoothness,
+                ["DeferredNormal"] = DrawCameraMode.DeferredNormal,
+                ["ValidateAlbedo"] = DrawCameraMode.ValidateAlbedo,
+                ["ValidateMetalSpecular"] = DrawCameraMode.ValidateMetalSpecular,
+                ["BakedLightmap"] = DrawCameraMode.BakedLightmap,
+                ["Normal"] = DrawCameraMode.Normal,
+                ["Systems"] = DrawCameraMode.Systems,
+                ["Clustering"] = DrawCameraMode.Clustering,
+                ["LitClustering"] = DrawCameraMode.LitClustering,
+            };
+
+        private class PersistedBookmark
+        {
+            public string[] selectedEntityIds;
+            public int[] selectedInstanceIds;
+            public bool hasSceneView;
+            public float pivotX;
+            public float pivotY;
+            public float pivotZ;
+            public float rotX;
+            public float rotY;
+            public float rotZ;
+            public float rotW = 1f;
+            public float size = 5f;
+            public string note;
+            public string createdAt;
+        }
+
+        [UnitySkill("camera",
+            "Manage Game Cameras, Scene View navigation/shading, and Scene View bookmarks via action (create, get_info, list, configure, delete, sceneview_control, sceneview_shading, bookmark). Locates Game Cameras by entityId > instanceId > path > name.",
+            Category = SkillCategory.Camera,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
+            Tags = new[] { "camera", "scene-view", "fov", "projection", "culling-mask", "shading", "bookmark" },
+            Outputs = new[] { "name" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            RiskLevel = "medium")]
+        [SkillAction("create",
+            "Create a new Game Camera GameObject at world position (x, y, z), optionally adding an AudioListener.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "x", "y", "z", "addAudioListener" },
+            Outputs = new[] { "name", "entityId", "instanceId" })]
+        [SkillAction("get_info",
+            "Get Game Camera properties (when target name/entityId/instanceId/path is supplied) or Scene View viewport camera info (when sceneView=true or no target locator is supplied).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "sceneView" },
+            Outputs = new[] { "name", "fieldOfView", "nearClipPlane", "farClipPlane", "orthographic", "orthographicSize", "depth", "cullingMask", "clearFlags", "backgroundColor", "rect", "position", "rotation", "pivot", "size" })]
+        [SkillAction("list",
+            "List all Game Cameras in the scene ordered by depth.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "count", "cameras" })]
+        [SkillAction("configure",
+            "Configure Game Camera properties in one call: fieldOfView, clip planes, depth, clearFlags, backgroundColor (bgR/G/B/A), cullingMask (layerNames), and orthographic/orthographicSize. Validates clearFlags and layerNames before writing and echoes all camera properties plus applied.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "fieldOfView", "nearClipPlane", "farClipPlane", "depth", "clearFlags", "bgR", "bgG", "bgB", "bgA", "layerNames", "orthographic", "orthographicSize" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "applied", "fieldOfView", "nearClipPlane", "farClipPlane", "orthographic", "orthographicSize", "depth", "cullingMask", "layers", "clearFlags", "backgroundColor", "rect" })]
+        [SkillAction("delete",
+            "Delete a Game Camera GameObject from the scene (NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new string[0],
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "deleted" })]
+        [SkillAction("sceneview_control",
+            "Control the editor Scene View camera (mode: set_transform, look_at, align_to_object, or get_info; auto-inferred from parameters when omitted).",
+            Operation = SkillOperation.Modify | SkillOperation.Execute, Mode = SkillMode.FullAuto, RiskLevel = "low",
+            Params = new[] { "mode", "posX", "posY", "posZ", "rotX", "rotY", "rotZ", "size", "instant", "x", "y", "z" },
+            Outputs = new[] { "message", "pivot", "rotation", "size", "orthographic", "position" })]
+        [SkillAction("sceneview_shading",
+            "Get or set the editor Scene View shading/draw mode (e.g. Shaded, Wireframe, ShadedWireframe, Overdraw, Mipmaps, BakedLightmap, ShadowCascades). Omit drawMode to read current mode.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto, RiskLevel = "low",
+            Params = new[] { "drawMode" },
+            Outputs = new[] { "drawMode", "section", "validModes" })]
+        [SkillAction("bookmark",
+            "Manage persistent Scene View + selection bookmarks stored in EditorPrefs (operation: set, goto, list [default]).",
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Execute,
+            Mode = SkillMode.FullAuto, RiskLevel = "low",
+            Params = new[] { "operation", "bookmarkName", "note" },
+            Outputs = new[] { "bookmark", "selectedCount", "hasSceneView", "restoredSelection", "count", "bookmarks" })]
+        [SkillAction("bookmark_delete",
+            "Delete a persistent Scene View bookmark (NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto, RiskLevel = "low",
+            Params = new[] { "bookmarkName" },
+            RequiredParams = new[] { "bookmarkName" },
+            Outputs = new[] { "deleted" })]
+        [SkillAction("bookmark_list", "List persistent Scene View and selection bookmarks.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "bookmarks" })]
+        public static object ManageCamera(
+            [SkillParam("Action: create, get_info, list, configure, delete, sceneview_control, sceneview_shading, bookmark, bookmark_list, or bookmark_delete.")]
+            string action,
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            // create / sceneview_control look_at coords
+            float? x = null, float? y = null, float? z = null,
+            bool addAudioListener = false,
+            // get_info option
+            [SkillParam("When true on get_info, returns the editor Scene View viewport camera instead of a Game Camera.")]
+            bool sceneView = false,
+            // configure params
+            [SkillParam("Vertical field of view in degrees; ignored by orthographic cameras.")]
+            float? fieldOfView = null,
+            float? nearClipPlane = null, float? farClipPlane = null,
+            float? depth = null,
+            [SkillParam("Skybox, SolidColor (or Color), Depth or Nothing (case-insensitive).")]
+            string clearFlags = null,
+            [SkillParam("bgR/bgG/bgB/bgA: background colour as 0-1 floats; omitted channels keep their value.")]
+            float? bgR = null, float? bgG = null, float? bgB = null, float? bgA = null,
+            [SkillParam("Comma-separated defined layer names for cullingMask (configure).")]
+            string layerNames = null,
+            bool? orthographic = null,
+            float? orthographicSize = null,
+            // sceneview_control params
+            [SkillParam("Scene View control mode: set_transform, look_at, align_to_object, or get_info (auto-inferred when omitted).")]
+            string mode = null,
+            [SkillParam("Scene View pivot world point (posX/posY/posZ, not the eye position).")]
+            float? posX = null, float? posY = null, float? posZ = null,
+            [SkillParam("Scene View direction as Euler angles in degrees.")]
+            float? rotX = null, float? rotY = null, float? rotZ = null,
+            [SkillParam("Scene View size/zoom (default 5 on set_transform).")]
+            float? size = null,
+            [SkillParam("true: applied immediately and read back; false: animated.")]
+            bool instant = true,
+            // sceneview_shading param
+            [SkillParam("Scene View shading mode: Shaded, Wireframe, ShadedWireframe, Overdraw, Mipmaps, BakedLightmap, ShadowCascades, etc. Omit to read current mode.")]
+            string drawMode = null,
+            // bookmark params
+            [SkillParam("Bookmark operation: set, goto, list (default), or delete.")]
+            string operation = null,
+            string bookmarkName = null,
+            string note = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return CameraCreate(
+                        string.IsNullOrWhiteSpace(name) ? "New Camera" : name,
+                        x ?? 0f, y ?? 1f, z ?? -10f,
+                        addAudioListener);
+
+                case "get_info":
+                {
+                    bool hasTarget = !string.IsNullOrWhiteSpace(name) || instanceId != 0 ||
+                                     !string.IsNullOrWhiteSpace(path) || UnityObjectIdUtility.IsGivenEntityId(entityId);
+                    if (sceneView || !hasTarget)
+                        return CameraGetInfo();
+                    return CameraGetProperties(name, instanceId, path, entityId);
+                }
+
+                case "list":
+                    return CameraList();
+
+                case "configure":
+                    return CameraConfigure(name, instanceId, path, entityId,
+                        fieldOfView, nearClipPlane, farClipPlane, depth, clearFlags,
+                        bgR, bgG, bgB, bgA, layerNames, orthographic, orthographicSize);
+
+                case "delete":
+                    return CameraDelete(name, instanceId, path, entityId);
+
+                case "sceneview_control":
+                    return SceneViewControl(mode, name, instanceId, path, entityId,
+                        posX, posY, posZ, rotX, rotY, rotZ, size, instant, x, y, z);
+
+                case "sceneview_shading":
+                    return SceneViewShading(drawMode);
+
+                case "bookmark":
+                    if (string.Equals(operation?.Trim(), "delete", StringComparison.OrdinalIgnoreCase))
+                        return Newtonsoft.Json.Linq.JObject.Parse(SkillErrorResponse.Build(
+                            SkillErrorCode.SemanticInvalid, "Use camera action 'bookmark_delete' to delete a bookmark.",
+                            skill: "camera", suggestedFixes: new[]
+                            {
+                                new SuggestedFix { action = "retry", skill = "camera", args = new { action = "bookmark_delete" }, reason = "Bookmark deletion requires the delete action's permission gate." }
+                            }, retryStrategy: SkillErrorResponse.RetryFixAndRetry));
+                    return ManageBookmark(operation, bookmarkName, note);
+
+                case "bookmark_delete":
+                    return ManageBookmark("delete", bookmarkName, note);
+
+                case "bookmark_list":
+                    return ManageBookmark("list", null, null);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidCameraActions);
+            }
+        }
+
+        [UnitySkill("visual_capture",
+            "Capture visual screenshots via action (screenshot for Game Camera or Game View, sceneview_screenshot for Editor Scene View). Supports returnImage=true base64 PNG responses.",
+            Category = SkillCategory.Camera,
+            Operation = SkillOperation.Execute,
+            Tags = new[] { "screenshot", "capture", "render", "png", "gameview", "scene-view", "visual" },
+            Outputs = new[] { "path", "width", "height" },
+            MutatesAssets = true,
+            RiskLevel = "low")]
+        [SkillAction("screenshot",
+            "Capture a screenshot from a Game Camera (source='camera', or whenever name/entityId/instanceId/path is supplied) or the composited Game View (source='game_view', default when no camera locator is supplied). Set returnImage=true for base64 PNG output.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "source", "name", "entityId", "instanceId", "path", "savePath", "filename", "width", "height", "returnImage", "maxDimension" },
+            Outputs = new[] { "path", "width", "height", "isPlaying", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes" })]
+        [SkillAction("sceneview_screenshot",
+            "Capture the Editor Scene View (with grid/gizmos/selection overlays when includeOverlays=true, auto-falling back to a clean offscreen render). Saved under Assets/Screenshots/. Set returnImage=true for base64 PNG output.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "filename", "includeOverlays", "returnImage", "maxDimension" },
+            Outputs = new[] { "path", "width", "height", "mode", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes" })]
+        public static object VisualCapture(
+            [SkillParam("Action: screenshot or sceneview_screenshot.")]
+            string action,
+            [SkillParam("Capture source for screenshot: 'camera' (offscreen RenderTexture from a Game Camera) or 'game_view' (composited Game View). Defaults to 'camera' if a camera locator is supplied, otherwise 'game_view'.")]
+            string source = null,
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string of a Game Camera (preferred when known).")]
+            string entityId = null,
+            [SkillParam("Project asset path for source='camera' screenshots (default Assets/screenshot.png).")]
+            string savePath = null,
+            [SkillParam("Bare filename under Assets/Screenshots/ for game_view or sceneview_screenshot.")]
+            string filename = null,
+            int width = 1920,
+            int height = 1080,
+            bool includeOverlays = true,
+            [SkillParam("When true, include base64-encoded PNG pixels (imageBase64/imageWidth/imageHeight/imageBytes) in the response.")]
+            bool returnImage = false,
+            [SkillParam("Caps the longest side of the returnImage base64 PNG (clamped 256-4096); the file on disk is unaffected.")]
+            int maxDimension = 1280)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "screenshot":
+                {
+                    bool hasLocator = !string.IsNullOrWhiteSpace(name) || instanceId != 0 ||
+                                      !string.IsNullOrWhiteSpace(path) || UnityObjectIdUtility.IsGivenEntityId(entityId);
+                    string resolvedSource;
+                    if (string.IsNullOrWhiteSpace(source))
+                    {
+                        resolvedSource = hasLocator ? "camera" : "game_view";
+                    }
+                    else
+                    {
+                        var norm = source.Trim().ToLowerInvariant();
+                        if (norm == "gameview") norm = "game_view";
+                        if (norm != "camera" && norm != "game_view")
+                            return SkillParamUtil.InvalidValueError(source, "source", ValidScreenshotSources);
+                        resolvedSource = norm;
+                    }
+
+                    if (resolvedSource == "camera")
+                    {
+                        if (!hasLocator)
+                        {
+                            var mainCam = Camera.main;
+                            if (mainCam == null)
+                                return new { error = "No camera locator provided and no MainCamera found in the scene." };
+                            entityId = UnityObjectIdUtility.GetEntityId(mainCam.gameObject);
+                        }
+                        var targetSavePath = !string.IsNullOrWhiteSpace(savePath)
+                            ? savePath
+                            : (!string.IsNullOrWhiteSpace(filename) ? "Assets/Screenshots/" + System.IO.Path.GetFileName(filename) : "Assets/screenshot.png");
+                        return CameraScreenshot(targetSavePath, width, height, name, instanceId, path, returnImage, maxDimension, entityId);
+                    }
+
+                    var targetFilename = !string.IsNullOrWhiteSpace(filename)
+                        ? filename
+                        : (!string.IsNullOrWhiteSpace(savePath) ? System.IO.Path.GetFileName(savePath) : "screenshot.png");
+                    return SceneSkills.SceneScreenshot(targetFilename, width, height, returnImage, maxDimension);
+                }
+
+                case "sceneview_screenshot":
+                    return CameraSceneViewScreenshot(
+                        string.IsNullOrWhiteSpace(filename) ? "sceneview.png" : filename,
+                        includeOverlays,
+                        returnImage,
+                        maxDimension);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidVisualCaptureActions);
+            }
+        }
+
+        // ============================================================
+        // Action implementations (public static helpers for tests & sibling skills)
+        // ============================================================
+
+        private static object SceneViewControl(string mode, string name, int instanceId, string path, string entityId,
+            float? posX, float? posY, float? posZ, float? rotX, float? rotY, float? rotZ,
+            float? size, bool instant, float? x, float? y, float? z)
+        {
+            string resolvedMode;
+            if (string.IsNullOrWhiteSpace(mode))
+            {
+                bool hasTarget = !string.IsNullOrWhiteSpace(name) || instanceId != 0 ||
+                                 !string.IsNullOrWhiteSpace(path) || UnityObjectIdUtility.IsGivenEntityId(entityId);
+                bool hasTransform = posX.HasValue || posY.HasValue || posZ.HasValue ||
+                                    rotX.HasValue || rotY.HasValue || rotZ.HasValue || size.HasValue;
+                bool hasLookAt = x.HasValue || y.HasValue || z.HasValue;
+
+                if (hasTarget) resolvedMode = "align_to_object";
+                else if (hasTransform) resolvedMode = "set_transform";
+                else if (hasLookAt) resolvedMode = "look_at";
+                else resolvedMode = "get_info";
+            }
+            else
+            {
+                resolvedMode = mode.Trim().ToLowerInvariant();
+            }
+
+            switch (resolvedMode)
+            {
+                case "get_info":
+                    return CameraGetInfo();
+                case "align_to_object":
+                    return CameraAlignViewToObject(name, instanceId, path, entityId);
+                case "look_at":
+                    return CameraLookAt(x ?? 0f, y ?? 0f, z ?? 0f);
+                case "set_transform":
+                {
+                    var sv = SceneView.lastActiveSceneView;
+                    if (sv == null)
+                        return new { error = "No active Scene View found" };
+                    var curPivot = sv.pivot;
+                    var curRot = sv.rotation.eulerAngles;
+                    return CameraSetTransform(
+                        posX ?? curPivot.x, posY ?? curPivot.y, posZ ?? curPivot.z,
+                        rotX ?? curRot.x, rotY ?? curRot.y, rotZ ?? curRot.z,
+                        size ?? 5f,
+                        instant);
+                }
+                default:
+                    return SkillParamUtil.InvalidValueError(mode, "mode", ValidSceneViewModes);
+            }
+        }
+
+        private static object SceneViewShading(string drawMode)
+        {
+            var sv = SceneView.lastActiveSceneView;
+            if (sv == null)
+                return new { error = "No active Scene View found" };
+
+            var validModes = ShadingModeMap.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
+            if (string.IsNullOrWhiteSpace(drawMode))
+            {
+                return new
+                {
+                    success = true,
+                    drawMode = sv.cameraMode.drawMode.ToString(),
+                    section = sv.cameraMode.section,
+                    validModes
+                };
+            }
+
+            if (!ShadingModeMap.TryGetValue(drawMode.Trim(), out var parsedMode) &&
+                !Enum.TryParse<DrawCameraMode>(drawMode.Trim(), true, out parsedMode))
+            {
+                return SkillParamUtil.InvalidValueError(drawMode, "drawMode", validModes);
+            }
+
+            sv.cameraMode = SceneView.GetBuiltinCameraMode(parsedMode);
+            sv.Repaint();
+            return new
+            {
+                success = true,
+                drawMode = sv.cameraMode.drawMode.ToString(),
+                section = sv.cameraMode.section,
+                validModes
+            };
+        }
+
+        private static Dictionary<string, PersistedBookmark> LoadBookmarks()
+        {
+            var raw = EditorPrefs.GetString(BookmarksPrefsKey, string.Empty);
+            if (string.IsNullOrWhiteSpace(raw))
+                return new Dictionary<string, PersistedBookmark>(StringComparer.Ordinal);
+            try
+            {
+                return JsonConvert.DeserializeObject<Dictionary<string, PersistedBookmark>>(raw, SkillsCommon.JsonSettings)
+                    ?? new Dictionary<string, PersistedBookmark>(StringComparer.Ordinal);
+            }
+            catch (Exception)
+            {
+                return new Dictionary<string, PersistedBookmark>(StringComparer.Ordinal);
+            }
+        }
+
+        private static void SaveBookmarks(Dictionary<string, PersistedBookmark> bookmarks)
+        {
+            var json = JsonConvert.SerializeObject(bookmarks, Formatting.None, SkillsCommon.JsonSettings);
+            EditorPrefs.SetString(BookmarksPrefsKey, json);
+        }
+
+        private static object ManageBookmark(string operation, string bookmarkName, string note)
+        {
+            var op = string.IsNullOrWhiteSpace(operation)
+                ? (string.IsNullOrWhiteSpace(bookmarkName) ? "list" : "goto")
+                : operation.Trim().ToLowerInvariant();
+
+            switch (op)
+            {
+                case "set":
+                {
+                    if (string.IsNullOrEmpty(bookmarkName))
+                        return new { success = false, error = "bookmarkName is required" };
+
+                    var bookmarks = LoadBookmarks();
+                    var entry = new PersistedBookmark
+                    {
+                        selectedEntityIds = UnityObjectIdUtility.GetSelectionEntityIds(),
+                        selectedInstanceIds = UnityObjectIdUtility.GetSelectionObjectIds(),
+                        note = note,
+                        createdAt = DateTime.Now.ToString("HH:mm:ss")
+                    };
+
+                    var sv = SceneView.lastActiveSceneView;
+                    if (sv != null)
+                    {
+                        entry.hasSceneView = true;
+                        entry.pivotX = sv.pivot.x;
+                        entry.pivotY = sv.pivot.y;
+                        entry.pivotZ = sv.pivot.z;
+                        entry.rotX = sv.rotation.x;
+                        entry.rotY = sv.rotation.y;
+                        entry.rotZ = sv.rotation.z;
+                        entry.rotW = sv.rotation.w;
+                        entry.size = sv.size;
+                    }
+
+                    bookmarks[bookmarkName] = entry;
+                    SaveBookmarks(bookmarks);
+
+                    return new
+                    {
+                        success = true,
+                        bookmark = bookmarkName,
+                        selectedCount = (entry.selectedEntityIds ?? Array.Empty<string>()).Length,
+                        hasSceneView = entry.hasSceneView,
+                        note
+                    };
+                }
+
+                case "goto":
+                {
+                    if (string.IsNullOrEmpty(bookmarkName))
+                        return new { success = false, error = "bookmarkName is required" };
+
+                    var bookmarks = LoadBookmarks();
+                    if (!bookmarks.TryGetValue(bookmarkName, out var entry))
+                        return new { success = false, error = $"Bookmark '{bookmarkName}' not found" };
+
+                    var validEntityIds = (entry.selectedEntityIds ?? Array.Empty<string>())
+                        .Where(id => UnityObjectIdUtility.EntityIdToObject(id) != null)
+                        .ToArray();
+                    int restoredCount;
+                    if (validEntityIds.Length > 0 || entry.selectedEntityIds != null)
+                    {
+                        UnityObjectIdUtility.SetSelectionEntityIds(validEntityIds);
+                        restoredCount = validEntityIds.Length;
+                    }
+                    else
+                    {
+                        var validIds = (entry.selectedInstanceIds ?? Array.Empty<int>())
+                            .Where(id => UnityObjectIdUtility.ObjectIdToObject(id) != null)
+                            .ToArray();
+                        UnityObjectIdUtility.SetSelectionObjectIds(validIds);
+                        restoredCount = validIds.Length;
+                    }
+
+                    if (entry.hasSceneView)
+                    {
+                        var sv = SceneView.lastActiveSceneView;
+                        if (sv != null)
+                        {
+                            sv.pivot = new Vector3(entry.pivotX, entry.pivotY, entry.pivotZ);
+                            sv.rotation = new Quaternion(entry.rotX, entry.rotY, entry.rotZ, entry.rotW);
+                            sv.size = entry.size;
+                            sv.Repaint();
+                        }
+                    }
+
+                    return new
+                    {
+                        success = true,
+                        bookmark = bookmarkName,
+                        restoredSelection = restoredCount,
+                        note = entry.note
+                    };
+                }
+
+                case "list":
+                {
+                    var bookmarks = LoadBookmarks();
+                    var list = bookmarks.Select(kv => new
+                    {
+                        name = kv.Key,
+                        selectedCount = (kv.Value.selectedEntityIds ?? Array.Empty<string>()).Length > 0
+                            ? kv.Value.selectedEntityIds.Length
+                            : (kv.Value.selectedInstanceIds ?? Array.Empty<int>()).Length,
+                        hasSceneView = kv.Value.hasSceneView,
+                        note = kv.Value.note,
+                        createdAt = kv.Value.createdAt
+                    }).ToList();
+                    return new { success = true, count = list.Count, bookmarks = list };
+                }
+
+                case "delete":
+                {
+                    if (string.IsNullOrEmpty(bookmarkName))
+                        return new { success = false, error = "bookmarkName is required" };
+                    var bookmarks = LoadBookmarks();
+                    if (bookmarks.Remove(bookmarkName))
+                    {
+                        SaveBookmarks(bookmarks);
+                        return new { success = true, deleted = bookmarkName };
+                    }
+                    return new { success = false, error = $"Bookmark '{bookmarkName}' not found" };
+                }
+
+                default:
+                    return SkillParamUtil.InvalidValueError(operation, "operation", ValidBookmarkOps);
+            }
+        }
+
+        public static object CameraConfigure(
+            string name = null, int instanceId = 0, string path = null, string entityId = null,
+            float? fieldOfView = null, float? nearClipPlane = null, float? farClipPlane = null,
+            float? depth = null, string clearFlags = null,
+            float? bgR = null, float? bgG = null, float? bgB = null, float? bgA = null,
+            string layerNames = null, bool? orthographic = null, float? orthographicSize = null)
+        {
+            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
+            if (err != null) return err;
+
+            if (!SkillParamUtil.TryParseOptionalEnum<CameraClearFlags>(clearFlags, "clearFlags", out var cf, out var cfError))
+                return cfError;
+
+            int? parsedMask = null;
+            if (layerNames != null)
+            {
+                if (Validate.Required(layerNames, "layerNames") is object layerNamesErr) return layerNamesErr;
+                int mask = 0;
+                foreach (var ln in layerNames.Split(','))
+                {
+                    var trimmed = ln.Trim();
+                    var layer = LayerMask.NameToLayer(trimmed);
+                    if (layer < 0)
+                        return SkillParamUtil.InvalidValueError(trimmed, "layerNames", SkillsCommon.DefinedLayerNames());
+                    mask |= 1 << layer;
+                }
+                parsedMask = mask;
+            }
+
+            WorkflowManager.SnapshotObject(cam);
+            Undo.RecordObject(cam, "Configure Camera");
+
+            var applied = new List<string>();
+            if (fieldOfView.HasValue) { cam.fieldOfView = fieldOfView.Value; applied.Add("fieldOfView"); }
+            if (nearClipPlane.HasValue) { cam.nearClipPlane = nearClipPlane.Value; applied.Add("nearClipPlane"); }
+            if (farClipPlane.HasValue) { cam.farClipPlane = farClipPlane.Value; applied.Add("farClipPlane"); }
+            if (depth.HasValue) { cam.depth = depth.Value; applied.Add("depth"); }
+            if (cf.HasValue) { cam.clearFlags = cf.Value; applied.Add("clearFlags"); }
+            if (bgR.HasValue || bgG.HasValue || bgB.HasValue || bgA.HasValue)
+            {
+                var c = cam.backgroundColor;
+                cam.backgroundColor = new Color(bgR ?? c.r, bgG ?? c.g, bgB ?? c.b, bgA ?? c.a);
+                if (bgR.HasValue) applied.Add("bgR");
+                if (bgG.HasValue) applied.Add("bgG");
+                if (bgB.HasValue) applied.Add("bgB");
+                if (bgA.HasValue) applied.Add("bgA");
+            }
+            if (parsedMask.HasValue)
+            {
+                cam.cullingMask = parsedMask.Value;
+                applied.Add("layerNames");
+            }
+            if (orthographic.HasValue) { cam.orthographic = orthographic.Value; applied.Add("orthographic"); }
+            if (orthographicSize.HasValue) { cam.orthographicSize = orthographicSize.Value; applied.Add("orthographicSize"); }
+
+            var layers = SkillsCommon.DefinedLayerNames()
+                .Where(n => (cam.cullingMask & (1 << LayerMask.NameToLayer(n))) != 0)
+                .ToArray();
+
+            return new
+            {
+                success = true,
+                name = cam.gameObject.name,
+                applied = applied.ToArray(),
+                fieldOfView = cam.fieldOfView,
+                nearClipPlane = cam.nearClipPlane,
+                farClipPlane = cam.farClipPlane,
+                orthographic = cam.orthographic,
+                orthographicSize = cam.orthographicSize,
+                depth = cam.depth,
+                cullingMask = cam.cullingMask,
+                layers,
+                clearFlags = cam.clearFlags.ToString(),
+                backgroundColor = new { r = cam.backgroundColor.r, g = cam.backgroundColor.g, b = cam.backgroundColor.b, a = cam.backgroundColor.a },
+                rect = new { x = cam.rect.x, y = cam.rect.y, w = cam.rect.width, h = cam.rect.height }
+            };
+        }
+
+        public static object CameraDelete(string name = null, int instanceId = 0, string path = null, string entityId = null)
+        {
+            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
+            if (err != null) return err;
+
+            var go = cam.gameObject;
+            var deletedName = go.name;
+            WorkflowManager.SnapshotObject(go, SnapshotType.Deleted);
+            Undo.DestroyObjectImmediate(go);
+            GameObjectFinder.InvalidateCache();
+            return new { success = true, deleted = deletedName };
+        }
+
         public static object CameraAlignViewToObject(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
@@ -138,12 +793,6 @@ namespace UnitySkills
             return new { error = "No active Scene View found" };
         }
 
-        [UnitySkill("camera_get_info", "Get the editor SceneView viewport camera position and rotation (editor tooling, not a scene GameObject camera).",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Query,
-            Tags = new[] { "scene-view", "position", "rotation", "info" },
-            Outputs = new[] { "position", "rotation", "pivot", "size", "orthographic" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object CameraGetInfo()
         {
             if (SceneView.lastActiveSceneView != null)
@@ -161,20 +810,11 @@ namespace UnitySkills
             return new { error = "No active Scene View found" };
         }
 
-        [UnitySkill("camera_set_transform", "Set the Scene View camera by pivot (the framed world point, not the eye position), rotation and size; instant=false animates. Returns the resulting pivot/rotation/size and, when instant, the eye position (cameraPosition).",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Modify,
-            Tags = new[] { "scene-view", "position", "rotation", "transform" },
-            Outputs = new[] { "message", "pivot", "rotation", "size", "orthographic" })]
         public static object CameraSetTransform(
-            [SkillParam("Pivot: the world point framed (not the eye position); posX/posY/posZ.")]
             float posX, float posY, float posZ,
-            [SkillParam("rotX/rotY/rotZ: view direction as Euler angles in degrees.")]
             float rotX, float rotY, float rotZ,
-            [SkillParam("Scene View size (zoom): larger values frame more around the pivot.")]
             float size = 5f,
-            [SkillParam("true: applied immediately and read back; false: animated (pivot/rotation/size in the response are the requested targets).")]
-            bool instant = true
-        )
+            bool instant = true)
         {
             var sv = SceneView.lastActiveSceneView;
             if (sv == null)
@@ -221,10 +861,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("camera_look_at", "Focus Scene View camera on a world-space point (x/y/z only, not object name). Applied immediately; returns the resulting pivot/rotation/size.",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Execute,
-            Tags = new[] { "scene-view", "look-at", "focus", "navigate" },
-            Outputs = new[] { "success", "pivot", "rotation", "size" })]
         public static object CameraLookAt(float x, float y, float z)
         {
              var sv = SceneView.lastActiveSceneView;
@@ -244,11 +880,6 @@ namespace UnitySkills
              };
         }
 
-        [UnitySkill("camera_create", "Create a new Game Camera",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Create,
-            Tags = new[] { "camera", "game-camera", "create", "audio-listener" },
-            Outputs = new[] { "name", "instanceId" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object CameraCreate(string name = "New Camera", float x = 0, float y = 1, float z = -10, bool addAudioListener = false)
         {
             var go = new GameObject(name);
@@ -260,13 +891,6 @@ namespace UnitySkills
             return new { success = true, name = go.name, entityId = UnityObjectIdUtility.GetEntityId(go), instanceId = UnityObjectIdUtility.GetObjectId(go) };
         }
 
-        [UnitySkill("camera_get_properties", "Get Game Camera properties (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Query,
-            Tags = new[] { "camera", "properties", "fov", "clip-plane" },
-            Outputs = new[] { "name", "fieldOfView", "nearClipPlane", "farClipPlane", "orthographic", "orthographicSize", "depth", "cullingMask", "clearFlags", "backgroundColor", "rect" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object CameraGetProperties(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
@@ -283,21 +907,12 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("camera_set_properties", "Set Game Camera properties (FOV, clip planes, clear flags, background color incl. alpha, depth). Rejects the whole call if clearFlags is not a valid value; the response echoes every camera property afterwards plus an 'applied' list of the parameters actually written.",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "properties", "fov", "background" },
-            Outputs = new[] { "name", "applied", "fieldOfView", "nearClipPlane", "farClipPlane", "orthographic", "orthographicSize", "depth", "cullingMask", "clearFlags", "backgroundColor", "rect" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object CameraSetProperties(
             string name = null, int instanceId = 0, string path = null,
-            [SkillParam("Vertical field of view in degrees; ignored by orthographic cameras.")]
             float? fieldOfView = null,
             float? nearClipPlane = null, float? farClipPlane = null,
             float? depth = null,
-            [SkillParam("Skybox, SolidColor (or Color), Depth or Nothing (case-insensitive).")]
             string clearFlags = null,
-            [SkillParam("bgR/bgG/bgB/bgA: background colour as 0-1 floats; omitted channels keep their value.")]
             float? bgR = null, float? bgG = null, float? bgB = null, float? bgA = null, string entityId = null)
         {
             var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
@@ -349,13 +964,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("camera_set_culling_mask", "Set Game Camera culling mask by layer names (comma-separated)",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "culling-mask", "layer", "visibility" },
-            Outputs = new[] { "cullingMask", "layers" },
-            RequiredParams = new[] { "layerNames" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object CameraSetCullingMask(string layerNames, string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             if (Validate.Required(layerNames, "layerNames") is object layerNamesErr) return layerNamesErr;
@@ -384,12 +992,6 @@ namespace UnitySkills
             return new { success = true, cullingMask = cam.cullingMask, layers };
         }
 
-        [UnitySkill("camera_screenshot", "Capture a screenshot from a Game Camera to file. Set returnImage=true to also get the PNG as base64 in the response, for clients without filesystem access (e.g. remote/MCP).",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Execute,
-            Tags = new[] { "screenshot", "capture", "render", "png" },
-            Outputs = new[] { "path", "width", "height", "imageBase64", "imageWidth", "imageHeight", "imageBytes" },
-            RequiresInput = new[] { "gameObject" },
-            MutatesAssets = true)]
         public static object CameraScreenshot(string savePath = "Assets/screenshot.png", int width = 1920, int height = 1080, string name = null, int instanceId = 0, string path = null, bool returnImage = false, int maxDimension = 1280, string entityId = null)
         {
             var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
@@ -432,11 +1034,6 @@ namespace UnitySkills
             return result;
         }
 
-        [UnitySkill("camera_sceneview_screenshot", "Capture the editor SCENE VIEW (the developer's editing viewport — can overlook the whole scene incl. off-camera objects; distinct from scene_screenshot which is the Game View/player camera, and camera_screenshot which is one Game Camera). By default captures the full Scene View incl. grid/gizmos/selection (on-screen read); auto-falls back to a clean offscreen render if the editor build doesn't support it. filename is a bare filename only (no path separators); saved under Assets/Screenshots/. Set returnImage=true to also get the PNG as base64 in the response, for clients without filesystem access (e.g. remote/MCP).",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Execute,
-            Tags = new[] { "screenshot", "capture", "scene-view", "editor", "gizmo" },
-            Outputs = new[] { "path", "width", "height", "mode", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes" },
-            MutatesAssets = true)]
         public static object CameraSceneViewScreenshot(string filename = "sceneview.png", bool includeOverlays = true, bool returnImage = false, int maxDimension = 1280)
         {
             var sv = SceneView.lastActiveSceneView;
@@ -580,12 +1177,6 @@ namespace UnitySkills
             return (w, h);
         }
 
-        [UnitySkill("camera_set_orthographic", "Switch Game Camera between orthographic and perspective mode",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "orthographic", "perspective", "projection" },
-            Outputs = new[] { "orthographic", "orthographicSize" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object CameraSetOrthographic(bool orthographic, float? orthographicSize = null, string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
@@ -597,12 +1188,6 @@ namespace UnitySkills
             return new { success = true, orthographic, orthographicSize = cam.orthographicSize };
         }
 
-        [UnitySkill("camera_list", "List all cameras in the scene",
-            Category = SkillCategory.Camera, Operation = SkillOperation.Query,
-            Tags = new[] { "camera", "list", "scene", "enumerate" },
-            Outputs = new[] { "count", "cameras" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object CameraList()
         {
             var cameras = FindHelper.FindAll<Camera>();

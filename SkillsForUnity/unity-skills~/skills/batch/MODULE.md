@@ -5,7 +5,7 @@
 - Running or polling long async jobs
 - Preview-then-commit bulk edits
 
-The `POST /skills/batch` endpoint, query → preview → execute bulk edits, execution reports and async jobs. Parameters come from the schema (`GET /skills/schema?category=Workflow&wire=v2`, or `?category=Validation` for the fixers), never from a skill's name; execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+The `POST /skills/batch` endpoint, query → preview → execute bulk edits, execution reports and async jobs. Use `GET /skills/schema?names=batch_job,job&wire=v2` for exact parameters. The [root protocol](../../SKILL.md) describes execution and dryRun.
 
 ## POST /skills/batch — several skills, one HTTP call
 
@@ -44,31 +44,31 @@ POST /skills/batch
 - **Partial failure**: `success` steps are applied; the failed step's Undo-recorded changes are reverted; `skipped` steps never ran. Resend only the fixed failed step and the skipped ones, never the successful ones.
 - **Authorization always interrupts**, `continueOnError` notwithstanding: a `MODE_RESTRICTED` / `CONFIRMATION_REQUIRED` step halts the batch and returns its full payload (grant token included); complete the grant, then resubmit the remaining steps.
 
-> **Not the same as `batch_execute`.** `batch_execute(confirmToken)` commits *one* previewed bulk operation (one verb over N objects). `POST /skills/batch` composes *N different skills* over any targets and takes no token; it never skips the preview/confirm gate — a `batch_execute` step still needs its own `confirmToken`.
+> **Not the same as `batch_job:execute`.** `batch_job:execute(confirmToken)` commits *one* previewed bulk operation (one verb over N objects). `POST /skills/batch` composes *N different skills* over any targets and takes no token; it never skips the preview/confirm gate — a `batch_job:execute` step still needs its own `confirmToken`.
 
-**Jobs.** When a skill or step returns a `jobId` (async execution, tests, compiles), wait with `GET /jobs/{id}?wait=<s>` (up to 120 s; answers once the job is terminal, with `resultData`; `waitTimedOut:true` = GET it again; a `503` during a domain reload = repeat the same URL) or poll `GET /jobs/{id}`. Both stay out of the main-thread skill queue and are far smaller than `job_status`; `job_wait` blocks the main thread (max 2 s).
+**Jobs.** When a skill or step returns a `jobId` (async execution, tests, compiles), wait with `GET /jobs/{id}?wait=<s>` (up to 120 s; answers once the job is terminal, with `resultData`; `waitTimedOut:true` = GET it again; a `503` during a domain reload = repeat the same URL) or poll `GET /jobs/{id}`. The snapshot API keeps each read short. `job:wait` blocks the main thread for up to 2 s.
 
 ## Preview → execute
 
-1. Select with `queryJson` (filters ANDed: `name` substring and `namePattern` .NET regex, case-insensitive unless `caseSensitive:true` or `(?-i)`; `path` / `parentPath` exact, `underPath` any depth; `entityId`, `instanceId`, `tag`, `layer`, `componentType`, `sceneName`, `active`, `isStatic`, `prefabSource`, `includeInactive` (false), `limit` (500)); `batch_query_*` shows what matches. A `limit` cut shows as `truncated:true` with the full `totalMatched` (`count` stops at `limit`); previews return both and cover only `limit` matches.
-2. Preview with `batch_preview_*` or a fixer (`batch_fix_missing_scripts`, `batch_standardize_naming`, `batch_set_render_layer`, `batch_replace_material`, `batch_cleanup_temp_objects`). Previews are read-only and return `{confirmToken, kind, summary, riskLevel, targetCount, executableCount, skipCount, totalMatched, truncated, sampleChanges: [{targetPath, action, before, after}], skipReasons}`.
-3. Review samples and risk (execution may delete or modify many objects), then `batch_execute(confirmToken)`. The token is single-use and expires after an hour: preview again. Large runs return a `jobId`; the report (`batch_report_get`) lists failures, and `batch_retry_failed(reportId)` reruns only those.
+1. Select with `queryJson` (filters ANDed: `name` substring and `namePattern` .NET regex, case-insensitive unless `caseSensitive:true` or `(?-i)`; `path` / `parentPath` exact, `underPath` any depth; `entityId`, `instanceId`, `tag`, `layer`, `componentType`, `sceneName`, `active`, `isStatic`, `prefabSource`, `includeInactive` (false), `limit` (500)); `batch_job:query_objects` shows what matches. A `limit` cut shows as `truncated:true` with the full `totalMatched` (`count` stops at `limit`); previews return both and cover only `limit` matches.
+2. Preview with a `batch_job` preview action or a fixer (`project_validate:preview_fix_missing_scripts`, `project_validate:standardize_naming`, `project_optimize:set_render_layer`, `project_optimize:replace_material`, `project_validate:cleanup_temp`). Previews are read-only and return `{confirmToken, kind, summary, riskLevel, targetCount, executableCount, skipCount, totalMatched, truncated, sampleChanges: [{targetPath, action, before, after}], skipReasons}`.
+3. Review samples and risk (execution may delete or modify many objects), then `batch_job:execute(confirmToken)`. The token is single-use and expires after an hour: preview again. Large runs return a `jobId`; the report (`batch_job:report`) lists failures, and `batch_job:retry_failed(reportId)` reruns only those.
 
-Under the `guide` surface profile previews still work but carry `surfaceExclusion`; `batch_execute` then returns `SURFACE_EXCLUDED` without consuming the token.
+Under the `guide` surface profile previews still work but carry `surfaceExclusion`; `batch_job:execute` then returns `SURFACE_EXCLUDED` without consuming the token.
 
 ## Skills Overview
-- Query: `batch_query_gameobjects`, `batch_query_components`, `batch_query_assets` (type/folder/name regex/label).
-- Preview: `batch_preview_rename` (prefix/suffix/replace/regex_replace), `batch_preview_set_property`, `batch_preview_replace_material`, plus the fixers above; `batch_validate_scene_objects` only reports (missing scripts/references, duplicate names, empty objects).
-- Execute and reports: `batch_execute`, `batch_retry_failed`, `batch_report_get`, `batch_report_list`.
-- Jobs: `job_status`, `job_progress`, `job_logs`, `job_list`, `job_wait`, `job_cancel`.
-- Fixers (preview and execute through `batch_execute`): `batch_fix_missing_scripts`, `batch_standardize_naming`, `batch_set_render_layer`, `batch_replace_material`, `batch_cleanup_temp_objects`.
+- Query: `batch_job:query_objects`, `batch_job:query_components`, `batch_job:query_assets` (type/folder/name regex/label).
+- Preview: `batch_job:preview_rename` (prefix/suffix/replace/regex_replace), `batch_job:preview_set_property`, `batch_job:preview_replace_material`, plus the fixers above; `project_validate:validate_scene_objects` only reports (missing scripts/references, duplicate names, empty objects).
+- Execute and reports: `batch_job:execute`, `batch_job:retry_failed`, `batch_job:report`, `batch_job:report_list`.
+- Jobs: `job:status`, `job:progress`, `job:logs`, `job:list`, `job:wait`, `job:cancel`.
+- Fixers (preview and execute through `batch_job:execute`): `project_validate:preview_fix_missing_scripts`, `project_validate:standardize_naming`, `project_optimize:set_render_layer`, `project_optimize:replace_material`, `project_validate:cleanup_temp`.
 
-Per-skill tables and result shapes: `reference/<skill_name>.md` — rarely needed, the schema notes the parameters.
+See [batch action details](reference/batch_job.md) and [job action details](reference/job.md) for examples and return shapes.
 
 **DO NOT** (common hallucinations):
-- `batch_execute` cannot run without a `confirmToken` from a preview or fixer call
-- `batch_run` does not exist → use `batch_execute(confirmToken)`
-- `job_poll` / `job_result` do not exist → use `GET /jobs/{id}` (or `job_status`) for state; `job_status`'s `resultHint` names the skill that returns a large result
-- `batch_delete` / `batch_move` do not exist → use `asset_*` skills for asset-level operations
+- `batch_job:execute` cannot run without a `confirmToken` from a preview or fixer call
+- `batch_run` does not exist → use `batch_job:execute(confirmToken)`
+- `job_poll` / `job_result` do not exist → use `GET /jobs/{id}` (or `job:status`) for state; `job:status`'s `resultHint` names the skill that returns a large result
+- `batch_delete` / `batch_move` do not exist → use the `asset` skill for asset-level operations
 
-**Elsewhere**: asset bulk move/copy/delete → `asset_*`; workflow session undo → `workflow_*`.
+**Elsewhere**: asset bulk move/copy/delete → `asset`; workflow session undo → `workflow:session_undo`.

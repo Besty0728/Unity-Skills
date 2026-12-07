@@ -65,9 +65,9 @@ namespace UnitySkills.Tests.Core
                 string lightA = CreateLight("ScA");
                 string lightB = CreateLight("ScB");
                 originalA = GameObject.Find("ScA").GetComponent<Light>().color.r;
-                Call("workflow_checkpoint", Args(("label", "scNames")));
-                Call("light_set_properties", Args(("entityId", lightA), ("r", 0.2f)));
-                Call("light_set_properties", Args(("entityId", lightB), ("r", 0.7f)));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scNames")));
+                Call("light", Args(("action", "configure"), ("entityId", lightA), ("r", 0.2f)));
+                Call("light", Args(("action", "configure"), ("entityId", lightB), ("r", 0.7f)));
             }
 
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
@@ -89,9 +89,9 @@ namespace UnitySkills.Tests.Core
                 lightA = CreateLight("ScEntityA");
                 lightB = CreateLight("ScEntityB");
                 originalA = GameObject.Find("ScEntityA").GetComponent<Light>().color.r;
-                Call("workflow_checkpoint", Args(("label", "scEntity")));
-                Call("light_set_properties", Args(("entityId", lightA), ("r", 0.2f)));
-                Call("light_set_properties", Args(("entityId", lightB), ("r", 0.2f)));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scEntity")));
+                Call("light", Args(("action", "configure"), ("entityId", lightA), ("r", 0.2f)));
+                Call("light", Args(("action", "configure"), ("entityId", lightB), ("r", 0.2f)));
             }
 
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
@@ -109,7 +109,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 SetUpParentAndChild();
-                Call("workflow_checkpoint", Args(("label", "scTreeName")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scTreeName")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "ScParent"), ("posX", 5f)));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "ScChild"), ("localPosX", 1f)));
             }
@@ -130,7 +130,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 SetUpParentAndChild();
-                Call("workflow_checkpoint", Args(("label", "scTreeSub")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scTreeSub")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "ScParent"), ("posX", 5f)));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "ScChild"), ("localPosX", 1f)));
             }
@@ -155,7 +155,7 @@ namespace UnitySkills.Tests.Core
             {
                 CreateMaterials(firstPath, secondPath);
                 original = MaterialColour(firstPath);
-                Call("workflow_checkpoint", Args(("label", "scMatFile")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scMatFile")));
                 Call("material", Args(("action", "patch"), ("path", firstPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
                 Call("material", Args(("action", "patch"), ("path", secondPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
             }
@@ -181,7 +181,7 @@ namespace UnitySkills.Tests.Core
             {
                 CreateMaterials(firstPath, secondPath);
                 original = MaterialColour(firstPath);
-                Call("workflow_checkpoint", Args(("label", "scMatFolder")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scMatFolder")));
                 Call("material", Args(("action", "patch"), ("path", firstPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
                 Call("material", Args(("action", "patch"), ("path", secondPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
             }
@@ -203,8 +203,8 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 string lightId = CreateLight("ScRefused");
-                Call("workflow_checkpoint", Args(("label", "scRefused")));
-                Call("light_set_properties", Args(("entityId", lightId), ("r", 0.2f)));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scRefused")));
+                Call("light", Args(("action", "configure"), ("entityId", lightId), ("r", 0.2f)));
                 checkpointsBefore = WorkflowManager.History.checkpoints.Count;
 
                 var refused = ScopedRestore("scRefused", "NoSuchObject");
@@ -223,8 +223,8 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 string lightA = CreateLight("ScRecord");
-                Call("workflow_checkpoint", Args(("label", "scRecord")));
-                Call("light_set_properties", Args(("entityId", lightA), ("r", 0.2f)));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scRecord")));
+                Call("light", Args(("action", "configure"), ("entityId", lightA), ("r", 0.2f)));
                 stepSeq = WorkflowManager.History.tasks.Last().seq;
             }
 
@@ -256,7 +256,7 @@ namespace UnitySkills.Tests.Core
                 AddJointReferencing("ScHolder", "ScDoomed");
 
                 // The preview is the caller's: it lists the steps AgentA recorded.
-                dry = DryRunJson("workflow_restore", Args(("to", "s" + doomedStep), ("scope", "ScDoomed")));
+                dry = DryRunJson("workflow", Args(("action", "restore"), ("to", "s" + doomedStep), ("scope", "ScDoomed")));
             }
 
             var dangling = dry["changes"]["danglingReferences"] as JArray;
@@ -275,14 +275,14 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 CreateLight("ScOpenScene");
-                Call("scene_save", Args());
+                Call("scene", Args(("action", "save")));
                 saveStep = LastStepId();
                 savedBytes = File.ReadAllBytes(sceneFullPath);
             }
 
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                var dry = DryRunJson("workflow_undo_task", Args(("taskId", saveStep)));
+                var dry = DryRunJson("workflow", Args(("action", "undo_task"), ("taskId", saveStep)));
                 var items = dry["changes"]["items"].Select(item => item.ToString()).ToList();
                 Assert.That(items.Any(item => item.Contains("not written")), Is.True, dry.ToString());
 
@@ -302,7 +302,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 CreateLight("ScClosed");
-                Call("scene_save", Args());
+                Call("scene", Args(("action", "save")));
                 saveStep = LastStepId();
             }
             Assert.That(File.ReadAllBytes(sceneFullPath), Is.Not.EqualTo(beforeSave), "The save must change the file.");
@@ -324,8 +324,8 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "scConsole")));
-                var set = Call("console_set_collapse", Args(("enabled", true)));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "scConsole")));
+                var set = Call("console", Args(("action", "collapse"), ("enabled", true)));
                 Assert.That(set.Value<string>("error"), Is.Null, set.ToString());
 
                 var refused = ScopedRestore("scConsole", "console.pauseOnError");
@@ -372,7 +372,7 @@ namespace UnitySkills.Tests.Core
         // Returns the entity id the light is addressed by afterwards (a fresh light is not always found by its name).
         private static string CreateLight(string name)
         {
-            var created = Call("light_create", Args(("name", name), ("lightType", "Point")));
+            var created = Call("light", Args(("action", "create"), ("name", name), ("lightType", "Point")));
             Assert.That(created.Value<string>("error"), Is.Null, created.ToString());
             WorkflowManager.EndTask();
             return created.Value<JObject>("result").Value<string>("entityId");
@@ -399,7 +399,7 @@ namespace UnitySkills.Tests.Core
 
         // The whole response of a scoped restore, refusals included.
         private static JObject ScopedRestore(string to, string scope) =>
-            Call("workflow_restore", Args(("to", to), ("scope", scope)));
+            Call("workflow", Args(("action", "restore"), ("to", to), ("scope", scope)));
 
         // The success result of a scoped restore, failing the test when the call was refused.
         private static JObject ScopedRestoreOk(string to, string scope)
@@ -412,7 +412,7 @@ namespace UnitySkills.Tests.Core
         // The success result of undoing one step, failing the test when the call was refused.
         private static JObject UndoOk(string taskId)
         {
-            var response = Call("workflow_undo_task", Args(("taskId", taskId)));
+            var response = Call("workflow", Args(("action", "undo_task"), ("taskId", taskId)));
             Assert.That(response.Value<string>("error"), Is.Null, response.ToString());
             return response.Value<JObject>("result");
         }

@@ -6,7 +6,7 @@ type: reference
 
 # UniTask Cancellation
 
-Sub-doc of [unitask-design](./MODULE.md). Cancellation is the part of UniTask most often done wrong. The source lives in `CancellationTokenExtensions.cs`, `CancellationTokenSourceExtensions.cs`, and `Triggers/AsyncTriggerExtensions.cs`.
+Sub-doc of [unitask-design](MODULE.md). Cancellation is the part of UniTask most often done wrong. The source lives in `CancellationTokenExtensions.cs`, `CancellationTokenSourceExtensions.cs`, and `Triggers/AsyncTriggerExtensions.cs`.
 
 ## The core model
 
@@ -216,7 +216,7 @@ await DoWorkAsync(linked.Token);
 - [ ] Timeouts use `CancelAfterSlim` (UniTask-native) rather than `CancellationTokenSource.CancelAfter` (which allocates a `System.Threading.Timer`).
 - [ ] External disposables are tied to tokens via `.AddTo(ct)` when lifetime is token-scoped.
 
-## Common pitfalls (full list in [PITFALLS.md](./PITFALLS.md))
+## Common pitfalls (full list in [PITFALLS.md](PITFALLS.md))
 
 - Forgetting to pass the token — child operation outlives parent cancellation.
 - Calling `GetCancellationTokenOnDestroy()` on a plain C# class — compile error.

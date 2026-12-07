@@ -126,7 +126,7 @@ public bool TrySetParent(Transform    parent, bool worldPositionStays = true);  
 
 - `Spawn(destroyWithScene: true)` — binds the instance to the current active scene; it is auto-despawned when the scene unloads
 - `Spawn(destroyWithScene: false)` — independent of the scene; requires explicit `Despawn` or `NetworkManager.Shutdown()`
-- Full scene-switch rules: see [SCENE.md](./SCENE.md)
+- Full scene-switch rules: see [SCENE.md](SCENE.md)
 
 ## ❌ Anti-patterns vs ✅ Correct patterns
 

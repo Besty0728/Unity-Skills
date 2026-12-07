@@ -58,8 +58,8 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
             var before = data.GetAlphamaps(0, 0, data.alphamapWidth, data.alphamapHeight);
 
-            var json = Run("terrain_paint_texture", new JObject
-            {
+            var json = Run("terrain", new JObject
+            { ["action"] = "paint_texture",
                 ["name"] = "R6Terrain", ["normalizedX"] = 0.5, ["normalizedZ"] = 0.5, ["layerIndex"] = -1, ["brushSize"] = 8,
             });
 
@@ -71,18 +71,18 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ConsoleGetLogs_UnknownType_IsRejectedInBothModes()
         {
-            AssertSemanticInvalid(Run("console_get_logs", new JObject { ["type"] = "Errpr" }), "type");
+            AssertSemanticInvalid(Run("console", new JObject { ["action"] = "get_logs", ["type"] = "Errpr" }), "type");
 
-            Run("console_start_capture", new JObject());
+            Run("console", new JObject { ["action"] = "start_capture" });
             try
             {
-                AssertSemanticInvalid(Run("console_get_logs", new JObject { ["type"] = "Errpr" }), "type");
-                Assert.That(Run("console_get_logs", new JObject { ["type"] = "error" })["status"]?.ToString(), Is.EqualTo("success"),
+                AssertSemanticInvalid(Run("console", new JObject { ["action"] = "get_logs", ["type"] = "Errpr" }), "type");
+                Assert.That(Run("console", new JObject { ["action"] = "get_logs", ["type"] = "error" })["status"]?.ToString(), Is.EqualTo("success"),
                     "Known type names are matched case-insensitively.");
             }
             finally
             {
-                Run("console_stop_capture", new JObject());
+                Run("console", new JObject { ["action"] = "stop_capture" });
             }
         }
 
@@ -91,14 +91,14 @@ namespace UnitySkills.Tests.Core
         {
             const string marker = "R6 probe warning 7c3f";
             Debug.LogWarning(marker);
-            var canonical = Run("debug_get_logs", new JObject { ["type"] = "Warning", ["filter"] = marker });
+            var canonical = Run("debug", new JObject { ["action"] = "get_logs", ["type"] = "Warning", ["filter"] = marker });
             if (canonical["result"]?["count"]?.Value<int>() == 0)
                 Assert.Ignore("The console history is not readable in this editor session.");
 
-            var lower = Run("debug_get_logs", new JObject { ["type"] = "warning", ["filter"] = marker });
+            var lower = Run("debug", new JObject { ["action"] = "get_logs", ["type"] = "warning", ["filter"] = marker });
             Assert.That(lower["result"]?["count"]?.Value<int>(), Is.GreaterThan(0),
                 "type=warning must read warnings, not silently fall back to errors only: " + lower.ToString(Formatting.None));
-            AssertSemanticInvalid(Run("debug_get_logs", new JObject { ["type"] = "Errpr" }), "type");
+            AssertSemanticInvalid(Run("debug", new JObject { ["action"] = "get_logs", ["type"] = "Errpr" }), "type");
         }
 
         [Test]
@@ -109,28 +109,28 @@ namespace UnitySkills.Tests.Core
             light.intensity = 2f;
             GameObjectFinder.InvalidateCache();
 
-            var misspelled = Run("smart_scene_query", new JObject
-            {
+            var misspelled = Run("scene_query", new JObject
+            { ["action"] = "sql",
                 ["componentName"] = "Light", ["propertyName"] = "intensty", ["op"] = ">", ["value"] = "1",
             });
             AssertSemanticInvalid(misspelled, "propertyName");
             Assert.That(misspelled.ToString(Formatting.None), Does.Contain("intensity"), "The closest member name is suggested.");
 
-            AssertSemanticInvalid(Run("smart_scene_query", new JObject
-            {
+            AssertSemanticInvalid(Run("scene_query", new JObject
+            { ["action"] = "sql",
                 ["componentName"] = "Light", ["propertyName"] = "intensity", ["op"] = "~~", ["value"] = "1",
             }), "op");
-            AssertSemanticInvalid(Run("smart_scene_query", new JObject
-            {
+            AssertSemanticInvalid(Run("scene_query", new JObject
+            { ["action"] = "sql",
                 ["componentName"] = "Light", ["propertyName"] = "enabled", ["op"] = ">", ["value"] = "true",
             }), "op");
-            AssertSemanticInvalid(Run("smart_scene_query", new JObject
-            {
+            AssertSemanticInvalid(Run("scene_query", new JObject
+            { ["action"] = "sql",
                 ["componentName"] = "Light", ["propertyName"] = "intensity", ["op"] = ">", ["value"] = "bright",
             }), "value");
 
-            var valid = Run("smart_scene_query", new JObject
-            {
+            var valid = Run("scene_query", new JObject
+            { ["action"] = "sql",
                 ["componentName"] = "Light", ["propertyName"] = "intensity", ["op"] = ">", ["value"] = "1",
             });
             Assert.That(valid["result"]?["count"]?.Value<int>(), Is.EqualTo(1), valid.ToString(Formatting.None));
@@ -139,7 +139,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void UitkCreateFromTemplate_UnknownTemplate_IsRejectedAndWritesNothing()
         {
-            var json = Run("uitk_create_from_template", new JObject { ["template"] = "menuu", ["savePath"] = ProbeFolder });
+            var json = Run("uitoolkit", new JObject { ["action"] = "template", ["template"] = "menuu", ["savePath"] = ProbeFolder });
 
             AssertSemanticInvalid(json, "template");
             Assert.That(json.ToString(Formatting.None), Does.Contain("notification"), "The valid template names are listed.");
@@ -149,7 +149,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void TestSmokeSkills_UnknownCategory_IsRejectedInsteadOfSmokingEverything()
         {
-            var json = Run("test_smoke_skills", new JObject { ["category"] = "Gameobjct", ["limit"] = 1, ["runAsync"] = false });
+            var json = Run("test", new JObject { ["action"] = "smoke", ["category"] = "Gameobjct", ["limit"] = 1, ["runAsync"] = false });
 
             AssertSemanticInvalid(json, "category");
         }
@@ -167,7 +167,7 @@ namespace UnitySkills.Tests.Core
             Chmod("000", locked);
             try
             {
-                var json = Run("cleaner_find_duplicates", new JObject { ["assetType"] = "TextAsset", ["searchPath"] = ProbeFolder });
+                var json = Run("project_validate", new JObject { ["action"] = "duplicate_files", ["assetType"] = "TextAsset", ["searchPath"] = ProbeFolder });
 
                 Assert.That(json["status"]?.ToString(), Is.EqualTo("success"), json.ToString(Formatting.None));
                 var skipped = json["result"]?["skipped"] as JArray;
@@ -187,7 +187,7 @@ namespace UnitySkills.Tests.Core
                 "{\"success\":false,\"errorCount\":2,\"finishedAtUtc\":\"2026-09-25T12:00:00Z\"," +
                 "\"errors\":[{\"file\":\"Assets/R6.cs\",\"line\":3,\"message\":\"CS1002: ; expected\"}]}";
 
-            var json = Run("debug_check_compilation", new JObject());
+            var json = Run("debug", new JObject { ["action"] = "compile_check" });
 
             var last = json["result"]?["lastCompilation"];
             Assert.That(last, Is.Not.Null, "Not compiling says nothing about whether the last compilation worked: " + json.ToString(Formatting.None));
@@ -207,12 +207,12 @@ namespace UnitySkills.Tests.Core
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             var typeBefore = importer.textureType;
 
-            AssertSemanticInvalid(Run("sprite_set_import_settings", new JObject
-            {
+            AssertSemanticInvalid(Run("asset_import", new JObject
+            { ["action"] = "sprite_settings",
                 ["assetPath"] = path, ["spriteMode"] = "Single", ["pivotX"] = "abc", ["pivotY"] = "0.5",
             }), "pivotX");
-            AssertSemanticInvalid(Run("sprite_set_import_settings", new JObject
-            {
+            AssertSemanticInvalid(Run("asset_import", new JObject
+            { ["action"] = "sprite_settings",
                 ["assetPath"] = path, ["spriteMode"] = "Single", ["pivotX"] = "0.25",
             }), "pivotY");
 

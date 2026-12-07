@@ -153,7 +153,7 @@ namespace UnitySkills
             errorCode = "MISSING_PACKAGE",
             requiredPackage = PackageId,
             docs = DocsUrl,
-            hint = "Call hybridclr_status first — it is the only skill in this module that works without the package."
+            hint = "Call hybridclr:status first — it is the only skill in this module that works without the package."
         };
 
         // Not MISSING_PACKAGE: the package is loaded and in range, so installing again would change nothing.
@@ -786,13 +786,118 @@ namespace UnitySkills
         // A. Environment (3 skills) — hybridclr_status also works without the package
         // ==================================================================================
 
-        [UnitySkill("hybridclr_status",
-            "Report HybridCLR installation status, package version and API line (8.x / 9.x), whether HybridCLR is enabled, the configured hot-update assembly list, the AOT-patch assembly list (patchAOTAssemblies on 8.x, the generated PatchedAOTAssemblyList on 9.x), and which generated artifacts already exist. Runs with or without the package installed — call this first.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Query,
-            Tags = new[] { "hybridclr", "hotupdate", "status", "environment", "check" },
-            Outputs = new[] { "installed", "packageVersion", "apiLine", "enable", "hotUpdateAssemblies", "patchAOTAssemblies", "patchedAOTAssemblyList", "il2cppInstalled", "installerError", "generatedArtifacts" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("hybridclr", "Inspect HybridCLR configuration, run code generation, and compile or copy hot-update DLLs.",
+            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Query | SkillOperation.Modify | SkillOperation.Analyze | SkillOperation.Execute | SkillOperation.Create,
+            Tags = new[] { "hybridclr", "aot", "hotupdate", "dlls" })]
+        [SkillAction("status", "Report HybridCLR installation status, package version and API line (8.x / 9.x), whether HybridCLR is enabled, the configured hot-update assembly list, the AOT-patch assembly list (patchAOTAssemblies on 8.x, the generated PatchedAOTAssemblyList on 9.x), and which generated artifacts already exist. Runs with or without the package installed — call this first.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "installed", "packageVersion", "apiLine", "enable", "hotUpdateAssemblies", "patchAOTAssemblies", "patchedAOTAssemblyList", "il2cppInstalled", "installerError", "generatedArtifacts" })]
+        [SkillAction("install_status", "Report the local il2cpp_plus installation state via InstallerController — whether libil2cpp has been patched, the installed libil2cpp version vs the package version, the expected hybridclr / il2cpp_plus branches (tags on 9.x), the Unity versions the installed release supports, and whether the running editor is one of them.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "hasInstalled", "packageVersion", "apiLine", "installedLibil2cppVersion", "versionMatched", "compatibility", "unityVersionSupported", "supportedUnityVersions", "installerError", "localIl2CppDir" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("paths", "Resolve every HybridCLR input/output path for a build target — the HybridCLR data root (HybridCLRData on 8.x, Library/HybridCLR on 9.x), local il2cpp dir, hot-update DLL output dir, stripped AOT assemblies dir, link.xml and AOTGenericReferences.cs. Use this to wire HybridCLR outputs into a YooAsset collector directory.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "buildTarget" },
+            Outputs = new[] { "projectDir", "hotUpdateDllsDir", "strippedAotDir", "linkXml", "aotGenericReferences" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("settings_get", "Read HybridCLRSettings (ProjectSettings/HybridCLRSettings.asset) — every configuration field plus the resolved hot-update assembly name/file lists that SettingsUtil derives from asmdef assets and raw names. Fields this hybridclr_unity release no longer declares (patchAOTAssemblies and the two output-root dirs on 9.x) read as null and are listed in unsupportedFields.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "settings", "resolved", "settingsAssetPath", "unsupportedFields" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("settings_set", "Write HybridCLRSettings fields (enable, hot-update assembly names/asmdefs, preserved + AOT-patch assemblies, output dirs, iteration limits, repo URLs) and persist to ProjectSettings/HybridCLRSettings.asset. Only the parameters you pass are changed; the full prior settings object is snapshotted for workflow undo. Array parameters replace the whole list: call hybridclr:settings_get first and pass the full array. On hybridclr_unity 9.x patchAOTAssemblies, hotUpdateDllCompileOutputRootDir and strippedAOTDllOutputRootDir no longer exist: passing one is rejected (SEMANTIC_INVALID) and nothing is written.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
+            RiskLevel = "medium",
+            Params = new[] { "enable", "useGlobalIl2cpp", "hotUpdateAssemblies", "hotUpdateAssemblyDefinitions", "preserveHotUpdateAssemblies", "patchAOTAssemblies", "externalHotUpdateAssemblyDirs", "hotUpdateDllCompileOutputRootDir", "strippedAOTDllOutputRootDir", "outputLinkFile", "outputAOTGenericReferenceFile", "maxGenericReferenceIteration", "maxMethodBridgeGenericIteration", "hybridclrRepoURL", "il2cppPlusRepoURL" },
+            Outputs = new[] { "changed", "settings", "unresolvedAssemblyDefinitions", "unsupportedFields" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("validate_setup", "Pre-flight check of the whole HybridCLR setup for a build target — package present, enable flag, IL2CPP backend, libil2cpp patched and version-matched for a supported Unity version, hot-update assemblies configured and resolvable, generated artifacts present and newer than the last compile. Returns categorised errors and warnings with fixes.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "buildTarget" }, Outputs = new[] { "ok", "errors", "warnings", "checks" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("compile_dll", "Compile the hot-update assemblies for a build target via CompileDllCommand.CompileDll(target, developmentBuild). Writes DLL/PDB into the per-target hot-update directory (hybridclr_get_paths: HybridCLRData/HotUpdateDlls on 8.x, Library/HybridCLR/HotUpdateDlls on 9.x). BLOCKS the Editor main thread for the duration of a full player-script compile (tens of seconds to minutes on large projects); prior output is backed up for workflow undo. Returns no jobId; a client timeout does not cancel the compile.",
+            Operation = SkillOperation.Execute, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
+            SupportsDryRun = false, LongRunning = true, RiskLevel = "high",
+            Params = new[] { "buildTarget", "developmentBuild" },
+            Outputs = new[] { "success", "buildTarget", "outputDir", "files", "elapsedSeconds" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("generate_all", "Run the full HybridCLR prebuild pipeline via PrebuildCommand.GenerateAll() — compile hot-update DLLs, Il2CppDef, link.xml, (9.x: an empty method bridge,) stripped AOT DLLs, method bridges, and AOTGenericReferences.cs, in that order, for the active build target. BLOCKS the Editor main thread for several minutes and rewrites generated C# under Assets/, which triggers a domain reload. Returns no jobId; a client timeout does not cancel it.",
+            Operation = SkillOperation.Execute, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
+            MayTriggerReload = true, SupportsDryRun = false, LongRunning = true, RiskLevel = "high",
+            Outputs = new[] { "success", "buildTarget", "elapsedSeconds", "generatedArtifacts" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("generate_step", "Run a single step of the HybridCLR prebuild pipeline instead of the whole thing: il2cpp_def, link_xml, aot_dlls, method_bridge, aot_generic_reference, plus clean_il2cpp_cache (8.x only) or method_bridge_empty (9.x only; generates the empty bridge GenerateAll runs before aot_dlls). Steps that write C#/XML under Assets/ trigger an AssetDatabase refresh and may cause a domain reload. Assumes hot-update DLLs are already compiled — run hybridclr:compile_dll first. Blocks the Editor main thread and returns no jobId; a client timeout does not cancel the step.",
+            Operation = SkillOperation.Execute, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
+            MayTriggerReload = true, SupportsDryRun = false, LongRunning = true, RiskLevel = "high",
+            Params = new[] { "step", "buildTarget" }, RequiredParams = new[] { "step" },
+            Outputs = new[] { "success", "step", "buildTarget", "elapsedSeconds" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("hotupdate_dlls", "List the compiled hot-update DLL artifacts for a build target with size and UTC timestamp, and reconcile them against the configured hot-update assembly list so missing or stale outputs are obvious. Use before staging DLLs into a YooAsset collector directory.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "buildTarget" },
+            Outputs = new[] { "outputDir", "files", "expectedAssemblies", "missing", "unexpected" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("copy_hotupdate_dlls", "Stage compiled hot-update DLLs (and optionally the stripped AOT DLLs) into a directory under Assets/, renaming them to an importable extension (default .bytes) so a YooAsset collector can pack them. includeAotAssemblies stages the stripped AOT DLLs named by patchAOTAssemblies (8.x) or by the generated PatchedAOTAssemblyList (9.x; run hybridclr:generate_all first). Existing files in the destination are backed up for workflow undo.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true,
+            RiskLevel = "medium",
+            Params = new[] { "destination", "buildTarget", "extension", "assemblies", "includeAotAssemblies", "clearDestination" },
+            RequiredParams = new[] { "destination" },
+            Outputs = new[] { "destination", "copied", "skipped", "aotAssemblies" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("aot_generic_refs", "Read the generated AOTGenericReferences.cs — whether it exists, when it was written, and the PatchedAOTAssemblyList it declares, compared against the patchAOTAssemblies currently configured in HybridCLRSettings (8.x only: 9.x has no such setting, so the comparison fields are null and the list itself is the source of truth). Optionally return the raw file content.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "includeContent" },
+            Outputs = new[] { "exists", "patchedAOTAssemblyList", "configuredPatchAOTAssemblies", "inSync", "genericTypeCount" },
+            RequiresPackages = new[] { PackageId })]
+        public static object ManageHybridClr(string action,
+            string buildTarget = null, bool? enable = null, bool? useGlobalIl2cpp = null,
+            string[] hotUpdateAssemblies = null, string[] hotUpdateAssemblyDefinitions = null,
+            string[] preserveHotUpdateAssemblies = null, string[] patchAOTAssemblies = null,
+            string[] externalHotUpdateAssemblyDirs = null, string hotUpdateDllCompileOutputRootDir = null,
+            string strippedAOTDllOutputRootDir = null, string outputLinkFile = null,
+            string outputAOTGenericReferenceFile = null, int? maxGenericReferenceIteration = null,
+            int? maxMethodBridgeGenericIteration = null, string hybridclrRepoURL = null,
+            string il2cppPlusRepoURL = null, bool developmentBuild = false, string step = null,
+            string destination = null, string extension = ".bytes", string[] assemblies = null,
+            bool includeAotAssemblies = false, bool clearDestination = false, bool includeContent = false)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "status":
+                    return Status();
+                case "install_status":
+                    return InstallStatus();
+                case "paths":
+                    return GetPaths(buildTarget);
+                case "settings_get":
+                    return SettingsGet();
+                case "settings_set":
+                    return SettingsSet(
+                        enable, useGlobalIl2cpp, hotUpdateAssemblies, hotUpdateAssemblyDefinitions,
+                        preserveHotUpdateAssemblies, patchAOTAssemblies, externalHotUpdateAssemblyDirs,
+                        hotUpdateDllCompileOutputRootDir, strippedAOTDllOutputRootDir, outputLinkFile,
+                        outputAOTGenericReferenceFile, maxGenericReferenceIteration, maxMethodBridgeGenericIteration,
+                        hybridclrRepoURL, il2cppPlusRepoURL);
+                case "validate_setup":
+                    return ValidateSetup(buildTarget);
+                case "compile_dll":
+                    return CompileDlls(buildTarget, developmentBuild);
+                case "generate_all":
+                    return GenerateAll();
+                case "generate_step":
+                    return GenerateStep(step, buildTarget);
+                case "hotupdate_dlls":
+                    return GetHotUpdateDlls(buildTarget);
+                case "copy_hotupdate_dlls":
+                    return CopyHotUpdateDlls(
+                        destination, buildTarget, extension, assemblies, includeAotAssemblies, clearDestination);
+                case "aot_generic_refs":
+                    return AotGenericRefs(includeContent);
+                default:
+                    return new { error = $"Unknown hybridclr action: {action}." };
+            }
+        }
+
         public static object Status()
         {
             if (!Installed)
@@ -858,14 +963,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("hybridclr_install_status",
-            "Report the local il2cpp_plus installation state via InstallerController — whether libil2cpp has been patched, the installed libil2cpp version vs the package version, the expected hybridclr / il2cpp_plus branches (tags on 9.x), the Unity versions the installed release supports, and whether the running editor is one of them.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Query,
-            Tags = new[] { "hybridclr", "installer", "il2cpp", "libil2cpp", "status" },
-            Outputs = new[] { "hasInstalled", "packageVersion", "apiLine", "installedLibil2cppVersion", "versionMatched", "compatibility", "unityVersionSupported", "supportedUnityVersions", "installerError", "localIl2CppDir" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object InstallStatus()
         {
             if (Gate() is object unavailable) return unavailable;
@@ -944,14 +1041,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("hybridclr_get_paths",
-            "Resolve every HybridCLR input/output path for a build target — the HybridCLR data root (HybridCLRData on 8.x, Library/HybridCLR on 9.x), local il2cpp dir, hot-update DLL output dir, stripped AOT assemblies dir, link.xml and AOTGenericReferences.cs. Use this to wire HybridCLR outputs into a YooAsset collector directory.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Query,
-            Tags = new[] { "hybridclr", "paths", "output", "directory", "yooasset" },
-            Outputs = new[] { "projectDir", "hotUpdateDllsDir", "strippedAotDir", "linkXml", "aotGenericReferences" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object GetPaths(string buildTarget = null)
         {
             if (Gate() is object unavailable) return unavailable;
@@ -995,14 +1084,6 @@ namespace UnitySkills
         // B. Settings (2 skills)
         // ==================================================================================
 
-        [UnitySkill("hybridclr_settings_get",
-            "Read HybridCLRSettings (ProjectSettings/HybridCLRSettings.asset) — every configuration field plus the resolved hot-update assembly name/file lists that SettingsUtil derives from asmdef assets and raw names. Fields this hybridclr_unity release no longer declares (patchAOTAssemblies and the two output-root dirs on 9.x) read as null and are listed in unsupportedFields.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Query,
-            Tags = new[] { "hybridclr", "settings", "config", "assemblies", "read" },
-            Outputs = new[] { "settings", "resolved", "settingsAssetPath", "unsupportedFields" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object SettingsGet()
         {
             if (Gate() is object unavailable) return unavailable;
@@ -1037,21 +1118,13 @@ namespace UnitySkills
                 {
                     "HybridCLRSettings is a ScriptableObject serialized to ProjectSettings/, not an AssetDatabase asset — it will not appear in asset_* skills.",
                     unsupportedFields.Length > 0
-                        ? "outputLinkFile and outputAOTGenericReferenceFile are relative to Assets/. unsupportedFields were removed upstream: the output dirs are fixed (hybridclr_get_paths) and the AOT metadata list is the generated PatchedAOTAssemblyList (hybridclr_aot_generic_refs)."
+                        ? "outputLinkFile and outputAOTGenericReferenceFile are relative to Assets/. unsupportedFields were removed upstream: the output dirs are fixed (hybridclr:paths) and the AOT metadata list is the generated PatchedAOTAssemblyList (hybridclr:aot_generic_refs)."
                         : "outputLinkFile and outputAOTGenericReferenceFile are relative to Assets/; the two output root dirs are relative to the project directory.",
                     "The field name 'externalHotUpdateAssembliyDirs' is spelled that way upstream (typo in HybridCLR source); the skill parameter is spelled 'externalHotUpdateAssemblyDirs'."
                 }
             };
         }
 
-        [UnitySkill("hybridclr_settings_set",
-            "Write HybridCLRSettings fields (enable, hot-update assembly names/asmdefs, preserved + AOT-patch assemblies, output dirs, iteration limits, repo URLs) and persist to ProjectSettings/HybridCLRSettings.asset. Only the parameters you pass are changed; the full prior settings object is snapshotted for workflow undo. Array parameters replace the whole list: call hybridclr_settings_get first and pass the full array. On hybridclr_unity 9.x patchAOTAssemblies, hotUpdateDllCompileOutputRootDir and strippedAOTDllOutputRootDir no longer exist: passing one is rejected (SEMANTIC_INVALID) and nothing is written.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Modify,
-            Tags = new[] { "hybridclr", "settings", "config", "assemblies", "write" },
-            Outputs = new[] { "changed", "settings", "unresolvedAssemblyDefinitions", "unsupportedFields" },
-            RequiresPackages = new[] { PackageId },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesAssets = true, RiskLevel = "medium")]
         public static object SettingsSet(
             bool? enable = null,
             bool? useGlobalIl2cpp = null,
@@ -1220,11 +1293,11 @@ namespace UnitySkills
             switch (field)
             {
                 case "patchAOTAssemblies":
-                    return "patchAOTAssemblies: replaced by the generated AOTGenericReferences.PatchedAOTAssemblyList (read it with hybridclr_aot_generic_refs).";
+                    return "patchAOTAssemblies: replaced by the generated AOTGenericReferences.PatchedAOTAssemblyList (read it with hybridclr:aot_generic_refs).";
                 case "hotUpdateDllCompileOutputRootDir":
-                    return "hotUpdateDllCompileOutputRootDir: removed; hot-update DLLs always compile into a fixed per-target directory (hybridclr_get_paths, hotUpdateDllsDir).";
+                    return "hotUpdateDllCompileOutputRootDir: removed; hot-update DLLs always compile into a fixed per-target directory (hybridclr:paths, hotUpdateDllsDir).";
                 case "strippedAOTDllOutputRootDir":
-                    return "strippedAOTDllOutputRootDir: removed; stripped AOT DLLs always go to a fixed per-target directory (hybridclr_get_paths, strippedAotDir).";
+                    return "strippedAOTDllOutputRootDir: removed; stripped AOT DLLs always go to a fixed per-target directory (hybridclr:paths, strippedAotDir).";
                 default:
                     return $"{field}: removed.";
             }
@@ -1240,14 +1313,6 @@ namespace UnitySkills
         // C. Diagnostics (1 skill)
         // ==================================================================================
 
-        [UnitySkill("hybridclr_validate_setup",
-            "Pre-flight check of the whole HybridCLR setup for a build target — package present, enable flag, IL2CPP backend, libil2cpp patched and version-matched for a supported Unity version, hot-update assemblies configured and resolvable, generated artifacts present and newer than the last compile. Returns categorised errors and warnings with fixes.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Analyze,
-            Tags = new[] { "hybridclr", "validate", "diagnose", "preflight", "check" },
-            Outputs = new[] { "ok", "errors", "warnings", "checks" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object ValidateSetup(string buildTarget = null)
         {
             if (Gate() is object unavailable) return unavailable;
@@ -1276,7 +1341,7 @@ namespace UnitySkills
             bool enabled = (StaticProp(SettingsUtilType, "Enable") as bool?) ?? false;
             Check("enable", enabled,
                 $"HybridCLRSettings.enable = {enabled}",
-                "Call hybridclr_settings_set with enable=true.");
+                "Call hybridclr:settings_set with enable=true.");
 
             var backend = ActiveScriptingBackend();
             bool isIl2cpp = string.Equals(backend, "IL2CPP", StringComparison.OrdinalIgnoreCase);
@@ -1289,7 +1354,7 @@ namespace UnitySkills
             {
                 Check("unityVersionSupported", false,
                     $"Unity {Application.unityVersion} is not supported by this hybridclr_unity release: {installer.Error}",
-                    "Use an editor listed in hybridclr_install_status.supportedUnityVersions, or a hybridclr_unity release that supports this one.");
+                    "Use an editor listed in hybridclr:install_status.supportedUnityVersions, or a hybridclr_unity release that supports this one.");
             }
 
             bool hasInstalled = installer.HasInstalledHybridCLR();
@@ -1314,12 +1379,12 @@ namespace UnitySkills
                 {
                     id = "hotUpdateAssemblyResolve",
                     detail = hotUpdateError,
-                    fix = "Fix the duplicate/invalid entry via hybridclr_settings_set."
+                    fix = "Fix the duplicate/invalid entry via hybridclr:settings_set."
                 });
             }
             Check("hotUpdateAssembliesConfigured", hotUpdateNames != null && hotUpdateNames.Count > 0,
                 $"{hotUpdateNames?.Count ?? 0} hot-update assemblies configured",
-                "Add asmdefs or names via hybridclr_settings_set(hotUpdateAssemblyDefinitions=[...]) — nothing can be hot-updated otherwise.");
+                "Add asmdefs or names via hybridclr:settings_set(hotUpdateAssemblyDefinitions=[...]) — nothing can be hot-updated otherwise.");
 
             var asmdefField = SettingsField("hotUpdateAssemblyDefinitions");
             var brokenAsmdefs = (asmdefField?.GetValue(settings) as UnityEngine.Object[])
@@ -1337,17 +1402,17 @@ namespace UnitySkills
                 var aotNames = StaticPropStringList(SettingsUtilType, "AOTAssemblyNames", out _);
                 Warn("patchAOTAssemblies", (aotNames?.Count ?? 0) > 0,
                     $"{aotNames?.Count ?? 0} AOT assemblies listed for metadata supplementation",
-                    "Run hybridclr_generate_step(step=\"aot_generic_reference\") and copy PatchedAOTAssemblyList into patchAOTAssemblies, or generic instantiations will throw at runtime.");
+                    "Run hybridclr:generate_step(step=\"aot_generic_reference\") and copy PatchedAOTAssemblyList into patchAOTAssemblies, or generic instantiations will throw at runtime.");
             }
 
             var linkXml = LinkXmlPath();
             var aotRefs = AotGenericReferencesPath();
             Warn("linkXmlGenerated", !string.IsNullOrEmpty(linkXml) && File.Exists(linkXml),
                 $"link.xml: {(string.IsNullOrEmpty(linkXml) ? "not configured" : ToProjectRelative(linkXml))}",
-                "Run hybridclr_generate_all or hybridclr_generate_step(step=\"link_xml\").");
+                "Run hybridclr:generate_all or hybridclr:generate_step(step=\"link_xml\").");
             Warn("aotGenericReferencesGenerated", !string.IsNullOrEmpty(aotRefs) && File.Exists(aotRefs),
                 $"AOTGenericReferences.cs: {(string.IsNullOrEmpty(aotRefs) ? "not configured" : ToProjectRelative(aotRefs))}",
-                "Run hybridclr_generate_all or hybridclr_generate_step(step=\"aot_generic_reference\").");
+                "Run hybridclr:generate_all or hybridclr:generate_step(step=\"aot_generic_reference\").");
 
             var dllDir = ResolveProjectPath(HotUpdateDllsDirFor(target));
             var expectedFiles = StaticPropStringList(SettingsUtilType, "HotUpdateAssemblyFilesIncludePreserved", out _) ?? new List<string>();
@@ -1358,7 +1423,7 @@ namespace UnitySkills
                 missingDlls.Length == 0
                     ? $"All {expectedFiles.Count} hot-update DLLs present in {ToProjectRelative(dllDir)}"
                     : $"Missing in {ToProjectRelative(dllDir)}: {string.Join(", ", missingDlls)}",
-                $"Run hybridclr_compile_dlls(buildTarget=\"{target}\").");
+                $"Run hybridclr:compile_dll(buildTarget=\"{target}\").");
 
             return new
             {
@@ -1394,15 +1459,6 @@ namespace UnitySkills
         // D. Compilation and generation (3 skills) — long-running, blocks the main thread
         // ==================================================================================
 
-        [UnitySkill("hybridclr_compile_dlls",
-            "Compile the hot-update assemblies for a build target via CompileDllCommand.CompileDll(target, developmentBuild). Writes DLL/PDB into the per-target hot-update directory (hybridclr_get_paths: HybridCLRData/HotUpdateDlls on 8.x, Library/HybridCLR/HotUpdateDlls on 9.x). BLOCKS the Editor main thread for the duration of a full player-script compile (tens of seconds to minutes on large projects); prior output is backed up for workflow undo. Returns no jobId; a client timeout does not cancel the compile.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Execute,
-            Tags = new[] { "hybridclr", "compile", "hotupdate", "dll", "build" },
-            Outputs = new[] { "success", "buildTarget", "outputDir", "files", "elapsedSeconds" },
-            RequiresPackages = new[] { PackageId },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesAssets = true, SupportsDryRun = false, RiskLevel = "high",
-            LongRunning = true)]
         public static object CompileDlls(string buildTarget = null, bool developmentBuild = false)
         {
             if (Gate() is object unavailable) return unavailable;
@@ -1469,19 +1525,10 @@ namespace UnitySkills
                 projectRelativeOutputDir = ToProjectRelative(outputDir),
                 elapsedSeconds = Math.Round(elapsed, 2),
                 files = ListDllArtifacts(outputDir),
-                next = "hybridclr_get_hotupdate_dlls to inspect artifacts, then hybridclr_copy_hotupdate_dlls to stage them for YooAsset."
+                next = "hybridclr:hotupdate_dlls to inspect artifacts, then hybridclr:copy_hotupdate_dlls to stage them for YooAsset."
             };
         }
 
-        [UnitySkill("hybridclr_generate_all",
-            "Run the full HybridCLR prebuild pipeline via PrebuildCommand.GenerateAll() — compile hot-update DLLs, Il2CppDef, link.xml, (9.x: an empty method bridge,) stripped AOT DLLs, method bridges, and AOTGenericReferences.cs, in that order, for the active build target. BLOCKS the Editor main thread for several minutes and rewrites generated C# under Assets/, which triggers a domain reload. Returns no jobId; a client timeout does not cancel it.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Execute,
-            Tags = new[] { "hybridclr", "generate", "prebuild", "pipeline", "build" },
-            Outputs = new[] { "success", "buildTarget", "elapsedSeconds", "generatedArtifacts" },
-            RequiresPackages = new[] { PackageId },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesAssets = true, MayTriggerReload = true, SupportsDryRun = false, RiskLevel = "high",
-            LongRunning = true)]
         public static object GenerateAll()
         {
             if (Gate() is object unavailable) return unavailable;
@@ -1533,8 +1580,8 @@ namespace UnitySkills
                     error = inner.Message,
                     exceptionType = inner.GetType().Name,
                     hint = inner.GetType().Name == "BuildFailedException"
-                        ? "GenerateAll refuses to run until libil2cpp is patched — open HybridCLR/Installer... first. Check hybridclr_install_status."
-                        : "Run hybridclr_validate_setup to locate the misconfiguration, then retry."
+                        ? "GenerateAll refuses to run until libil2cpp is patched — open HybridCLR/Installer... first. Check hybridclr:install_status."
+                        : "Run hybridclr:validate_setup to locate the misconfiguration, then retry."
                 };
             }
             finally
@@ -1561,8 +1608,8 @@ namespace UnitySkills
                 },
                 warning = "AOTGenericReferences.cs was rewritten under Assets/ — a domain reload is imminent and the REST server will be briefly unreachable.",
                 next = IsApi9
-                    ? "Load the AOT DLLs in PatchedAOTAssemblyList (hybridclr_aot_generic_refs) with RuntimeApi.LoadMetadataForAOTAssembly; stage them with hybridclr_copy_hotupdate_dlls(includeAotAssemblies=true). Then rebuild the player."
-                    : "Copy PatchedAOTAssemblyList from hybridclr_aot_generic_refs into settings.patchAOTAssemblies, then rebuild the player."
+                    ? "Load the AOT DLLs in PatchedAOTAssemblyList (hybridclr:aot_generic_refs) with RuntimeApi.LoadMetadataForAOTAssembly; stage them with hybridclr:copy_hotupdate_dlls(includeAotAssemblies=true). Then rebuild the player."
+                    : "Copy PatchedAOTAssemblyList from hybridclr:aot_generic_refs into settings.patchAOTAssemblies, then rebuild the player."
             };
         }
 
@@ -1600,16 +1647,6 @@ namespace UnitySkills
                 .ToArray();
         }
 
-        [UnitySkill("hybridclr_generate_step",
-            "Run a single step of the HybridCLR prebuild pipeline instead of the whole thing: il2cpp_def, link_xml, aot_dlls, method_bridge, aot_generic_reference, plus clean_il2cpp_cache (8.x only) or method_bridge_empty (9.x only; generates the empty bridge GenerateAll runs before aot_dlls). Steps that write C#/XML under Assets/ trigger an AssetDatabase refresh and may cause a domain reload. Assumes hot-update DLLs are already compiled — run hybridclr_compile_dlls first. Blocks the Editor main thread and returns no jobId; a client timeout does not cancel the step.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Execute,
-            Tags = new[] { "hybridclr", "generate", "step", "linkxml", "methodbridge", "aot" },
-            Outputs = new[] { "success", "step", "buildTarget", "elapsedSeconds" },
-            RequiresInput = new[] { "step" },
-            RequiresPackages = new[] { PackageId },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesAssets = true, MayTriggerReload = true, SupportsDryRun = false, RiskLevel = "high",
-            LongRunning = true)]
         public static object GenerateStep(string step, string buildTarget = null)
         {
             if (Gate() is object unavailable) return unavailable;
@@ -1669,7 +1706,7 @@ namespace UnitySkills
                     buildTarget = target.ToString(),
                     error = inner.Message,
                     exceptionType = inner.GetType().Name,
-                    hint = "Most step failures mean the hot-update DLLs are stale or missing. Run hybridclr_compile_dlls, then retry."
+                    hint = "Most step failures mean the hot-update DLLs are stale or missing. Run hybridclr:compile_dll, then retry."
                 };
             }
             finally
@@ -1698,14 +1735,6 @@ namespace UnitySkills
         // E. Artifacts (3 skills)
         // ==================================================================================
 
-        [UnitySkill("hybridclr_get_hotupdate_dlls",
-            "List the compiled hot-update DLL artifacts for a build target with size and UTC timestamp, and reconcile them against the configured hot-update assembly list so missing or stale outputs are obvious. Use before staging DLLs into a YooAsset collector directory.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Query,
-            Tags = new[] { "hybridclr", "dll", "artifacts", "hotupdate", "yooasset" },
-            Outputs = new[] { "outputDir", "files", "expectedAssemblies", "missing", "unexpected" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object GetHotUpdateDlls(string buildTarget = null)
         {
             if (Gate() is object unavailable) return unavailable;
@@ -1734,7 +1763,7 @@ namespace UnitySkills
                 expectedResolveError = expectedError,
                 missing = expected.Where(f => !presentNames.Contains(f)).ToArray(),
                 unexpected = presentNames.Where(n => !expected.Contains(n, StringComparer.OrdinalIgnoreCase)).ToArray(),
-                note = "Unity will not import a bare .dll under Assets/ as data — stage it with hybridclr_copy_hotupdate_dlls (default extension .bytes) before adding it to a YooAsset collector."
+                note = "Unity will not import a bare .dll under Assets/ as data — stage it with hybridclr:copy_hotupdate_dlls (default extension .bytes) before adding it to a YooAsset collector."
             };
         }
 
@@ -1775,15 +1804,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("hybridclr_copy_hotupdate_dlls",
-            "Stage compiled hot-update DLLs (and optionally the stripped AOT DLLs) into a directory under Assets/, renaming them to an importable extension (default .bytes) so a YooAsset collector can pack them. includeAotAssemblies stages the stripped AOT DLLs named by patchAOTAssemblies (8.x) or by the generated PatchedAOTAssemblyList (9.x; run hybridclr_generate_all first). Existing files in the destination are backed up for workflow undo.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Create,
-            Tags = new[] { "hybridclr", "copy", "stage", "yooasset", "bytes", "hotupdate" },
-            Outputs = new[] { "destination", "copied", "skipped", "aotAssemblies" },
-            RequiresInput = new[] { "destination" },
-            RequiresPackages = new[] { PackageId },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesAssets = true, RiskLevel = "medium")]
         public static object CopyHotUpdateDlls(
             string destination,
             string buildTarget = null,
@@ -1826,12 +1846,12 @@ namespace UnitySkills
                 return new
                 {
                     error = $"Hot-update DLL directory does not exist: {ToProjectRelative(sourceDir) ?? "(unresolved)"}",
-                    hint = $"Run hybridclr_compile_dlls(buildTarget=\"{target}\") first.",
+                    hint = $"Run hybridclr:compile_dll(buildTarget=\"{target}\") first.",
                     // Declared: the classifier would read "does not exist" as a lookup miss and offer asset_find.
-                    relatedSkills = new[] { "hybridclr_compile_dlls" },
+                    relatedSkills = new[] { "hybridclr:compile_dll" },
                     suggestedFixes = new[]
                     {
-                        new SuggestedFix { action = "retry", skill = "hybridclr_compile_dlls", reason = "The DLLs to stage are produced by hybridclr_compile_dlls for this build target." }
+                        new SuggestedFix { action = "retry", skill = "hybridclr", args = new { action = "compile_dll", buildTarget = target }, reason = "The DLLs to stage are produced by hybridclr:compile_dll for this build target." }
                     }
                 };
             }
@@ -1868,12 +1888,12 @@ namespace UnitySkills
                         return new
                         {
                             error = $"includeAotAssemblies needs the generated PatchedAOTAssemblyList, but {listProblem}.",
-                            hint = "Run hybridclr_generate_all (or hybridclr_generate_step step=\"aot_generic_reference\") first, then retry. Nothing was copied.",
+                            hint = "Run hybridclr:generate_all (or hybridclr:generate_step step=\"aot_generic_reference\") first, then retry. Nothing was copied.",
                             apiLine = ApiLine(),
-                            relatedSkills = new[] { "hybridclr_generate_all", "hybridclr_generate_step" },
+                            relatedSkills = new[] { "hybridclr:generate_all", "hybridclr:generate_step" },
                             suggestedFixes = new[]
                             {
-                                new SuggestedFix { action = "retry", skill = "hybridclr_generate_all", reason = "It writes AOTGenericReferences.cs, whose PatchedAOTAssemblyList names the AOT DLLs to stage." }
+                                new SuggestedFix { action = "retry", skill = "hybridclr", args = new { action = "generate_all" }, reason = "It writes AOTGenericReferences.cs, whose PatchedAOTAssemblyList names the AOT DLLs to stage." }
                             }
                         };
                     }
@@ -1892,7 +1912,7 @@ namespace UnitySkills
                     var fileName = name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll";
                     var src = string.IsNullOrEmpty(aotDir) ? null : Path.Combine(aotDir, fileName);
                     if (!string.IsNullOrEmpty(src) && File.Exists(src)) sources.Add(src);
-                    else skipped.Add(new { name = fileName, reason = "not found in stripped AOT output — run hybridclr_generate_step(step=\"aot_dlls\")" });
+                    else skipped.Add(new { name = fileName, reason = "not found in stripped AOT output — run hybridclr:generate_step(step=\"aot_dlls\")" });
                 }
                 aotAssemblies = new { source = aotSource, requested = aotNames.Count, staged = sources.Count - stagedBefore };
             }
@@ -1904,7 +1924,7 @@ namespace UnitySkills
                     error = "Nothing to copy — none of the requested assemblies exist in the compiled output.",
                     sourceDir = ToProjectRelative(sourceDir),
                     skipped = skipped.ToArray(),
-                    hint = $"Run hybridclr_compile_dlls(buildTarget=\"{target}\") and check hybridclr_get_hotupdate_dlls."
+                    hint = $"Run hybridclr:compile_dll(buildTarget=\"{target}\") and check hybridclr:hotupdate_dlls."
                 };
             }
 
@@ -1959,7 +1979,7 @@ namespace UnitySkills
                     copied = copied.ToArray(),
                     skipped = skipped.ToArray(),
                     aotAssemblies,
-                    next = "Point a YooAsset collector at this directory (yooasset_add_collector), then run yooasset_build_bundles."
+                    next = "Point a YooAsset collector at this directory (yooasset_collector:add_collector), then run yooasset:build."
                 };
             }
             catch (Exception ex)
@@ -1974,14 +1994,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("hybridclr_aot_generic_refs",
-            "Read the generated AOTGenericReferences.cs — whether it exists, when it was written, and the PatchedAOTAssemblyList it declares, compared against the patchAOTAssemblies currently configured in HybridCLRSettings (8.x only: 9.x has no such setting, so the comparison fields are null and the list itself is the source of truth). Optionally return the raw file content.",
-            Category = SkillCategory.HybridCLR, Operation = SkillOperation.Query,
-            Tags = new[] { "hybridclr", "aot", "generic", "metadata", "patch" },
-            Outputs = new[] { "exists", "patchedAOTAssemblyList", "configuredPatchAOTAssemblies", "inSync", "genericTypeCount" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object AotGenericRefs(bool includeContent = false)
         {
             if (Gate() is object unavailable) return unavailable;
@@ -2004,7 +2016,7 @@ namespace UnitySkills
                     path = absolute,
                     projectRelativePath = ToProjectRelative(absolute),
                     configuredPatchAOTAssemblies = configured?.ToArray(),
-                    hint = "Run hybridclr_generate_step(step=\"aot_generic_reference\") or hybridclr_generate_all to produce it."
+                    hint = "Run hybridclr:generate_step(step=\"aot_generic_reference\") or hybridclr:generate_all to produce it."
                 };
             }
 
@@ -2039,8 +2051,8 @@ namespace UnitySkills
                 genericTypeCount = CountCommentBlockLines(content, "// {{ AOT generic types"),
                 content = includeContent ? content : null,
                 note = api9
-                    ? "hybridclr_unity 9.x has no patchAOTAssemblies setting: PatchedAOTAssemblyList is the list to load with RuntimeApi.LoadMetadataForAOTAssembly. Stage the DLLs with hybridclr_copy_hotupdate_dlls(includeAotAssemblies=true)."
-                    : "inSync=false means the generated list and settings.patchAOTAssemblies disagree — copy missingFromSettings into hybridclr_settings_set(patchAOTAssemblies=[...]) or generic instantiations will throw at runtime."
+                    ? "hybridclr_unity 9.x has no patchAOTAssemblies setting: PatchedAOTAssemblyList is the list to load with RuntimeApi.LoadMetadataForAOTAssembly. Stage the DLLs with hybridclr:copy_hotupdate_dlls(includeAotAssemblies=true)."
+                    : "inSync=false means the generated list and settings.patchAOTAssemblies disagree — copy missingFromSettings into hybridclr:settings_set(patchAOTAssemblies=[...]) or generic instantiations will throw at runtime."
             };
         }
 

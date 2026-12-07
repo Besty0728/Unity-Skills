@@ -501,7 +501,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void BatchDiff_ReadOnlyBatch_ReturnsNote()
         {
-            var steps = JArray.Parse("[{ 'skill':'editor_get_state', 'args':{} }]");
+            var steps = JArray.Parse("[{ 'skill':'editor', 'args':{'action':'get_state'} }]");
             var response = SkillsHttpServer.ExecuteBatchCore(steps, null, false, false, false, "tests", true);
             StringAssert.Contains("read-only", response["sceneDiff"]?["note"]?.ToString());
         }
@@ -659,10 +659,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void NewSkills_HaveExpectedRiskAndAsyncMetadata()
         {
-            Assert.That(SkillRouter.TryGetSkill("build_player", out var build), Is.True);
+            Assert.That(SkillRouter.TryResolvePermissionKey("project:build_player", out _, out var build), Is.True);
             Assert.That(build.RiskLevel, Is.EqualTo("high"));
             Assert.That(build.SupportsDryRun, Is.False);
-            Assert.That(SkillRouter.TryGetSkill("editor_play_capture", out var capture), Is.True);
+            Assert.That(SkillRouter.TryResolvePermissionKey("play_scenario:play_capture", out _, out var capture), Is.True);
             Assert.That(capture.MayEnterPlayMode, Is.True);
             Assert.That(capture.SupportsDryRun, Is.False);
         }

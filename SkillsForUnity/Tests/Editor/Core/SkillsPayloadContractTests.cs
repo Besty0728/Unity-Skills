@@ -217,58 +217,32 @@ namespace UnitySkills.Tests.Core
                 "两个 URL 的 ETag 必须相同，否则客户端在它们之间切换时 If-None-Match 永远命中不了。");
         }
 
-        /// <summary>
-        /// <summary>
-        /// A v2 summary entry must report the same flags / supportsDryRun as the full v2 entry for the same skill.
-        ///
-        /// This is a v2-only constraint: v1's summary carries neither field, while every v2 payload carries
-        /// defaults, and defaults says "absent from flags means false." So a v2 summary entry with no flags
-        /// doesn't read as "effects unknown" — it reads as "this skill changes nothing, dryRun is safe too" —
-        /// which for a write skill is exactly the opposite conclusion.
-        /// </summary>
         [Test]
-        public void SummaryV2Entries_AgreeWithFullV2Entries_OnFlagsAndDryRun()
+        public void SummaryV2_ListsTheSameActionsAndReportsAggregateImpact()
         {
-            var category = FirstPopulatedCategory();
-            var full = ((JArray)Manifest($"?category={category}&wire=v2")["skills"])
-                .Cast<JObject>().ToDictionary(s => s["name"].ToString(), s => s, StringComparer.Ordinal);
-            var summary = ((JArray)Manifest($"?category={category}&wire=v2&summary=1")["skills"])
-                .Cast<JObject>().ToArray();
+            var full = ((JArray)Manifest("?full=1&wire=v2")["skills"]).ToDictionary(entry => (string)entry["name"]);
+            var aggregate = ((JArray)Manifest("?full=1")["skills"]).ToDictionary(entry => (string)entry["name"]);
+            var summary = (JArray)Manifest("?wire=v2&summary=1")["skills"];
 
-            Assert.That(summary, Is.Not.Empty, $"category={category} 的 v2 summary 是空的。");
-
-            var issues = new List<string>();
+            Assert.That(summary.Select(entry => (string)entry["name"]), Is.EquivalentTo(full.Keys));
             foreach (var entry in summary)
             {
-                var name = entry["name"].ToString();
-                if (!full.TryGetValue(name, out var fullEntry))
+                string name = (string)entry["name"];
+                if (!(full[name]["actions"] is JObject actions))
                 {
-                    issues.Add($"{name}: 出现在 summary 但不在 full v2 里");
+                    foreach (var field in new[] { "flags", "supportsDryRun", "riskLevel" })
+                        Assert.That(JToken.DeepEquals(entry[field], full[name][field]), Is.True, $"{name}.{field}");
                     continue;
                 }
 
-                if (!JToken.DeepEquals(entry["flags"] ?? JValue.CreateNull(),
-                        fullEntry["flags"] ?? JValue.CreateNull()))
-                {
-                    issues.Add($"{name}.flags: summary={entry["flags"]} full={fullEntry["flags"]}");
-                }
-
-                if (!JToken.DeepEquals(entry["supportsDryRun"] ?? JValue.CreateNull(),
-                        fullEntry["supportsDryRun"] ?? JValue.CreateNull()))
-                {
-                    issues.Add($"{name}.supportsDryRun: summary={entry["supportsDryRun"]} " +
-                               $"full={fullEntry["supportsDryRun"]}");
-                }
-
-                if (!JToken.DeepEquals(entry["riskLevel"] ?? JValue.CreateNull(),
-                        fullEntry["riskLevel"] ?? JValue.CreateNull()))
-                {
-                    issues.Add($"{name}.riskLevel: summary={entry["riskLevel"]} full={fullEntry["riskLevel"]}");
-                }
+                Assert.That(entry["actions"].Values<string>(), Is.EquivalentTo(actions.Properties().Select(p => p.Name)), name);
+                var flags = (entry["flags"] as JArray)?.Values<string>().ToArray() ?? Array.Empty<string>();
+                foreach (var field in new[] { "readOnly", "tracksWorkflow", "mutatesScene", "mutatesAssets", "mayTriggerReload", "mayEnterPlayMode" })
+                    Assert.That(flags.Contains(field), Is.EqualTo(aggregate[name][field].Value<bool>()), $"{name}.{field}");
+                Assert.That(entry["supportsDryRun"]?.Value<bool>() ?? true,
+                    Is.EqualTo(aggregate[name]["supportsDryRun"].Value<bool>()), name);
+                Assert.That(entry["riskLevel"]?.Value<string>() ?? "low", Is.EqualTo(aggregate[name]["riskLevel"].Value<string>()), name);
             }
-
-            Assert.That(issues, Is.Empty,
-                "v2 summary 与 full 条目对同一技能的影响面报得不一致:\n" + string.Join("\n", issues.Take(30)));
         }
 
         [Test]
@@ -282,24 +256,43 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
-        public void V2Entries_ReconstructV1Entries_Losslessly()
+        public void V2Entries_PreserveV1SignaturesForFlatSkillsAndGroupedActions()
         {
-            var category = FirstPopulatedCategory();
-            var v1Skills = ((JArray)Manifest($"?category={category}")["skills"]).Cast<JObject>().ToArray();
-            var v2Skills = ((JArray)Manifest($"?category={category}&wire=v2")["skills"]).Cast<JObject>().ToArray();
+            var v1Skills = ((JArray)Manifest("?full=1")["skills"]).Cast<JObject>().ToArray();
+            var v2Skills = ((JArray)Manifest("?full=1&wire=v2")["skills"]).Cast<JObject>().ToArray();
 
-            Assert.That(v2Skills.Length, Is.EqualTo(v1Skills.Length),
-                "两个 wire 必须描述同一批技能。");
-            Assert.That(v1Skills.Length, Is.GreaterThan(0), $"category={category} 没有任何技能，抽查是空的。");
+            Assert.That(v2Skills.Select(skill => (string)skill["name"]),
+                Is.EqualTo(v1Skills.Select(skill => (string)skill["name"])));
+            Assert.That(v1Skills.Count(skill => skill["actions"] != null), Is.GreaterThan(0));
+            Assert.That(v1Skills.Count(skill => skill["actions"] == null), Is.GreaterThan(0));
 
             for (int i = 0; i < v1Skills.Length; i++)
             {
                 var expected = v1Skills[i];
-                var rebuilt = ReconstructV1Entry(v2Skills[i]);
-                var name = expected["name"]?.ToString();
+                var grouped = v2Skills[i];
+                var name = (string)expected["name"];
+                if (grouped["actions"] is JObject)
+                {
+                    var actionSignatures = (JObject)grouped["actions"].DeepClone();
+                    foreach (var action in actionSignatures.Properties())
+                        ((JObject)action.Value).Remove("batchOutputs");
+                    Assert.That(JToken.DeepEquals(expected["actions"], actionSignatures), Is.True, name);
+                    var shared = expected["sharedParams"] as JObject;
+                    if (shared != null)
+                    {
+                        shared = (JObject)shared.DeepClone();
+                        foreach (var parameter in shared.Properties())
+                        {
+                            foreach (var field in ((JObject)parameter.Value).Properties()
+                                         .Where(field => field.Value.Type == JTokenType.Null).ToArray())
+                                field.Remove();
+                        }
+                    }
+                    Assert.That(JToken.DeepEquals(shared, grouped["sharedParams"]), Is.True, name);
+                    continue;
+                }
 
-                Assert.That(rebuilt["name"]?.ToString(), Is.EqualTo(name),
-                    "两个 wire 的条目顺序必须一致（都按名字排序）。");
+                var rebuilt = ReconstructV1Entry(grouped);
 
                 foreach (var property in expected.Properties())
                 {
@@ -316,8 +309,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void V2Flags_AgreeWithV1Booleans_AcrossWholeRegistry()
         {
-            // The test above spot-checks by category; this one covers everything: flags are v2's only
-            // suspect for data loss, running it in-process is cheap, and there's no reason to only sample.
+            // In the full profile the detailed action flags also account for the v1 group impact.
             var v1Skills = ((JArray)Manifest("?full=1")["skills"]).Cast<JObject>()
                 .ToDictionary(s => s["name"].ToString(), s => s, StringComparer.Ordinal);
             var v2Skills = ((JArray)Manifest("?full=1&wire=v2")["skills"]).Cast<JObject>();
@@ -362,24 +354,34 @@ namespace UnitySkills.Tests.Core
         public void LongRunningFlag_IsCarriedByV2Only()
         {
             var v2Skills = ((JArray)Manifest("?full=1&wire=v2")["skills"]).Cast<JObject>().ToArray();
-            var longRunning = v2Skills
-                .Where(s => (s["flags"] as JArray)?.Any(f => f.ToString() == "longRunning") == true)
-                .Select(s => s["name"].ToString())
-                .ToArray();
+            var actual = new List<string>();
+            foreach (var entry in v2Skills)
+            {
+                var name = entry["name"].ToString();
+                if (entry["actions"] is JObject actions)
+                {
+                    foreach (var action in actions.Properties())
+                        if ((action.Value["flags"] as JArray)?.Any(f => f.ToString() == "longRunning") == true)
+                            actual.Add(name + ":" + action.Name);
+                }
+                else if ((entry["flags"] as JArray)?.Any(f => f.ToString() == "longRunning") == true)
+                    actual.Add(name);
+            }
 
-            // The count isn't hardcoded (it varies with optional packages), but there has to be at least
-            // one — the whole reason this flag exists is to flag synchronous skills that freeze the main
-            // thread, and the HTTP queue along with it, for seconds at a time.
-            Assert.That(longRunning, Is.Not.Empty,
-                "没有任何技能带 longRunning，标注很可能整批丢了。");
+            var expected = new List<string>();
+            foreach (var skill in SkillRouter.GetAllSkillsSnapshot())
+            {
+                if (skill.HasActions)
+                    expected.AddRange(skill.ActionList.Where(action => action.LongRunning)
+                        .Select(action => skill.Name + ":" + action.Action));
+                else if (skill.LongRunning)
+                    expected.Add(skill.Name);
+            }
 
-            var expected = SkillRouter.GetAllSkillsSnapshot()
-                .Where(s => s.LongRunning)
-                .Select(s => s.Name)
-                .OrderBy(n => n, StringComparer.Ordinal)
-                .ToArray();
-            Assert.That(longRunning.OrderBy(n => n, StringComparer.Ordinal).ToArray(), Is.EqualTo(expected),
-                "v2 的 longRunning 集合必须与注册表元数据同源。");
+            Assert.That(expected, Is.Not.Empty, "At least one registered skill or action must exercise longRunning.");
+            Assert.That(actual.OrderBy(n => n, StringComparer.Ordinal).ToArray(),
+                Is.EqualTo(expected.OrderBy(n => n, StringComparer.Ordinal).ToArray()),
+                "V2 longRunning flags must match each registered skill or action.");
         }
 
         // ---------- /skills/meta ----------
@@ -478,6 +480,63 @@ namespace UnitySkills.Tests.Core
         }
 
         // ---------- Size red lines ----------
+
+        [Test]
+        public void V2FullSchema_IndexesTheSameSignaturesAndPoliciesAsScopedSchema()
+        {
+            var raw = SkillRouter.GetFilteredSchema("?wire=v2");
+            TestContext.WriteLine($"Full v2 schema: {Utf8Bytes(raw)} bytes.");
+            Assert.That(Utf8Bytes(raw), Is.LessThanOrEqualTo(200_000));
+
+            var full = JObject.Parse(raw);
+            var detailed = JObject.Parse(SkillRouter.GetFilteredSchema("?wire=v2&names=" +
+                string.Join(",", full["skills"].Select(skill => skill["name"].Value<string>()))));
+            var policies = (JArray)full["actionPolicies"];
+            var expectedSkills = detailed["skills"].ToDictionary(skill => skill["name"].Value<string>());
+
+            Assert.That(policies, Is.Not.Empty);
+            foreach (var skill in full["skills"])
+            {
+                var expected = expectedSkills[skill["name"].Value<string>()];
+                if (!(skill["actions"] is JObject actions))
+                {
+                    Assert.That(JToken.DeepEquals(skill, expected), Is.True, skill["name"].Value<string>());
+                    continue;
+                }
+
+                var expectedActions = (JObject)expected["actions"];
+                Assert.That(actions.Properties().Select(p => p.Name),
+                    Is.EquivalentTo(expectedActions.Properties().Select(p => p.Name)));
+                Assert.That(JToken.DeepEquals(skill["sharedParams"], expected["sharedParams"]), Is.True);
+
+                foreach (var action in actions.Properties())
+                {
+                    string label = $"{skill["name"]}:{action.Name}";
+                    var detail = (JObject)expectedActions[action.Name];
+                    var policy = (JObject)policies[action.Value["policy"].Value<int>()];
+                    foreach (string key in new[] { "op", "mode", "flags", "risk", "supportsDryRun", "approvalBehavior", "requiresPackages" })
+                        Assert.That(JToken.DeepEquals(policy[key], detail[key]), Is.True, $"{label}.{key}");
+                    foreach (string key in new[] { "required", "outputs" })
+                        Assert.That(JToken.DeepEquals(action.Value[key], detail[key]), Is.True, $"{label}.{key}");
+                    if (detail["batchOutputs"] != null)
+                        Assert.That(JToken.DeepEquals(full["batchOutputs"], detail["batchOutputs"]), Is.True, label);
+
+                    var parameters = (JObject)detail["params"] ?? new JObject();
+                    var indices = action.Value["params"]?.Values<int>() ?? Enumerable.Empty<int>();
+                    var names = new List<string>();
+                    foreach (int index in indices)
+                    {
+                        var definition = (JArray)skill["actionParameters"][index];
+                        string name = definition[0].Value<string>();
+                        names.Add(name);
+                        Assert.That(JToken.DeepEquals(definition[1], parameters[name]?["type"]), Is.True, $"{label}.{name}.type");
+                        Assert.That(JToken.DeepEquals(definition.Count > 2 ? definition[2] : null, parameters[name]?["default"]),
+                            Is.True, $"{label}.{name}.default");
+                    }
+                    Assert.That(names, Is.EquivalentTo(parameters.Properties().Select(p => p.Name)), label);
+                }
+            }
+        }
 
         [Test]
         public void V2FullManifest_IsSmallerThanV1()

@@ -38,7 +38,7 @@ The #1 meta-rule: **training-data snapshots mix 1.x and 2.x**. If you emit code 
 
 **Symptom**: Compile error — both methods are `[Obsolete]` on 1.22.3 (`Addressables.cs:2089, 2105, 2180-2225`) and removed on 2.9.1.
 
-**Fix**: `LoadSceneAsync` / `UnloadSceneAsync`. On 2.9.1, `LoadSceneAsync` has a `SceneReleaseMode` parameter — see [SCENE.md](./SCENE.md).
+**Fix**: `LoadSceneAsync` / `UnloadSceneAsync`. On 2.9.1, `LoadSceneAsync` has a `SceneReleaseMode` parameter — see [SCENE.md](SCENE.md).
 
 ---
 
@@ -48,7 +48,7 @@ The #1 meta-rule: **training-data snapshots mix 1.x and 2.x**. If you emit code 
 
 **Source**: `Addressables.cs:1.22.3:981-982` — `[Obsolete]`, body is `=> default`.
 
-**Fix**: `await Addressables.InitializeAsync().Task` — see [INIT.md](./INIT.md).
+**Fix**: `await Addressables.InitializeAsync().Task` — see [INIT.md](INIT.md).
 
 ---
 
@@ -238,7 +238,7 @@ The #1 meta-rule: **training-data snapshots mix 1.x and 2.x**. If you emit code 
 
 **Symptom**: Every launch re-downloads every registered catalog regardless of whether anything changed. Meaningful bandwidth cost for live-ops-heavy games.
 
-**Fix**: See [UPDATE.md](./UPDATE.md). `CheckForCatalogUpdates` → `UpdateCatalogs(staleList)`.
+**Fix**: See [UPDATE.md](UPDATE.md). `CheckForCatalogUpdates` → `UpdateCatalogs(staleList)`.
 
 ---
 

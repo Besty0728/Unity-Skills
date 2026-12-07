@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
 namespace UnitySkills.Tests.Core
@@ -39,7 +40,7 @@ namespace UnitySkills.Tests.Core
             {
                 Assert.AreEqual("ask_user", fixes[0].action);
                 StringAssert.Contains("install it only if they ask", fixes[0].reason);
-                Assert.IsTrue(fixes.Exists(fix => fix.skill == "package_install"), "The install fix stays, after the question.");
+                Assert.IsTrue(fixes.Exists(fix => fix.skill == "package" && JObject.FromObject(fix.args).Value<string>("action") == "install"), "The install fix stays, after the question.");
             }
             Assert.AreEqual(SkillErrorResponse.RetryInstallAndRetry, classified.RetryStrategy);
         }
@@ -50,7 +51,8 @@ namespace UnitySkills.Tests.Core
             var fixes = (Newtonsoft.Json.Linq.JArray)Newtonsoft.Json.Linq.JObject.FromObject(BehaviorReflectionHelper.NotInstalled())["suggestedFixes"];
 
             Assert.AreEqual("ask_user", fixes[0]["action"]?.ToString());
-            StringAssert.Contains("package_install", fixes[1].ToString(), "The install hints stay, after the question.");
+            Assert.That((string)fixes[1]["skill"], Is.EqualTo("package"));
+            Assert.That((string)fixes[1]["args"]["action"], Is.EqualTo("install"));
         }
 
         [Test]

@@ -18,7 +18,7 @@ namespace UnitySkills.Tests.OptionalPackages
         // Zero parameters, so an empty ProbeArgs can never trip the framework's MissingParam gate — which
         // is checked before the RequiresPackages gate this skill declares (SkillRouter.Execute.cs), so a
         // skill with any CLR-required parameter would report MISSING_PARAM instead of MISSING_PACKAGE here.
-        protected override string ProbeSkill => "primetween_get_status";
+        protected override string ProbeSkill => "primetween:check";
 
         [Test]
         public void GetStatus_ReportsInstalledWithVersionAndCoreTypes()
@@ -33,7 +33,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void GetConfig_AccountsForBothProbedProperties()
         {
-            var result = Ok(Run("primetween_get_config", new JObject()));
+            var result = Ok(Run("primetween", new JObject { ["action"] = "inspect" }));
             Assert.That(result["success"]?.Value<bool>(), Is.True, result.ToString());
             // Each of the two properties this skill probes (defaultEase, defaultUpdateType) must land in
             // exactly one of properties/unavailable — never silently dropped from both.
@@ -45,7 +45,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void ListFactories_FindsPositionOnTween()
         {
-            var result = Ok(Run("primetween_list_factories", new JObject { ["typeName"] = "Tween", ["methodPrefix"] = "Position" }));
+            var result = Ok(Run("primetween", new JObject { ["action"] = "discover_factories", ["typeName"] = "Tween", ["methodPrefix"] = "Position" }));
             Assert.That(result["type"]?.ToString(), Is.EqualTo("PrimeTween.Tween"), result.ToString());
             var methods = (JArray)result["methods"];
             Assert.That(result["count"]?.Value<int>(), Is.EqualTo(methods.Count), result.ToString());

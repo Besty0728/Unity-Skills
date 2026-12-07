@@ -6,7 +6,7 @@ type: reference
 
 # UniTask Basics
 
-Sub-doc of [unitask-design](./MODULE.md). Read alongside the source; every API shape below is backed by an explicit `file:line`.
+Sub-doc of [unitask-design](MODULE.md). Read alongside the source; every API shape below is backed by an explicit `file:line`.
 
 ## Why UniTask exists
 
@@ -148,4 +148,4 @@ Values: `Pending / Succeeded / Faulted / Canceled`. `UniTask.Status` getter at `
 - [ ] The returned `UniTask` is NOT stored in a field and awaited twice — use `.Preserve()` if it must be reused.
 - [ ] Any `CancellationTokenSource` created inside is disposed in `finally`.
 
-See [PITFALLS.md](./PITFALLS.md) for the full list of things that trip up first-time UniTask users.
+See [PITFALLS.md](PITFALLS.md) for the full list of things that trip up first-time UniTask users.

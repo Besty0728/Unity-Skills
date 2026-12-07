@@ -1227,7 +1227,7 @@ namespace UnitySkills
                 else
                     fixes.Add(new { action = "fix_param", args = new Dictionary<string, object> { [parameter] = similarTypes[0] }, reason = "Closest loaded component type." });
             }
-            fixes.Add(new { action = "fix_param", skill = "script_get_compile_feedback", reason = "A script class can only be used as a filter after it compiles." });
+            fixes.Add(new { action = "fix_param", skill = "script", args = new { action = "analyze" }, reason = "A script class can only be used as a filter after it compiles." });
 
             return new
             {

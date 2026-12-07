@@ -62,11 +62,11 @@ namespace UnitySkills.Tests.Core
 
                     object result;
                     if (module.Section == ParticleSkills.SectionRenderer)
-                        result = ParticleSkills.ParticleSetRenderer(entityId: Id(system.gameObject), configJson: RendererConfig(fields));
+                        result = ParticleSkills.Particle(action: "set_renderer", entityId: Id(system.gameObject), configJson: RendererConfig(fields));
                     else if (module.Section == ParticleSkills.SectionSystem)
-                        result = ParticleSkills.ParticleConfigure(entityId: Id(system.gameObject), configJson: Config(null, fields));
+                        result = ParticleSkills.Particle(action: "configure", entityId: Id(system.gameObject), configJson: Config(null, fields));
                     else
-                        result = ParticleSkills.ParticleConfigure(entityId: Id(system.gameObject), configJson: Config(new JObject { [module.Id] = fields }));
+                        result = ParticleSkills.Particle(action: "configure", entityId: Id(system.gameObject), configJson: Config(new JObject { [module.Id] = fields }));
 
                     checkedFields++;
                     var json = Json(result);

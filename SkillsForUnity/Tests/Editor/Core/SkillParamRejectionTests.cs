@@ -325,8 +325,8 @@ namespace UnitySkills.Tests.Core
                 float fovBefore = cam.fieldOfView;
                 var clearBefore = cam.clearFlags;
 
-                var response = JObject.Parse(SkillRouter.Execute("camera_set_properties",
-                    "{\"name\":\"__rej_cam__\",\"fieldOfView\":33,\"clearFlags\":\"NoSuchFlag\"}"));
+                var response = JObject.Parse(SkillRouter.Execute("camera",
+                    "{\"action\":\"configure\",\"name\":\"__rej_cam__\",\"fieldOfView\":33,\"clearFlags\":\"NoSuchFlag\"}"));
 
                 Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"),
                     $"Expected the bad clearFlags to fail the call: {response.ToString(Formatting.None)}");
@@ -353,8 +353,8 @@ namespace UnitySkills.Tests.Core
                 var cam = go.GetComponent<Camera>();
                 cam.clearFlags = CameraClearFlags.Skybox;
 
-                var response = JObject.Parse(SkillRouter.Execute("camera_set_properties",
-                    "{\"name\":\"__acc_cam__\",\"fieldOfView\":33,\"clearFlags\":\"Depth\"}"));
+                var response = JObject.Parse(SkillRouter.Execute("camera",
+                    "{\"action\":\"configure\",\"name\":\"__acc_cam__\",\"fieldOfView\":33,\"clearFlags\":\"Depth\"}"));
 
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
                 Assert.That(cam.clearFlags, Is.EqualTo(CameraClearFlags.Depth));
@@ -375,8 +375,8 @@ namespace UnitySkills.Tests.Core
         public void LightCreate_BadEnum_CreatesNoObject()
         {
             const string probe = "__rej_light__";
-            var response = JObject.Parse(SkillRouter.Execute("light_create",
-                "{\"name\":\"" + probe + "\",\"lightType\":\"Sunshine\"}"));
+            var response = JObject.Parse(SkillRouter.Execute("light",
+                "{\"action\":\"create\",\"name\":\"" + probe + "\",\"lightType\":\"Sunshine\"}"));
 
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"),
                 response.ToString(Formatting.None));
@@ -392,8 +392,8 @@ namespace UnitySkills.Tests.Core
             const string probe = "__acc_light__";
             try
             {
-                var response = JObject.Parse(SkillRouter.Execute("light_create",
-                    "{\"name\":\"" + probe + "\",\"lightType\":\"Spot\",\"shadows\":\"Hard\"}"));
+                var response = JObject.Parse(SkillRouter.Execute("light",
+                    "{\"action\":\"create\",\"name\":\"" + probe + "\",\"lightType\":\"Spot\",\"shadows\":\"Hard\"}"));
 
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
                 GameObjectFinder.InvalidateCache();
@@ -424,8 +424,8 @@ namespace UnitySkills.Tests.Core
                 GameObjectFinder.InvalidateCache();
                 GameObjectUtility.SetStaticEditorFlags(go, 0);
 
-                var response = JObject.Parse(SkillRouter.Execute("optimize_set_static_flags",
-                    "{\"name\":\"__flags_probe__\",\"flags\":\"Everything\"}"));
+                var response = JObject.Parse(SkillRouter.Execute("project_optimize",
+                    "{\"action\":\"set_static_flags\",\"name\":\"__flags_probe__\",\"flags\":\"Everything\"}"));
 
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
                 Assert.That((int)GameObjectUtility.GetStaticEditorFlags(go), Is.Not.EqualTo(0),
@@ -448,8 +448,8 @@ namespace UnitySkills.Tests.Core
                 GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.BatchingStatic);
                 var before = GameObjectUtility.GetStaticEditorFlags(go);
 
-                var response = JObject.Parse(SkillRouter.Execute("optimize_set_static_flags",
-                    "{\"name\":\"__flags_reject__\",\"flags\":\"BatchingStatic,NoSuchFlag\"}"));
+                var response = JObject.Parse(SkillRouter.Execute("project_optimize",
+                    "{\"action\":\"set_static_flags\",\"name\":\"__flags_reject__\",\"flags\":\"BatchingStatic,NoSuchFlag\"}"));
 
                 Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"),
                     response.ToString(Formatting.None));

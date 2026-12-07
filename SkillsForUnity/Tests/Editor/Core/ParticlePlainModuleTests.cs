@@ -70,7 +70,7 @@ namespace UnitySkills.Tests.Core
         private JObject Configure(string module, JObject fields) => ConfigureModules(new JObject { [module] = fields });
 
         private JObject ConfigureModules(JObject modules) =>
-            Json(ParticleSkills.ParticleConfigure(entityId: Id(_system.gameObject), configJson: Config(modules)));
+            Json(ParticleSkills.Particle(action: "configure", entityId: Id(_system.gameObject), configJson: Config(modules)));
 
         private JToken Read(string module, string field) => Field(_system, module, field);
 
@@ -144,14 +144,14 @@ namespace UnitySkills.Tests.Core
         };
 
         private static JObject Full(ParticleSystem system) =>
-            Json(ParticleSkills.ParticleGetInfo(entityId: Id(system.gameObject), includeModules: true));
+            Json(ParticleSkills.Particle(action: "get_info", entityId: Id(system.gameObject), includeModules: true));
 
         // ===================== capabilities =====================
 
         [Test]
         public void Capabilities_ListEveryPlainModuleAsConfigurable()
         {
-            var caps = Json(ParticleSkills.ParticleGetCapabilities());
+            var caps = Json(ParticleSkills.Particle(action: "capabilities"));
             AssertSuccess(caps);
             foreach (var id in P1Modules)
             {
@@ -284,7 +284,7 @@ namespace UnitySkills.Tests.Core
         {
             AssertSuccess(ConfigureModules(Rich()));
             var module = ParticleSkills.Registry.Module(id);
-            var fields = (JObject)Json(ParticleSkills.ParticleGetModule(entityId: Id(_system.gameObject), module: id))["fields"];
+            var fields = (JObject)Json(ParticleSkills.Particle(action: "get_module", entityId: Id(_system.gameObject), module: id))["fields"];
             foreach (var readOnly in module.Fields.Where(field => !field.Writable))
                 fields.Remove(readOnly.Name);
             var before = Serialized();
@@ -366,7 +366,7 @@ namespace UnitySkills.Tests.Core
             var mixed = other.limitVelocityOverLifetime;
             mixed.limitX = new ParticleSystem.MinMaxCurve(1f);
             mixed.limitY = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
-            var turnedOn = Json(ParticleSkills.ParticleConfigure(entityId: Id(other.gameObject),
+            var turnedOn = Json(ParticleSkills.Particle(action: "configure", entityId: Id(other.gameObject),
                 configJson: Config(new JObject { ["limitVelocityOverLifetime"] = new JObject { ["separateAxes"] = true } })));
             AssertError(turnedOn, "SEMANTIC_INVALID");
             Assert.That(other.limitVelocityOverLifetime.separateAxes, Is.False);
@@ -1057,7 +1057,7 @@ namespace UnitySkills.Tests.Core
         public void Create_ValidatesPlainModulesAgainstTheDefaultsOfANewSystem()
         {
             // inherit velocity on a new (Local space) system, rotation axes over default constant z
-            var warned = Json(ParticleSkills.ParticleCreate(name: "CreatedFx", configJson: Config(new JObject
+            var warned = Json(ParticleSkills.Particle(action: "create", name: "CreatedFx", configJson: Config(new JObject
             {
                 ["inheritVelocity"] = new JObject { ["enabled"] = true, ["curve"] = 1 },
                 ["customData"] = new JObject { ["custom1X"] = 1 }
@@ -1070,7 +1070,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(created.inheritVelocity.enabled, Is.True);
             Assert.That(created.inheritVelocity.curve.constant, Is.EqualTo(1f));
 
-            var mixed = Json(ParticleSkills.ParticleCreate(name: "MixedFx", configJson: Config(new JObject
+            var mixed = Json(ParticleSkills.Particle(action: "create", name: "MixedFx", configJson: Config(new JObject
             {
                 ["rotationOverLifetime"] = new JObject { ["separateAxes"] = true, ["x"] = Two(0, 1), ["y"] = Two(0, 1) }
             })));
@@ -1085,6 +1085,7 @@ namespace UnitySkills.Tests.Core
             var before = Serialized();
             var args = new JObject
             {
+                ["action"] = "configure",
                 ["entityId"] = Id(_system.gameObject),
                 ["configJson"] = JObject.Parse(Config(new JObject
                 {
@@ -1092,17 +1093,18 @@ namespace UnitySkills.Tests.Core
                     ["rotationOverLifetime"] = new JObject { ["x"] = Const(1) }
                 }))
             };
-            var dry = DryRun("particle_configure", args);
+            var dry = DryRun("particle", args);
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             var fields = ((JArray)dry["validation"]["semanticErrors"]).Select(error => error["field"]?.ToString()).ToArray();
             Assert.That(fields, Does.Contain("configJson.modules.lifetimeByEmitterSpeed.range"), dry.ToString(Formatting.None));
             Assert.That(fields, Does.Contain("configJson.modules.rotationOverLifetime.x"), dry.ToString(Formatting.None));
             Assert.That(Serialized(), Is.EqualTo(before));
-            var executed = Execute("particle_configure", args);
+            var executed = Execute("particle", args);
             Assert.That(executed["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), "Execution reaches the dryRun's verdict.");
 
-            var valid = DryRun("particle_configure", new JObject
+            var valid = DryRun("particle", new JObject
             {
+                ["action"] = "configure",
                 ["entityId"] = Id(_system.gameObject),
                 ["configJson"] = JObject.Parse(Config(Rich()))
             });
@@ -1119,12 +1121,12 @@ namespace UnitySkills.Tests.Core
                 new JObject { ["entityId"] = Id(_system.gameObject), ["configJson"] = JObject.Parse(Config(new JObject { ["forceOverLifetime"] = new JObject { ["enabled"] = true, ["x"] = force } })) },
                 new JObject { ["entityId"] = Id(other.gameObject), ["configJson"] = JObject.Parse(Config(new JObject { ["customData"] = second })) }).ToString(Formatting.None);
 
-            var ok = Json(ParticleSkills.ParticleConfigureBatch(Items(new JObject { ["custom1Mode"] = "Vector", ["custom1ComponentCount"] = 2 }, 3)));
+            var ok = Json(ParticleSkills.Particle(action: "configure", items: Items(new JObject { ["custom1Mode"] = "Vector", ["custom1ComponentCount"] = 2 }, 3)));
             Assert.That(ok["success"]?.Value<bool>(), Is.True, ok.ToString(Formatting.None));
             Assert.That(_system.forceOverLifetime.x.constant, Is.EqualTo(3f));
             Assert.That(other.customData.GetMode(ParticleSystemCustomData.Custom1), Is.EqualTo(ParticleSystemCustomDataMode.Vector));
 
-            var bad = Json(ParticleSkills.ParticleConfigureBatch(Items(new JObject { ["custom1ComponentCount"] = 9 }, 4)));
+            var bad = Json(ParticleSkills.Particle(action: "configure", items: Items(new JObject { ["custom1ComponentCount"] = 9 }, 4)));
             Assert.That(bad["success"]?.Value<bool>(), Is.False);
             Assert.That(bad["results"][1]["problems"][0]["path"]?.ToString(), Is.EqualTo("items[1].configJson.modules.customData.custom1ComponentCount"));
             Assert.That(other.customData.GetVectorComponentCount(ParticleSystemCustomData.Custom1), Is.EqualTo(2), "The invalid count was never written.");
@@ -1190,8 +1192,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Router_ExecutesAPlainModulePatch_WithDiffAndWorkflowUndo()
         {
-            var executed = ExecuteWithDiff("particle_configure", new JObject
+            var executed = ExecuteWithDiff("particle", new JObject
             {
+                ["action"] = "configure",
                 ["entityId"] = Id(_system.gameObject),
                 ["configJson"] = JObject.Parse(Config(new JObject { ["forceOverLifetime"] = new JObject { ["enabled"] = true, ["x"] = 2 }, ["customData"] = new JObject { ["custom1Mode"] = "Vector" } }))
             });
@@ -1202,7 +1205,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(changedTypes, Does.Contain("ParticleSystem"), executed["sceneDiff"].ToString(Formatting.None));
 
             var task = WorkflowManager.History.tasks.Last();
-            Assert.That(task.tag, Is.EqualTo("particle_configure"));
+            Assert.That(task.tag, Is.EqualTo("particle:configure"));
             Assert.That(WorkflowManager.UndoTask(task.id).success, Is.True);
             Assert.That(_system.forceOverLifetime.enabled, Is.False);
             Assert.That(_system.customData.GetMode(ParticleSystemCustomData.Custom1), Is.EqualTo(ParticleSystemCustomDataMode.Disabled));
@@ -1213,8 +1216,8 @@ namespace UnitySkills.Tests.Core
         {
             var steps = new JArray
             {
-                new JObject { ["skill"] = "particle_configure", ["args"] = new JObject { ["entityId"] = Id(_system.gameObject), ["configJson"] = JObject.Parse(Config(Rich())) } },
-                new JObject { ["skill"] = "particle_configure", ["args"] = new JObject { ["name"] = "PlainDoesNotExist", ["configJson"] = JObject.Parse(Config(new JObject { ["main"] = new JObject { ["loop"] = false } })) } },
+                new JObject { ["skill"] = "particle", ["args"] = new JObject { ["action"] = "configure", ["entityId"] = Id(_system.gameObject), ["configJson"] = JObject.Parse(Config(Rich())) } },
+                new JObject { ["skill"] = "particle", ["args"] = new JObject { ["action"] = "configure", ["name"] = "PlainDoesNotExist", ["configJson"] = JObject.Parse(Config(new JObject { ["main"] = new JObject { ["loop"] = false } })) } },
             };
             var before = Full(_system);
             var result = SkillsHttpServer.ExecuteBatchCore(steps, new JObject(), continueOnError: false, dryRun: false, transactional: true, agentId: "tests");
@@ -1229,7 +1232,7 @@ namespace UnitySkills.Tests.Core
             var prefab = PrefabUtility.SaveAsPrefabAsset(_system.gameObject, AssetRoot + "/PlainFx.prefab");
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
 
-            var json = Json(ParticleSkills.ParticleConfigure(entityId: Id(instance), configJson: Config(new JObject
+            var json = Json(ParticleSkills.Particle(action: "configure", entityId: Id(instance), configJson: Config(new JObject
             {
                 ["forceOverLifetime"] = new JObject { ["enabled"] = true, ["x"] = 3 },
                 ["customData"] = new JObject { ["custom1Mode"] = "Vector", ["custom1X"] = 0.5 }

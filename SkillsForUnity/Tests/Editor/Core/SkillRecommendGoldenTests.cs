@@ -40,7 +40,7 @@ namespace UnitySkills.Tests.Core
 
         [TestCase("material+color", "material")]
         [TestCase("create+prefab", "prefab")]
-        [TestCase("run+test", "test_run")]
+        [TestCase("run+test", "test")]
         public void Recommend_FixedIntent_RanksExpectedSkillInTopThree(string intent, string expected)
         {
             Assert.That(SkillRouter.HasSkill(expected), Is.True,
@@ -122,7 +122,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(component["matchedActions"]?.Select(a => a.ToString()), Does.Contain("add"));
         }
 
-        [TestCase("get+light+color+intensity", "light_get_info")]
+        [TestCase("get+light+color+intensity", "light")]
         [TestCase("add+Rigidbody+component+to+GameObject", "component")]
         public void Recommend_NaturalLanguageIntent_RanksExpectedSkillInTopThree(string intent, string expected)
         {

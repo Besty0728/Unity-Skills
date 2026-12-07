@@ -221,8 +221,8 @@ namespace UnitySkills.Tests.Core
             var texture = new Texture2D(2, 2);
             try
             {
-                var dryRun = JObject.Parse(SkillRouter.DryRun("workflow_snapshot_object",
-                    new JObject { ["entityId"] = Id(texture) }.ToString(Formatting.None)));
+                var dryRun = JObject.Parse(SkillRouter.DryRun("workflow",
+                    new JObject { ["action"] = "snapshot_object", ["entityId"] = Id(texture) }.ToString(Formatting.None)));
 
                 Assert.That(dryRun["validation"]?["semanticErrors"]?.Any(entry => entry["field"]?.ToString() == "entityId") ?? false,
                     Is.False, dryRun.ToString(Formatting.None));

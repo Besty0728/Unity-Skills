@@ -269,7 +269,7 @@ namespace UnitySkills
                     "The yooasset_*assetart* skills work only on the 2.x line (2.3.15+).",
             errorCode = SkillErrorCode.SkillError.ToWireString(),
             retryStrategy = SkillErrorResponse.Abort,
-            relatedSkills = new[] { "yooasset_check_installed" },
+            relatedSkills = new[] { "yooasset:check_installed" },
             suggestedFixes = new[]
             {
                 new
@@ -289,13 +289,344 @@ namespace UnitySkills
         // A. Environment detection (1 skill) — doesn't depend on the YOO_ASSET macros, implemented purely via reflection
         // ==================================================================================
 
-        [UnitySkill("yooasset_check_installed",
-            "Report YooAsset installation status, package version, API line (2.x / 3.x) and whether that version is supported, available Editor pipelines, and Collector subsystem availability. Runs with or without the package installed.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query,
-            Tags = new[] { "yooasset", "package", "install", "check", "environment" },
-            Outputs = new[] { "installed", "packageVersion", "apiLine", "supportedRange", "versionSupported", "runtimeAssembly", "editorAvailable", "availablePipelines", "hasCollectorSetting", "compileDefineSet" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("yooasset", "Inspect YooAsset support, configure bundle builds, and validate a built package at runtime.",
+            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query | SkillOperation.Execute | SkillOperation.Modify,
+            Tags = new[] { "yooasset", "build", "bundle", "runtime" })]
+        [SkillAction("check_installed", "Report YooAsset installation status, package version, API line (2.x / 3.x) and whether that version is supported, available Editor pipelines, and Collector subsystem availability. Runs with or without the package installed.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "installed", "packageVersion", "apiLine", "supportedRange", "versionSupported", "runtimeAssembly", "editorAvailable", "availablePipelines", "hasCollectorSetting", "compileDefineSet" })]
+        [SkillAction("build", "Build YooAsset bundles via ScriptableBuildPipeline or RawFileBuildPipeline. Writes bundles to BuildOutputRoot/<PackageName>/<Version>.",
+            Operation = SkillOperation.Execute, MutatesAssets = true, SupportsDryRun = false, LongRunning = true,
+            RiskLevel = "medium",
+            Params = new[] { "packageName", "packageVersion", "pipeline", "buildTarget", "compression", "fileNameStyle", "clearBuildCache", "useAssetDependencyDB", "verifyBuildingResult", "replaceAssetPathWithAddress", "stripUnityVersion", "disableWriteTypeTree", "trackSpriteAtlasDependencies", "writeLinkXML", "cacheServerHost", "cacheServerPort", "builtinShadersBundleName", "monoScriptsBundleName", "includePathInHash", "buildinFileCopyOption", "buildinFileCopyParams", "enableLog" },
+            RequiredParams = new[] { "packageName" },
+            Outputs = new[] { "success", "outputDirectory", "packageVersion", "errorInfo", "failedTask", "error", "errorCode", "details", "reportPath" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("simulate_build", "Run the EditorSimulateBuildPipeline for a package — produces a virtual bundle map without writing real bundles. Use for EditorSimulateMode during development.",
+            Operation = SkillOperation.Execute, RiskLevel = "low", Params = new[] { "packageName" },
+            RequiredParams = new[] { "packageName" }, Outputs = new[] { "success", "packageRootDirectory" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("default_paths", "Return the default build output directory (under <projectPath>/Bundles) and the StreamingAssets root YooAsset ships bundles into.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "defaultBuildOutputRoot", "streamingAssetsRoot" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("config", "Read YooAsset AssetBundle Builder EditorPrefs for a package and pipeline.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "packageName", "pipeline" }, RequiredParams = new[] { "packageName" },
+            Outputs = new[] { "packageName", "pipeline", "compression", "fileNameStyle" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("set_config", "Persist YooAsset AssetBundle Builder EditorPrefs for a package and pipeline.",
+            Operation = SkillOperation.Modify, MutatesAssets = false, RiskLevel = "low",
+            Params = new[] { "packageName", "pipeline", "compression", "fileNameStyle", "buildinFileCopyOption", "buildinFileCopyParams", "encryptionServicesClassName", "manifestProcessServicesClassName", "manifestRestoreServicesClassName", "clearBuildCache", "useAssetDependencyDB" },
+            RequiredParams = new[] { "packageName" }, Outputs = new[] { "success", "packageName", "pipeline" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("open_builder", "Open the YooAsset Builder Editor window (menu: YooAsset/AssetBundle Builder on 2.x, YooAsset/Bundle Builder on 3.x).",
+            Operation = SkillOperation.Execute, Outputs = new[] { "opened" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("open_collector", "Open the YooAsset Collector Editor window (menu: YooAsset/AssetBundle Collector on 2.x, YooAsset/Bundle Collector on 3.x).",
+            Operation = SkillOperation.Execute, Outputs = new[] { "opened" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("open_reporter", "Open the YooAsset Reporter window (AssetBundle Reporter on 2.x, Bundle Reporter on 3.x).",
+            Operation = SkillOperation.Execute, Outputs = new[] { "opened" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("open_debugger", "Open the YooAsset Debugger window (AssetBundle Debugger on 2.x, Bundle Debugger on 3.x).",
+            Operation = SkillOperation.Execute, Outputs = new[] { "opened" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("validate_runtime", "Start a PlayMode runtime validation job for YooAsset EditorSimulateMode initialization, asset load/release, downloader status, and cleanup.",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, SupportsDryRun = false, RiskLevel = "medium",
+            Params = new[] { "packageName", "assetLocation", "restoreEditMode", "cleanup", "checkDownloader", "downloadingMaxNumber", "failedTryAgain" },
+            RequiredParams = new[] { "packageName" }, Outputs = new[] { "jobId", "status", "packageName" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("validation_result", "Get the current status/result for a YooAsset runtime validation job.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "jobId" },
+            RequiredParams = new[] { "jobId" }, Outputs = new[] { "jobId", "status", "stage", "result" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("runtime_cleanup", "Clean completed YooAsset runtime validation jobs and optionally force YooAssets cleanup / exit Play Mode.",
+            Operation = SkillOperation.Execute, MayEnterPlayMode = true, RiskLevel = "medium",
+            Params = new[] { "jobId", "forceYooAssetsDestroy", "exitPlayMode" },
+            Outputs = new[] { "success", "removedJobs" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        public static object ManageBuilds(string action,
+            string packageName = null, string packageVersion = "auto", string pipeline = null,
+            string buildTarget = null, string compression = "LZ4", string fileNameStyle = "HashName",
+            bool clearBuildCache = false, bool useAssetDependencyDB = true, bool verifyBuildingResult = true,
+            bool replaceAssetPathWithAddress = false, bool stripUnityVersion = false,
+            bool disableWriteTypeTree = false, bool trackSpriteAtlasDependencies = false, bool writeLinkXML = true,
+            string cacheServerHost = "", int cacheServerPort = 0, string builtinShadersBundleName = "",
+            string monoScriptsBundleName = "", bool includePathInHash = false, string buildinFileCopyOption = "None",
+            string buildinFileCopyParams = "", bool enableLog = true, string encryptionServicesClassName = null,
+            string manifestProcessServicesClassName = null, string manifestRestoreServicesClassName = null,
+            string assetLocation = null, bool restoreEditMode = true, bool cleanup = true, bool checkDownloader = true,
+            int downloadingMaxNumber = 4, int failedTryAgain = 1, string jobId = null,
+            bool forceYooAssetsDestroy = false, bool exitPlayMode = false)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "check_installed":
+                    return CheckInstalled();
+                case "build":
+                    return BuildBundles(
+                        packageName, packageVersion, pipeline ?? "ScriptableBuildPipeline", buildTarget, compression,
+                        fileNameStyle, clearBuildCache, useAssetDependencyDB, verifyBuildingResult,
+                        replaceAssetPathWithAddress, stripUnityVersion, disableWriteTypeTree,
+                        trackSpriteAtlasDependencies, writeLinkXML, cacheServerHost, cacheServerPort,
+                        builtinShadersBundleName, monoScriptsBundleName, includePathInHash, buildinFileCopyOption,
+                        buildinFileCopyParams, enableLog);
+                case "simulate_build":
+                    return SimulateBuild(packageName);
+                case "default_paths":
+                    return GetDefaultPaths();
+                case "config":
+                    return GetBuildSettings(packageName, pipeline);
+                case "set_config":
+                    return SetBuildSettings(
+                        packageName, pipeline ?? "ScriptableBuildPipeline", compression, fileNameStyle,
+                        buildinFileCopyOption, buildinFileCopyParams, encryptionServicesClassName,
+                        manifestProcessServicesClassName, manifestRestoreServicesClassName, clearBuildCache,
+                        useAssetDependencyDB);
+                case "open_builder":
+                    return OpenBuilderWindow();
+                case "open_collector":
+                    return OpenCollectorWindow();
+                case "open_reporter":
+                    return OpenReporterWindow();
+                case "open_debugger":
+                    return OpenDebuggerWindow();
+                case "validate_runtime":
+                    return RuntimeValidatePackage(
+                        packageName, assetLocation, restoreEditMode, cleanup, checkDownloader, downloadingMaxNumber,
+                        failedTryAgain);
+                case "validation_result":
+                    return RuntimeGetValidationResult(jobId);
+                case "runtime_cleanup":
+                    return RuntimeCleanup(jobId, forceYooAssetsDestroy, exitPlayMode);
+                default:
+                    return new { error = $"Unknown yooasset action: {action}." };
+            }
+        }
+
+        [UnitySkill("yooasset_collector", "Inspect and edit YooAsset collector packages, groups, rules and collection settings.",
+            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "yooasset", "collector", "group", "rule" })]
+        [SkillAction("list_packages", "List all collector packages with their groups and collectors. Set verbose=true for full group + collector trees.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "verbose" },
+            Outputs = new[] { "packageCount", "packages" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("rules", "List available Address / Pack / Filter / Active / Ignore rule classes registered in the AssetBundleCollectorSettingData. Set ruleKind=<all|addressRule|packRule|filterRule|activeRule|ignoreRule>.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "ruleKind" },
+            Outputs = new[] { "activeRules", "addressRules", "packRules", "filterRules", "ignoreRules" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("create_package", "Create a new collector package. Fails if a package with the same name already exists (unless allowDuplicate=true).",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "packageName", "allowDuplicate" }, RequiredParams = new[] { "packageName" },
+            Outputs = new[] { "success", "packageName" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("create_group", "Create a new group inside an existing collector package. Validates activeRule against the registered IActiveRule list.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "packageName", "groupName", "groupDesc", "activeRule", "assetTags" },
+            RequiredParams = new[] { "packageName", "groupName" },
+            Outputs = new[] { "success", "packageName", "groupName" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("add_collector", "Add an AssetBundleCollector to an existing group. Validates collectPath via AssetDatabase and each rule via its registered name.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "packageName", "groupName", "collectPath", "collectorType", "addressRule", "packRule", "filterRule", "assetTags", "userData" },
+            RequiredParams = new[] { "packageName", "groupName", "collectPath" },
+            Outputs = new[] { "success", "packageName", "groupName", "collectPath" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("save", "Persist the AssetBundleCollectorSetting ScriptableObject to disk; optionally run FixFile() first to repair dangling rule names.",
+            Operation = SkillOperation.Modify, MutatesAssets = true, RiskLevel = "low", Params = new[] { "fixErrors" },
+            Outputs = new[] { "saved", "fixesApplied", "isDirty" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("settings", "Modify global AssetBundleCollectorSetting flags such as package view and unique bundle names.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "showPackageView", "uniqueBundleName", "save" },
+            Outputs = new[] { "success", "showPackageView", "uniqueBundleName" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("configure_package", "Modify package-level collector options: description, addressable mode, extensionless support, GUID inclusion, shader auto-collection, and ignore rule.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "packageName", "packageDesc", "newPackageName", "enableAddressable", "supportExtensionless", "locationToLower", "includeAssetGUID", "autoCollectShaders", "ignoreRule", "save" },
+            RequiredParams = new[] { "packageName" }, Outputs = new[] { "success", "packageName" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("remove_package", "Remove a collector package by name.",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "packageName", "save" }, RequiredParams = new[] { "packageName" },
+            Outputs = new[] { "success", "packageName" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("configure_group", "Modify a collector group name, description, active rule, or tags.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "packageName", "groupName", "newGroupName", "groupDesc", "activeRule", "assetTags", "save" },
+            RequiredParams = new[] { "packageName", "groupName" },
+            Outputs = new[] { "success", "packageName", "groupName" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("remove_group", "Remove a collector group from a package.",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "packageName", "groupName", "save" }, RequiredParams = new[] { "packageName", "groupName" },
+            Outputs = new[] { "success", "packageName", "groupName" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("configure_collector", "Modify an existing AssetBundleCollector matched by collectPath.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "packageName", "groupName", "collectPath", "newCollectPath", "collectorType", "addressRule", "packRule", "filterRule", "assetTags", "userData", "save" },
+            RequiredParams = new[] { "packageName", "groupName", "collectPath" },
+            Outputs = new[] { "success", "packageName", "groupName", "collectPath" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("remove_collector", "Remove an AssetBundleCollector matched by collectPath.",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "packageName", "groupName", "collectPath", "save" },
+            RequiredParams = new[] { "packageName", "groupName", "collectPath" },
+            Outputs = new[] { "success", "packageName", "groupName", "collectPath" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        public static object ManageCollectors(string action,
+            bool verbose = false, string ruleKind = "all", string packageName = null, bool allowDuplicate = false,
+            string groupName = null, string groupDesc = null, string activeRule = "EnableGroup",
+            string assetTags = null, string collectPath = null, string collectorType = "MainAssetCollector",
+            string addressRule = "AddressByFileName", string packRule = "PackDirectory",
+            string filterRule = "CollectAll", string userData = null, bool fixErrors = true,
+            bool showPackageView = false, bool uniqueBundleName = false, bool save = true, string packageDesc = null,
+            string newPackageName = null, bool enableAddressable = false, bool supportExtensionless = true,
+            bool locationToLower = false, bool includeAssetGUID = false, bool autoCollectShaders = true,
+            string ignoreRule = "NormalIgnoreRule", string newGroupName = null, string newCollectPath = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "list_packages":
+                    return ListCollectorPackages(verbose);
+                case "rules":
+                    return ListCollectorRules(ruleKind);
+                case "create_package":
+                    return CreateCollectorPackage(packageName, allowDuplicate);
+                case "create_group":
+                    return CreateCollectorGroup(packageName, groupName, groupDesc ?? "", activeRule, assetTags ?? "");
+                case "add_collector":
+                    return AddCollector(
+                        packageName, groupName, collectPath, collectorType, addressRule, packRule, filterRule,
+                        assetTags ?? "", userData ?? "");
+                case "save":
+                    return SaveCollectorConfig(fixErrors);
+                case "settings":
+                    return ModifyCollectorSettings(showPackageView, uniqueBundleName, save);
+                case "configure_package":
+                    return ModifyCollectorPackage(
+                        packageName, packageDesc, newPackageName, enableAddressable, supportExtensionless,
+                        locationToLower, includeAssetGUID, autoCollectShaders, ignoreRule, save);
+                case "remove_package":
+                    return RemoveCollectorPackage(packageName, save);
+                case "configure_group":
+                    return ModifyCollectorGroup(
+                        packageName, groupName, newGroupName, groupDesc, activeRule, assetTags, save);
+                case "remove_group":
+                    return RemoveCollectorGroup(packageName, groupName, save);
+                case "configure_collector":
+                    return ModifyCollector(
+                        packageName, groupName, collectPath, newCollectPath, collectorType, addressRule, packRule,
+                        filterRule, assetTags, userData, save);
+                case "remove_collector":
+                    return RemoveCollector(packageName, groupName, collectPath, save);
+                default:
+                    return new { error = $"Unknown yooasset_collector action: {action}." };
+            }
+        }
+
+        [UnitySkill("yooasset_report", "Read a YooAsset build report and run the package asset scanners.",
+            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze | SkillOperation.Execute | SkillOperation.Query | SkillOperation.Modify,
+            Tags = new[] { "yooasset", "report", "dependencies", "scanner" })]
+        [SkillAction("load", "Load a BuildReport JSON file and return its Summary (build metadata + totals). Use yooasset_report:bundles or yooasset_report:bundle for deeper dives.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "reportPath" }, RequiredParams = new[] { "reportPath" },
+            Outputs = new[] { "summary", "bundleCount", "assetCount", "independAssetCount" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("bundles", "List bundles from a BuildReport JSON with paging + filtering. Sort by size / name / refCount / dependCount.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "reportPath", "filterEncrypted", "filterTag", "sortBy", "limit", "offset" },
+            RequiredParams = new[] { "reportPath" }, Outputs = new[] { "total", "returned", "items" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("bundle", "Return full ReportBundleInfo for a single bundle — dependBundles, referenceBundles, and the per-asset BundleContents list.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "reportPath", "bundleName" }, RequiredParams = new[] { "reportPath", "bundleName" },
+            Outputs = new[] { "bundleName", "fileSize", "dependBundles", "referenceBundles", "bundleContents" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("assets", "List assets from a YooAsset BuildReport with paging and filters.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "reportPath", "filterBundle", "filterTag", "search", "sortBy", "limit", "offset" },
+            RequiredParams = new[] { "reportPath" }, Outputs = new[] { "total", "returned", "items" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("asset", "Return full ReportAssetInfo for an asset path or address from a YooAsset BuildReport.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "reportPath", "assetPath", "address" }, RequiredParams = new[] { "reportPath" },
+            Outputs = new[] { "assetPath", "mainBundleName", "dependAssets", "dependBundles" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("dependencies", "Build a compact dependency graph from a YooAsset BuildReport for bundle and asset analysis.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "reportPath", "rootBundle", "rootAssetPath", "maxNodes" },
+            RequiredParams = new[] { "reportPath" }, Outputs = new[] { "nodes", "edges" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("compare", "Compare two YooAsset BuildReport files and summarize bundle/asset additions, removals, and size changes.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "oldReportPath", "newReportPath", "limit" },
+            RequiredParams = new[] { "oldReportPath", "newReportPath" }, Outputs = new[] { "bundleDiff", "assetDiff" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("independent_assets", "List IndependAssets from a BuildReport — assets not referenced by any other asset, candidates for cleanup.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "reportPath", "limit", "offset" }, RequiredParams = new[] { "reportPath" },
+            Outputs = new[] { "total", "returned", "items" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("open_scanner", "Open the YooAsset AssetArt Scanner window. YooAsset 2.x only: 3.x removed AssetArt.",
+            Operation = SkillOperation.Execute, Outputs = new[] { "opened" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("list_scanners", "List YooAsset AssetArtScanner configurations. YooAsset 2.x only: 3.x removed AssetArt.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "keyword" },
+            Outputs = new[] { "scannerCount", "scanners" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("run_scanner", "Run one YooAsset AssetArtScanner and optionally save its report file. YooAsset 2.x only: 3.x removed AssetArt.",
+            Operation = SkillOperation.Execute, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "scannerGUID", "saveDirectory" }, RequiredParams = new[] { "scannerGUID" },
+            Outputs = new[] { "success", "scannerGUID", "reportSaved" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("run_all_scanners", "Run all YooAsset AssetArtScanners, optionally filtered by keyword. YooAsset 2.x only: 3.x removed AssetArt.",
+            Operation = SkillOperation.Execute, MutatesAssets = true, RiskLevel = "medium", Params = new[] { "keyword" },
+            Outputs = new[] { "success", "scannerCount" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("import_scanner_config", "Import YooAsset AssetArtScanner JSON config. YooAsset 2.x only: 3.x removed AssetArt.",
+            Operation = SkillOperation.Modify, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "configPath" }, RequiredParams = new[] { "configPath" },
+            Outputs = new[] { "success", "configPath" }, RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        [SkillAction("export_scanner_config", "Export YooAsset AssetArtScanner JSON config. YooAsset 2.x only: 3.x removed AssetArt.",
+            Operation = SkillOperation.Execute, MutatesAssets = false, RiskLevel = "low", Params = new[] { "configPath" },
+            RequiredParams = new[] { "configPath" }, Outputs = new[] { "success", "configPath" },
+            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
+        public static object InspectReports(string action,
+            string reportPath = null, string filterEncrypted = null, string filterTag = null, string sortBy = null,
+            int limit = 100, int offset = 0, string bundleName = null, string filterBundle = null,
+            string search = null, string assetPath = null, string address = null, string rootBundle = null,
+            string rootAssetPath = null, int maxNodes = 200, string oldReportPath = null, string newReportPath = null,
+            string keyword = null, string scannerGUID = null, string saveDirectory = null, string configPath = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "load":
+                    return LoadBuildReport(reportPath);
+                case "bundles":
+                    return ListReportBundles(reportPath, filterEncrypted, filterTag, sortBy ?? "size", limit, offset);
+                case "bundle":
+                    return GetBundleDetail(reportPath, bundleName);
+                case "assets":
+                    return ListReportAssets(reportPath, filterBundle, filterTag, search, sortBy ?? "path", limit, offset);
+                case "asset":
+                    return GetAssetDetail(reportPath, assetPath, address);
+                case "dependencies":
+                    return GetDependencyGraph(reportPath, rootBundle, rootAssetPath, maxNodes);
+                case "compare":
+                    return CompareBuildReports(oldReportPath, newReportPath, limit);
+                case "independent_assets":
+                    return ListIndependAssets(reportPath, limit, offset);
+                case "open_scanner":
+                    return OpenAssetArtScannerWindow();
+                case "list_scanners":
+                    return ListAssetArtScanners(keyword);
+                case "run_scanner":
+                    return RunAssetArtScanner(scannerGUID, saveDirectory);
+                case "run_all_scanners":
+                    return RunAllAssetArtScanners(keyword);
+                case "import_scanner_config":
+                    return ImportAssetArtScannerConfig(configPath);
+                case "export_scanner_config":
+                    return ExportAssetArtScannerConfig(configPath);
+                default:
+                    return new { error = $"Unknown yooasset_report action: {action}." };
+            }
+        }
+
         public static object CheckInstalled()
         {
             var runtimeType = Type.GetType("YooAsset.YooAssets, YooAsset");
@@ -358,15 +689,6 @@ namespace UnitySkills
         // B. Build pipeline (5 skills)
         // ==================================================================================
 
-        [UnitySkill("yooasset_build_bundles",
-            "Build YooAsset bundles via ScriptableBuildPipeline or RawFileBuildPipeline. Writes bundles to BuildOutputRoot/<PackageName>/<Version>.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "build", "bundles", "pipeline" },
-            Outputs = new[] { "success", "outputDirectory", "packageVersion", "errorInfo", "failedTask", "error", "errorCode", "details", "reportPath" },
-            RequiresInput = new[] { "packageName" },
-            MutatesAssets = true, RiskLevel = "medium", SupportsDryRun = false,
-            LongRunning = true,
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object BuildBundles(
             string packageName,
             string packageVersion = "auto",
@@ -401,7 +723,7 @@ namespace UnitySkills
                 return new { error = $"Unknown pipeline: {pipeline}. Available: {string.Join(", ", Enum.GetNames(typeof(EBuildPipeline)))}" };
 
             if (eBp == EBuildPipeline.EditorSimulateBuildPipeline)
-                return new { error = "Use yooasset_simulate_build for EditorSimulateBuildPipeline." };
+                return new { error = "Use yooasset:simulate_build for EditorSimulateBuildPipeline." };
 
             BuildTarget target;
             if (string.IsNullOrEmpty(buildTarget))
@@ -524,14 +846,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_simulate_build",
-            "Run the EditorSimulateBuildPipeline for a package — produces a virtual bundle map without writing real bundles. Use for EditorSimulateMode during development.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "simulate", "editor", "pipeline" },
-            Outputs = new[] { "success", "packageRootDirectory" },
-            RiskLevel = "low",
-            RequiresInput = new[] { "packageName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object SimulateBuild(string packageName)
         {
 #if !YOO_ASSET_ANY
@@ -556,14 +870,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_get_default_paths",
-            "Return the default build output directory (under <projectPath>/Bundles) and the StreamingAssets root YooAsset ships bundles into.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query,
-            Tags = new[] { "yooasset", "path", "build", "streamingassets" },
-            Outputs = new[] { "defaultBuildOutputRoot", "streamingAssetsRoot" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object GetDefaultPaths()
         {
 #if !YOO_ASSET_ANY
@@ -577,18 +883,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_get_build_settings",
-            "Read YooAsset AssetBundle Builder EditorPrefs for a package and pipeline.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query,
-            Tags = new[] { "yooasset", "build", "settings", "query" },
-            Outputs = new[] { "packageName", "pipeline", "compression", "fileNameStyle" },
-            // This gets rejected below ("packageName is required."), but to the schema
-            // generator's eyes, a reference-type parameter with no CLR default value always
-            // counts as optional.
-            RequiresInput = new[] { "packageName" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object GetBuildSettings(string packageName, string pipeline = null)
         {
 #if !YOO_ASSET_ANY
@@ -615,14 +909,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_set_build_settings",
-            "Persist YooAsset AssetBundle Builder EditorPrefs for a package and pipeline.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Modify,
-            Tags = new[] { "yooasset", "build", "settings", "modify" },
-            Outputs = new[] { "success", "packageName", "pipeline" },
-            MutatesAssets = false, RiskLevel = "low",
-            RequiresInput = new[] { "packageName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object SetBuildSettings(
             string packageName,
             string pipeline = "ScriptableBuildPipeline",
@@ -666,12 +952,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_open_builder_window",
-            "Open the YooAsset Builder Editor window (menu: YooAsset/AssetBundle Builder on 2.x, YooAsset/Bundle Builder on 3.x).",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "window", "builder", "editor" },
-            Outputs = new[] { "opened" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object OpenBuilderWindow()
         {
 #if !YOO_ASSET_ANY
@@ -683,12 +963,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_open_collector_window",
-            "Open the YooAsset Collector Editor window (menu: YooAsset/AssetBundle Collector on 2.x, YooAsset/Bundle Collector on 3.x).",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "window", "collector", "editor" },
-            Outputs = new[] { "opened" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object OpenCollectorWindow()
         {
 #if !YOO_ASSET_ANY
@@ -700,12 +974,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_open_reporter_window",
-            "Open the YooAsset Reporter window (AssetBundle Reporter on 2.x, Bundle Reporter on 3.x).",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "window", "reporter", "tool" },
-            Outputs = new[] { "opened" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object OpenReporterWindow()
         {
 #if !YOO_ASSET_ANY
@@ -717,12 +985,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_open_debugger_window",
-            "Open the YooAsset Debugger window (AssetBundle Debugger on 2.x, Bundle Debugger on 3.x).",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "window", "debugger", "tool" },
-            Outputs = new[] { "opened" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object OpenDebuggerWindow()
         {
 #if !YOO_ASSET_ANY
@@ -734,12 +996,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_open_assetart_scanner_window",
-            "Open the YooAsset AssetArt Scanner window. YooAsset 2.x only: 3.x removed AssetArt.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "window", "assetart", "scanner", "tool" },
-            Outputs = new[] { "opened" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object OpenAssetArtScannerWindow()
         {
 #if !YOO_ASSET_ANY
@@ -755,14 +1011,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_list_assetart_scanners",
-            "List YooAsset AssetArtScanner configurations. YooAsset 2.x only: 3.x removed AssetArt.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query,
-            Tags = new[] { "yooasset", "assetart", "scanner", "list" },
-            Outputs = new[] { "scannerCount", "scanners" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object ListAssetArtScanners(string keyword = null)
         {
 #if !YOO_ASSET_ANY
@@ -786,14 +1034,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_run_assetart_scanner",
-            "Run one YooAsset AssetArtScanner and optionally save its report file. YooAsset 2.x only: 3.x removed AssetArt.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "assetart", "scanner", "run" },
-            Outputs = new[] { "success", "scannerGUID", "reportSaved" },
-            MutatesAssets = true, RiskLevel = "medium",
-            RequiresInput = new[] { "scannerGUID" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object RunAssetArtScanner(string scannerGUID, string saveDirectory = null)
         {
 #if !YOO_ASSET_ANY
@@ -823,13 +1063,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_run_all_assetart_scanners",
-            "Run all YooAsset AssetArtScanners, optionally filtered by keyword. YooAsset 2.x only: 3.x removed AssetArt.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "assetart", "scanner", "run", "all" },
-            Outputs = new[] { "success", "scannerCount" },
-            MutatesAssets = true, RiskLevel = "medium",
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object RunAllAssetArtScanners(string keyword = null)
         {
 #if !YOO_ASSET_ANY
@@ -850,14 +1083,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_import_assetart_scanner_config",
-            "Import YooAsset AssetArtScanner JSON config. YooAsset 2.x only: 3.x removed AssetArt.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Modify,
-            Tags = new[] { "yooasset", "assetart", "scanner", "config", "import" },
-            Outputs = new[] { "success", "configPath" },
-            MutatesAssets = true, RiskLevel = "medium",
-            RequiresInput = new[] { "configPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object ImportAssetArtScannerConfig(string configPath)
         {
 #if !YOO_ASSET_ANY
@@ -879,14 +1104,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_export_assetart_scanner_config",
-            "Export YooAsset AssetArtScanner JSON config. YooAsset 2.x only: 3.x removed AssetArt.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "assetart", "scanner", "config", "export" },
-            Outputs = new[] { "success", "configPath" },
-            MutatesAssets = false, RiskLevel = "low",
-            RequiresInput = new[] { "configPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object ExportAssetArtScannerConfig(string configPath)
         {
 #if !YOO_ASSET_ANY
@@ -907,14 +1124,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_runtime_validate_package",
-            "Start a PlayMode runtime validation job for YooAsset EditorSimulateMode initialization, asset load/release, downloader status, and cleanup.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "runtime", "playmode", "validate", "load" },
-            Outputs = new[] { "jobId", "status", "packageName" },
-            MayEnterPlayMode = true, SupportsDryRun = false, RiskLevel = "medium",
-            RequiresInput = new[] { "packageName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object RuntimeValidatePackage(
             string packageName,
             string assetLocation = null,
@@ -943,7 +1152,7 @@ namespace UnitySkills
             {
                 return new
                 {
-                    error = $"No collector package named '{packageName}' is configured. Use yooasset_list_collector_packages to see available packages, or yooasset_create_collector_package to create one.",
+                    error = $"No collector package named '{packageName}' is configured. Use yooasset_collector:list_packages to see available packages, or yooasset_collector:create_package to create one.",
                     errorCode = SkillErrorCode.SemanticInvalid.ToWireString()
                 };
             }
@@ -951,7 +1160,7 @@ namespace UnitySkills
             {
                 return new
                 {
-                    error = $"Collector package '{packageName}' has no groups/collectors configured, so there is nothing to build or validate. Add a group and collector first (yooasset_create_collector_group, then yooasset_add_collector) and retry.",
+                    error = $"Collector package '{packageName}' has no groups/collectors configured, so there is nothing to build or validate. Add a group and collector first (yooasset_collector:create_group, then yooasset_collector:add_collector) and retry.",
                     errorCode = SkillErrorCode.SemanticInvalid.ToWireString()
                 };
             }
@@ -987,16 +1196,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_runtime_get_validation_result",
-            "Get the current status/result for a YooAsset runtime validation job.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query,
-            Tags = new[] { "yooasset", "runtime", "playmode", "validation", "result" },
-            Outputs = new[] { "jobId", "status", "stage", "result" },
-            // This gets rejected below ("jobId is required."); the signature alone gives the schema no way to flag this.
-            RequiresInput = new[] { "jobId" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object RuntimeGetValidationResult(string jobId)
         {
 #if !YOO_ASSET_ANY
@@ -1044,39 +1243,34 @@ namespace UnitySkills
             return new
             {
                 error = $"Runtime validation job '{jobId}' not found. These jobs are kept in YooAsset's own " +
-                        "runtime-validation store (persisted to EditorPrefs and restored across domain reloads), " +
-                        "not in the generic async job table — job_list / job_status never see them. " +
+                        "runtime-validation store (persisted to EditorPrefs and restored across domain reloads). " +
+                        "The generic async job queries job:list and job:status cannot see them. " +
                         (known.Length > 0
                             ? $"Currently tracked ids: {string.Join(", ", known)}."
                             : "No runtime validation jobs are tracked right now, so this id was either already " +
-                              "removed by yooasset_runtime_cleanup or never created; a lost jobId cannot be recovered."),
+                              "removed by yooasset:runtime_cleanup or never created. Use a new validation run to get an id."),
                 knownJobIds = known,
-                relatedSkills = new[] { "yooasset_runtime_validate_package", "yooasset_runtime_cleanup" },
+                relatedSkills = new[] { "yooasset:validate_runtime", "yooasset:runtime_cleanup" },
                 suggestedFixes = new[]
                 {
                     new
                     {
                         action = "fix_param",
-                        skill = "yooasset_runtime_get_validation_result",
+                        skill = "yooasset",
+                        args = new { action = "validation_result" },
                         reason = "knownJobIds in this response is the complete list of runtime validation jobs this project still tracks — retry with one of those ids."
                     },
                     new
                     {
                         action = "retry",
-                        skill = "yooasset_runtime_validate_package",
+                        skill = "yooasset",
+                        args = new { action = "validate_runtime" },
                         reason = "When knownJobIds is empty the job is unrecoverable (cleaned up or never created); start a new validation run and keep the jobId it returns."
                     }
                 }
             };
         }
 
-        [UnitySkill("yooasset_runtime_cleanup",
-            "Clean completed YooAsset runtime validation jobs and optionally force YooAssets cleanup / exit Play Mode.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Execute,
-            Tags = new[] { "yooasset", "runtime", "cleanup", "playmode" },
-            Outputs = new[] { "success", "removedJobs" },
-            MayEnterPlayMode = true, RiskLevel = "medium",
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object RuntimeCleanup(string jobId = null, bool forceYooAssetsDestroy = false, bool exitPlayMode = false)
         {
 #if !YOO_ASSET_ANY
@@ -1107,14 +1301,6 @@ namespace UnitySkills
         // C. Collector configuration (6 skills)
         // ==================================================================================
 
-        [UnitySkill("yooasset_list_collector_packages",
-            "List all collector packages with their groups and collectors. Set verbose=true for full group + collector trees.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query,
-            Tags = new[] { "yooasset", "collector", "package", "list" },
-            Outputs = new[] { "packageCount", "packages" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object ListCollectorPackages(bool verbose = false)
         {
 #if !YOO_ASSET_ANY
@@ -1185,14 +1371,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_list_collector_rules",
-            "List available Address / Pack / Filter / Active / Ignore rule classes registered in the AssetBundleCollectorSettingData. Set ruleKind=<all|addressRule|packRule|filterRule|activeRule|ignoreRule>.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Query,
-            Tags = new[] { "yooasset", "collector", "rule", "list" },
-            Outputs = new[] { "activeRules", "addressRules", "packRules", "filterRules", "ignoreRules" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object ListCollectorRules(string ruleKind = "all")
         {
 #if !YOO_ASSET_ANY
@@ -1218,15 +1396,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_create_collector_package",
-            "Create a new collector package. Fails if a package with the same name already exists (unless allowDuplicate=true).",
-            TracksWorkflow = true,
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Create,
-            Tags = new[] { "yooasset", "collector", "package", "create" },
-            Outputs = new[] { "success", "packageName" },
-            MutatesAssets = true, RiskLevel = "low",
-            RequiresInput = new[] { "packageName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object CreateCollectorPackage(string packageName, bool allowDuplicate = false)
         {
 #if !YOO_ASSET_ANY
@@ -1250,15 +1419,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_create_collector_group",
-            "Create a new group inside an existing collector package. Validates activeRule against the registered IActiveRule list.",
-            TracksWorkflow = true,
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Create,
-            Tags = new[] { "yooasset", "collector", "group", "create" },
-            Outputs = new[] { "success", "packageName", "groupName" },
-            MutatesAssets = true, RiskLevel = "low",
-            RequiresInput = new[] { "packageName", "groupName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object CreateCollectorGroup(
             string packageName,
             string groupName,
@@ -1274,10 +1434,10 @@ namespace UnitySkills
 
             var setting = YooCollectorSettingData.Setting;
             var pkg = setting.Packages.FirstOrDefault(p => p.PackageName == packageName);
-            if (pkg == null) return new { error = $"Package '{packageName}' not found. Use yooasset_create_collector_package first." };
+            if (pkg == null) return new { error = $"Package '{packageName}' not found. Use yooasset_collector:create_package first." };
 
             if (!YooCompat.HasActiveRule(activeRule))
-                return new { error = $"Unknown activeRule: {activeRule}. Use yooasset_list_collector_rules ruleKind=activeRule to list valid names." };
+                return new { error = $"Unknown activeRule: {activeRule}. Use yooasset_collector:rules ruleKind=activeRule to list valid names." };
 
             if (pkg.Groups.Any(g => g.GroupName == groupName))
                 return new { error = $"Group '{groupName}' already exists in package '{packageName}'." };
@@ -1298,15 +1458,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_add_collector",
-            "Add an AssetBundleCollector to an existing group. Validates collectPath via AssetDatabase and each rule via its registered name.",
-            TracksWorkflow = true,
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Create,
-            Tags = new[] { "yooasset", "collector", "create", "add" },
-            Outputs = new[] { "success", "packageName", "groupName", "collectPath" },
-            MutatesAssets = true, RiskLevel = "low",
-            RequiresInput = new[] { "packageName", "groupName", "collectPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object AddCollector(
             string packageName,
             string groupName,
@@ -1370,13 +1521,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_save_collector_config",
-            "Persist the AssetBundleCollectorSetting ScriptableObject to disk; optionally run FixFile() first to repair dangling rule names.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Modify,
-            Tags = new[] { "yooasset", "collector", "save", "persist" },
-            Outputs = new[] { "saved", "fixesApplied", "isDirty" },
-            MutatesAssets = true, RiskLevel = "low",
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object SaveCollectorConfig(bool fixErrors = true)
         {
 #if !YOO_ASSET_ANY
@@ -1403,13 +1547,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_modify_collector_settings",
-            "Modify global AssetBundleCollectorSetting flags such as package view and unique bundle names.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Modify,
-            Tags = new[] { "yooasset", "collector", "settings", "modify" },
-            Outputs = new[] { "success", "showPackageView", "uniqueBundleName" },
-            MutatesAssets = true, RiskLevel = "low", TracksWorkflow = true,
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object ModifyCollectorSettings(bool showPackageView = false, bool uniqueBundleName = false, bool save = true)
         {
 #if !YOO_ASSET_ANY
@@ -1423,14 +1560,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_modify_collector_package",
-            "Modify package-level collector options: description, addressable mode, extensionless support, GUID inclusion, shader auto-collection, and ignore rule.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Modify,
-            Tags = new[] { "yooasset", "collector", "package", "modify" },
-            Outputs = new[] { "success", "packageName" },
-            MutatesAssets = true, RiskLevel = "low", TracksWorkflow = true,
-            RequiresInput = new[] { "packageName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object ModifyCollectorPackage(
             string packageName,
             string packageDesc = null,
@@ -1482,14 +1611,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_remove_collector_package",
-            "Remove a collector package by name.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Delete,
-            Tags = new[] { "yooasset", "collector", "package", "remove", "delete" },
-            Outputs = new[] { "success", "packageName" },
-            MutatesAssets = true, RiskLevel = "medium", TracksWorkflow = true,
-            RequiresInput = new[] { "packageName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object RemoveCollectorPackage(string packageName, bool save = true)
         {
 #if !YOO_ASSET_ANY
@@ -1504,14 +1625,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_modify_collector_group",
-            "Modify a collector group name, description, active rule, or tags.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Modify,
-            Tags = new[] { "yooasset", "collector", "group", "modify" },
-            Outputs = new[] { "success", "packageName", "groupName" },
-            MutatesAssets = true, RiskLevel = "low", TracksWorkflow = true,
-            RequiresInput = new[] { "packageName", "groupName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object ModifyCollectorGroup(
             string packageName,
             string groupName,
@@ -1546,14 +1659,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_remove_collector_group",
-            "Remove a collector group from a package.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Delete,
-            Tags = new[] { "yooasset", "collector", "group", "remove", "delete" },
-            Outputs = new[] { "success", "packageName", "groupName" },
-            MutatesAssets = true, RiskLevel = "medium", TracksWorkflow = true,
-            RequiresInput = new[] { "packageName", "groupName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object RemoveCollectorGroup(string packageName, string groupName, bool save = true)
         {
 #if !YOO_ASSET_ANY
@@ -1570,14 +1675,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_modify_collector",
-            "Modify an existing AssetBundleCollector matched by collectPath.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Modify,
-            Tags = new[] { "yooasset", "collector", "modify" },
-            Outputs = new[] { "success", "packageName", "groupName", "collectPath" },
-            MutatesAssets = true, RiskLevel = "low", TracksWorkflow = true,
-            RequiresInput = new[] { "packageName", "groupName", "collectPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object ModifyCollector(
             string packageName,
             string groupName,
@@ -1616,14 +1713,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_remove_collector",
-            "Remove an AssetBundleCollector matched by collectPath.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Delete,
-            Tags = new[] { "yooasset", "collector", "remove", "delete" },
-            Outputs = new[] { "success", "packageName", "groupName", "collectPath" },
-            MutatesAssets = true, RiskLevel = "medium", TracksWorkflow = true,
-            RequiresInput = new[] { "packageName", "groupName", "collectPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" })]
         public static object RemoveCollector(string packageName, string groupName, string collectPath, bool save = true)
         {
 #if !YOO_ASSET_ANY
@@ -1644,15 +1733,6 @@ namespace UnitySkills
         // D. Build report analysis (4 skills)
         // ==================================================================================
 
-        [UnitySkill("yooasset_load_build_report",
-            "Load a BuildReport JSON file and return its Summary (build metadata + totals). Use yooasset_list_report_bundles or yooasset_get_bundle_detail for deeper dives.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze,
-            Tags = new[] { "yooasset", "report", "build", "analyze" },
-            Outputs = new[] { "summary", "bundleCount", "assetCount", "independAssetCount" },
-            ReadOnly = true,
-            RequiresInput = new[] { "reportPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object LoadBuildReport(string reportPath)
         {
 #if !YOO_ASSET_ANY
@@ -1714,15 +1794,6 @@ namespace UnitySkills
         private static readonly string[] BundleSortKeys = { "size", "name", "refcount", "dependcount" };
         private static readonly string[] AssetSortKeys = { "path", "size", "bundle", "dependcount" };
 
-        [UnitySkill("yooasset_list_report_bundles",
-            "List bundles from a BuildReport JSON with paging + filtering. Sort by size / name / refCount / dependCount.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze,
-            Tags = new[] { "yooasset", "report", "bundle", "list", "analyze" },
-            Outputs = new[] { "total", "returned", "items" },
-            ReadOnly = true,
-            RequiresInput = new[] { "reportPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object ListReportBundles(
             string reportPath,
             string filterEncrypted = null,
@@ -1796,15 +1867,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_get_bundle_detail",
-            "Return full ReportBundleInfo for a single bundle — dependBundles, referenceBundles, and the per-asset BundleContents list.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze,
-            Tags = new[] { "yooasset", "report", "bundle", "detail", "dependency" },
-            Outputs = new[] { "bundleName", "fileSize", "dependBundles", "referenceBundles", "bundleContents" },
-            ReadOnly = true,
-            RequiresInput = new[] { "reportPath", "bundleName" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object GetBundleDetail(string reportPath, string bundleName)
         {
 #if !YOO_ASSET_ANY
@@ -1844,15 +1906,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_list_report_assets",
-            "List assets from a YooAsset BuildReport with paging and filters.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze,
-            Tags = new[] { "yooasset", "report", "asset", "list", "analyze" },
-            Outputs = new[] { "total", "returned", "items" },
-            ReadOnly = true,
-            RequiresInput = new[] { "reportPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object ListReportAssets(
             string reportPath,
             string filterBundle = null,
@@ -1910,15 +1963,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_get_asset_detail",
-            "Return full ReportAssetInfo for an asset path or address from a YooAsset BuildReport.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze,
-            Tags = new[] { "yooasset", "report", "asset", "detail", "dependency" },
-            Outputs = new[] { "assetPath", "mainBundleName", "dependAssets", "dependBundles" },
-            ReadOnly = true,
-            RequiresInput = new[] { "reportPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object GetAssetDetail(string reportPath, string assetPath = null, string address = null)
         {
 #if !YOO_ASSET_ANY
@@ -1929,7 +1973,7 @@ namespace UnitySkills
             var asset = (report.AssetInfos ?? new List<ReportAssetInfo>()).FirstOrDefault(a =>
                 (!string.IsNullOrEmpty(assetPath) && a.AssetPath == assetPath) ||
                 (!string.IsNullOrEmpty(address) && a.Address == address));
-            if (asset == null) return new { error = "Asset not found. Provide assetPath or address from yooasset_list_report_assets." };
+            if (asset == null) return new { error = "Asset not found. Provide assetPath or address from yooasset_report:assets." };
             return new
             {
                 address = asset.Address,
@@ -1950,15 +1994,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_get_dependency_graph",
-            "Build a compact dependency graph from a YooAsset BuildReport for bundle and asset analysis.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze,
-            Tags = new[] { "yooasset", "report", "graph", "dependency", "analyze" },
-            Outputs = new[] { "nodes", "edges" },
-            ReadOnly = true,
-            RequiresInput = new[] { "reportPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object GetDependencyGraph(string reportPath, string rootBundle = null, string rootAssetPath = null, int maxNodes = 200)
         {
 #if !YOO_ASSET_ANY
@@ -2008,15 +2043,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_compare_build_reports",
-            "Compare two YooAsset BuildReport files and summarize bundle/asset additions, removals, and size changes.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze,
-            Tags = new[] { "yooasset", "report", "compare", "diff", "analyze" },
-            Outputs = new[] { "bundleDiff", "assetDiff" },
-            ReadOnly = true,
-            RequiresInput = new[] { "oldReportPath", "newReportPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object CompareBuildReports(string oldReportPath, string newReportPath, int limit = 100)
         {
 #if !YOO_ASSET_ANY
@@ -2057,15 +2083,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("yooasset_list_independ_assets",
-            "List IndependAssets from a BuildReport — assets not referenced by any other asset, candidates for cleanup.",
-            Category = SkillCategory.YooAsset, Operation = SkillOperation.Analyze,
-            Tags = new[] { "yooasset", "report", "independent", "orphan", "cleanup" },
-            Outputs = new[] { "total", "returned", "items" },
-            ReadOnly = true,
-            RequiresInput = new[] { "reportPath" },
-            RequiresPackages = new[] { "com.tuyoogame.yooasset" },
-            Mode = SkillMode.SemiAuto)]
         public static object ListIndependAssets(string reportPath, int limit = 100, int offset = 0)
         {
 #if !YOO_ASSET_ANY

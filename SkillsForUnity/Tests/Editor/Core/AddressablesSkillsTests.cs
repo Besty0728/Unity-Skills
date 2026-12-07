@@ -35,7 +35,7 @@ namespace UnitySkills.Tests.Core
         [TearDown]
         public void TearDown()
         {
-            Execute("addressables_group_delete", new JObject { ["groupName"] = _groupName });
+            Execute("addressables", new JObject { ["action"] = "delete_group", ["groupName"] = _groupName });
             AssetDatabase.DeleteAsset(_assetPath);
             SkillsModeManager.ResetForTests();
             SkillsModeManager.ExistingInstallOverrideForTests = null;
@@ -44,7 +44,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Endpoints_CreateAddressableAndBuildCatalogAndBundle()
         {
-            var installed = Execute("addressables_check_installed");
+            var installed = Execute("addressables:check_installed");
             if (installed["result"]?["installed"]?.Value<bool>() != true ||
                 installed["result"]?["configured"]?.Value<bool>() != true)
                 Assert.Ignore("Addressables 3.1.0 and configured settings are required.");
@@ -55,31 +55,31 @@ namespace UnitySkills.Tests.Core
             if (version != "3.1.0")
                 Assert.Ignore($"Addressables endpoint expectations are pinned to 3.1.0 (installed: {version}).");
 
-            var groups = Success(Execute("addressables_group_list"));
+            var groups = Success(Execute("addressables:group"));
             var defaultGroup = groups["groups"]?.Children<JObject>().Single(group => group["isDefault"]?.Value<bool>() == true);
             Assert.That(defaultGroup, Is.Not.Null);
-            var protectedDelete = Execute("addressables_group_delete", new JObject { ["groupName"] = defaultGroup["name"] });
+            var protectedDelete = Execute("addressables", new JObject { ["action"] = "delete_group", ["groupName"] = defaultGroup["name"] });
             Assert.That(protectedDelete["error"]?.ToString(), Does.Contain("Cannot delete default group"));
 
-            Success(Execute("addressables_group_create", new JObject { ["groupName"] = _groupName }));
+            Success(Execute("addressables", new JObject { ["action"] = "create_group", ["groupName"] = _groupName }));
             File.WriteAllText(_assetPath, "addressables endpoint integration test");
             AssetDatabase.ImportAsset(_assetPath, ImportAssetOptions.ForceSynchronousImport);
 
             const string address = "endpoint-test-address";
-            Success(Execute("addressables_group_add_entry", new JObject
-            {
+            Success(Execute("addressables", new JObject
+            { ["action"] = "entry",
                 ["assetPath"] = _assetPath,
                 ["groupName"] = _groupName,
                 ["address"] = address
             }));
 
-            var createdGroup = Success(Execute("addressables_group_list"))["groups"]?.Children<JObject>()
+            var createdGroup = Success(Execute("addressables:group"))["groups"]?.Children<JObject>()
                 .Single(group => group["name"]?.ToString() == _groupName);
             Assert.That(createdGroup?["entryCount"]?.Value<int>(), Is.EqualTo(1));
             Assert.That(AssetDatabase.FindAssets(_groupName + " BundledAssetGroupSchema").Length, Is.EqualTo(1));
             Assert.That(AssetDatabase.FindAssets(_groupName + " ContentUpdateGroupSchema").Length, Is.EqualTo(1));
 
-            Success(Execute("addressables_build"));
+            Success(Execute("addressables:build"));
 
             var buildRoot = Path.Combine("Library", "com.unity.addressables", "aa");
             var catalog = Directory.GetFiles(buildRoot, "catalog.*", SearchOption.AllDirectories)
@@ -106,16 +106,16 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void GroupCreate_OnNameCollision_ReportsTheNameThatWasActuallyCreated()
         {
-            var installed = Execute("addressables_check_installed");
+            var installed = Execute("addressables:check_installed");
             if (installed["result"]?["installed"]?.Value<bool>() != true ||
                 installed["result"]?["configured"]?.Value<bool>() != true)
                 Assert.Ignore("Addressables with configured settings is required.");
 
-            var first = Success(Execute("addressables_group_create", new JObject { ["groupName"] = _groupName }));
+            var first = Success(Execute("addressables", new JObject { ["action"] = "create_group", ["groupName"] = _groupName }));
             Assert.That(first["groupName"]?.ToString(), Is.EqualTo(_groupName));
             Assert.That(first["renamed"]?.Value<bool>(), Is.False);
 
-            var second = Success(Execute("addressables_group_create", new JObject { ["groupName"] = _groupName }));
+            var second = Success(Execute("addressables", new JObject { ["action"] = "create_group", ["groupName"] = _groupName }));
             var actualName = second["groupName"]?.ToString();
             try
             {
@@ -126,22 +126,35 @@ namespace UnitySkills.Tests.Core
                 Assert.That(second["renamed"]?.Value<bool>(), Is.True);
 
                 // The whole point of reporting the real name is that only that name can actually be looked up.
-                var groups = Success(Execute("addressables_group_list"))["groups"]?.Children<JObject>()
+                var groups = Success(Execute("addressables:group"))["groups"]?.Children<JObject>()
                     .Where(group => group["name"]?.ToString() == actualName)
                     .ToArray();
                 Assert.That(groups?.Length, Is.EqualTo(1),
-                    $"'{actualName}' is not in addressables_group_list, so the reported name is still not the real one.");
+                    $"'{actualName}' is not in addressables:group, so the reported name is still not the real one.");
             }
             finally
             {
                 if (!string.IsNullOrEmpty(actualName) && actualName != _groupName)
-                    Execute("addressables_group_delete", new JObject { ["groupName"] = actualName });
+                    Execute("addressables", new JObject { ["action"] = "delete_group", ["groupName"] = actualName });
             }
+        }
+
+        [TestCase("1.21.21", false)]
+        [TestCase("1.22.3", true)]
+        [TestCase("2.10.0", true)]
+        [TestCase("3.1.0", true)]
+        [TestCase("4.0.0", true)]
+        [TestCase("5.0.0", true)]
+        [TestCase("6.0.0-pre.1", false)]
+        [TestCase(null, false)]
+        public void AddressablesVersionGuard_UsesSupportedRange(string version, bool compatible)
+        {
+            Assert.That(AddressablesSkills.IsSupportedVersion(version), Is.EqualTo(compatible));
         }
 
         private static JObject Execute(string skill, JObject args = null)
         {
-            return JObject.Parse(SkillRouter.Execute(skill, (args ?? new JObject()).ToString()));
+            return JObject.Parse(SkillActionTestCall.Execute(skill, (args ?? new JObject()).ToString()));
         }
 
         private static JObject Success(JObject response)

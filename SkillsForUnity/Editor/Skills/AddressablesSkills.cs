@@ -12,7 +12,7 @@ namespace UnitySkills
     ///
     /// This package is optional, and this module keeps zero direct references to it: every call goes
     /// through reflection against the Unity.Addressables.Editor assembly, so the UnitySkills editor
-    /// assembly compiles the same whether or not Addressables is installed. <c>addressables_check_installed</c>
+    /// assembly compiles the same whether or not Addressables is installed. <c>addressables:check_installed</c>
     /// works in both cases; every other skill returns <see cref="NoAddressables"/> when the package is missing.
     ///
     /// The reflected APIs follow the com.unity.addressables 2.x editor source
@@ -26,6 +26,9 @@ namespace UnitySkills
         private const string EditorAssemblyName  = "Unity.Addressables.Editor";
         private const string PackageId           = "com.unity.addressables";
         private const string DocsUrl             = "https://docs.unity3d.com/Packages/com.unity.addressables@latest";
+        private const string MinimumVersion = "1.22.0";
+        private const string MaximumVersion = "6.0.0-0";
+        private const string SupportedRange = "[1.22.0,6.0.0-0)";
 
         // ==================================================================================
         // Reflection layer -- lazily resolves Unity.Addressables.Editor, never statically links to it.
@@ -54,6 +57,17 @@ namespace UnitySkills
         }
 
         private static bool Installed => EditorAssembly() != null;
+
+        internal static bool IsSupportedVersion(string version) =>
+            PackageManagerHelper.IsVersionInRange(version, MinimumVersion, MaximumVersion);
+
+        private static string GetPackageVersion()
+        {
+            var assembly = EditorAssembly();
+            return assembly == null ? null :
+                UnityEditor.PackageManager.PackageInfo.FindForAssembly(assembly)?.version ??
+                PackageManagerHelper.GetInstalledVersion(PackageId);
+        }
 
         private static Type AddrType(string fullName)
         {
@@ -91,7 +105,7 @@ namespace UnitySkills
             errorCode = "MISSING_PACKAGE",
             requiredPackage = PackageId,
             docs = DocsUrl,
-            hint = "Call addressables_check_installed first — it is the only skill in this module that works without the package."
+            hint = "Call addressables:check_installed first — it is the only skill in this module that works without the package."
         };
 
         private static object NoSettings() => new
@@ -103,13 +117,14 @@ namespace UnitySkills
             // Must be declared explicitly: left to the classifier's auto-inference, this message would
             // hit the TARGET_NOT_FOUND asset-marker branch and suggest asset_find -- but there is no
             // asset to find here; the settings singleton doesn't exist yet and only a human (or the Groups window) can create it.
-            relatedSkills = new[] { "addressables_check_installed" },
+            relatedSkills = new[] { "addressables:check_installed" },
             suggestedFixes = new[]
             {
                 new
                 {
                     action = "confirm",
-                    skill = "addressables_check_installed",
+                    skill = "addressables",
+                    args = new { action = "check_installed" },
                     reason = "Reports installed/configured separately — 'configured:false' means the settings asset must be created from Window > Asset Management > Addressables > Groups before any other Addressables skill can work."
                 }
             }
@@ -126,14 +141,15 @@ namespace UnitySkills
         private static object GroupNotFound(string groupName) => new
         {
             error = $"Group not found: {groupName}",
-            relatedSkills = new[] { "addressables_group_list" },
+            relatedSkills = new[] { "addressables:group" },
             suggestedFixes = new[]
             {
                 new
                 {
                     action = "find_target",
-                    skill = "addressables_group_list",
-                    reason = "Lists the group names that exist in this project's Addressables settings — retry with one of those. Note that addressables_group_create renames on collision (TestGroup -> TestGroup1), so the name on disk may not be the name you asked for."
+                    skill = "addressables",
+                    args = new { action = "group" },
+                    reason = "Lists the group names that exist in this project's Addressables settings — retry with one of those. Note that addressables:create_group renames on collision (TestGroup -> TestGroup1), so the name on disk may not be the name you asked for."
                 }
             }
         };
@@ -146,13 +162,14 @@ namespace UnitySkills
         private static object ProfileNotFound(string profileName) => new
         {
             error = $"Profile not found: {profileName}",
-            relatedSkills = new[] { "addressables_profile_get" },
+            relatedSkills = new[] { "addressables:profile" },
             suggestedFixes = new[]
             {
                 new
                 {
                     action = "find_target",
-                    skill = "addressables_profile_get",
+                    skill = "addressables",
+                    args = new { action = "profile" },
                     reason = "Returns activeProfile plus the full profiles list from the Addressables settings — retry with a name from that list."
                 }
             }
@@ -184,14 +201,73 @@ namespace UnitySkills
         // Skills
         // ==================================================================================
 
-        [UnitySkill("addressables_check_installed",
-            "Check if Addressables package is installed and configured",
-            Category = SkillCategory.Addressables,
-            Operation = SkillOperation.Query,
-            Tags = new[] { "addressables", "check", "status" },
-            Outputs = new[] { "installed", "configured", "version" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("addressables", "Inspect Addressables compatibility and manage groups, entries, profiles, and builds.",
+            Category = SkillCategory.Addressables, Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Execute | SkillOperation.Delete,
+            Tags = new[] { "addressables", "groups", "entry", "profile", "build" })]
+        [SkillAction("check_installed", "Check if Addressables package is installed and configured",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "installed", "configured", "version" })]
+        [SkillAction("group", "List all Addressables asset groups",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "groups" }, RequiresPackages = new[] { PackageId })]
+        [SkillAction("create_group", "Create a new Addressables asset group",
+            Operation = SkillOperation.Create, TracksWorkflow = false, MutatesAssets = true,
+            Params = new[] { "groupName" }, RequiredParams = new[] { "groupName" },
+            Outputs = new[] { "groupName", "requestedName", "renamed", "guid" }, RequiresPackages = new[] { PackageId })]
+        [SkillAction("entry", "Add an asset to an Addressables group by asset path. Moves the asset out of its current group if it has one; an asset belongs to one group.",
+            Operation = SkillOperation.Modify, TracksWorkflow = false, MutatesAssets = true,
+            Params = new[] { "assetPath", "groupName", "address" }, RequiredParams = new[] { "assetPath", "groupName" },
+            Outputs = new[] { "assetPath", "groupName", "address" }, RequiresPackages = new[] { PackageId })]
+        [SkillAction("profile", "Get the active Addressables profile name and available profiles",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "activeProfile", "profiles" }, RequiresPackages = new[] { PackageId })]
+        [SkillAction("set_profile", "Set the active Addressables profile by name",
+            Operation = SkillOperation.Modify, TracksWorkflow = false, MutatesAssets = true,
+            Params = new[] { "profileName" }, RequiredParams = new[] { "profileName" },
+            Outputs = new[] { "activeProfile", "changed" }, RequiresPackages = new[] { PackageId })]
+        [SkillAction("build", "Build Addressables content for the active build target only (no target parameter). Blocks the Editor main thread and returns no jobId; a client timeout does not cancel it.",
+            Operation = SkillOperation.Execute, TracksWorkflow = false, MayTriggerReload = false, LongRunning = true,
+            RiskLevel = "medium", Outputs = new[] { "success", "duration", "error" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("delete_group", "Delete an Addressables asset group by name",
+            Operation = SkillOperation.Delete, TracksWorkflow = false, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "groupName" }, RequiredParams = new[] { "groupName" },
+            Outputs = new[] { "groupName", "deleted" }, RequiresPackages = new[] { PackageId })]
+        public static object ManageAddressables(string action,
+            string groupName = null, string assetPath = null, string address = null, string profileName = null)
+        {
+            var selected = action?.Trim().ToLowerInvariant();
+            if (selected != "check_installed" && Installed)
+            {
+                var version = GetPackageVersion();
+                if (!IsSupportedVersion(version))
+                    return SkillErrorResponse.UnsupportedPackageVersion(PackageId, version ?? "unknown", SupportedRange,
+                        "Use the package compatibility probe and ask the user before changing the package version.");
+            }
+
+            switch (selected)
+            {
+                case "check_installed":
+                    return AddressablesCheckInstalled();
+                case "group":
+                    return AddressablesGroupList();
+                case "create_group":
+                    return AddressablesGroupCreate(groupName);
+                case "entry":
+                    return AddressablesGroupAddEntry(assetPath, groupName, address);
+                case "profile":
+                    return AddressablesProfileGet();
+                case "set_profile":
+                    return AddressablesProfileSet(profileName);
+                case "build":
+                    return AddressablesBuild();
+                case "delete_group":
+                    return AddressablesGroupDelete(groupName);
+                default:
+                    return new { error = $"Unknown addressables action: {action}." };
+            }
+        }
+
         public static object AddressablesCheckInstalled()
         {
             var editorAsm = EditorAssembly();
@@ -208,38 +284,28 @@ namespace UnitySkills
                 };
             }
 
-            var settings = GetSettings();
+            var version = GetPackageVersion();
+            var compatible = IsSupportedVersion(version);
+            var settings = compatible ? GetSettings() : null;
             bool configured = settings != null;
-
-            string version = null;
-            try
-            {
-                version = UnityEditor.PackageManager.PackageInfo.FindForAssembly(editorAsm)?.version;
-            }
-            catch { }
 
             return new
             {
                 installed = true,
                 configured,
+                compatible,
+                supportedRange = SupportedRange,
                 version,
                 packageId = PackageId,
                 settingsPath = configured ? AssetDatabase.GetAssetPath(settings as UnityEngine.Object) : null,
-                hint = configured
+                hint = !compatible
+                    ? $"Addressables group, profile, and build actions require {SupportedRange}."
+                    : configured
                     ? "Addressables is ready to use"
                     : "Create settings via Window > Asset Management > Addressables > Groups"
             };
         }
 
-        [UnitySkill("addressables_group_list",
-            "List all Addressables asset groups",
-            Category = SkillCategory.Addressables,
-            Operation = SkillOperation.Query,
-            Tags = new[] { "addressables", "groups", "list" },
-            Outputs = new[] { "count", "groups" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto,
-            RequiresPackages = new[] { PackageId })]
         public static object AddressablesGroupList()
         {
             if (!Installed) return NoAddressables();
@@ -292,19 +358,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("addressables_group_create",
-            "Create a new Addressables asset group",
-            Category = SkillCategory.Addressables,
-            Operation = SkillOperation.Create,
-            Tags = new[] { "addressables", "group", "create" },
-            Outputs = new[] { "groupName", "requestedName", "renamed", "guid" },
-            // groupName has no CLR default value, but IsParameterRequired treats a reference-type
-            // parameter with no default as optional, so the schema would declare required:false, while
-            // the method body below rejects both a missing value and an empty string. Declared explicitly here so the schema, dryRun evaluation, and runtime behavior all agree.
-            RequiresInput = new[] { "groupName" },
-            TracksWorkflow = false,
-            MutatesAssets = true,
-            RequiresPackages = new[] { PackageId })]
         public static object AddressablesGroupCreate(string groupName)
         {
             if (!Installed) return NoAddressables();
@@ -344,7 +397,7 @@ namespace UnitySkills
 
                 // CreateGroup does not fail on a name collision -- it appends a counter to dedupe
                 // ("TestGroup" -> "TestGroup1"), so the requested name may not be the name that lands
-                // on disk. The real name must be read back from the returned group object, otherwise addressables_group_add_entry / _delete can't resolve the echoed name.
+                // on disk. The real name must be read back from the returned group object, otherwise addressables:entry / _delete can't resolve the echoed name.
                 var actualName = PropT<string>(newGroup, "Name") ?? PropT<string>(newGroup, "name") ?? groupName;
                 bool renamed = !string.Equals(actualName, groupName, StringComparison.Ordinal);
                 var groupGuid = PropT<string>(newGroup, "Guid");
@@ -370,16 +423,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("addressables_group_add_entry",
-            "Add an asset to an Addressables group by asset path. Moves the asset out of its current group if it has one; an asset belongs to one group.",
-            Category = SkillCategory.Addressables,
-            Operation = SkillOperation.Modify,
-            Tags = new[] { "addressables", "group", "entry", "asset" },
-            Outputs = new[] { "assetPath", "groupName", "address" },
-            RequiresInput = new[] { "assetPath", "groupName" },
-            TracksWorkflow = false,
-            MutatesAssets = true,
-            RequiresPackages = new[] { PackageId })]
         public static object AddressablesGroupAddEntry(string assetPath, string groupName, string address = null)
         {
             if (!Installed) return NoAddressables();
@@ -460,15 +503,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("addressables_profile_get",
-            "Get the active Addressables profile name and available profiles",
-            Category = SkillCategory.Addressables,
-            Operation = SkillOperation.Query,
-            Tags = new[] { "addressables", "profile", "config" },
-            Outputs = new[] { "activeProfile", "profiles" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto,
-            RequiresPackages = new[] { PackageId })]
         public static object AddressablesProfileGet()
         {
             if (!Installed) return NoAddressables();
@@ -523,16 +557,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("addressables_profile_set",
-            "Set the active Addressables profile by name",
-            Category = SkillCategory.Addressables,
-            Operation = SkillOperation.Modify,
-            Tags = new[] { "addressables", "profile", "config" },
-            Outputs = new[] { "activeProfile", "changed" },
-            RequiresInput = new[] { "profileName" },
-            TracksWorkflow = false,
-            MutatesAssets = true,
-            RequiresPackages = new[] { PackageId })]
         public static object AddressablesProfileSet(string profileName)
         {
             if (!Installed) return NoAddressables();
@@ -584,17 +608,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("addressables_build",
-            "Build Addressables content for the active build target only (no target parameter). Blocks the Editor main thread and returns no jobId; a client timeout does not cancel it.",
-            Category = SkillCategory.Addressables,
-            Operation = SkillOperation.Execute,
-            Tags = new[] { "addressables", "build", "content" },
-            Outputs = new[] { "success", "duration", "error" },
-            TracksWorkflow = false,
-            MayTriggerReload = false,
-            RiskLevel = "medium",
-            LongRunning = true,
-            RequiresPackages = new[] { PackageId })]
         public static object AddressablesBuild()
         {
             if (!Installed) return NoAddressables();
@@ -646,17 +659,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("addressables_group_delete",
-            "Delete an Addressables asset group by name",
-            Category = SkillCategory.Addressables,
-            Operation = SkillOperation.Delete,
-            Tags = new[] { "addressables", "group", "delete" },
-            Outputs = new[] { "groupName", "deleted" },
-            RequiresInput = new[] { "groupName" },
-            TracksWorkflow = false,
-            MutatesAssets = true,
-            RiskLevel = "medium",
-            RequiresPackages = new[] { PackageId })]
         public static object AddressablesGroupDelete(string groupName)
         {
             if (!Installed) return NoAddressables();

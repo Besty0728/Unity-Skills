@@ -942,10 +942,10 @@ class UnitySkills:
         return self._mode_result_from_outcome(outcome)
 
     def plan_workflow(self, skills: List[Dict[str, Any]]) -> Dict[str, Any]:
-        return self.call('workflow_plan', skillsJson=json.dumps(skills, ensure_ascii=False))
+        return self.call('workflow', action='plan', skillsJson=json.dumps(skills, ensure_ascii=False))
 
     def get_job_status(self, job_id: str) -> Dict[str, Any]:
-        return self.call('job_status', jobId=job_id)
+        return self.call('job', action='status', jobId=job_id)
 
     def _read_job(self, path: str, params=None, timeout: float = HEALTH_TIMEOUT) -> Dict[str, Any]:
         """One instance-bound GET. Retry scheduling belongs to poll_job's monotonic budget."""
@@ -1031,7 +1031,7 @@ class UnitySkills:
         if snapshot.get('_pollTimeout'):
             result['timedOut'] = True
         if result.get('reportId'):
-            report = self.call('batch_report_get', reportId=result['reportId'])
+            report = self.call('batch_job', action='report', reportId=result['reportId'])
             if isinstance(report, dict) and report.get('success'):
                 result['report'] = report
         return result
@@ -1412,7 +1412,7 @@ def execute_batch(steps: List[Dict[str, Any]], dry_run: bool = False,
 
     Example:
         execute_batch([
-            {"skill": "scene_get_info", "args": {}},
+            {"skill": "scene", "args": {"action": "get_info"}},
             {"skill": "gameobject", "args": {"action": "find", "name": "Main Camera"}},
         ], dry_run=True)
     """
@@ -1424,7 +1424,8 @@ def execute_batch(steps: List[Dict[str, Any]], dry_run: bool = False,
 def diagnose(error_limit: int = 20, include_warnings: bool = True, include_recent_jobs: bool = True) -> Dict[str, Any]:
     """One-shot Editor health snapshot — call this FIRST when triaging problems."""
     return _get_default_client().call(
-        'unity_diagnose',
+        'debug',
+        action='diagnose',
         errorLimit=error_limit,
         includeWarnings=include_warnings,
         includeRecentJobs=include_recent_jobs,
@@ -1465,7 +1466,7 @@ class WorkflowContext:
         if not wait_for_unity(timeout=10.0):
             return False
 
-        status = _get_default_client().call('workflow_session_status')
+        status = _get_default_client().call('workflow', action='status')
         if not self._matches_status(status):
             return False
 
@@ -1482,7 +1483,7 @@ class WorkflowContext:
             return False
 
         client = _get_default_client()
-        status = client.call('workflow_session_status')
+        status = client.call('workflow', action='status')
         if status.get('success'):
             current_task_id = status.get('currentTaskId')
             if not status.get('isRecording'):
@@ -1490,14 +1491,14 @@ class WorkflowContext:
             if self._task_id and current_task_id != self._task_id:
                 return True
             if self._matches_status(status):
-                retry_result = client.call('workflow_task_end')
+                retry_result = client.call('workflow', action='task_end')
                 return bool(retry_result.get('success'))
 
         return False
 
     def __enter__(self):
         global _current_workflow_active
-        start_result = _get_default_client().call('workflow_task_start', tag=self.tag, description=self.description)
+        start_result = _get_default_client().call('workflow', action='task_start', tag=self.tag, description=self.description)
         if not start_result.get('success'):
             if self._recover_started_task(start_result):
                 return self
@@ -1515,7 +1516,7 @@ class WorkflowContext:
         global _current_workflow_active
         try:
             if self._started:
-                end_result = _get_default_client().call('workflow_task_end')
+                end_result = _get_default_client().call('workflow', action='task_end')
                 if not end_result.get('success'):
                     recovered = self._recover_ended_task(end_result)
                     if exc_type is None and not recovered:

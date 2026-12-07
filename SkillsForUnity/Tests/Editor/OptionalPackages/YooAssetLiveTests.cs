@@ -19,7 +19,7 @@ namespace UnitySkills.Tests.OptionalPackages
         // comes from its own #if !YOO_ASSET_ANY / NoYooAsset() body once compiled without the package.
         // yooasset_check_installed cannot be used as the probe instead: it never errors, it always answers
         // success with installed:false, so the base class's Assert.Ignore gate would never fire.
-        protected override string ProbeSkill => "yooasset_get_default_paths";
+        protected override string ProbeSkill => "yooasset:default_paths";
 
         private const string ProbePackageName = "R6OptProbePkg";
         private static readonly string BogusReportPath = ProbeFolder + "/missing.report";
@@ -32,7 +32,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void CheckInstalled_ReportsInstalledTrue()
         {
-            var result = Ok(Run("yooasset_check_installed", new JObject()));
+            var result = Ok(Run("yooasset", new JObject { ["action"] = "check_installed" }));
             Assert.That(result["installed"]?.Value<bool>(), Is.True, result.ToString());
             Assert.That(result["compileDefineSet"]?.Value<bool>(), Is.True, result.ToString());
         }
@@ -54,21 +54,21 @@ namespace UnitySkills.Tests.OptionalPackages
             bool settingPreexisted = FindSettingGuids(CollectorSettingTypes).Length > 0;
             try
             {
-                Ok(Run("yooasset_create_collector_package", new JObject { ["packageName"] = ProbePackageName }));
-                Ok(Run("yooasset_modify_collector_package", new JObject
-                {
+                Ok(Run("yooasset_collector", new JObject { ["action"] = "create_package", ["packageName"] = ProbePackageName }));
+                Ok(Run("yooasset_collector", new JObject
+                { ["action"] = "configure_package",
                     ["packageName"] = ProbePackageName,
                     ["packageDesc"] = "r6 probe package",
                 }));
 
-                var list = Ok(Run("yooasset_list_collector_packages", new JObject()));
+                var list = Ok(Run("yooasset_collector", new JObject { ["action"] = "list_packages" }));
                 var pkg = list.SelectTokens($"$.packages[?(@.name == '{ProbePackageName}')]").FirstOrDefault();
                 Assert.That(pkg, Is.Not.Null, list.ToString());
                 Assert.That(pkg["desc"]?.ToString(), Is.EqualTo("r6 probe package"));
 
-                Ok(Run("yooasset_remove_collector_package", new JObject { ["packageName"] = ProbePackageName }));
+                Ok(Run("yooasset_collector", new JObject { ["action"] = "remove_package", ["packageName"] = ProbePackageName }));
 
-                var afterRemoval = Ok(Run("yooasset_list_collector_packages", new JObject()));
+                var afterRemoval = Ok(Run("yooasset_collector", new JObject { ["action"] = "list_packages" }));
                 var stillPresent = afterRemoval.SelectTokens($"$.packages[?(@.name == '{ProbePackageName}')]").Any();
                 Assert.That(stillPresent, Is.False, afterRemoval.ToString());
             }
@@ -76,7 +76,7 @@ namespace UnitySkills.Tests.OptionalPackages
             {
                 // Best-effort: if an assertion above threw before the explicit remove call ran, this still
                 // takes the probe package back out of a settings file that predates this test.
-                Run("yooasset_remove_collector_package", new JObject { ["packageName"] = ProbePackageName });
+                Run("yooasset_collector", new JObject { ["action"] = "remove_package", ["packageName"] = ProbePackageName });
                 if (!settingPreexisted) DeleteSettingsIfExist(CollectorSettingTypes);
             }
         }
@@ -86,8 +86,8 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             // filterEncrypted/sortBy are validated before File.Exists(reportPath), so a report that was
             // never created still exercises the rejection — see YooAssetSkills.cs ListReportBundles.
-            AssertSemanticInvalid(Run("yooasset_list_report_bundles", new JObject
-            {
+            AssertSemanticInvalid(Run("yooasset_report", new JObject
+            { ["action"] = "bundles",
                 ["reportPath"] = BogusReportPath,
                 ["filterEncrypted"] = "maybe",
             }), "filterEncrypted");
@@ -96,8 +96,8 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void ListReportBundles_UnknownSortBy_IsRejectedBeforeReportLookup()
         {
-            AssertSemanticInvalid(Run("yooasset_list_report_bundles", new JObject
-            {
+            AssertSemanticInvalid(Run("yooasset_report", new JObject
+            { ["action"] = "bundles",
                 ["reportPath"] = BogusReportPath,
                 ["sortBy"] = "bogus",
             }), "sortBy");
@@ -108,8 +108,8 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             // Same ordering as ListReportBundles: sortBy is checked before TryLoadReport, so this path
             // needs no fabricated BuildReport file either.
-            AssertSemanticInvalid(Run("yooasset_list_report_assets", new JObject
-            {
+            AssertSemanticInvalid(Run("yooasset_report", new JObject
+            { ["action"] = "assets",
                 ["reportPath"] = BogusReportPath,
                 ["sortBy"] = "bogus",
             }), "sortBy");
@@ -119,7 +119,7 @@ namespace UnitySkills.Tests.OptionalPackages
         public void AssetArtSkill_On3x_ReportsRemovedFeature()
         {
             if (ApiLine() != "3.x") Assert.Ignore("AssetArt removal applies to the YooAsset 3.x line only.");
-            var json = Run("yooasset_list_assetart_scanners", new JObject());
+            var json = Run("yooasset_report", new JObject { ["action"] = "list_scanners" });
             AssertError(json);
             Assert.That(json["errorCode"]?.ToString(), Is.EqualTo("SKILL_ERROR"), json.ToString());
             Assert.That(json["error"]?.ToString(), Does.Contain("YooAsset 3.x removed this feature"), json.ToString());
@@ -134,7 +134,7 @@ namespace UnitySkills.Tests.OptionalPackages
             bool settingPreexisted = FindSettingGuids(AssetArtSettingTypes).Length > 0;
             try
             {
-                var result = Ok(Run("yooasset_list_assetart_scanners", new JObject()));
+                var result = Ok(Run("yooasset_report", new JObject { ["action"] = "list_scanners" }));
                 Assert.That(result["scannerCount"], Is.Not.Null, result.ToString());
             }
             finally
@@ -144,7 +144,7 @@ namespace UnitySkills.Tests.OptionalPackages
         }
 
         private static string ApiLine() =>
-            Ok(Run("yooasset_check_installed", new JObject()))["apiLine"]?.ToString();
+            Ok(Run("yooasset", new JObject { ["action"] = "check_installed" }))["apiLine"]?.ToString();
 
         private static string[] FindSettingGuids(string[] typeNames) =>
             typeNames.SelectMany(t => AssetDatabase.FindAssets("t:" + t)).Distinct().ToArray();

@@ -9,11 +9,146 @@ using UnitySkills.Internal;
 namespace UnitySkills
 {
     /// <summary>
-    /// Agent-facing smart skills: advanced scene queries, layout, and auto-wiring.
-    /// The goal is to give AI "reasoning" and "hands-on design" capability.
+    /// Consolidated Scene Layout skill (<c>scene_layout</c>): selection-driven layout, distribute,
+    /// ground alignment, grid snapping, transform randomization, prefab replacement, auto reference
+    /// binding, and selection by component. Also retains static query helpers delegated by <c>scene_query</c>.
     /// </summary>
     public static class SmartSkills
     {
+        private static readonly string[] ValidLayoutActions =
+        {
+            "auto_layout", "distribute", "snap_to_ground", "grid_snap",
+            "randomize", "replace", "auto_bind", "select_by_component"
+        };
+
+        [UnitySkill("scene_layout",
+            "Arrange, align, snap, randomize, replace, select, and auto-bind scene objects via action (auto_layout, distribute, snap_to_ground, grid_snap, randomize, replace, auto_bind, select_by_component). Layout actions operate on the current Hierarchy selection.",
+            Category = SkillCategory.Smart,
+            Operation = SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
+            Tags = new[] { "layout", "arrange", "align", "snap", "grid", "randomize", "replace", "bind", "select" },
+            Outputs = new[] { "count", "aligned", "distributed", "snapped", "randomized", "replaced", "boundCount", "selected" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            RiskLevel = "medium")]
+        [SkillAction("auto_layout",
+            "Organize selected objects into Linear, Grid, Circle, or Arc layout (requires >= 1 selected GameObject).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "layoutType", "axis", "spacing", "columns", "arcAngle", "lookAtCenter" },
+            RequiresInput = new[] { "selection" },
+            Outputs = new[] { "layout", "count", "spacing" })]
+        [SkillAction("distribute",
+            "Evenly distribute selected objects along an axis between first and last positions (requires >= 3 selected GameObjects).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "axis" },
+            RequiresInput = new[] { "selection" },
+            Outputs = new[] { "distributed", "axis" })]
+        [SkillAction("snap_to_ground",
+            "Raycast selected objects downward to align them to the ground (requires >= 1 selected GameObject).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "maxDistance", "alignRotation" },
+            RequiresInput = new[] { "selection" },
+            Outputs = new[] { "aligned", "total" })]
+        [SkillAction("grid_snap",
+            "Snap selected objects' world positions to a grid increment (requires >= 1 selected GameObject).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "gridSize" },
+            RequiresInput = new[] { "selection" },
+            Outputs = new[] { "snapped", "gridSize" })]
+        [SkillAction("randomize",
+            "Randomize position, rotation, and uniform scale of selected objects within ranges (requires >= 1 selected GameObject).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "posRange", "rotRange", "scaleMin", "scaleMax" },
+            RequiresInput = new[] { "selection" },
+            Outputs = new[] { "randomized" })]
+        [SkillAction("replace",
+            "Replace selected objects with instances of a prefab asset, preserving transforms and sibling order (NeverInSemi; requires >= 1 selected GameObject).",
+            Operation = SkillOperation.Modify | SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "high",
+            Params = new[] { "prefabPath" },
+            RequiredParams = new[] { "prefabPath" },
+            RequiresInput = new[] { "selection", "prefabPath" },
+            Outputs = new[] { "replaced", "prefab" })]
+        [SkillAction("auto_bind",
+            "Auto-fill a List<> or Array field on a target component with scene GameObjects/Components matching sourceTag or sourceName.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "targetName", "name", "targetEntityId", "targetInstanceId", "targetPath", "componentName", "fieldName", "sourceTag", "sourceName", "appendMode" },
+            RequiredParams = new[] { "componentName", "fieldName" },
+            Outputs = new[] { "boundCount", "field", "appendMode" })]
+        [SkillAction("select_by_component",
+            "Select all active scene objects carrying the specified component type.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, RiskLevel = "low",
+            Params = new[] { "componentName", "componentType" },
+            Outputs = new[] { "selected", "component" })]
+        public static object SceneLayout(
+            [SkillParam("Action: auto_layout, distribute, snap_to_ground, grid_snap, randomize, replace, auto_bind, or select_by_component.")]
+            string action,
+            // auto_layout / distribute params
+            [SkillParam("Layout pattern for auto_layout: Linear, Grid, Circle, or Arc.")]
+            string layoutType = "Linear",
+            [SkillParam("Axis for auto_layout (Linear) or distribute: X, Y, Z, -X, -Y, or -Z.")]
+            string axis = "X",
+            float spacing = 2.0f,
+            int columns = 3,
+            float arcAngle = 180f,
+            bool lookAtCenter = false,
+            // snap_to_ground params
+            float maxDistance = 100f,
+            bool alignRotation = false,
+            // grid_snap param
+            float gridSize = 1f,
+            // randomize params
+            float posRange = 0f,
+            float rotRange = 0f,
+            float scaleMin = 1f,
+            float scaleMax = 1f,
+            // replace param
+            [SkillParam("Project path of replacement prefab asset (e.g. Assets/Prefabs/Tree.prefab).")]
+            string prefabPath = null,
+            // auto_bind & select_by_component params
+            string targetName = null,
+            string name = null,
+            string targetEntityId = null,
+            int targetInstanceId = 0,
+            string targetPath = null,
+            string componentName = null,
+            string componentType = null,
+            string fieldName = null,
+            string sourceTag = null,
+            string sourceName = null,
+            bool appendMode = false)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "auto_layout":
+                    return SmartSceneLayout(layoutType, axis, spacing, columns, arcAngle, lookAtCenter);
+                case "distribute":
+                    return SmartDistribute(axis);
+                case "snap_to_ground":
+                    return SmartAlignToGround(maxDistance, alignRotation);
+                case "grid_snap":
+                    return SmartSnapToGrid(gridSize);
+                case "randomize":
+                    return SmartRandomizeTransform(posRange, rotRange, scaleMin, scaleMax);
+                case "replace":
+                    return SmartReplaceObjects(prefabPath);
+                case "auto_bind":
+                    return SmartReferenceBind(targetName ?? name, componentName ?? componentType, fieldName, sourceTag, sourceName, appendMode, targetEntityId, targetInstanceId, targetPath);
+                case "select_by_component":
+                    return SmartSelectByComponent(componentName, componentType);
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidLayoutActions);
+            }
+        }
+
         private static readonly Dictionary<string, System.Type> CommonUnityTypes = new Dictionary<string, System.Type>(System.StringComparer.OrdinalIgnoreCase)
         {
             {"Light", typeof(Light)},
@@ -32,16 +167,6 @@ namespace UnitySkills
         // 1. Smart query ("Unity scene-flavored SQL")
         // ==================================================================================
 
-        [UnitySkill("smart_scene_query", "Query objects by component property (params: componentName, propertyName, op, value). e.g. componentName='Light', propertyName='intensity', op='>', value='10'",
-            Category = SkillCategory.Smart, Operation = SkillOperation.Query,
-            Tags = new[] { "query", "component", "property", "filter", "search" },
-            Outputs = new[] { "count", "query", "results" },
-            // Both would be rejected by the Validate.Required call below; since neither has a CLR default value, the schema used to mark them as optional,
-            // and an empty-body dry-run was also judged valid. What's declared here is the parameter name (not a semantic "component" marker),
-            // because that's the actual form this skill accepts, and both really are required -- there's no "either/or".
-            RequiresInput = new[] { "componentName", "propertyName" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SmartSceneQuery(
             string componentName = null,
             string propertyName = null,
@@ -109,11 +234,6 @@ namespace UnitySkills
         // 2. Smart layout ("automated designer")
         // ==================================================================================
 
-        [UnitySkill("smart_scene_layout", "Organize selected objects into a layout (Linear, Grid, Circle, Arc). Requires objects selected in Hierarchy first.", TracksWorkflow = true,
-            Category = SkillCategory.Smart, Operation = SkillOperation.Modify,
-            Tags = new[] { "layout", "arrange", "grid", "circle", "linear" },
-            Outputs = new[] { "layout", "count", "spacing" },
-            RequiresInput = new[] { "selection" }, MutatesScene = true)]
         public static object SmartSceneLayout(
             string layoutType = "Linear",   // values: Linear, Grid, Circle, Arc
             string axis = "X",              // Linear uses X/Y/Z; ignored under Circle
@@ -192,27 +312,26 @@ namespace UnitySkills
         // 3. Smart wiring ("auto-wiring engineer")
         // ==================================================================================
 
-        [UnitySkill("smart_reference_bind", "Auto-fill a List/Array field with objects matching tag or name pattern", TracksWorkflow = true,
-            Category = SkillCategory.Smart, Operation = SkillOperation.Modify,
-            Tags = new[] { "bind", "reference", "auto-wire", "list", "field" },
-            Outputs = new[] { "boundCount", "field", "appendMode" },
-            RequiredParams = new[] { "fieldName", "targetName" },
-            RequiresInput = new[] { "gameObject", "component" }, MutatesScene = true)]
         public static object SmartReferenceBind(
             string targetName,          // name of the target GameObject
             string componentName,       // component on the target
             string fieldName,           // the field to populate
             string sourceTag = null,    // find by tag
             string sourceName = null,   // find by name containing this substring
-            bool appendMode = false)    // true appends to existing elements, false replaces entirely
+            bool appendMode = false,    // true appends to existing elements, false replaces entirely
+            string targetEntityId = null,
+            int targetInstanceId = 0,
+            string targetPath = null)
         {
-            if (Validate.Required(targetName, "targetName") is object targetErr) return targetErr;
+            bool hasAltLocator = UnityObjectIdUtility.IsGivenEntityId(targetEntityId) || targetInstanceId != 0 || !string.IsNullOrWhiteSpace(targetPath);
+            if (!hasAltLocator && Validate.Required(targetName, "targetName") is object targetErr) return targetErr;
+            if (Validate.Required(componentName, "componentName") is object compErr) return compErr;
             if (string.IsNullOrEmpty(fieldName)) return new { error = "fieldName is required" };
 
             // 1. Find the target object
-            var targetGo = GameObjectFinder.Find(name: targetName);
+            var targetGo = GameObjectFinder.Find(name: targetName, instanceId: targetInstanceId, path: targetPath, entityId: targetEntityId);
             if (targetGo == null) 
-                return new { success = false, error = $"Target '{targetName}' not found" };
+                return new { success = false, error = $"Target '{targetName ?? targetPath ?? targetEntityId}' not found" };
 
             var comp = targetGo.GetComponent(componentName);
             if (comp == null) 
@@ -486,12 +605,6 @@ namespace UnitySkills
             return SkillParamUtil.FormatScalarR(val);
         }
 
-        [UnitySkill("smart_scene_query_spatial", "Find objects within a sphere/box region, optionally filtered by component",
-            Category = SkillCategory.Smart, Operation = SkillOperation.Query,
-            Tags = new[] { "spatial", "sphere", "overlap", "physics", "search" },
-            Outputs = new[] { "count", "center", "radius", "results" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SmartSceneQuerySpatial(
             float x, float y, float z, float radius = 10f,
             string componentFilter = null, int limit = 50)
@@ -518,11 +631,6 @@ namespace UnitySkills
             return new { success = true, count = results.Count, center = new { x, y, z }, radius, results };
         }
 
-        [UnitySkill("smart_align_to_ground", "Raycast selected objects downward to align them to the ground. Requires objects selected in Hierarchy first.", TracksWorkflow = true,
-            Category = SkillCategory.Smart, Operation = SkillOperation.Modify,
-            Tags = new[] { "align", "ground", "raycast", "snap" },
-            Outputs = new[] { "aligned", "total" },
-            RequiresInput = new[] { "selection" }, MutatesScene = true)]
         public static object SmartAlignToGround(float maxDistance = 100f, bool alignRotation = false)
         {
             var selected = Selection.gameObjects;
@@ -542,11 +650,6 @@ namespace UnitySkills
             return new { success = true, aligned, total = selected.Length };
         }
 
-        [UnitySkill("smart_distribute", "Evenly distribute selected objects between first and last positions. Requires at least 3 objects selected in Hierarchy first.", TracksWorkflow = true,
-            Category = SkillCategory.Smart, Operation = SkillOperation.Modify,
-            Tags = new[] { "distribute", "spacing", "even", "arrange" },
-            Outputs = new[] { "distributed", "axis" },
-            RequiresInput = new[] { "selection" }, MutatesScene = true)]
         public static object SmartDistribute(string axis = "X")
         {
             var selected = Selection.gameObjects.OrderBy(g => g.transform.GetSiblingIndex()).ToList();
@@ -570,11 +673,6 @@ namespace UnitySkills
             return new { success = true, distributed = selected.Count, axis };
         }
 
-        [UnitySkill("smart_snap_to_grid", "Snap selected objects to a grid", TracksWorkflow = true,
-            Category = SkillCategory.Smart, Operation = SkillOperation.Modify,
-            Tags = new[] { "snap", "grid", "align", "position" },
-            Outputs = new[] { "snapped", "gridSize" },
-            RequiresInput = new[] { "selection" }, MutatesScene = true)]
         public static object SmartSnapToGrid(float gridSize = 1f)
         {
             var selected = Selection.gameObjects;
@@ -592,11 +690,6 @@ namespace UnitySkills
             return new { success = true, snapped = selected.Length, gridSize };
         }
 
-        [UnitySkill("smart_randomize_transform", "Randomize position/rotation/scale of selected objects within ranges", TracksWorkflow = true,
-            Category = SkillCategory.Smart, Operation = SkillOperation.Modify,
-            Tags = new[] { "randomize", "transform", "scatter", "variation" },
-            Outputs = new[] { "randomized" },
-            RequiresInput = new[] { "selection" }, MutatesScene = true)]
         public static object SmartRandomizeTransform(
             float posRange = 0f, float rotRange = 0f, float scaleMin = 1f, float scaleMax = 1f)
         {
@@ -613,14 +706,9 @@ namespace UnitySkills
             return new { success = true, randomized = selected.Length };
         }
 
-        [UnitySkill("smart_replace_objects", "Replace selected objects with a prefab (preserving transforms). Requires objects selected in Hierarchy first.", TracksWorkflow = true,
-            Category = SkillCategory.Smart, Operation = SkillOperation.Modify | SkillOperation.Delete,
-            Tags = new[] { "replace", "prefab", "swap", "substitute" },
-            Outputs = new[] { "replaced", "prefab" },
-            RequiresInput = new[] { "selection", "prefabPath" },
-            RiskLevel = "high", MutatesScene = true)]
         public static object SmartReplaceObjects(string prefabPath)
         {
+            if (Validate.Required(prefabPath, "prefabPath") is object pathErr) return pathErr;
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             if (prefab == null) return new { error = $"Prefab not found: {prefabPath}" };
             var selected = Selection.gameObjects.ToArray();
@@ -642,10 +730,6 @@ namespace UnitySkills
             return new { success = true, replaced = selected.Length, prefab = prefabPath };
         }
 
-        [UnitySkill("smart_select_by_component", "Select all objects that have a specific component",
-            Category = SkillCategory.Smart, Operation = SkillOperation.Execute,
-            Tags = new[] { "select", "component", "filter", "batch" },
-            Outputs = new[] { "selected", "component" })]
         public static object SmartSelectByComponent(string componentName = null, string componentType = null)
         {
             componentName = componentName ?? componentType;

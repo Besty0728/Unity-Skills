@@ -201,14 +201,17 @@ namespace UnitySkills.Tests.Core
             Assert.That(unparsed, Is.Empty, string.Join("; ", unparsed));
         }
 
-        [TestCase("light_set_properties_batch", "BatchLightPropsItem")]
-        [TestCase("asset_move_batch", "BatchMoveItem")]
-        [TestCase("ui_create_batch", "BatchUIItem")]
-        public void BatchItemType_IsTheExecuteTypeArgument(string skillName, string expectedType)
+        [TestCase("light:configure", nameof(LightSkills.LightSetPropertiesBatch), "BatchLightPropsItem")]
+        [TestCase("asset:move", "MoveBatch", "BatchMoveItem")]
+        [TestCase("ui:create", nameof(UISkills.UICreateBatch), "BatchUIItem")]
+        public void BatchItemType_IsTheExecuteTypeArgument(string key, string handler, string expectedType)
         {
-            Assert.That(SkillRouter.TryGetSkill(skillName, out var skill), Is.True, $"{skillName} is not registered.");
-
-            Assert.That(BatchItemTypeResolver.Resolve(skill.Method)?.Name, Is.EqualTo(expectedType));
+            Assert.That(SkillRouter.TryResolvePermissionKey(key, out var skill, out var action), Is.True, key);
+            Assert.That(action.SupportsBatchItems, Is.True, key);
+            var method = skill.Method.DeclaringType.GetMethod(handler,
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null, handler);
+            Assert.That(BatchItemTypeResolver.Resolve(method)?.Name, Is.EqualTo(expectedType));
         }
 
         /// <summary>

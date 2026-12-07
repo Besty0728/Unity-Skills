@@ -9,7 +9,7 @@ using UnityEngine;
 namespace UnitySkills
 {
     /// <summary>
-    /// P2 runtime control: particle_play / pause / stop / simulate / emit and their batches. They change the live state
+    /// P2 runtime control: <c>particle_control</c> (<c>play</c> / <c>pause</c> / <c>stop</c> / <c>simulate</c> / <c>emit</c> and <c>items</c> batches). They change the live state
     /// of a system (playback, time, particles), which no serialized property holds, so nothing reaches the Undo stack
     /// or the workflow: TracksWorkflow=false is the deliberate boundary of a transient Execute, batches validate every
     /// item and then run item by item without a rollback (each result says what happened), and
@@ -24,25 +24,24 @@ namespace UnitySkills
         internal const string SimulateJobKind = "particle_simulate";
         internal const string DefaultStopBehaviorName = "StopEmittingAndClear";
 
-        /// <summary>The playback skills: runtime state the Undo stack does not record (the transactional batch check asks).</summary>
+        /// <summary>The playback skill and its action keys: runtime state the Undo stack does not record (the transactional batch check asks).</summary>
         internal static bool IsPlaybackSkill(string skill)
         {
-            switch (skill)
+            if (string.IsNullOrWhiteSpace(skill))
+                return false;
+            var key = skill.Trim();
+            if (string.Equals(key, "particle_control", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (key.StartsWith("particle_control:", StringComparison.OrdinalIgnoreCase))
             {
-                case "particle_play":
-                case "particle_play_batch":
-                case "particle_pause":
-                case "particle_pause_batch":
-                case "particle_stop":
-                case "particle_stop_batch":
-                case "particle_simulate":
-                case "particle_simulate_batch":
-                case "particle_emit":
-                case "particle_emit_batch":
-                    return true;
-                default:
-                    return false;
+                var action = key.Substring("particle_control:".Length).Trim();
+                return string.Equals(action, "play", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(action, "pause", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(action, "stop", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(action, "simulate", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(action, "emit", StringComparison.OrdinalIgnoreCase);
             }
+            return false;
         }
 
         internal enum PlaybackOp
@@ -81,7 +80,7 @@ namespace UnitySkills
 #if COM_UNITY_MODULES_PARTICLESYSTEM
             ParticleSkills.ProcessSimulateSlice(job);
 #else
-            AsyncJobService.FailJob(job.jobId, $"particle_simulate needs Unity's built-in Particle System module ({ModulePackage}); the job cannot run.");
+            AsyncJobService.FailJob(job.jobId, $"particle_control (action='simulate') needs Unity's built-in Particle System module ({ModulePackage}); the job cannot run.");
 #endif
         }
 
@@ -117,7 +116,7 @@ namespace UnitySkills
         /// <summary>Main-thread time a simulation job spends per editor tick.</summary>
         internal const double SimulateSliceMilliseconds = 10.0;
 
-        /// <summary>The limits as particle_get_capabilities reports them.</summary>
+        /// <summary>The limits as particle (action='capabilities') reports them.</summary>
         internal static Dictionary<string, object> PlaybackLimits() => new Dictionary<string, object>
         {
             ["maxSimulateSteps"] = MaxSimulateSteps,
@@ -167,15 +166,19 @@ namespace UnitySkills
             }
         }
 
-        private static PlaybackOp OpOfSkill(string skill)
+        private static PlaybackOp OpOfAction(string actionOrKey)
         {
-            var single = skill.EndsWith("_batch", StringComparison.Ordinal) ? skill.Substring(0, skill.Length - "_batch".Length) : skill;
-            switch (single)
+            if (string.IsNullOrWhiteSpace(actionOrKey))
+                return PlaybackOp.Play;
+            var key = actionOrKey.Trim();
+            if (key.StartsWith("particle_control:", StringComparison.OrdinalIgnoreCase))
+                key = key.Substring("particle_control:".Length).Trim();
+            switch (key.ToLowerInvariant())
             {
-                case "particle_pause": return PlaybackOp.Pause;
-                case "particle_stop": return PlaybackOp.Stop;
-                case "particle_simulate": return PlaybackOp.Simulate;
-                case "particle_emit": return PlaybackOp.Emit;
+                case "pause": return PlaybackOp.Pause;
+                case "stop": return PlaybackOp.Stop;
+                case "simulate": return PlaybackOp.Simulate;
+                case "emit": return PlaybackOp.Emit;
                 default: return PlaybackOp.Play;
             }
         }
@@ -261,7 +264,7 @@ namespace UnitySkills
                 var busy = SimulateJobOf(system);
                 if (busy != null)
                 {
-                    problems.Add(targetPath, $"'{GameObjectFinder.GetPath(system.gameObject)}' is being simulated by job {busy}; wait for it (GET /jobs/{busy}) or cancel it (job_cancel), then send the call again.");
+                    problems.Add(targetPath, $"'{GameObjectFinder.GetPath(system.gameObject)}' is being simulated by job {busy}; wait for it (GET /jobs/{busy}) or cancel it (job:cancel), then send the call again.");
                     break;
                 }
             }
@@ -364,7 +367,7 @@ namespace UnitySkills
                 if (stopAction != ParticleSystemStopAction.None)
                 {
                     problems.Add(path, $"'{where}' has main.stopAction {stopAction}: when it stops, Unity {StopActionEffect(stopAction)}. The playback skills refuse such systems in this version. " +
-                        "To preview it, set main.stopAction to None with particle_configure (workflow_undo_task restores it), or control it from your own code.");
+                        "To preview it, set main.stopAction to None with particle (action='configure') (workflow undo restores it), or control it from your own code.");
                 }
                 if (op == PlaybackOp.Stop)
                     continue;
@@ -459,10 +462,10 @@ namespace UnitySkills
             if (op == PlaybackOp.Play)
             {
                 AddWarning(item, "In Edit Mode Unity advances a playing system only while the Scene view previews it (a selected system), so time and particleCount stay where they are; " +
-                    "particle_simulate moves it by an exact time.");
+                    "particle_control (action='simulate') moves it by an exact time.");
             }
             if (op == PlaybackOp.Emit && item.Target.System.isStopped)
-                AddWarning(item, "The system is stopped: in Edit Mode the new particles stay where they were born until particle_simulate (restart=false) advances them.");
+                AddWarning(item, "The system is stopped: in Edit Mode the new particles stay where they were born until particle_control (action='simulate', restart=false) advances them.");
 
             foreach (var system in item.Systems)
             {
@@ -552,7 +555,7 @@ namespace UnitySkills
 
         // ===================== Single skills =====================
 
-        /// <summary>particle_play / pause / stop / emit: resolve, validate, run once, read back.</summary>
+        /// <summary>particle_control (play / pause / stop / emit): resolve, validate, run once, read back.</summary>
         internal static object PlaybackCore(string skill, Locator locator, PlaybackRequest request)
         {
             var error = ResolveSystem(locator, out var binding);
@@ -738,7 +741,7 @@ namespace UnitySkills
             return result;
         }
 
-        /// <summary>particle_simulate: inline within the work limit, or a sliced job with runAsync.</summary>
+        /// <summary>particle_control (action='simulate'): inline within the work limit, or a sliced job with runAsync.</summary>
         internal static object SimulateCore(Locator locator, PlaybackRequest request)
         {
             var error = ResolveSystem(locator, out var binding);
@@ -751,9 +754,9 @@ namespace UnitySkills
             CheckPlaybackTotals(new[] { new KeyValuePair<Problems, PlaybackItem>(problems, item) }, false, callProblems);
             problems.AddRange(callProblems);
             if (problems.Any)
-                return ProblemsError("particle_simulate", problems);
+                return ProblemsError("particle_control:simulate", problems);
             if (request.RunAsync)
-                return ParticleSkills.StartSimulateJob("particle_simulate", new List<PlaybackItem> { item }, null);
+                return ParticleSkills.StartSimulateJob("particle_control:simulate", new List<PlaybackItem> { item }, null);
 
             var progress = new SimulateProgress { Item = item };
             AdvanceSimulation(progress, item.Steps);
@@ -816,10 +819,10 @@ namespace UnitySkills
             }, item => item.Locator.Describe(), atomic: false));
         }
 
-        /// <summary>particle_simulate_batch: validated like the others; inline item by item, or one sliced job for all items.</summary>
+        /// <summary>particle_control (action='simulate', items batch): validated like the others; inline item by item, or one sliced job for all items.</summary>
         internal static object SimulateBatchCore(string items, bool runAsync)
         {
-            const string skill = "particle_simulate_batch";
+            const string skill = "particle_control:simulate";
             var rejected = ValidatePlaybackBatch<BatchParticleSimulateItem>(items, skill, PlaybackOp.Simulate, runAsync, out var preps, out var plans);
             if (rejected != null)
                 return rejected;
@@ -976,7 +979,7 @@ namespace UnitySkills
                 ["steps"] = totalSteps,
                 ["undoable"] = false,
                 ["warnings"] = items.SelectMany(item => item.Warnings).Distinct().ToArray(),
-                ["note"] = "Poll GET /jobs/" + job.jobId + " (or job_status); when status is completed its resultData holds the result an inline call returns. job_cancel stops it where it is."
+                ["note"] = "Poll GET /jobs/" + job.jobId + " (or job:status); when status is completed its resultData holds the result an inline call returns. job:cancel stops it where it is."
             };
             if (run.Batch)
             {
@@ -1004,7 +1007,7 @@ namespace UnitySkills
                 var done = job.metadata != null && job.metadata.TryGetValue("doneSteps", out var value) ? value : 0;
                 var total = job.metadata != null && job.metadata.TryGetValue("totalSteps", out var all) ? all : "?";
                 AsyncJobService.FailJob(job.jobId, $"The simulation was interrupted after {done} of {total} step(s) (a domain reload or an Editor restart ends a simulation job) and is not resumed. " +
-                    "Its systems keep the state they had then; read them with particle_get_info.", "interrupted");
+                    "Its systems keep the state they had then; read them with particle (action='get_info').", "interrupted");
                 return;
             }
 
@@ -1145,7 +1148,7 @@ namespace UnitySkills
             SimulateJobRegistry.Runs.Remove(job.jobId);
             job.resultData["doneSteps"] = run.DoneSteps;
             job.resultData["totalSteps"] = run.TotalSteps;
-            job.resultData["note"] = $"Simulation {why} after {run.DoneSteps} of {run.TotalSteps} step(s); its systems stay paused where it stopped (particle_stop clears them).";
+            job.resultData["note"] = $"Simulation {why} after {run.DoneSteps} of {run.TotalSteps} step(s); its systems stay paused where it stopped (particle_control action='stop' clears them).";
             job.metadata["doneSteps"] = run.DoneSteps;
         }
 
@@ -1162,11 +1165,11 @@ namespace UnitySkills
         /// The dryRun of the playback skills: the same validation as execution, plus what each reached system would do.
         /// Nothing is played, simulated or emitted.
         /// </summary>
-        internal static void PlanPlayback(string skill, JObject args, Func<JObject, string, PlanTarget> resolve, PlanOutcome outcome)
+        internal static void PlanPlayback(string actionOrKey, JObject args, Func<JObject, string, PlanTarget> resolve, PlanOutcome outcome)
         {
             outcome.Semantic = true;
-            var op = OpOfSkill(skill);
-            bool batch = skill.EndsWith("_batch", StringComparison.Ordinal);
+            var op = OpOfAction(actionOrKey);
+            bool batch = HasBatchItems(args);
             var serializer = JsonSerializer.Create(SkillsCommon.JsonSettings);
             bool runAsync = ReadBool(args, "runAsync", false);
 

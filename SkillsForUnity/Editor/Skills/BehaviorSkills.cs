@@ -119,9 +119,15 @@ namespace UnitySkills
             suggestedFixes = new object[]
             {
                 SkillErrorResponse.AskUserBeforeInstall(),
-                "Install it with the package_install skill: packageName=\"com.unity.behavior\"",
+                new SuggestedFix
+                {
+                    action = "install_package",
+                    skill = "package",
+                    args = new { action = "install", packageId = PackageId },
+                    reason = "Install Unity Behavior after the user requests it."
+                },
                 "Or install manually: Window > Package Manager > Unity Registry > Behavior",
-                "After installing, wait for the Domain Reload to finish, then call behavior_status to confirm"
+                "After installing, wait for the Domain Reload to finish, then call behavior:check to confirm"
             },
             retryStrategy = SkillErrorResponse.RetryInstallAndRetry,
             docs = DocsUrl
@@ -392,7 +398,7 @@ namespace UnitySkills
             error = new
             {
                 error = $"Not a Behavior Graph asset: {assetPath}",
-                suggestedFixes = new[] { "Call behavior_graph_list to see the behavior graph assets in this project." }
+                suggestedFixes = new[] { "Call behavior:list_graphs to see the behavior graph assets in this project." }
             };
             return false;
         }
@@ -426,7 +432,7 @@ namespace UnitySkills
                     suggestedFixes = new[]
                     {
                         "Open the graph once in the Behavior editor window so Unity bakes the runtime graph.",
-                        "Or reimport the asset (asset_reimport) and retry."
+                        "Or reimport the asset (asset_import:reimport) and retry."
                     }
                 };
                 return false;
@@ -857,12 +863,89 @@ namespace UnitySkills
         // Status (1 skill)
         // ==================================================================================
 
-        [UnitySkill("behavior_status", "Report Unity Behavior (com.unity.behavior) availability: whether the package is installed, its version, which core types resolved, and how many behavior graph assets and scene agents exist",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Query | SkillOperation.Analyze,
-            Tags = new[] { "behavior", "status", "package", "ai", "behavior-tree", "diagnostic" },
-            Outputs = new[] { "installed", "version", "types", "graphAssetCount", "agentCount" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("behavior", "Inspect Unity Behavior graphs and agents, create graphs and wire or edit blackboard variables.",
+            Category = SkillCategory.Behavior, Operation = SkillOperation.Query | SkillOperation.Analyze | SkillOperation.Create | SkillOperation.Modify,
+            Tags = new[] { "behavior", "graph", "agent", "blackboard" })]
+        [SkillAction("check", "Report Unity Behavior (com.unity.behavior) availability: whether the package is installed, its version, which core types resolved, and how many behavior graph assets and scene agents exist",
+            Operation = SkillOperation.Query | SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "installed", "version", "types", "graphAssetCount", "agentCount" })]
+        [SkillAction("list_graphs", "List behavior graph assets in the project with node count, blackboard variable count, and whether the runtime graph has been baked",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "filter", "folder", "limit" }, Outputs = new[] { "count", "graphs" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("get_info", "Read the structure summary of a behavior graph asset: node count and per-type breakdown, root nodes, blackboard variables with types and default values, subgraph dependencies, and runtime graph state",
+            Operation = SkillOperation.Query | SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetPath", "maxNodes" }, RequiredParams = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "nodeCount", "nodeTypeCounts", "rootCount", "blackboard", "hasRuntimeGraph" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("create_graph", "Create an empty behavior graph asset (BehaviorAuthoringGraph) at savePath and bake its runtime graph, blackboard, and Start root through a forced reimport",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "savePath" }, RequiredParams = new[] { "savePath" },
+            Outputs = new[] { "path", "name", "hasRuntimeGraph", "nodeCount" }, RequiresPackages = new[] { PackageId })]
+        [SkillAction("add_agent", "Add a BehaviorGraphAgent component to a GameObject, optionally binding a behavior graph asset in the same call",
+            Operation = SkillOperation.Create | SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "graphAssetPath", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "instanceId", "graphAssetPath", "graphName" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("agent", "Read a BehaviorGraphAgent on a GameObject: bound graph asset, initialization/run state, and its blackboard variables plus agent-level overrides",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "name", "instanceId", "path", "entityId" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "graphAssetPath", "isInitialised", "isStarted", "variables", "overrides" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("assign_graph", "Bind a behavior graph asset to an existing BehaviorGraphAgent by resolving the baked BehaviorGraph sub-asset at graphAssetPath",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "graphAssetPath", "name", "instanceId", "path", "entityId" },
+            RequiredParams = new[] { "graphAssetPath" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "graphAssetPath", "graphName" }, RequiresPackages = new[] { PackageId })]
+        [SkillAction("list_agents", "List every BehaviorGraphAgent in the loaded scenes with its bound graph, hierarchy path, and initialization/run state",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "includeInactive", "graphFilter", "limit" }, Outputs = new[] { "count", "agents" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("blackboard", "List blackboard variables with name, type, and current value. Pass graphAssetPath to read the graph asset's authoring defaults, or a GameObject to read the agent's graph variables plus its agent-level overrides",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "graphAssetPath", "name", "instanceId", "path", "entityId" },
+            RequiresInput = new[] { "gameObject|graphAssetPath" }, Outputs = new[] { "source", "count", "variables" },
+            RequiresPackages = new[] { PackageId })]
+        [SkillAction("set_blackboard", "Set a blackboard variable value. With a GameObject locator this writes the agent-level override on that BehaviorGraphAgent; with graphAssetPath it writes the graph asset's authoring default and rebuilds the baked blackboard. Supports int/float/bool/string/enum/Vector2-3-4/Color/Quaternion and UnityEngine.Object references by asset path or scene name",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, MutatesAssets = true,
+            RiskLevel = "medium",
+            Params = new[] { "variable", "value", "graphAssetPath", "name", "instanceId", "path", "entityId" },
+            RequiredParams = new[] { "variable" }, Outputs = new[] { "target", "variable", "type", "value", "warning" },
+            RequiresPackages = new[] { PackageId })]
+        public static object ManageBehavior(string action,
+            string filter = null, string folder = null, int? limit = null, string assetPath = null, int maxNodes = 100,
+            string savePath = null, string name = null, int instanceId = 0, string path = null,
+            string graphAssetPath = null, string entityId = null, bool includeInactive = true,
+            string graphFilter = null, string variable = null, object value = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "check":
+                    return BehaviorStatus();
+                case "list_graphs":
+                    return BehaviorGraphList(filter, folder, limit ?? 100);
+                case "get_info":
+                    return BehaviorGraphInfo(assetPath, maxNodes);
+                case "create_graph":
+                    return BehaviorGraphCreate(savePath);
+                case "add_agent":
+                    return BehaviorAgentAdd(name, instanceId, path, graphAssetPath, entityId);
+                case "agent":
+                    return BehaviorAgentGet(name, instanceId, path, entityId);
+                case "assign_graph":
+                    return BehaviorAgentSetGraph(graphAssetPath, name, instanceId, path, entityId);
+                case "list_agents":
+                    return BehaviorAgentList(includeInactive, graphFilter, limit ?? 200);
+                case "blackboard":
+                    return BehaviorBlackboardList(graphAssetPath, name, instanceId, path, entityId);
+                case "set_blackboard":
+                    return BehaviorBlackboardSet(variable, value, graphAssetPath, name, instanceId, path, entityId);
+                default:
+                    return new { error = $"Unknown behavior action: {action}." };
+            }
+        }
+
         public static object BehaviorStatus()
         {
             var installed = BehaviorReflectionHelper.IsInstalled;
@@ -887,7 +970,7 @@ namespace UnitySkills
                     types,
                     graphAssetCount = 0,
                     agentCount = 0,
-                    hint = "Install com.unity.behavior with the package_install skill to enable the behavior_* module.",
+                    hint = "Install com.unity.behavior with the package:install skill to enable the behavior_* module.",
                     docs = BehaviorReflectionHelper.DocsUrl
                 };
             }
@@ -915,13 +998,6 @@ namespace UnitySkills
         // Graph assets (3 skills)
         // ==================================================================================
 
-        [UnitySkill("behavior_graph_list", "List behavior graph assets in the project with node count, blackboard variable count, and whether the runtime graph has been baked",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Query,
-            Tags = new[] { "behavior", "graph", "list", "assets", "ai", "behavior-tree" },
-            Outputs = new[] { "count", "graphs" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object BehaviorGraphList(string filter = null, string folder = null, int limit = 100)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
@@ -970,14 +1046,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("behavior_graph_info", "Read the structure summary of a behavior graph asset: node count and per-type breakdown, root nodes, blackboard variables with types and default values, subgraph dependencies, and runtime graph state",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Query | SkillOperation.Analyze,
-            Tags = new[] { "behavior", "graph", "inspect", "info", "blackboard", "ai", "behavior-tree" },
-            Outputs = new[] { "assetPath", "nodeCount", "nodeTypeCounts", "rootCount", "blackboard", "hasRuntimeGraph" },
-            RequiresInput = new[] { "assetPath" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object BehaviorGraphInfo(string assetPath, int maxNodes = 100)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
@@ -1060,15 +1128,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("behavior_graph_create", "Create an empty behavior graph asset (BehaviorAuthoringGraph) at savePath and bake its runtime graph, blackboard, and Start root through a forced reimport",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Create,
-            Tags = new[] { "behavior", "graph", "create", "asset", "ai", "behavior-tree" },
-            Outputs = new[] { "path", "name", "hasRuntimeGraph", "nodeCount" },
-            RequiresInput = new[] { "savePath" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { PackageId },
-            RiskLevel = "medium")]
         public static object BehaviorGraphCreate(string savePath)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
@@ -1162,14 +1221,6 @@ namespace UnitySkills
         // Agent (4 skills)
         // ==================================================================================
 
-        [UnitySkill("behavior_agent_add", "Add a BehaviorGraphAgent component to a GameObject, optionally binding a behavior graph asset in the same call",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "behavior", "agent", "component", "add", "ai", "behavior-tree" },
-            Outputs = new[] { "gameObject", "instanceId", "graphAssetPath", "graphName" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true,
-            MutatesScene = true,
-            RequiresPackages = new[] { PackageId })]
         public static object BehaviorAgentAdd(string name = null, int instanceId = 0, string path = null,
             string graphAssetPath = null, string entityId = null)
         {
@@ -1233,14 +1284,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("behavior_agent_get", "Read a BehaviorGraphAgent on a GameObject: bound graph asset, initialization/run state, and its blackboard variables plus agent-level overrides",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Query,
-            Tags = new[] { "behavior", "agent", "inspect", "blackboard", "ai", "behavior-tree" },
-            Outputs = new[] { "gameObject", "graphAssetPath", "isInitialised", "isStarted", "variables", "overrides" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object BehaviorAgentGet(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
@@ -1278,15 +1321,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("behavior_agent_set_graph", "Bind a behavior graph asset to an existing BehaviorGraphAgent by resolving the baked BehaviorGraph sub-asset at graphAssetPath",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Modify,
-            Tags = new[] { "behavior", "agent", "graph", "bind", "assign", "ai", "behavior-tree" },
-            Outputs = new[] { "gameObject", "graphAssetPath", "graphName" },
-            RequiresInput = new[] { "gameObject", "graphAssetPath" },
-            TracksWorkflow = true,
-            MutatesScene = true,
-            RequiresPackages = new[] { PackageId },
-            RiskLevel = "medium")]
         public static object BehaviorAgentSetGraph(string graphAssetPath, string name = null, int instanceId = 0,
             string path = null, string entityId = null)
         {
@@ -1316,13 +1350,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("behavior_agent_list", "List every BehaviorGraphAgent in the loaded scenes with its bound graph, hierarchy path, and initialization/run state",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Query,
-            Tags = new[] { "behavior", "agent", "list", "scene", "ai", "behavior-tree" },
-            Outputs = new[] { "count", "agents" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object BehaviorAgentList(bool includeInactive = true, string graphFilter = null, int limit = 200)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
@@ -1373,20 +1400,6 @@ namespace UnitySkills
         // Blackboard (2 skills)
         // ==================================================================================
 
-        [UnitySkill("behavior_blackboard_list", "List blackboard variables with name, type, and current value. Pass graphAssetPath to read the graph asset's authoring defaults, or a GameObject to read the agent's graph variables plus its agent-level overrides",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Query,
-            Tags = new[] { "behavior", "blackboard", "variable", "list", "ai", "behavior-tree" },
-            Outputs = new[] { "source", "count", "variables" },
-            // This is a genuine either/or: a graph asset path reads authoring defaults, a GameObject locator
-            // reads a specific agent's runtime variables. Declaring only "gameObject" would wrongly reject
-            // a valid {graphAssetPath: …} request body, so this token names both sides, which
-            // SkillPlanningService._requiredInputGroups maps to {name, path, instanceId, entityId, graphAssetPath} —
-            // an empty request body gets rejected right at the entry point, rather than running all the way
-            // to the hand-written "Provide either …" error.
-            RequiresInput = new[] { "gameObject|graphAssetPath" },
-            ReadOnly = true,
-            RequiresPackages = new[] { PackageId },
-            Mode = SkillMode.SemiAuto)]
         public static object BehaviorBlackboardList(string graphAssetPath = null, string name = null,
             int instanceId = 0, string path = null, string entityId = null)
         {
@@ -1401,8 +1414,8 @@ namespace UnitySkills
                     error = "Provide either graphAssetPath (asset defaults) or a GameObject locator (name/entityId/instanceId/path) for an agent.",
                     suggestedFixes = new[]
                     {
-                        "behavior_graph_list returns the graphAssetPath values in this project.",
-                        "behavior_agent_list returns the GameObjects carrying a BehaviorGraphAgent."
+                        "behavior:list_graphs returns the graphAssetPath values in this project.",
+                        "behavior:list_agents returns the GameObjects carrying a BehaviorGraphAgent."
                     }
                 };
             }
@@ -1418,7 +1431,7 @@ namespace UnitySkills
                     return new
                     {
                         error = $"BehaviorGraphAgent on '{agent.gameObject.name}' has no graph assigned.",
-                        suggestedFixes = new[] { "Bind one with behavior_agent_set_graph first." }
+                        suggestedFixes = new[] { "Bind one with behavior:assign_graph first." }
                     };
                 }
 
@@ -1469,16 +1482,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("behavior_blackboard_set", "Set a blackboard variable value. With a GameObject locator this writes the agent-level override on that BehaviorGraphAgent; with graphAssetPath it writes the graph asset's authoring default and rebuilds the baked blackboard. Supports int/float/bool/string/enum/Vector2-3-4/Color/Quaternion and UnityEngine.Object references by asset path or scene name",
-            Category = SkillCategory.Behavior, Operation = SkillOperation.Modify,
-            Tags = new[] { "behavior", "blackboard", "variable", "set", "override", "ai", "behavior-tree" },
-            Outputs = new[] { "target", "variable", "type", "value", "warning" },
-            RequiresInput = new[] { "variable" },
-            TracksWorkflow = true,
-            MutatesScene = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { PackageId },
-            RiskLevel = "medium")]
         public static object BehaviorBlackboardSet(string variable, object value = null, string graphAssetPath = null,
             string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
@@ -1495,8 +1498,8 @@ namespace UnitySkills
                             "or graphAssetPath to set the graph asset default.",
                     suggestedFixes = new[]
                     {
-                        "behavior_agent_list returns the GameObjects carrying a BehaviorGraphAgent.",
-                        "behavior_blackboard_list shows the available variable names and their declared types."
+                        "behavior:list_agents returns the GameObjects carrying a BehaviorGraphAgent.",
+                        "behavior:blackboard shows the available variable names and their declared types."
                     }
                 };
             }
@@ -1522,7 +1525,7 @@ namespace UnitySkills
                 return new
                 {
                     error = $"BehaviorGraphAgent on '{agent.gameObject.name}' has no graph assigned.",
-                    suggestedFixes = new[] { "Bind one with behavior_agent_set_graph first." }
+                    suggestedFixes = new[] { "Bind one with behavior:assign_graph first." }
                 };
             }
 
@@ -1539,7 +1542,7 @@ namespace UnitySkills
                 {
                     error = $"Blackboard variable '{variableName}' was not found on graph '{graph.name}'.",
                     availableVariables = BehaviorReflectionHelper.ListVariableNames(graphVariables),
-                    suggestedFixes = new[] { "Variable names are case-sensitive: call behavior_blackboard_list to see the exact variable names." }
+                    suggestedFixes = new[] { "Variable names are case-sensitive: call behavior:blackboard to see the exact variable names." }
                 };
             }
 
@@ -1643,7 +1646,7 @@ namespace UnitySkills
                 {
                     error = $"Blackboard variable '{variableName}' was not found on graph asset '{graphAssetPath}'.",
                     availableVariables = BehaviorReflectionHelper.ListVariableNames(variables),
-                    suggestedFixes = new[] { "Call behavior_blackboard_list with graphAssetPath to see the exact names." }
+                    suggestedFixes = new[] { "Call behavior:blackboard with graphAssetPath to see the exact names." }
                 };
             }
 
@@ -1674,7 +1677,7 @@ namespace UnitySkills
             // Mirrors the order of BehaviorAuthoringGraph.RebuildGraphAndBlackboardRuntimeData():
             // mark the blackboard dirty and rebake it first, then rebake and save the graph, so the runtime sub-assets stay in sync with it.
             // Each result is checked: the rebake is what makes the new value visible to agents, and unlike
-            // behavior_graph_create (which verifies by reloading the runtime graph) this used to report success either way.
+            // behavior:create_graph (which verifies by reloading the runtime graph) this used to report success either way.
             var rebuildFailures = new List<string>();
             void Rebake(object target, string method, object[] args)
             {
@@ -1724,7 +1727,7 @@ namespace UnitySkills
                 return (null, new
                 {
                     error = $"GameObject '{go.name}' has no BehaviorGraphAgent component.",
-                    suggestedFixes = new[] { "Add one with behavior_agent_add." }
+                    suggestedFixes = new[] { "Add one with behavior:add_agent." }
                 });
             }
 
@@ -1760,7 +1763,7 @@ namespace UnitySkills
                     suggestedFixes = new[]
                     {
                         "Open the graph once in the Behavior editor window so Unity compiles it.",
-                        "Or reimport the asset with asset_reimport and retry."
+                        "Or reimport the asset with asset_import:reimport and retry."
                     }
                 };
             }

@@ -174,7 +174,8 @@ namespace UnitySkills
                         semanticMessage,
                         skill: name,
                         details: semanticDetails,
-                        suggestedFixes: targetMissing ? classification.SuggestedFixes : actionFixes,
+                        suggestedFixes: targetMissing ? classification.SuggestedFixes :
+                            actionFixes ?? (classification.Code == SkillErrorCode.SemanticInvalid ? classification.SuggestedFixes : null),
                         relatedSkills: targetMissing ? classification.RelatedSkills : null,
                         retryStrategy: targetMissing ? classification.RetryStrategy : SkillErrorResponse.RetryFixAndRetry,
                         extra: WithResolutionNotes(extra, resolutionNotes));
@@ -258,7 +259,8 @@ namespace UnitySkills
 
                 // verbose control
                 bool verbose = true; // Defaults to true when unspecified, for backward compatibility with direct calls
-                if (args.TryGetValue("verbose", StringComparison.OrdinalIgnoreCase, out var verboseToken))
+                if (!SkillDeclaresParameter(skill, resolvedAction, "verbose") &&
+                    args.TryGetValue("verbose", StringComparison.OrdinalIgnoreCase, out var verboseToken))
                 {
                     // TryParseVerboseFlag is shared with ValidateParameters's dryRun-time check
                     // (ValidateReservedBodyParameters), so the two paths accept and reject the same values.
@@ -313,7 +315,7 @@ namespace UnitySkills
                     args.Remove("pageLimit");
                 }
 
-                if (!offset.HasValue && !SkillDeclaresParameter(skill, "offset") &&
+                if (!offset.HasValue && !SkillDeclaresParameter(skill, resolvedAction, "offset") &&
                     args.TryGetValue("offset", StringComparison.OrdinalIgnoreCase, out var offsetToken))
                 {
                     if (!TryReadPagingArg(offsetToken, "offset", minValue: 0, out var offsetValue, out var offsetError))
@@ -331,7 +333,7 @@ namespace UnitySkills
                     args.Remove("offset");
                 }
 
-                if (!limit.HasValue && !SkillDeclaresParameter(skill, "limit") &&
+                if (!limit.HasValue && !SkillDeclaresParameter(skill, resolvedAction, "limit") &&
                     args.TryGetValue("limit", StringComparison.OrdinalIgnoreCase, out var limitToken))
                 {
                     if (!TryReadPagingArg(limitToken, "limit", minValue: 1, out var limitValue, out var limitError))

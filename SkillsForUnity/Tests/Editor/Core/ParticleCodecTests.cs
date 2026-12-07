@@ -23,13 +23,13 @@ namespace UnitySkills.Tests.Core
         /// <summary>Writes one main/colorOverLifetime field, reads it back, writes the readback again: both readbacks must match.</summary>
         private JToken RoundTrip(string module, string field, JToken value)
         {
-            var first = Json(ParticleSkills.ParticleConfigure(entityId: Id(_system.gameObject),
+            var first = Json(ParticleSkills.Particle(action: "configure", entityId: Id(_system.gameObject),
                 configJson: Config(new JObject { [module] = new JObject { [field] = value } })));
             AssertSuccess(first);
             Assert.That(first["adjustments"], Is.Null, first.ToString(Formatting.None));
             var readback = Field(_system, module, field);
 
-            var second = Json(ParticleSkills.ParticleConfigure(entityId: Id(_system.gameObject),
+            var second = Json(ParticleSkills.Particle(action: "configure", entityId: Id(_system.gameObject),
                 configJson: Config(new JObject { [module] = new JObject { [field] = readback.DeepClone() } })));
             AssertSuccess(second);
             var again = Field(_system, module, field);
@@ -175,12 +175,12 @@ namespace UnitySkills.Tests.Core
 
         private void AssertRejected(string configJson, string expectedPath, string errorCode = "SEMANTIC_INVALID")
         {
-            var before = Json(ParticleSkills.ParticleGetInfo(entityId: Id(_system.gameObject), includeModules: true));
-            var json = Json(ParticleSkills.ParticleConfigure(entityId: Id(_system.gameObject), configJson: configJson));
+            var before = Json(ParticleSkills.Particle(action: "get_info", entityId: Id(_system.gameObject), includeModules: true));
+            var json = Json(ParticleSkills.Particle(action: "configure", entityId: Id(_system.gameObject), configJson: configJson));
             AssertError(json, errorCode);
             var paths = ((JArray)json["problems"]).Select(problem => problem["path"]?.ToString()).ToArray();
             Assert.That(paths, Does.Contain(expectedPath), json.ToString(Formatting.None));
-            var after = Json(ParticleSkills.ParticleGetInfo(entityId: Id(_system.gameObject), includeModules: true));
+            var after = Json(ParticleSkills.Particle(action: "get_info", entityId: Id(_system.gameObject), includeModules: true));
             Assert.That(JToken.DeepEquals(before, after), Is.True, "A rejected call must not change the system.");
         }
 
@@ -285,7 +285,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Rejects_EveryProblemOfACall_InOneResponse()
         {
-            var json = Json(ParticleSkills.ParticleConfigure(entityId: Id(_system.gameObject),
+            var json = Json(ParticleSkills.Particle(action: "configure", entityId: Id(_system.gameObject),
                 configJson: "{\"schemaVersion\":1,\"modules\":{\"main\":{\"duration\":-1,\"loop\":\"yes\",\"nope\":1},\"emission\":{\"rateOverTime\":-3}}}"));
             var paths = ((JArray)json["problems"]).Select(problem => problem["path"]?.ToString()).ToArray();
             Assert.That(paths, Is.SupersetOf(new[]

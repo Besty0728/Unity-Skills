@@ -332,7 +332,7 @@ namespace UnitySkills
             // Execute / DryRun / Plan a skill
             if (path.StartsWith("/skill/", StringComparison.OrdinalIgnoreCase) && job.HttpMethod == "POST")
             {
-                // Extract the skill name (preserving original casing) before the compile guard so editor_stop
+                // Extract the skill name (preserving original casing) before the compile guard so editor:stop
                 // can still exit Play Mode when compilation is deferred during Play Mode.
                 string skillName = job.Path.Substring(7);
                 if (RejectIfCompiling(job, skillName))
@@ -481,8 +481,24 @@ namespace UnitySkills
                 retryStrategy: SkillErrorResponse.RetryFixAndRetry);
         }
 
-        private static bool IsAllowedWhileCompiling(string skillName) =>
-            string.Equals(skillName, "editor_stop", StringComparison.OrdinalIgnoreCase);
+        private static bool IsAllowedWhileCompiling(string skillName, string body)
+        {
+            if (!string.Equals(skillName, "editor", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(body))
+                return false;
+
+            try
+            {
+                var action = SkillsCommon.ParseObjectKeepingStrings(body)
+                    .GetValue("action", StringComparison.OrdinalIgnoreCase);
+                return action?.Type == JTokenType.String &&
+                    string.Equals(action.Value<string>()?.Trim(), "stop", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
 
         /// <summary>
         /// Writes a 503 COMPILING response when Unity is compiling or a domain reload is pending; returns true if the
@@ -492,12 +508,12 @@ namespace UnitySkills
         {
             if (!_domainReloadPending && !ServerAvailabilityHelper.IsCompilationInProgress())
                 return false;
-            if (!_domainReloadPending && IsAllowedWhileCompiling(skillName))
+            if (!_domainReloadPending && IsAllowedWhileCompiling(skillName, job.Body))
                 return false;
 
             bool isPlaying = EditorSkills.IsPlaying;
             string suggestion = isPlaying && !_domainReloadPending
-                ? "Unity is compiling while Play Mode is active. If Unity is waiting for Play Mode to exit before finishing compilation or domain reload, call POST /skill/editor_stop (allowed during compilation) and then retry."
+                ? "Unity is compiling while Play Mode is active. If Unity is waiting for Play Mode to exit before finishing compilation or domain reload, call POST /skill/editor with {\"action\":\"stop\"} and then retry."
                 : "The REST server is temporarily unavailable during compilation. Wait a few seconds and retry.";
 
             job.StatusCode = 503;

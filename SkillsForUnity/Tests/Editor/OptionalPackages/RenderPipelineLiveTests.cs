@@ -11,7 +11,8 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class UrpSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "urp_get_info";
+        protected override string ProbeSkill => "graphics";
+        protected override JObject ProbeArgs => new JObject { ["action"] = "urp_asset" };
 
         private static string CreateProbeAsset()
         {
@@ -28,8 +29,9 @@ namespace UnitySkills.Tests.OptionalPackages
             var path = CreateProbeAsset();
 
             // Writes private serialized fields by name; this proves all eight names are live on the installed URP.
-            var result = Ok(Run("urp_set_asset_settings", new JObject
+            var result = Ok(Run("graphics", new JObject
             {
+                ["action"] = "urp_asset",
                 ["assetPath"] = path, ["supportsHDR"] = false, ["msaaSampleCount"] = 4, ["renderScale"] = 0.75,
                 ["supportsMainLightShadows"] = false, ["supportsAdditionalLightShadows"] = true,
                 ["supportsCameraDepthTexture"] = true, ["supportsCameraOpaqueTexture"] = true, ["shadowDistance"] = 33,
@@ -52,8 +54,9 @@ namespace UnitySkills.Tests.OptionalPackages
             var path = CreateProbeAsset();
             var before = Member(AssetDatabase.LoadMainAssetAtPath(path), "supportsHDR");
 
-            AssertSemanticInvalid(Run("urp_set_asset_settings", new JObject
+            AssertSemanticInvalid(Run("graphics", new JObject
             {
+                ["action"] = "urp_asset",
                 ["assetPath"] = path, ["supportsHDR"] = !(bool)before, ["msaaSampleCount"] = 3,
             }), "msaaSampleCount");
             Assert.That(Member(AssetDatabase.LoadMainAssetAtPath(path), "supportsHDR"), Is.EqualTo(before));
@@ -63,9 +66,9 @@ namespace UnitySkills.Tests.OptionalPackages
         public void GetInfo_ReadsTheExplicitAsset()
         {
             var path = CreateProbeAsset();
-            Ok(Run("urp_set_asset_settings", new JObject { ["assetPath"] = path, ["renderScale"] = 1.25 }));
+            Ok(Run("graphics", new JObject { ["action"] = "urp_asset", ["assetPath"] = path, ["renderScale"] = 1.25 }));
 
-            var info = Ok(Run("urp_get_info", new JObject { ["assetPath"] = path }));
+            var info = Ok(Run("graphics", new JObject { ["action"] = "urp_asset", ["assetPath"] = path }));
             Assert.That(info.ToString(), Does.Contain("1.25"), info.ToString());
         }
     }
@@ -74,18 +77,20 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class DecalSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "decal_find_all";
+        protected override string ProbeSkill => "decal";
+        protected override JObject ProbeArgs => new JObject { ["action"] = "get_info", ["findAll"] = true };
 
         [Test]
         public void CreateThenSetProperties_ReadsBackMaskScaleModeAndSize()
         {
-            Ok(Run("decal_create", new JObject { ["name"] = "R6Decal", ["x"] = 1 }));
+            Ok(Run("decal", new JObject { ["action"] = "create", ["name"] = "R6Decal", ["x"] = 1 }));
             var projector = ComponentNamed(Find("R6Decal"), "DecalProjector");
             Assert.That(projector, Is.Not.Null);
 
             // URP 14 serializes the mask as m_DecalLayerMask: the old write to m_RenderingLayerMask never landed there.
-            var result = Ok(Run("decal_set_properties", new JObject
+            var result = Ok(Run("decal", new JObject
             {
+                ["action"] = "configure",
                 ["name"] = "R6Decal", ["renderingLayerMask"] = 5, ["scaleMode"] = "InheritFromHierarchy", ["size"] = "2,3,4",
             }));
             Assert.That(result["renderingLayerMask"]?.Value<uint>(), Is.EqualTo(5u), result.ToString());
@@ -93,20 +98,21 @@ namespace UnitySkills.Tests.OptionalPackages
             Assert.That(Member(projector, "scaleMode").ToString(), Is.EqualTo("InheritFromHierarchy"));
             Assert.That((Vector3)Member(projector, "size"), Is.EqualTo(new Vector3(2, 3, 4)));
 
-            var info = Ok(Run("decal_get_info", new JObject { ["name"] = "R6Decal" }));
+            var info = Ok(Run("decal", new JObject { ["action"] = "get_info", ["name"] = "R6Decal" }));
             Assert.That(info["renderingLayerMask"]?.Value<uint>(), Is.EqualTo(5u), info.ToString());
         }
 
         [Test]
         public void SetProperties_UndeclaredScaleModeNumber_IsRejectedBeforeAnyWrite()
         {
-            Ok(Run("decal_create", new JObject { ["name"] = "R6Decal" }));
+            Ok(Run("decal", new JObject { ["action"] = "create", ["name"] = "R6Decal" }));
             var projector = ComponentNamed(Find("R6Decal"), "DecalProjector");
             var sizeBefore = (Vector3)Member(projector, "size");
 
             // Enum.TryParse accepted "99"; the size in the same call used to be written before the parse.
-            AssertSemanticInvalid(Run("decal_set_properties", new JObject
+            AssertSemanticInvalid(Run("decal", new JObject
             {
+                ["action"] = "configure",
                 ["name"] = "R6Decal", ["size"] = "7,7,7", ["scaleMode"] = "99",
             }), "scaleMode");
             Assert.That((Vector3)Member(projector, "size"), Is.EqualTo(sizeBefore));
@@ -115,10 +121,10 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void FindAll_ListsTheCreatedProjector()
         {
-            Ok(Run("decal_create", new JObject { ["name"] = "R6DecalA" }));
-            Ok(Run("decal_create", new JObject { ["name"] = "R6DecalB" }));
+            Ok(Run("decal", new JObject { ["action"] = "create", ["name"] = "R6DecalA" }));
+            Ok(Run("decal", new JObject { ["action"] = "create", ["name"] = "R6DecalB" }));
 
-            var all = Ok(Run("decal_find_all", new JObject()));
+            var all = Ok(Run("decal", new JObject { ["action"] = "get_info", ["findAll"] = true }));
             Assert.That(all["count"]?.Value<int>(), Is.EqualTo(2), all.ToString());
         }
 
@@ -136,12 +142,18 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class VolumeSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "volume_list_component_types";
+        protected override string ProbeSkill => "volume";
+        protected override JObject ProbeArgs => new JObject { ["action"] = "list" };
 
         private static string CreateProfile()
         {
             EnsureProbeFolder();
-            var created = Ok(Run("volume_profile_create", new JObject { ["name"] = "R6Profile", ["savePath"] = $"{ProbeFolder}/R6Profile.asset" }));
+            var created = Ok(Run("volume", new JObject
+            {
+                ["action"] = "create_profile",
+                ["name"] = "R6Profile",
+                ["savePath"] = $"{ProbeFolder}/R6Profile.asset"
+            }));
             var path = created["path"]?.ToString();
             Assert.That(path, Is.Not.Null.And.Not.Empty, created.ToString());
             return path;
@@ -151,13 +163,14 @@ namespace UnitySkills.Tests.OptionalPackages
         public void AddComponentThenSetParameter_ReadsBackTheValue()
         {
             var profile = CreateProfile();
-            Ok(Run("volume_add_component", new JObject { ["profilePath"] = profile, ["componentType"] = "Bloom" }));
-            Ok(Run("volume_set_parameter", new JObject
+            Ok(Run("volume", new JObject { ["action"] = "add_component", ["profilePath"] = profile, ["componentType"] = "Bloom" }));
+            Ok(Run("volume", new JObject
             {
+                ["action"] = "set_override",
                 ["profilePath"] = profile, ["componentType"] = "Bloom", ["parameterName"] = "intensity", ["value"] = 2.5,
             }));
 
-            var component = Ok(Run("volume_get_component", new JObject { ["profilePath"] = profile, ["componentType"] = "Bloom" }));
+            var component = Ok(Run("volume", new JObject { ["action"] = "get_info", ["profilePath"] = profile, ["componentType"] = "Bloom" }));
             var intensity = component.SelectTokens("$..parameters[?(@.name == 'intensity')]").FirstOrDefault();
             Assert.That(intensity?["value"]?.Value<float>(), Is.EqualTo(2.5f).Within(1e-5f), component.ToString());
             Assert.That(intensity?["overrideState"]?.Value<bool>(), Is.True);
@@ -167,10 +180,11 @@ namespace UnitySkills.Tests.OptionalPackages
         public void SetParameter_UnknownParameter_IsAnError()
         {
             var profile = CreateProfile();
-            Ok(Run("volume_add_component", new JObject { ["profilePath"] = profile, ["componentType"] = "Bloom" }));
+            Ok(Run("volume", new JObject { ["action"] = "add_component", ["profilePath"] = profile, ["componentType"] = "Bloom" }));
 
-            AssertError(Run("volume_set_parameter", new JObject
+            AssertError(Run("volume", new JObject
             {
+                ["action"] = "set_override",
                 ["profilePath"] = profile, ["componentType"] = "Bloom", ["parameterName"] = "intensty", ["value"] = 1,
             }));
         }
@@ -179,7 +193,7 @@ namespace UnitySkills.Tests.OptionalPackages
         public void CreateGlobalVolume_UsesTheProfile()
         {
             var profile = CreateProfile();
-            Ok(Run("volume_create", new JObject { ["name"] = "R6Volume", ["profilePath"] = profile }));
+            Ok(Run("volume", new JObject { ["action"] = "create", ["name"] = "R6Volume", ["profilePath"] = profile }));
 
             var volume = ComponentNamed(Find("R6Volume"), "Volume");
             Assert.That(volume, Is.Not.Null);
@@ -191,12 +205,18 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class PostProcessSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "postprocess_list_effects";
+        protected override string ProbeSkill => "volume";
+        protected override JObject ProbeArgs => new JObject { ["action"] = "list", ["postProcessOnly"] = true };
 
         private static string CreateProfile()
         {
             EnsureProbeFolder();
-            var created = Ok(Run("volume_profile_create", new JObject { ["name"] = "R6Post", ["savePath"] = $"{ProbeFolder}/R6Post.asset" }));
+            var created = Ok(Run("volume", new JObject
+            {
+                ["action"] = "create_profile",
+                ["name"] = "R6Post",
+                ["savePath"] = $"{ProbeFolder}/R6Post.asset"
+            }));
             return created["path"]?.ToString();
         }
 
@@ -204,10 +224,10 @@ namespace UnitySkills.Tests.OptionalPackages
         public void AddVignetteThenSet_ReadsBackIntensity()
         {
             var profile = CreateProfile();
-            Ok(Run("postprocess_add_effect", new JObject { ["profilePath"] = profile, ["effectType"] = "Vignette" }));
-            Ok(Run("postprocess_set_vignette", new JObject { ["profilePath"] = profile, ["intensity"] = 0.4, ["rounded"] = true }));
+            Ok(Run("volume", new JObject { ["action"] = "add_component", ["profilePath"] = profile, ["effectType"] = "Vignette", ["postProcessOnly"] = true }));
+            Ok(Run("volume", new JObject { ["action"] = "patch", ["profilePath"] = profile, ["effectType"] = "Vignette", ["intensity"] = 0.4, ["rounded"] = true }));
 
-            var effect = Ok(Run("postprocess_get_effect", new JObject { ["profilePath"] = profile, ["effectType"] = "Vignette" }));
+            var effect = Ok(Run("volume", new JObject { ["action"] = "get_info", ["profilePath"] = profile, ["effectType"] = "Vignette", ["postProcessOnly"] = true }));
             var intensity = effect.SelectTokens("$..parameters[?(@.name == 'intensity')]").FirstOrDefault();
             Assert.That(intensity?["value"]?.Value<float>(), Is.EqualTo(0.4f).Within(1e-5f), effect.ToString());
             var rounded = effect.SelectTokens("$..parameters[?(@.name == 'rounded')]").FirstOrDefault();
@@ -218,19 +238,19 @@ namespace UnitySkills.Tests.OptionalPackages
         public void SetTonemapping_UnknownMode_IsRejected()
         {
             var profile = CreateProfile();
-            Ok(Run("postprocess_add_effect", new JObject { ["profilePath"] = profile, ["effectType"] = "Tonemapping" }));
+            Ok(Run("volume", new JObject { ["action"] = "add_component", ["profilePath"] = profile, ["effectType"] = "Tonemapping", ["postProcessOnly"] = true }));
 
-            AssertError(Run("postprocess_set_tonemapping", new JObject { ["profilePath"] = profile, ["mode"] = "Filmicc" }));
+            AssertError(Run("volume", new JObject { ["action"] = "patch", ["profilePath"] = profile, ["effectType"] = "Tonemapping", ["mode"] = "Filmicc" }));
         }
 
         [Test]
         public void RemoveEffect_ItIsGoneFromTheProfile()
         {
             var profile = CreateProfile();
-            Ok(Run("postprocess_add_effect", new JObject { ["profilePath"] = profile, ["effectType"] = "Bloom" }));
-            Ok(Run("postprocess_remove_effect", new JObject { ["profilePath"] = profile, ["effectType"] = "Bloom" }));
+            Ok(Run("volume", new JObject { ["action"] = "add_component", ["profilePath"] = profile, ["effectType"] = "Bloom", ["postProcessOnly"] = true }));
+            Ok(Run("volume", new JObject { ["action"] = "remove_component", ["profilePath"] = profile, ["effectType"] = "Bloom", ["postProcessOnly"] = true }));
 
-            AssertError(Run("postprocess_get_effect", new JObject { ["profilePath"] = profile, ["effectType"] = "Bloom" }));
+            AssertError(Run("volume", new JObject { ["action"] = "get_info", ["profilePath"] = profile, ["effectType"] = "Bloom", ["postProcessOnly"] = true }));
         }
     }
 }

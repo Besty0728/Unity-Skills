@@ -11,13 +11,6 @@ namespace UnitySkills
     /// </summary>
     public static class DiagnoseSkills
     {
-        [UnitySkill("unity_diagnose", "Aggregated Editor health snapshot — console errors, compile state, recent workflow tasks, recent jobs, server stats. Call this FIRST when triaging problems.",
-            Category = SkillCategory.Debug,
-            Operation = SkillOperation.Analyze | SkillOperation.Query,
-            Tags = new[] { "diagnose", "health", "console", "workflow", "compile", "triage" },
-            Outputs = new[] { "summary", "compile", "console", "workflow", "server", "recentJobs" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object Diagnose(int errorLimit = 20, bool includeWarnings = true, bool includeRecentJobs = true)
         {
             errorLimit = Mathf.Clamp(errorLimit, 1, 200);

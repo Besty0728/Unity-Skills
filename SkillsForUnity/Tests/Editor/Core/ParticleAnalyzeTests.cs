@@ -12,8 +12,8 @@ using UnityEngine.Rendering;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// particle_analyze: every check fires on a system built to fail it (code, severity, field, evidence), a system
-    /// made by particle_create is clean, the scope is one system / a root / the open scenes, thresholds override and are
+    /// particle (action='analyze'): every check fires on a system built to fail it (code, severity, field, evidence), a system
+    /// made by particle (action='create') is clean, the scope is one system / a root / the open scenes, thresholds override and are
     /// validated, findings are ordered and paged, and the analysis changes nothing.
     /// </summary>
     [TestFixture]
@@ -29,7 +29,7 @@ namespace UnitySkills.Tests.Core
         }
 
         private static JObject Analyze(ParticleSystem system, string thresholds = null) =>
-            Json(ParticleSkills.ParticleAnalyze(entityId: Id(system.gameObject), thresholdsJson: thresholds));
+            Json(ParticleSkills.Particle(action: "analyze", entityId: Id(system.gameObject), thresholdsJson: thresholds));
 
         private static JToken FindingOf(JObject analysis, string code) =>
             analysis["findings"].FirstOrDefault(finding => finding["code"]?.ToString() == code);
@@ -37,9 +37,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Analyze_ASystemMadeByParticleCreate_HasNoErrorOrWarning()
         {
-            var created = Json(ParticleSkills.ParticleCreate(name: "CleanFx"));
+            var created = Json(ParticleSkills.Particle(action: "create", name: "CleanFx"));
             AssertSuccess(created);
-            var json = Json(ParticleSkills.ParticleAnalyze(entityId: created["entityId"]?.ToString()));
+            var json = Json(ParticleSkills.Particle(action: "analyze", entityId: created["entityId"]?.ToString()));
             AssertSuccess(json);
             Assert.That(json["systemsAnalyzed"]?.Value<int>(), Is.EqualTo(1));
             Assert.That(json["scope"]["kind"]?.ToString(), Is.EqualTo("system"));
@@ -138,12 +138,14 @@ namespace UnitySkills.Tests.Core
             var cap = FindingOf(json, "MAX_PARTICLES_HIGH");
             Assert.That(cap["evidence"]["maxParticles"]?.Value<int>(), Is.EqualTo(50000));
             Assert.That(cap["evidence"]["threshold"]?.Value<int>(), Is.EqualTo(10000));
-            Assert.That(cap["fix"]["skill"]?.ToString(), Is.EqualTo("particle_configure"));
+            Assert.That(cap["fix"]["skill"]?.ToString(), Is.EqualTo("particle"));
+            Assert.That(cap["fix"]["args"]?["action"]?.ToString(), Is.EqualTo("configure"));
 
             // The suggested arguments are a valid call of the suggested skill.
             var fix = FindingOf(json, "MATERIAL_MISSING")["fix"];
-            Assert.That(fix["skill"]?.ToString(), Is.EqualTo("particle_set_renderer"));
-            AssertSuccess(Json(ParticleSkills.ParticleSetRenderer(entityId: Id(system.gameObject), configJson: fix["args"]["configJson"].ToString(Formatting.None))));
+            Assert.That(fix["skill"]?.ToString(), Is.EqualTo("particle"));
+            Assert.That(fix["args"]?["action"]?.ToString(), Is.EqualTo("set_renderer"));
+            AssertSuccess(Json(ParticleSkills.Particle(action: "set_renderer", entityId: Id(system.gameObject), configJson: fix["args"]["configJson"].ToString(Formatting.None))));
             Assert.That(system.GetComponent<ParticleSystemRenderer>().sharedMaterial, Is.Not.Null);
             Assert.That(FindingOf(Analyze(system), "MATERIAL_MISSING"), Is.Null);
         }
@@ -169,20 +171,20 @@ namespace UnitySkills.Tests.Core
             Clean(MakeSystem("RootedB", root.transform));
             var outside = Clean(MakeSystem("Outside"));
 
-            var rooted = Json(ParticleSkills.ParticleAnalyze(rootEntityId: Id(root)));
+            var rooted = Json(ParticleSkills.Particle(action: "analyze", rootEntityId: Id(root)));
             AssertSuccess(rooted);
             Assert.That(rooted["scope"]["kind"]?.ToString(), Is.EqualTo("root"));
             Assert.That(rooted["systemsAnalyzed"]?.Value<int>(), Is.EqualTo(2));
 
-            var all = Json(ParticleSkills.ParticleAnalyze());
+            var all = Json(ParticleSkills.Particle(action: "analyze"));
             Assert.That(all["scope"]["kind"]?.ToString(), Is.EqualTo("openScenes"));
             Assert.That(all["systemsAnalyzed"]?.Value<int>(), Is.EqualTo(3));
 
             outside.gameObject.SetActive(false);
-            Assert.That(Json(ParticleSkills.ParticleAnalyze(includeInactive: false))["systemsAnalyzed"]?.Value<int>(), Is.EqualTo(2));
+            Assert.That(Json(ParticleSkills.Particle(action: "analyze", includeInactive: false))["systemsAnalyzed"]?.Value<int>(), Is.EqualTo(2));
 
-            AssertError(Json(ParticleSkills.ParticleAnalyze(entityId: Id(a.gameObject), rootEntityId: Id(root))), "SEMANTIC_INVALID");
-            AssertError(Json(ParticleSkills.ParticleAnalyze(entityId: Id(root))), "TARGET_NOT_FOUND");
+            AssertError(Json(ParticleSkills.Particle(action: "analyze", entityId: Id(a.gameObject), rootEntityId: Id(root))), "SEMANTIC_INVALID");
+            AssertError(Json(ParticleSkills.Particle(action: "analyze", entityId: Id(root))), "TARGET_NOT_FOUND");
         }
 
         [Test]
@@ -214,7 +216,7 @@ namespace UnitySkills.Tests.Core
             var main = system.main;
             main.maxParticles = 50000;
 
-            var json = Json(ParticleSkills.ParticleAnalyze(entityId: Id(system.gameObject), limit: 1));
+            var json = Json(ParticleSkills.Particle(action: "analyze", entityId: Id(system.gameObject), limit: 1));
             AssertSuccess(json);
             Assert.That(json["findingCount"]?.Value<int>(), Is.GreaterThanOrEqualTo(3), json.ToString(Formatting.None));
             Assert.That(((JArray)json["findings"]).Count, Is.EqualTo(1));
@@ -224,12 +226,12 @@ namespace UnitySkills.Tests.Core
             Assert.That(json["counts"]["warning"]?.Value<int>(), Is.GreaterThanOrEqualTo(1));
             Assert.That(json["counts"]["info"]?.Value<int>(), Is.GreaterThanOrEqualTo(1));
 
-            var full = Json(ParticleSkills.ParticleAnalyze(entityId: Id(system.gameObject)));
+            var full = Json(ParticleSkills.Particle(action: "analyze", entityId: Id(system.gameObject)));
             var ranks = full["findings"].Select(finding => finding["severity"]?.ToString() == "error" ? 0 : finding["severity"]?.ToString() == "warning" ? 1 : 2).ToArray();
             Assert.That(ranks, Is.Ordered, "Findings come most severe first.");
 
-            AssertError(Json(ParticleSkills.ParticleAnalyze(limit: 0)), "SEMANTIC_INVALID");
-            AssertError(Json(ParticleSkills.ParticleAnalyze(limit: 501)), "SEMANTIC_INVALID");
+            AssertError(Json(ParticleSkills.Particle(action: "analyze", limit: 0)), "SEMANTIC_INVALID");
+            AssertError(Json(ParticleSkills.Particle(action: "analyze", limit: 501)), "SEMANTIC_INVALID");
         }
 
         [Test]
@@ -238,7 +240,7 @@ namespace UnitySkills.Tests.Core
             var root = new GameObject("BudgetRoot");
             for (int i = 0; i < 3; i++)
                 Clean(MakeSystem("Budget" + i, root.transform));
-            var json = Json(ParticleSkills.ParticleAnalyze(rootEntityId: Id(root), thresholdsJson: "{\"totalMaxParticles\": 2000, \"maxSystems\": 2}"));
+            var json = Json(ParticleSkills.Particle(action: "analyze", rootEntityId: Id(root), thresholdsJson: "{\"totalMaxParticles\": 2000, \"maxSystems\": 2}"));
             AssertSuccess(json);
             Assert.That(json["totalMaxParticles"]?.Value<long>(), Is.EqualTo(3000));
             var budget = FindingOf(json, "TOTAL_MAX_PARTICLES_HIGH");
@@ -260,8 +262,8 @@ namespace UnitySkills.Tests.Core
             int undoGroup = Undo.GetCurrentGroup();
             int tasks = WorkflowManager.History.tasks.Count;
 
-            AssertSuccess(Json(ParticleSkills.ParticleAnalyze()));
-            var viaRouter = Execute("particle_analyze", new JObject { ["entityId"] = Id(system.gameObject) });
+            AssertSuccess(Json(ParticleSkills.Particle(action: "analyze")));
+            var viaRouter = Execute("particle", new JObject { ["action"] = "analyze", ["entityId"] = Id(system.gameObject) });
             Assert.That(viaRouter["status"]?.ToString(), Is.EqualTo("success"), viaRouter.ToString(Formatting.None));
 
             var after = EditorJsonUtility.ToJson(system) + EditorJsonUtility.ToJson(system.GetComponent<ParticleSystemRenderer>());
@@ -296,8 +298,8 @@ namespace UnitySkills.Tests.Core
                 string[] Top(string intent, int n) => ((JArray)JObject.Parse(SkillRouter.GetRecommendations("?intent=" + intent + "&topN=10"))["results"])
                     .Take(n).Select(result => result["name"]?.ToString()).ToArray();
 
-                Assert.That(Top("analyze+particle+systems+for+problems", 3), Does.Contain("particle_analyze"));
-                Assert.That(Top("particle+sub+emitters", 5).Any(name => name.Contains("sub_emitters")), Is.True);
+                Assert.That(Top("analyze+particle+systems+for+problems", 3), Does.Contain("particle"));
+                Assert.That(Top("particle+sub+emitters", 5), Does.Contain("particle"));
             }
             finally
             {

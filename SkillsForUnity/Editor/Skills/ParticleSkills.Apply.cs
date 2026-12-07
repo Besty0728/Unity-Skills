@@ -169,7 +169,7 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// What particle_create and particle_add_system set on a new system besides its configJson: playOnAwake false
+        /// What particle (action='create' / 'add_system') sets on a new system besides its configJson: playOnAwake false
         /// (nothing starts by itself) unless the patch sets it, and the pipeline's default particle material, since
         /// AddComponent leaves the renderer without one. stopAction is already None on a new system.
         /// </summary>
@@ -195,7 +195,7 @@ namespace UnitySkills
             return applied;
         }
 
-        /// <summary>Validated input of one particle_create: where the object goes and what it is configured with.</summary>
+        /// <summary>Validated input of one particle (action='create'): where the object goes and what it is configured with.</summary>
         internal sealed class CreatePlan
         {
             public string Name;

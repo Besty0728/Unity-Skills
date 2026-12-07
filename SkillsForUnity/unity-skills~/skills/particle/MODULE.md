@@ -1,83 +1,71 @@
 # Unity Particle Skills
 
-Built-in `ParticleSystem` (Shuriken) components in open scenes and prefab instances. **Visual Effect Graph is a different system and is out of scope**: nothing here touches a `VisualEffect` or a `.vfx` asset. Parameters come from the schema (`GET /skills/schema?category=Particle&wire=v2`) and `particle_get_capabilities` (fields, units, ranges); execution and dryRun rules: root [SKILL.md](../../SKILL.md). Value encodings, recipes and every module's field table: [REFERENCE.md](REFERENCE.md).
+Built-in `ParticleSystem` (Shuriken) components in open scenes and prefab instances via `particle` (discovery, inspection, diagnosis, atomic authoring) and `particle_control` (transient runtime playback). **Visual Effect Graph is out of scope** (never touches `VisualEffect` or `.vfx`). Parameters: `GET /skills/schema?names=particle,particle_control&wire=v2` (or `&action=<act>`) and `particle` (`action:"capabilities"`) for module fields, units, ranges, and limits. Execution/dryRun rules: [SKILL.md](../../SKILL.md). Value shapes, recipes, budgets, and field tables: [REFERENCE.md](REFERENCE.md).
 
 ## When to use
-- Creating or tuning effects: fire, smoke, sparks, rain, snow, explosions, dust
-- Changing emission rate, lifetime, size, colour, shape, bursts, renderer material or sorting
-- Adding motion or variation: forces, speed limit and drag, spin, orbit, inherited velocity, size, colour or rotation by speed, custom data for shaders
-- Batch-editing many systems, or chaining systems with sub emitters (rocket to explosion to sparks)
-- Diagnosing invisible, pink or expensive particles
-- Previewing an effect: play, pause, stop, fast-forward, or emit now
+- Creating or tuning Shuriken effects (fire, smoke, sparks, rain, snow, explosions, dust)
+- Patching modules, bursts, renderer materials/sorting, or sub-emitter chains (single or `items` batch)
+- Diagnosing invisible, pink, misconfigured, or expensive particle systems
+- Previewing live playback: play, pause, stop, fast-forward simulation, or immediate emission
 
 ## Rules
-- **Targets**: every single-object skill accepts `entityId` (preferred; the only id on Unity 6000.4+), `name`, `path` and `instanceId` (older Unity). An id that names nothing is an error, never a fallback to the name.
-- **Workflow**:
-  1. `particle_get_capabilities` once per session (`module=` narrows it): fields, types, units, ranges, curve and gradient modes, limits.
-  2. Create or find: `particle_create` (stopped, `playOnAwake=false`, default particle material, `rotX=-90` so the cone emits up), or `particle_find_all` / `particle_add_system`.
-  3. Configure with one `particle_configure` call, then `particle_set_renderer` and `particle_set_bursts`.
-  4. Verify with the returned `state` or `particle_get_module`; `adjustments` lists values Unity clamped.
-  5. Chain with `particle_set_sub_emitters` (enable `modules.subEmitters` with `particle_configure`); run `particle_analyze` when something is invisible, pink or expensive.
-  6. Preview with `particle_simulate` (`seconds`, `restart`); it returns `time`, `particleCount` and `isPaused`. Run `particle_stop` before the next write.
-- **Patch shape**: `configJson` is `{"schemaVersion": 1, "system"?: {...}, "modules"?: {"<module>": {...}}}`; `particle_set_renderer` takes `{"schemaVersion": 1, "renderer": {...}}`; `burstsJson` is the complete array (`[]` clears it). Omitted fields keep their value; `false` and `0` apply. A curve, gradient, vector, colour or asset value replaces that property whole.
-- Unknown fields, duplicate keys, wrong JSON types, non-finite or out-of-range numbers and bad enum names reject the **whole** call; every problem is listed under its JSON path. Nothing is written.
-- Writes never enable a module: values of a disabled module are stored and reported with `enabled: false`.
-- Axis flags decide which fields apply: `startSize3D`, `startRotation3D`, and `separateAxes` of `noise`, `sizeOverLifetime`, `sizeBySpeed`, `limitVelocityOverLifetime` and the rotation modules (z, the Inspector's "Angular Velocity", always applies). X/Y/Z triplets share one curve mode.
-- Writes need Edit Mode and a **stopped** system; a playing or paused system (including the Scene view preview of a selected one) is refused, never stopped implicitly. Reads always answer.
-- Unsupported in this version and readable only: `main.stopAction` other than `None`, `simulationSpace` Custom, mesh and sprite shapes, and modules `particle_get_capabilities` lists as not configurable. `externalForces` does not write its force-field list or influence mask. The sub-emitter list is replaced by `particle_set_sub_emitters`.
-- **Playback** (`particle_play`, `particle_pause`, `particle_stop`, `particle_simulate`, `particle_emit`) is `FullAuto`, low risk and not workflow-tracked: runtime state only, `undoable: false` in every result. It works in Edit Mode (a preview) and Play Mode, and never enters or leaves Play Mode. No skill here deletes; remove a system with `component` (`action:"remove"`) (`ParticleSystem`) or `gameobject` (`action:"delete"`).
-- **Batch playback** validates every item, runs nothing if one is invalid, then runs the items in order without rollback; `executedCount` says how many ran. Resend only the failed items.
-- `withChildren=false` by default; `true` reaches every child system (a dryRun lists them). Two batch items may not reach the same system.
-- `particle_simulate` steps in whole `Time.fixedDeltaTime` steps (`fixedTimeStep=false` for variable steps). Budgets: 300 steps and 10 systems per call, 100000 summed `maxParticles`. Above the inline limit send `runAsync=true` and poll `GET /jobs/{id}`; `job_cancel` stops it. A fixed `randomSeed` repeats only in the same Editor.
-- Refused playback setups: `main.stopAction` other than `None`, collision messages, trigger callbacks, and a running script implementing `OnParticleUpdateJobScheduled` (sub emitters count). `particle_pause` is never refused for these.
-- Material creation and shader choice belong to `material` and `shader`; this module only references a material asset. Saving an effect as a prefab is `prefab` (`action:"create"`). Moving, parenting or deleting the object is the `gameobject` module.
+- **Targets**: single-object actions accept `entityId` (preferred; only id on 6000.4+), `name`, `path`, `instanceId`. Missing id returns `TARGET_NOT_FOUND` (no fallback).
+- **Workflow**: (1) `particle` (`action:"capabilities"`, optional `module`) once per session; (2) `create` (stopped, `playOnAwake=false`, default material, `rotX=-90`), `find`, or `add_system`; (3) `configure`, `set_renderer`, `set_bursts`, `set_sub_emitters`; (4) verify via returned `state`, `get_module`, or `analyze`; (5) preview via `particle_control` (`action:"simulate"`), then `stop` before writing again.
+- **Patch contract**: `configJson` is `{"schemaVersion": 1, "system"?: {...}, "modules"?: {"<module>": {...}}}` (`set_renderer`: `{"schemaVersion": 1, "renderer": {...}}`); `burstsJson` / `subEmittersJson` replace the full list (`[]` clears). Omitted fields stay; `false`/`0` apply; curves, gradients, vectors, colors, and asset refs replace whole. Invalid/unknown/duplicate fields reject the entire call with per-path `problems`.
+- **Disabled modules & axes**: writes never enable modules automatically (stored with warning). Axis flags (`startSize3D`, `startRotation3D`, `separateAxes`) pick uniform vs per-axis fields; X/Y/Z triplets share one curve mode.
+- **Preconditions**: writes need Edit Mode and a **stopped** system (never stopped implicitly; Scene preview counts as playing). Reads always answer. Remove systems with `component` (`action:"remove"`) or `gameobject` (`action:"delete"`).
+- **Batches (`items`)**: `particle` writes are atomic (<= 100 items, one per target); `get_info` is non-atomic. `particle_control` validates all items first (runs nothing if any is invalid), then runs in order without rollback (`executedCount`; resend only failed items). No two items may reach the same system.
+- **Playback**: `particle_control` is `FullAuto`, low risk, `TracksWorkflow=false`, `SkipAutoPresnapshot=true`, `undoable: false`, never toggles Play Mode, refused in `POST /skills/batch?mode=transactional` (400), and refused (except `pause`) for `stopAction != None`, collision/trigger callbacks, or active `OnParticleUpdateJobScheduled` scripts.
+- **Simulate & units**: `simulate` caps at 300 steps, 10 systems, 100000 `maxParticles`; pass `runAsync:true` above the inline limit (`GET /jobs/{id}`). `startRotation*` is radians; `rotationOverLifetime/BySpeed` & `orbital*` are rad/s; `shape.rotation/angle/arc` & `noise.rotationAmount` are degrees. In Edit Mode `play` does not advance time — use `simulate`. Never retry `emit` blindly; check `particleCount` via `get_info` first.
 
-## Pitfalls
-- In Edit Mode, Unity advances a playing system only while the Scene view previews it, so `particle_play` sets flags, not time; `particle_simulate` moves time by an exact amount.
-- `main.startRotation*` are radians. `rotationOverLifetime.*` and `rotationBySpeed.*` are radians per second. `velocityOverLifetime.orbitalX/Y/Z` are radians per second. `shape.rotation`, `shape.angle`, `shape.arc` and `noise.rotationAmount` are degrees. `gravityModifier` is a multiplier, not a vector.
-- Do not resend `particle_emit` after a timeout: the first call may have emitted. Read `particleCount` with `particle_get_info` first.
-- Do not put playback steps in `POST /skills/batch?mode=transactional`; that is refused with `400` before anything runs.
-- `component` (`action:"set"`) on a ParticleSystem module bypasses the curve and gradient contract and validation: use `particle_configure`.
+### particle
 
-## Skills Overview
+Unified Shuriken skill dispatched by required `action` (`capabilities`, `find`, `get_info`, `get_module`, `get_renderer`, `get_bursts`, `get_sub_emitters`, `analyze`, `create`, `add_system`, `configure`, `set_renderer`, `set_bursts`, `set_sub_emitters`). Schema: `GET /skills/schema?names=particle&action=<act>&wire=v2`.
 
-| Single object | Batch version | Purpose |
-|---------------|---------------|---------|
-| `particle_get_info` | `particle_get_info_batch` | Playback state, Main summary, each module's enabled flag, renderer summary |
-| `particle_create` | `particle_create_batch` | New GameObject with a ParticleSystem and renderer, optional `configJson` |
-| `particle_add_system` | `particle_add_system_batch` | Add a system to an object that has none (never resets an existing one) |
-| `particle_configure` | `particle_configure_batch` | Atomic partial patch of `system` and `modules` |
-| `particle_set_renderer` | `particle_set_renderer_batch` | Renderer mode, material, mesh, sorting, alignment, display fields |
-| `particle_set_bursts` | `particle_set_bursts_batch` | Replace the complete burst list |
-| `particle_set_sub_emitters` | `particle_set_sub_emitters_batch` | Replace the complete sub-emitter list (cycles refused, also across a batch) |
-| `particle_play` | `particle_play_batch` | Play (`withChildren` for child systems) |
-| `particle_pause` | `particle_pause_batch` | Pause at the current time, keeping particles |
-| `particle_stop` | `particle_stop_batch` | Stop; `StopEmittingAndClear` (default) also removes every particle |
-| `particle_simulate` | `particle_simulate_batch` | Fast-forward N seconds in fixed steps, then pause; `runAsync` for long runs |
-| `particle_emit` | `particle_emit_batch` | Emit N particles now (not idempotent) |
+| Action | Mode | Batch `items` | Purpose & Key Parameters |
+|--------|------|---------------|--------------------------|
+| `capabilities` | SemiAuto (RO) | No | Contract, fields, units, ranges, limits; optional `module` |
+| `find` | SemiAuto (RO) | No | List open-scene systems; `root*`, `includeInactive`, `limit`, `offset` |
+| `get_info` | SemiAuto (RO) | Yes (non-atomic) | Playback, Main summary, module flags, renderer, `burstCount`; `includeModules` |
+| `get_module` | SemiAuto (RO) | No | Read one `module` (req) in `configJson` shape |
+| `get_renderer` | SemiAuto (RO) | No | Read `ParticleSystemRenderer` in `set_renderer` shape |
+| `get_bursts` | SemiAuto (RO) | No | Read burst list with `duration` and `loop` |
+| `get_sub_emitters` | SemiAuto (RO) | No | Read sub-emitter list, broken refs (`missing:true`), enabled flag |
+| `analyze` | SemiAuto (RO) | No | Static diagnosis of one system, `root*`, or open scenes; `thresholdsJson`, `limit` |
+| `create` | FullAuto | Yes (atomic) | New GameObject + ParticleSystem + Renderer; `name`, `x/y/z`, `rotX/Y/Z`, `space`, `parent*`, `configJson` |
+| `add_system` | FullAuto | Yes (atomic) | Add ParticleSystem + Renderer to object without one; `configJson` |
+| `configure` | FullAuto | Yes (atomic) | Partial `configJson` (req) patch over `system` and `modules` |
+| `set_renderer` | FullAuto | Yes (atomic) | Partial `configJson` (req) patch over `renderer` (shared assets) |
+| `set_bursts` | FullAuto | Yes (atomic) | Replace bursts via `burstsJson` (req, max 8; `[]` clears) |
+| `set_sub_emitters` | FullAuto | Yes (atomic) | Replace sub-emitters via `subEmittersJson` (req, max 16, cycle-checked) |
 
-No batch needed: `particle_get_capabilities`, `particle_find_all` (scene listing with paging), `particle_get_module`, `particle_get_renderer`, `particle_get_bursts`, `particle_get_sub_emitters`, and `particle_analyze` (static diagnosis of one system, a root or the open scenes).
+### particle_control
 
-Per-skill parameter tables and return shapes: `reference/<skill_name>.md`.
+Unified transient runtime playback skill dispatched by required `action` (`play`, `pause`, `stop`, `emit`, `simulate`). Shared locators: `entityId`, `instanceId`, `path`, `name`. Schema: `GET /skills/schema?names=particle_control&action=<act>&wire=v2`.
 
-**DO NOT** (common hallucinations):
-- `particle_set_emission_rate`, `particle_set_color` and `particle_set_size` do not exist: one `particle_configure` call patches any modules.
-- Module fields are not top-level parameters: they go inside `configJson.modules.<module>`.
-- Field names, units and ranges are not guesses: `particle_get_capabilities` (`module=main`, `renderer`, ...) lists them.
-- `particle_clear`, `particle_restart` and `particle_preview` do not exist: use `particle_stop` (clears by default) or `particle_simulate` with `restart=true`.
-- `editor_undo` and `workflow_undo_task` do not undo playback.
+| Action | Mode | Batch `items` | Purpose & Key Parameters |
+|--------|------|---------------|--------------------------|
+| `play` | FullAuto | Yes (non-atomic) | Start playback (`withChildren`) |
+| `pause` | FullAuto | Yes (non-atomic) | Pause keeping particles (`withChildren`) |
+| `stop` | FullAuto | Yes (non-atomic) | Stop (`stopBehavior`: `StopEmittingAndClear` default or `StopEmitting`, `withChildren`) |
+| `emit` | FullAuto | Yes (non-atomic) | Emit `count` (req, 1-10000) particles now (not idempotent) |
+| `simulate` | FullAuto | Yes (non-atomic) | Fast-forward `seconds` (req); `restart`, `withChildren`, `fixedTimeStep`, `runAsync` |
+
+**DO NOT** (retired names and hallucinations):
+- Retired `particle_create`, `particle_configure`, `particle_find_all`, `particle_get_capabilities`, `particle_set_renderer`, `particle_set_bursts`, `particle_set_sub_emitters`, `particle_analyze`, `particle_play`, `particle_stop`, `particle_simulate`, `particle_emit`, `*_batch` -> use `particle` or `particle_control` with `action` (and `items`).
+- `particle_set_emission_rate` / `particle_set_color` / `particle_set_size` -> `particle` (`action:"configure"`, `configJson.modules.<module>`).
+- `particle_clear` / `particle_restart` / `particle_preview` -> `particle_control` (`action:"stop"` or `action:"simulate"`, `restart:true`).
+- Avoid `component` (`action:"set"`) on ParticleSystem modules. Undo does not revert `particle_control`.
+
+**Elsewhere**: materials/shaders -> `material` / `shader`; prefabs -> `prefab`; object transforms/deletion -> `gameobject`.
 
 ## Common Errors
 
-| Error | Trigger | Fix |
-|---|---|---|
-| `SEMANTIC_INVALID` | Invalid field value, unknown field, axis-flag conflict, mixed curve modes in a triplet, sub-emitter cycle or self reference, a playing or paused system, or Play Mode. `problems` lists each path. | Fix each path (capabilities give ranges and enums); stop the system; exit Play Mode. |
-| `TYPE_MISMATCH` | JSON value of the wrong type (`"5"` for a number, `1` for an enum name). | Send the type capabilities name. |
-| `INVALID_JSON` | Malformed `configJson`, `burstsJson`, `subEmittersJson`, `thresholdsJson` or `items`, or a repeated key. | Send one well-formed JSON value with unique keys. |
-| `TARGET_NOT_FOUND` | No such object, no ParticleSystem on it, a sub-emitter `system` that names nothing, or an asset reference that resolves to nothing. | `particle_find_all`, then retry with `entityId`; `particle_add_system` first; check the asset path. |
-| `MISSING_PACKAGE` | The built-in Particle System module (`com.unity.modules.particlesystem`) is disabled. | Tell the user; enabling it is their call. |
-| `INTERNAL` | Unity threw while applying a validated write; rolled back. | Report it; nothing changed. |
-| `SEMANTIC_INVALID` (playback) | A refused setup, a budget (steps, systems, particles, emit count), the inline work limit, a system another simulation drives, or two batch items reaching one system. | Change the setup, split the call, send `runAsync=true`, or wait for or cancel the job. |
-| `400` from `/skills/batch?mode=transactional` | A playback step in a transactional batch. | Run playback outside the transaction. |
+| Error | Fix |
+|-------|-----|
+| `SEMANTIC_INVALID` | Fix paths in `problems` (see `capabilities`), stop via `particle_control` (`action:"stop"`), exit Play Mode, pass `runAsync:true` for heavy runs, or remove playback from transactional batches. |
+| `TYPE_MISMATCH` / `INVALID_JSON` | Send valid JSON with unique keys and types from `capabilities`. |
+| `TARGET_NOT_FOUND` | Locate via `particle` (`action:"find"`), retry with `entityId`, or add via `add_system`. |
+| `MISSING_PACKAGE` | Built-in `com.unity.modules.particlesystem` is disabled; ask the user first. |
 
-Transport codes → [error codes](../../references/protocol-error-codes.md).
+Transport codes -> [error codes](../../references/protocol-error-codes.md).

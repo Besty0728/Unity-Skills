@@ -1,6 +1,38 @@
 {
   "commit": "e14ec13952d2dfcf4a4c2450fcbc17728f8baa08",
   "skills": {
+    "asset_create_folder": {
+      "file": "AssetSkills.cs",
+      "params": [
+        "folderPath"
+      ]
+    },
+    "asset_delete": {
+      "file": "AssetSkills.cs",
+      "params": [
+        "assetPath"
+      ]
+    },
+    "asset_get_info": {
+      "file": "AssetSkills.cs",
+      "params": [
+        "assetPath"
+      ]
+    },
+    "asset_set_labels": {
+      "file": "AssetImportSkills.cs",
+      "params": [
+        "assetPath",
+        "labels"
+      ]
+    },
+    "batch_query_gameobjects": {
+      "file": "BatchSkills.cs",
+      "params": [
+        "queryJson",
+        "sampleLimit"
+      ]
+    },
     "component_add": {
       "file": "ComponentSkills.cs",
       "params": [
@@ -400,6 +432,128 @@
         "instanceId",
         "name",
         "path"
+      ]
+    },
+    "scene_save": {
+      "file": "SceneSkills.cs",
+      "params": [
+        "scenePath"
+      ]
+    },
+    "ui_add_layout_element": {
+      "file": "UISkills.cs",
+      "params": [
+        "entityId",
+        "flexibleHeight",
+        "flexibleWidth",
+        "ignoreLayout",
+        "instanceId",
+        "layoutPriority",
+        "minHeight",
+        "minWidth",
+        "name",
+        "path",
+        "preferredHeight",
+        "preferredWidth"
+      ]
+    },
+    "ui_create_batch": {
+      "file": "UISkills.cs",
+      "params": [
+        "items"
+      ]
+    },
+    "ui_create_button": {
+      "file": "UISkills.cs",
+      "params": [
+        "height",
+        "name",
+        "parent",
+        "parentEntityId",
+        "text",
+        "width"
+      ]
+    },
+    "ui_create_canvas": {
+      "file": "UISkills.cs",
+      "params": [
+        "name",
+        "renderMode"
+      ]
+    },
+    "ui_create_panel": {
+      "file": "UISkills.cs",
+      "params": [
+        "a",
+        "b",
+        "g",
+        "name",
+        "parent",
+        "parentEntityId",
+        "r"
+      ]
+    },
+    "ui_layout_children": {
+      "file": "UISkills.cs",
+      "params": [
+        "childForceExpandHeight",
+        "childForceExpandWidth",
+        "entityId",
+        "gridColumns",
+        "instanceId",
+        "layoutType",
+        "name",
+        "paddingBottom",
+        "paddingLeft",
+        "paddingRight",
+        "paddingTop",
+        "path",
+        "spacing"
+      ]
+    },
+    "ui_set_rect_transform": {
+      "file": "UISkills.cs",
+      "params": [
+        "anchorMaxX",
+        "anchorMaxY",
+        "anchorMinX",
+        "anchorMinY",
+        "anchoredPosX",
+        "anchoredPosY",
+        "anchoredPosZ",
+        "entityId",
+        "height",
+        "instanceId",
+        "localPosX",
+        "localPosY",
+        "localPosZ",
+        "localRotX",
+        "localRotY",
+        "localRotZ",
+        "localScaleX",
+        "localScaleY",
+        "localScaleZ",
+        "name",
+        "offsetMaxX",
+        "offsetMaxY",
+        "offsetMinX",
+        "offsetMinY",
+        "path",
+        "pivotX",
+        "pivotY",
+        "sizeDeltaX",
+        "sizeDeltaY",
+        "width"
+      ]
+    },
+    "ui_set_text": {
+      "file": "UISkills.cs",
+      "params": [
+        "entityId",
+        "instanceId",
+        "name",
+        "path",
+        "text"
       ]
     }
   },

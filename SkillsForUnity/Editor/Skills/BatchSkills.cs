@@ -13,20 +13,146 @@ namespace UnitySkills
     public static class BatchSkills
     {
         private const int PreviewTtlSeconds = 3600;
-        private const int DefaultSampleLimit = 10;
+        internal const int DefaultSampleLimit = 10;
         private static readonly Regex MultiWhitespaceRegex = new Regex(@"\s+", RegexOptions.Compiled);
         private static readonly Regex MultiUnderscoreRegex = new Regex(@"_+", RegexOptions.Compiled);
 
-        private const string QueryJsonNote = "JSON object, filters ANDed: name (substring), namePattern (.NET regex), path/parentPath (exact), underPath (descendants at any depth), entityId, instanceId, tag, layer, componentType, sceneName, active, isStatic, prefabSource, includeInactive (false), caseSensitive (false), limit (500; a cut shows as truncated + totalMatched in the response). name and namePattern ignore case unless caseSensitive:true; (?-i) inside a pattern works too. Unknown keys and an unresolvable tag/layer/componentType/namePattern are rejected; active:false implies includeInactive.";
+        internal const string QueryJsonNote = "JSON object, filters ANDed: name (substring), namePattern (.NET regex), path/parentPath (exact), underPath (descendants at any depth), entityId, instanceId, tag, layer, componentType, sceneName, active, isStatic, prefabSource, includeInactive (false), caseSensitive (false), limit (500; a cut shows as truncated + totalMatched in the response). name and namePattern ignore case unless caseSensitive:true; (?-i) inside a pattern works too. Unknown keys and an unresolvable tag/layer/componentType/namePattern are rejected; active:false implies includeInactive.";
         private const string MaterialPathNote = "Project path of a material asset, assigned as each Renderer's sharedMaterial.";
 
-        [UnitySkill("batch_query_gameobjects", "Query GameObjects with unified batch filters. queryJson supports name/path/entityId/instanceId/tag/layer/active/componentType/sceneName/parentPath/underPath/prefabSource/includeInactive/limit.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "batch", "query", "gameobject", "filter" },
-            Outputs = new[] { "count", "totalMatched", "truncated", "objects", "summary" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BatchQueryGameObjects([SkillParam(QueryJsonNote)] string queryJson = null, int sampleLimit = 20)
+        [UnitySkill("batch_job", "Query targets, preview an edit and submit or retry a confirm-token batch job.",
+            Category = SkillCategory.Workflow, Operation = SkillOperation.Query | SkillOperation.Analyze | SkillOperation.Execute,
+            Tags = new[] { "batch", "preview", "query", "report", "retry" })]
+        [SkillAction("query_objects", "Query GameObjects with unified batch filters. queryJson supports name/path/entityId/instanceId/tag/layer/active/componentType/sceneName/parentPath/underPath/prefabSource/includeInactive/limit.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "queryJson", "sampleLimit" },
+            Outputs = new[] { "count", "totalMatched", "truncated", "objects", "summary" })]
+        [SkillAction("query_components", "Query components with unified batch filters. Optional componentType narrows the result.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "queryJson", "componentType", "sampleLimit" },
+            Outputs = new[] { "count", "totalMatched", "truncated", "objects", "summary" })]
+        [SkillAction("query_assets", "Query project assets by type, path pattern, and labels.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "searchFilter", "folder", "typeFilter", "namePattern", "labelFilter", "maxResults", "caseSensitive" },
+            Outputs = new[] { "count", "totalMatched", "truncated", "assets", "summary" })]
+        [SkillAction("preview_rename", "Preview batch renaming. mode supports prefix/suffix/replace/regex_replace.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "queryJson", "mode", "prefix", "suffix", "search", "replacement", "regexPattern", "regexReplacement", "sampleLimit" },
+            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" })]
+        [SkillAction("preview_set_property", "Preview setting a component property or field across queried targets.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "queryJson", "componentType", "propertyName", "value", "referencePath", "referenceName", "assetPath", "sampleLimit", "referenceEntityId" },
+            RequiredParams = new[] { "componentType", "propertyName" },
+            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" })]
+        [SkillAction("preview_replace_material", "Preview replacing Renderer materials across queried targets.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "queryJson", "materialPath", "sampleLimit" }, RequiredParams = new[] { "materialPath" },
+            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" })]
+        [SkillAction("execute", "Execute a previously previewed batch operation by confirmToken. Large operations return a jobId.",
+            Operation = SkillOperation.Execute, MutatesScene = true, MutatesAssets = true, SupportsDryRun = false,
+            Params = new[] { "confirmToken", "runAsync", "chunkSize", "progressGranularity" },
+            RequiredParams = new[] { "confirmToken" }, Outputs = new[] { "jobId", "reportId", "workflowId", "status" })]
+        [SkillAction("report", "Get a batch execution report by reportId.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "reportId" },
+            RequiredParams = new[] { "reportId" }, Outputs = new[] { "reportId", "totals", "items", "failureGroups" })]
+        [SkillAction("report_list", "List recent batch reports.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "count", "reports" })]
+        [SkillAction("retry_failed", "Re-run only the failed items from a previous batch execution report.",
+            Operation = SkillOperation.Execute, MutatesScene = true, MutatesAssets = true,
+            Params = new[] { "reportId", "runAsync", "chunkSize" }, RequiredParams = new[] { "reportId" },
+            Outputs = new[] { "jobId", "retryCount", "originalReportId" })]
+        public static object ManageBatchJob(string action,
+            [SkillParam(QueryJsonNote)] string queryJson = null, int? sampleLimit = null, string componentType = null, string searchFilter = null,
+            string folder = "Assets", [SkillParam("Asset type for FindAssets, 't:' prefix optional (Material, Prefab, Texture2D...).")] string typeFilter = null, [SkillParam("Regex matched against the file name without extension; ignores case unless caseSensitive=true ((?-i) inside the pattern works too).")] string namePattern = null, string labelFilter = null,
+            int maxResults = 200, [SkillParam("true makes namePattern match case exactly.")] bool caseSensitive = false,
+            [SkillParam("prefix | suffix | replace (search -> replacement, literal, case-sensitive) | regex_replace (regexPattern -> regexReplacement). Each mode requires its input (prefix / suffix / search / regexPattern); another mode is rejected.")] string mode = "prefix", string prefix = null,
+            string suffix = null, string search = null, string replacement = null, string regexPattern = null,
+            string regexReplacement = null, [SkillParam(ComponentSkills.PropertyNameNote)] string propertyName = null, [SkillParam(ComponentSkills.PropertyValueNote)] string value = null,
+            string referencePath = null, string referenceName = null, [SkillParam(ComponentSkills.AssetReferenceNote)] string assetPath = null,
+            [SkillParam("entityId of the scene object (or of the exact component) for a reference member; outranks referencePath and referenceName.")] string referenceEntityId = null, [SkillParam(MaterialPathNote)] string materialPath = null, [SkillParam("Token returned by a preview skill; single use, expires after 1 hour.")] string confirmToken = null,
+            [SkillParam("true returns a jobId at once; false waits inline, but a preview with more items than chunkSize still runs as a job.")] bool runAsync = true, [SkillParam("Items per chunk, clamped to 1-200.")] int chunkSize = 100, int progressGranularity = 10, string reportId = null,
+            int limit = 20)
+        {
+            switch (action?.ToLowerInvariant())
+            {
+                case "query_objects":
+                    return BatchQueryGameObjects(queryJson, sampleLimit ?? 20);
+                case "query_components":
+                    return BatchQueryComponents(queryJson, componentType, sampleLimit ?? 20);
+                case "query_assets":
+                    return BatchQueryAssets(
+                        searchFilter, folder, typeFilter, namePattern, labelFilter, maxResults, caseSensitive);
+                case "preview_rename":
+                    return BatchPreviewRename(
+                        queryJson, mode, prefix, suffix, search, replacement, regexPattern, regexReplacement,
+                        sampleLimit ?? DefaultSampleLimit);
+                case "preview_set_property":
+                    return BatchPreviewSetProperty(
+                        queryJson, componentType, propertyName, value, referencePath, referenceName, assetPath,
+                        sampleLimit ?? DefaultSampleLimit, referenceEntityId);
+                case "preview_replace_material":
+                    return BatchPreviewReplaceMaterial(queryJson, materialPath, sampleLimit ?? DefaultSampleLimit);
+                case "execute":
+                    return BatchExecute(confirmToken, runAsync, chunkSize, progressGranularity);
+                case "report":
+                    return BatchReportGet(reportId);
+                case "report_list":
+                    return BatchReportList(limit);
+                case "retry_failed":
+                    return BatchRetryFailed(reportId, runAsync, chunkSize);
+                default:
+                    return new { error = $"Unknown batch_job action: {action}." };
+            }
+        }
+
+        [UnitySkill("job", "Inspect, list, wait for, or cancel persisted Editor jobs.",
+            Category = SkillCategory.Workflow, Operation = SkillOperation.Query | SkillOperation.Execute,
+            Tags = new[] { "job", "status", "async", "cancel", "logs" })]
+        [SkillAction("status", "Get status for an asynchronous UnitySkills job. Built for repeated polling, so the job's full result payload is NOT inlined by default: resultAvailable says whether one exists and resultHint names the skill that returns it. Pass includeDetails=true to inline it as `details` (the pre-2.7 behaviour).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "jobId", "includeDetails" }, RequiredParams = new[] { "jobId" },
+            Outputs = new[] { "jobId", "status", "progress", "currentStage", "resultAvailable", "resultHint" })]
+        [SkillAction("progress", "Get fine-grained progress events for a UnitySkills job. Pass previous totalCount as offset for incremental polling.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "jobId", "offset" }, RequiredParams = new[] { "jobId" },
+            Outputs = new[] { "jobId", "status", "totalCount", "offset", "events", "terminal" })]
+        [SkillAction("logs", "Get structured logs for a UnitySkills job.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "jobId", "limit" }, RequiredParams = new[] { "jobId" }, Outputs = new[] { "jobId", "logs" })]
+        [SkillAction("list", "List recent UnitySkills jobs.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "count", "jobs" })]
+        [SkillAction("wait", "Wait for a UnitySkills job to finish or until timeoutMs elapses (clamped to [0, 2000]ms — this blocks the Unity main thread, so longer waits are not allowed). For job kinds that advance via Unity's own engine loop (compile/package/test/playmode/play_capture/build_player), blocking cannot help them progress, so this returns the current snapshot immediately with waitNotSupported=true instead of spinning — poll GET /jobs/{id} or subscribe to GET /events instead. Job requests use the main-thread queue; event long-polling does not. The job's full result payload is NOT inlined by default: resultAvailable says whether one exists and resultHint names the skill that returns it. Pass includeDetails=true to inline it as `details` (the pre-2.7 behaviour).",
+            Operation = SkillOperation.Execute, Params = new[] { "jobId", "timeoutMs", "includeDetails" },
+            RequiredParams = new[] { "jobId" },
+            Outputs = new[] { "jobId", "status", "reportId", "waitNotSupported", "terminal", "resultAvailable", "resultHint" })]
+        [SkillAction("cancel", "Cancel a UnitySkills job if the job supports cancellation.",
+            Operation = SkillOperation.Execute, Params = new[] { "jobId" }, RequiredParams = new[] { "jobId" },
+            Outputs = new[] { "jobId", "status" })]
+        public static object ManageJob(string action,
+            string jobId = null, bool includeDetails = false, int offset = 0, int? limit = null, int timeoutMs = 2000)
+        {
+            switch (action?.ToLowerInvariant())
+            {
+                case "status":
+                    return JobStatus(jobId, includeDetails);
+                case "progress":
+                    return JobProgress(jobId, offset);
+                case "logs":
+                    return JobLogs(jobId, limit ?? 100);
+                case "list":
+                    return JobList(limit ?? 20);
+                case "wait":
+                    return JobWait(jobId, timeoutMs, includeDetails);
+                case "cancel":
+                    return JobCancel(jobId);
+                default:
+                    return new { error = $"Unknown job action: {action}." };
+            }
+        }
+
+        public static object BatchQueryGameObjects(string queryJson = null, int sampleLimit = 20)
         {
             if (!TryParseQuery(queryJson, out var query, out var notes, out var queryError))
                 return queryError;
@@ -50,13 +176,7 @@ namespace UnitySkills
             return response;
         }
 
-        [UnitySkill("batch_query_components", "Query components with unified batch filters. Optional componentType narrows the result.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "batch", "query", "component", "filter" },
-            Outputs = new[] { "count", "totalMatched", "truncated", "objects", "summary" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BatchQueryComponents([SkillParam(QueryJsonNote)] string queryJson = null, string componentType = null, int sampleLimit = 20)
+        public static object BatchQueryComponents(string queryJson = null, string componentType = null, int sampleLimit = 20)
         {
             if (!TryParseQuery(queryJson, out var query, out var notes, out var queryError, componentTypeOverride: componentType))
                 return queryError;
@@ -95,22 +215,13 @@ namespace UnitySkills
                 ? $"Matched {count} of {totalMatched} {what} (queryJson.limit {limit} reached; raise it to see the rest)."
                 : $"Matched {count} {what}.";
 
-        [UnitySkill("batch_query_assets", "Query project assets by type, path pattern, and labels.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "batch", "query", "asset", "filter", "project" },
-            Outputs = new[] { "count", "totalMatched", "truncated", "assets", "summary" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object BatchQueryAssets(
             string searchFilter = null,
             string folder = "Assets",
-            [SkillParam("Asset type for FindAssets, 't:' prefix optional (Material, Prefab, Texture2D...).")]
             string typeFilter = null,
-            [SkillParam("Regex matched against the file name without extension; ignores case unless caseSensitive=true ((?-i) inside the pattern works too).")]
             string namePattern = null,
             string labelFilter = null,
             int maxResults = 200,
-            [SkillParam("true makes namePattern match case exactly (default false).")]
             bool caseSensitive = false)
         {
             var filterParts = new List<string>();
@@ -179,15 +290,8 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("batch_preview_rename", "Preview batch renaming. mode supports prefix/suffix/replace/regex_replace.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "preview", "rename" },
-            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object BatchPreviewRename(
-            [SkillParam(QueryJsonNote)] string queryJson = null,
-            [SkillParam("prefix | suffix | replace (search -> replacement, literal, case-sensitive) | regex_replace (regexPattern -> regexReplacement). Each mode requires its input (prefix / suffix / search / regexPattern); another mode is rejected.")]
+            string queryJson = null,
             string mode = "prefix",
             string prefix = null,
             string suffix = null,
@@ -216,23 +320,15 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("batch_preview_set_property", "Preview setting a component property or field across queried targets.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "preview", "property", "component" },
-            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" },
-            RequiresInput = new[] { "componentType", "propertyName" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object BatchPreviewSetProperty(
-            [SkillParam(QueryJsonNote)] string queryJson = null,
+            string queryJson = null,
             string componentType = null,
-            [SkillParam(ComponentSkills.PropertyNameNote)] string propertyName = null,
-            [SkillParam(ComponentSkills.PropertyValueNote)] string value = null,
+            string propertyName = null,
+            string value = null,
             string referencePath = null,
             string referenceName = null,
-            [SkillParam(ComponentSkills.AssetReferenceNote)] string assetPath = null,
+            string assetPath = null,
             int sampleLimit = DefaultSampleLimit,
-            [SkillParam("entityId of the scene object (or of the exact component) for a reference member; outranks referencePath and referenceName.")]
             string referenceEntityId = null)
         {
             if (!TryParseQuery(queryJson, out var query, out var notes, out var queryError))
@@ -252,15 +348,8 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("batch_preview_replace_material", "Preview replacing Renderer materials across queried targets.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "preview", "material", "renderer" },
-            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" },
-            RequiresInput = new[] { "materialPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BatchPreviewReplaceMaterial([SkillParam(QueryJsonNote)] string queryJson = null,
-            [SkillParam(MaterialPathNote)] string materialPath = null, int sampleLimit = DefaultSampleLimit)
+        public static object BatchPreviewReplaceMaterial(string queryJson = null,
+            string materialPath = null, int sampleLimit = DefaultSampleLimit)
         {
             if (!TryParseQuery(queryJson, out var query, out var notes, out var queryError))
                 return queryError;
@@ -279,30 +368,9 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("batch_execute", "Execute a previously previewed batch operation by confirmToken. Large operations return a jobId.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "batch", "execute", "job", "report" },
-            Outputs = new[] { "jobId", "reportId", "workflowId", "status" },
-            RequiresInput = new[] { "confirmToken" },
-            // What actually executes is decided by confirmToken, so this single entry point covers every
-            // executor that ExecutePreviewItem dispatches to — including WorkflowManager.DeleteSceneObject
-            // and asset deletion.
-            // Under-declaring here isn't just a mislabel, it's a hole: the preview skills that mint tokens
-            // are all ReadOnly, so a profile that revokes scene/asset write permission would still hand the
-            // token to the agent, who then executes it here.
-            // This declaration shuts off the profile that hides every MutatesScene write (noSceneAuthoring);
-            // it does NOT shut off profiles that revoke by category — Workflow isn't in any hidden-category
-            // set — so the token's own operation still has to be reclassified against the current profile
-            // in SurfaceRejectionForKind.
-            MutatesScene = true,
-            MutatesAssets = true,
-            SupportsDryRun = false)]
         public static object BatchExecute(
-            [SkillParam("Token returned by a preview skill; single use, expires after 1 hour.")]
             string confirmToken,
-            [SkillParam("true returns a jobId at once; false waits inline, but a preview with more items than chunkSize still runs as a job.")]
             bool runAsync = true,
-            [SkillParam("Items per chunk, clamped to 1-200.")]
             int chunkSize = 100,
             int progressGranularity = 10)
         {
@@ -320,7 +388,7 @@ namespace UnitySkills
             // ReadOnly and available under every profile.
             // This check runs before RemovePreview, so on rejection the token stays valid — the user can
             // switch the profile back and continue executing without going through preview again.
-            var withdrawn = SurfaceRejectionForKind(preview.kind, "batch_execute",
+            var withdrawn = SurfaceRejectionForKind(preview.kind, "batch_job:execute",
                 "the operation this confirmToken was minted for");
             if (withdrawn != null)
                 return withdrawn;
@@ -342,7 +410,7 @@ namespace UnitySkills
                     jobId = job.jobId,
                     workflowId = job.relatedWorkflowId,
                     totalItems = job.totalItems,
-                    message = "Batch job created. Use job_status/job_wait or batch_report_get after completion."
+                    message = "Batch job created. Use job:status/job:wait or batch_job:report after completion."
                 };
             }
 
@@ -366,13 +434,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("batch_report_get", "Get a batch execution report by reportId.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "batch", "report", "details" },
-            Outputs = new[] { "reportId", "totals", "items", "failureGroups" },
-            RequiresInput = new[] { "reportId" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object BatchReportGet(string reportId)
         {
             if (Validate.Required(reportId, "reportId") is object err)
@@ -400,12 +461,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("batch_report_list", "List recent batch reports.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "batch", "report", "list" },
-            Outputs = new[] { "count", "reports" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object BatchReportList(int limit = 20)
         {
             var reports = BatchPersistence.ListReports(limit);
@@ -427,13 +482,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("job_status", "Get status for an asynchronous UnitySkills job. Built for repeated polling, so the job's full result payload is NOT inlined by default: resultAvailable says whether one exists and resultHint names the skill that returns it. Pass includeDetails=true to inline it as `details` (the pre-2.7 behaviour).",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "job", "status", "async" },
-            Outputs = new[] { "jobId", "status", "progress", "currentStage", "resultAvailable", "resultHint" },
-            RequiresInput = new[] { "jobId" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object JobStatus(string jobId, bool includeDetails = false)
         {
             if (Validate.Required(jobId, "jobId") is object err)
@@ -464,18 +512,11 @@ namespace UnitySkills
                 canCancel = job.canCancel && !IsTerminalStatus(job.status),
                 error = job.error,
                 resultAvailable,
-                resultHint = includeDetails ? null : BuildJobResultHint(job, "job_status", resultAvailable),
+                resultHint = includeDetails ? null : BuildJobResultHint(job, "job:status", resultAvailable),
                 details = includeDetails ? job.resultData : null
             };
         }
 
-        [UnitySkill("job_progress", "Get fine-grained progress events for a UnitySkills job. Pass previous totalCount as offset for incremental polling.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "job", "async", "progress" },
-            Outputs = new[] { "jobId", "status", "totalCount", "offset", "events", "terminal" },
-            RequiresInput = new[] { "jobId" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object JobProgress(string jobId, int offset = 0)
         {
             if (Validate.Required(jobId, "jobId") is object err)
@@ -488,13 +529,6 @@ namespace UnitySkills
             return AsyncJobService.BuildProgressSnapshot(job, offset);
         }
 
-        [UnitySkill("job_logs", "Get structured logs for a UnitySkills job.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "job", "logs", "async" },
-            Outputs = new[] { "jobId", "logs" },
-            RequiresInput = new[] { "jobId" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object JobLogs(string jobId, int limit = 100)
         {
             if (Validate.Required(jobId, "jobId") is object err)
@@ -513,12 +547,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("job_list", "List recent UnitySkills jobs.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "job", "list", "async" },
-            Outputs = new[] { "count", "jobs" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object JobList(int limit = 20)
         {
             var jobs = AsyncJobService.List(limit);
@@ -543,11 +571,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("job_wait", "Wait for a UnitySkills job to finish or until timeoutMs elapses (clamped to [0, 2000]ms — this blocks the Unity main thread, so longer waits are not allowed). For job kinds that advance via Unity's own engine loop (compile/package/test/playmode/play_capture/build_player), blocking cannot help them progress, so this returns the current snapshot immediately with waitNotSupported=true instead of spinning — poll GET /jobs/{id} or subscribe to GET /events instead, both of which run off the main thread. The job's full result payload is NOT inlined by default: resultAvailable says whether one exists and resultHint names the skill that returns it. Pass includeDetails=true to inline it as `details` (the pre-2.7 behaviour).",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "job", "wait", "async" },
-            Outputs = new[] { "jobId", "status", "reportId", "waitNotSupported", "terminal", "resultAvailable", "resultHint" },
-            RequiresInput = new[] { "jobId" })]
         // The default value must equal the clamp ceiling, never exceed it: writing 10000 would make the
         // manifest (and in turn the agent) believe omitting this parameter waits up to 10s, while
         // AsyncJobService.Wait always clamps to 2000.
@@ -574,7 +597,7 @@ namespace UnitySkills
                 resultSummary = job.resultSummary,
                 error = job.error,
                 resultAvailable,
-                resultHint = includeDetails ? null : BuildJobResultHint(job, "job_wait", resultAvailable),
+                resultHint = includeDetails ? null : BuildJobResultHint(job, "job:wait", resultAvailable),
                 details = includeDetails ? job.resultData : null,
                 terminal = IsTerminalStatus(job.status),
                 waitNotSupported,
@@ -584,11 +607,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("job_cancel", "Cancel a UnitySkills job if the job supports cancellation.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "job", "cancel", "async" },
-            Outputs = new[] { "jobId", "status" },
-            RequiresInput = new[] { "jobId" })]
         public static object JobCancel(string jobId)
         {
             if (Validate.Required(jobId, "jobId") is object err)
@@ -608,13 +626,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("batch_fix_missing_scripts", "Preview batch removal of missing scripts. Execute with batch_execute(confirmToken).",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "missing", "scripts", "cleanup" },
-            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BatchFixMissingScripts([SkillParam(QueryJsonNote)] string queryJson = null, int sampleLimit = DefaultSampleLimit)
+        public static object BatchFixMissingScripts(string queryJson = null, int sampleLimit = DefaultSampleLimit)
         {
             if (!TryParseQuery(queryJson, out var query, out var notes, out var queryError))
                 return queryError;
@@ -628,14 +640,7 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("batch_standardize_naming", "Preview standardizing names by trimming whitespace and normalizing separators. Execute with batch_execute(confirmToken).",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "naming", "standardize", "rename" },
-            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BatchStandardizeNaming([SkillParam(QueryJsonNote)] string queryJson = null,
-            [SkillParam("Replaces whitespace, '-', '/' and runs of '_' with this, then trims it from both ends.")]
+        public static object BatchStandardizeNaming(string queryJson = null,
             string separator = "_",
             int sampleLimit = DefaultSampleLimit)
         {
@@ -651,17 +656,7 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("batch_set_render_layer", "Preview setting GameObject layers in batch. Execute with batch_execute(confirmToken).",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "layer", "rendering", "gameobject" },
-            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" },
-            // If layer is empty, BuildSetLayerPreview throws "layer is required"; without this declaration
-            // that would become execute-then-fail. queryJson still stays optional (default = all scene objects).
-            RequiresInput = new[] { "layer" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BatchSetRenderLayer([SkillParam(QueryJsonNote)] string queryJson = null,
-            [SkillParam("Layer name as in Tags & Layers, not an index.")]
+        public static object BatchSetRenderLayer(string queryJson = null,
             string layer = null,
             bool recursive = false, int sampleLimit = DefaultSampleLimit)
         {
@@ -682,18 +677,8 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("batch_replace_material", "Preview replacing materials in batch. Execute with batch_execute(confirmToken).",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "material", "replace", "renderer" },
-            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" },
-            // Shares the same builder as batch_preview_replace_material, so the two declarations must stay
-            // in sync: without this line, an empty materialPath would run all the way to
-            // BuildReplaceMaterialPreview before failing, instead of being rejected right at the entry point.
-            RequiresInput = new[] { "materialPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BatchReplaceMaterial([SkillParam(QueryJsonNote)] string queryJson = null,
-            [SkillParam(MaterialPathNote)] string materialPath = null, int sampleLimit = DefaultSampleLimit)
+        public static object BatchReplaceMaterial(string queryJson = null,
+            string materialPath = null, int sampleLimit = DefaultSampleLimit)
         {
             if (!TryParseQuery(queryJson, out var query, out var notes, out var queryError))
                 return queryError;
@@ -712,12 +697,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("batch_validate_scene_objects", "Analyze scene objects for missing scripts, missing references, duplicate names, and empty objects.",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "validate", "scene", "report" },
-            Outputs = new[] { "summary", "scene", "missingReferences" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object BatchValidateSceneObjects(int issueLimit = 100)
         {
             var scene = ValidationSkills.ValidateScene(checkEmptyGameObjects: true);
@@ -731,14 +710,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("batch_cleanup_temp_objects", "Preview deleting temporary helper objects by common temp-name patterns. Execute with batch_execute(confirmToken).",
-            Category = SkillCategory.Validation, Operation = SkillOperation.Analyze,
-            Tags = new[] { "batch", "cleanup", "temp", "delete" },
-            Outputs = new[] { "confirmToken", "targetCount", "totalMatched", "truncated", "sampleChanges", "riskLevel" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BatchCleanupTempObjects([SkillParam(QueryJsonNote)] string queryJson = null,
-            [SkillParam("Comma- or semicolon-separated, case-insensitive name substrings; default temp, tmp, preview, _copy, (clone).")]
+        public static object BatchCleanupTempObjects(string queryJson = null,
             string patternsCsv = null,
             int sampleLimit = DefaultSampleLimit)
         {
@@ -754,15 +726,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("batch_retry_failed", "Re-run only the failed items from a previous batch execution report.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "batch", "retry", "failed", "recovery" },
-            Outputs = new[] { "jobId", "retryCount", "originalReportId" },
-            // Hands the recorded entries to the same executor as batch_execute to rerun them,
-            // so it must carry the same declarations as that one (same reasoning as above).
-            MutatesScene = true,
-            MutatesAssets = true,
-            RequiresInput = new[] { "reportId" })]
         public static object BatchRetryFailed(string reportId, bool runAsync = true, int chunkSize = 100)
         {
             chunkSize = Mathf.Clamp(chunkSize, 1, 200);
@@ -773,9 +736,9 @@ namespace UnitySkills
             if (report == null)
                 return new { error = $"Report not found: {reportId}" };
 
-            // The executor is the same as batch_execute, just entering by reportId instead of token,
+            // The executor is the same as batch_job:execute, just entering by reportId instead of token,
             // so it likewise has to look up the recorded kind against the surface profile.
-            var withdrawn = SurfaceRejectionForKind(report.kind, "batch_retry_failed",
+            var withdrawn = SurfaceRejectionForKind(report.kind, "batch_job:retry_failed",
                 "re-running this report's failed items");
             if (withdrawn != null)
                 return withdrawn;
@@ -1180,7 +1143,7 @@ namespace UnitySkills
         };
 
         /// <summary>
-        /// batch_preview_rename's mode and the input that mode needs, checked before anything is queried or minted: an
+        /// batch_job:preview_rename's mode and the input that mode needs, checked before anything is queried or minted: an
         /// unknown mode or a missing prefix/suffix/search/regexPattern used to preview zero changes under a fresh token.
         /// </summary>
         private static bool TryValidateRenameMode(string mode, string prefix, string suffix, string search, string regexPattern,
@@ -1647,7 +1610,7 @@ namespace UnitySkills
         private static object SavePreview(BatchPreviewEnvelope preview, int sampleLimit, List<string> notes = null)
         {
             if (preview.truncated)
-                preview.summary += $" Stopped at queryJson.limit {preview.query.limit}: {preview.totalMatched} objects matched the query, {preview.totalMatched - preview.query.limit} are not in this preview and batch_execute will not touch them; raise limit to include them.";
+                preview.summary += $" Stopped at queryJson.limit {preview.query.limit}: {preview.totalMatched} objects matched the query, {preview.totalMatched - preview.query.limit} are not in this preview and batch_job:execute will not touch them; raise limit to include them.";
 
             BatchPersistence.UpsertPreview(preview);
 
@@ -1689,7 +1652,7 @@ namespace UnitySkills
 
             // The preview still succeeds as before, still mints a token as before, still returns a diff as
             // before — under a teaching profile, that diff is itself the point.
-            // The only difference is telling the caller ahead of time that batch_execute will reject this
+            // The only difference is telling the caller ahead of time that batch_job:execute will reject this
             // token, so the agent reads this wall as the user's configuration rather than a bug.
             // This is "adding a field", not nulling one out, so under a profile that allows the operation
             // the payload stays byte-identical to before.
@@ -1704,7 +1667,7 @@ namespace UnitySkills
                 annotated["warnings"] = JArray.FromObject(notes);
             if (withdrawn)
                 annotated["surfaceExclusion"] =
-                    JObject.FromObject(SkillsSurfaceProfile.CarriedWriteNotice("batch_execute", category));
+                    JObject.FromObject(SkillsSurfaceProfile.CarriedWriteNotice("batch_job:execute", category));
             return annotated;
         }
 
@@ -2066,11 +2029,11 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Tells the caller where to fetch a job's full payload: job_status/job_wait now only report
+        /// Tells the caller where to fetch a job's full payload: job:status/job:wait now only report
         /// resultAvailable and no longer inline resultData (a completed test/compile job can reach tens of
         /// KB, and polling would resend it every time).
         /// A kind with a dedicated result skill points to that skill; a job that produced a batch report
-        /// points to batch_report_get; everything else is told to re-query with includeDetails=true —
+        /// points to batch_job:report; everything else is told to re-query with includeDetails=true —
         /// that's the only way to fetch the payload.
         /// Returns null when there's no payload to fetch.
         /// </summary>
@@ -2080,12 +2043,12 @@ namespace UnitySkills
                 return null;
 
             if (string.Equals(job.kind, "test", StringComparison.OrdinalIgnoreCase))
-                return "Call test_get_result(jobId) for the parsed totals, failed test names and failure details.";
+                return "Call test:result with jobId for the parsed totals, failed test names and failure details.";
             if (string.Equals(job.kind, "test_discovery", StringComparison.OrdinalIgnoreCase))
-                return "Call test_discover_get_result(jobId) for the discovered test list.";
+                return "Call test:discovery_result with jobId for the discovered test list.";
 
             if (!string.IsNullOrEmpty(job.reportId))
-                return $"Call batch_report_get(reportId=\"{job.reportId}\") for the per-item execution report.";
+                return $"Call batch_job:report(reportId=\"{job.reportId}\") for the per-item execution report.";
 
             return $"Job kind '{job.kind}' has no dedicated result skill — re-call {selfSkill} with includeDetails=true to inline the full result payload.";
         }

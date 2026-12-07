@@ -99,6 +99,15 @@ namespace UnitySkills.Tests.Core
             "yooasset-design",
             "pico-design",
             "qframework-design",
+            "hybridclr-design",
+            "cinemachine-design",
+            "inputsystem-design",
+            "uitoolkit-design",
+            "luban-design",
+            "spine-design",
+            "r3-design",
+            "vcontainer-design",
+            "fmod-design",
             "yaml-editing",
             // Added in v2.6.0: manual-* are pure manual-operation guides (0 REST skill endpoints), same as adr, likewise exempted.
             "manual-gameobject",
@@ -118,9 +127,10 @@ namespace UnitySkills.Tests.Core
         /// <summary>
         /// Module doc directories whose name is not simply a <see cref="SkillCategory"/> name. Every entry is
         /// derived from the actual [UnitySkill] declarations, never guessed:
-        ///   batch    -> BatchSkills.cs registers into Workflow + Validation; there is no Batch category.
-        ///   bookmark -> the bookmark_* skills declared by WorkflowSkills.cs, split into their own doc directory.
-        ///   history  -> the history_* skills declared by WorkflowSkills.cs, likewise.
+        ///   batch    -> BatchSkills.cs, whose skills belong to Workflow.
+        ///   bookmark -> Scene View bookmark actions in Camera.
+        ///   history  -> Native Undo and redo actions in Workflow.
+        ///   cleaner  -> Asset cleanup actions in Validation.
         ///   importer -> one doc covering the four import-settings categories, declared by
         ///               AssetImportSkills.cs / AudioSkills.cs / TextureSkills.cs / ModelSkills.cs.
         /// Debug deliberately has no entry: DiagnoseSkills.cs registers into SkillCategory.Debug, which the
@@ -129,9 +139,12 @@ namespace UnitySkills.Tests.Core
         private static readonly Dictionary<string, SkillCategory[]> ModuleCategoryExceptions =
             new Dictionary<string, SkillCategory[]>(StringComparer.OrdinalIgnoreCase)
             {
-                { "batch", new[] { SkillCategory.Workflow, SkillCategory.Validation } },
-                { "bookmark", new[] { SkillCategory.Workflow } },
+                { "batch", new[] { SkillCategory.Workflow } },
+                { "bookmark", new[] { SkillCategory.Camera } },
                 { "history", new[] { SkillCategory.Workflow } },
+                { "cleaner", new[] { SkillCategory.Cleaner, SkillCategory.Validation } },
+                { "graphics", new[] { SkillCategory.Graphics, SkillCategory.URP } },
+                { "volume", new[] { SkillCategory.Volume, SkillCategory.PostProcess } },
                 {
                     "importer",
                     new[]
@@ -150,32 +163,20 @@ namespace UnitySkills.Tests.Core
         /// </summary>
         private static readonly HashSet<string> SchemaOnlyModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
+            "bookmark",
+            "cleaner",
+            "history",
             "hybridclr",
-            "importer",
             "netcode",
             "probuilder",
-            "uitoolkit",
             "xr",
             "yooasset"
         };
 
         /// <summary>
-        /// Skills deliberately documented under more than one module directory. Today this is only the Workflow
-        /// module doc re-stating skills that also own a dedicated directory (bookmark/, history/), which is
-        /// routing redundancy rather than drift. Anything not registered here is reported, and a registered name
-        /// that is no longer duplicated is reported as stale - the duplicate check is what stops the same skill
-        /// from being described two different ways in two files after the entry/reference split.
+        /// Skills deliberately documented under more than one module directory.
         /// </summary>
-        private static readonly HashSet<string> KnownCrossModuleDuplicates = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "bookmark_delete",
-            "bookmark_goto",
-            "bookmark_list",
-            "bookmark_set",
-            "history_get_current",
-            "history_redo",
-            "history_undo"
-        };
+        private static readonly HashSet<string> KnownCrossModuleDuplicates = new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>
         /// Relative doc links that are known to be broken and predate the link check, keyed exactly as
@@ -188,26 +189,16 @@ namespace UnitySkills.Tests.Core
         /// <summary>
         /// The doc-split pilots and the skills each one owns: an entry MODULE.md with the module's shared rules plus
         /// one reference/&lt;skill_name&gt;.md per skill. Ownership is resolved per pilot rather than by directory
-        /// name: gameobject, component and script map to the like-named category, but batch maps to Workflow +
-        /// Validation, which also hold the workflow/ and validation/ modules' skills - so the batch module is defined
-        /// as what BatchSkills.cs declares.
+        /// name. BatchSkills and WorkflowSkills share a category, so their modules use the declaring type.
         /// </summary>
         private static readonly (string Module, Func<CodeSkill, bool> Owns)[] PilotModules =
         {
             ("batch", skill => skill.Method.DeclaringType?.Name == "BatchSkills"),
-            ("script", skill => skill.Attribute.Category == SkillCategory.Script),
-            ("editor", skill => skill.Attribute.Category == SkillCategory.Editor),
             ("cinemachine", skill => skill.Attribute.Category == SkillCategory.Cinemachine),
-            ("particle", skill => skill.Attribute.Category == SkillCategory.Particle),
             ("workflow", skill => skill.Method.DeclaringType?.Name == "WorkflowSkills"),
             ("addressables", skill => skill.Attribute.Category == SkillCategory.Addressables),
             ("behavior", skill => skill.Attribute.Category == SkillCategory.Behavior),
-            ("camera", skill => skill.Attribute.Category == SkillCategory.Camera),
-            ("event", skill => skill.Attribute.Category == SkillCategory.Event),
-            ("light", skill => skill.Attribute.Category == SkillCategory.Light),
             ("qframework", skill => skill.Attribute.Category == SkillCategory.QFramework),
-            ("terrain", skill => skill.Attribute.Category == SkillCategory.Terrain),
-            ("ui", skill => skill.Attribute.Category == SkillCategory.UI),
         };
 
         /// <summary>
@@ -223,22 +214,14 @@ namespace UnitySkills.Tests.Core
         {
             // round4 benchmark candidate entries plus ~4% headroom.
             { "batch", 8448 },
-            { "script", 5184 },
             // 3.0 split pilots: entry size at the split plus ~4% headroom, rounded up to 64 bytes.
-            { "editor", 5056 },
             { "cinemachine", 6464 },
-            { "particle", 14080 },
             // 3.0 checkpoint-first rewrite (design cap 6 KB): entry size at the rewrite plus ~4% headroom, rounded up to 64 bytes.
             { "workflow", 6144 },
             // 3.0 module doc overhaul (entries capped at 6 KB): entry size at the split plus ~4% headroom, rounded up to 64 bytes.
             { "addressables", 4672 },
             { "behavior", 4736 },
-            { "camera", 3648 },
-            { "event", 3712 },
-            { "light", 3904 },
             { "qframework", 6400 },
-            { "terrain", 3648 },
-            { "ui", 6272 }
         };
 
         // Non-pilot module entries: default 8192 bytes, same measurement. Over-default entries are listed here with
@@ -247,14 +230,8 @@ namespace UnitySkills.Tests.Core
 
         private static readonly Dictionary<string, int> ModuleEntryByteBudgetExceptions = new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            { "addressables-design", 10496 },
-            { "animator", 9472 },
-            { "cleaner", 9024 },
             { "console", 8832 },
-            { "dotween", 8640 },
-            { "scriptableobject", 11072 },
-            { "skill-creator", 8768 },
-            { "yooasset-design", 11904 }
+            { "skill-creator", 8768 }
         };
 
         [Test]
@@ -314,7 +291,10 @@ namespace UnitySkills.Tests.Core
             var filesScanned = 0;
             var sectionsFound = 0;
 
-            foreach (var moduleDir in Directory.GetDirectories(docsRoot).OrderBy(x => x, StringComparer.Ordinal))
+            var restModules = Directory.GetDirectories(docsRoot)
+                .Where(path => IsRestModule(Path.GetFileName(path)))
+                .OrderBy(path => path, StringComparer.Ordinal).ToArray();
+            foreach (var moduleDir in restModules)
             {
                 if (!IsRestModule(Path.GetFileName(moduleDir)))
                 {
@@ -335,9 +315,10 @@ namespace UnitySkills.Tests.Core
                 }
             }
 
-            Assert.That(filesScanned, Is.GreaterThan(50),
+            Assert.That(filesScanned, Is.GreaterThanOrEqualTo(restModules.Length),
                 $"只扫描到 {filesScanned} 个模块文档 —— 文档目录解析多半坏了，空跑的绿色毫无意义。");
-            Assert.That(sectionsFound, Is.GreaterThan(400),
+            var modulesWithSections = restModules.Count(path => !SchemaOnlyModules.Contains(Path.GetFileName(path)));
+            Assert.That(sectionsFound, Is.GreaterThanOrEqualTo(modulesWithSections),
                 $"只找到 {sectionsFound} 个 `### skill_name` 段 —— 标题解析多半坏了。");
             AssertNoIssues(issues, "技能段标题级别错误");
         }
@@ -363,6 +344,24 @@ namespace UnitySkills.Tests.Core
 
             Assert.That(found, Is.EqualTo(new[] { (3, "component_add", 4), (7, "gameobject_create", 2) }),
                 "The check must flag '####' and '##' skill headings, and ignore fenced code and unregistered names.");
+        }
+
+        [Test]
+        public void ParameterTableParser_DistinguishesActionOverviews()
+        {
+            var lines = new[]
+            {
+                "| Action | Mode | Batch | Key Parameters |",
+                "| `create` | FullAuto | Yes | `name` |",
+                "| Parameter | Type | Required | Description |",
+                "| `name` | string | Yes | Object name |"
+            };
+            var parameters = new Dictionary<string, DocParameter>(StringComparer.Ordinal);
+            Assert.That(TryParseParameterTable(lines, 0, parameters), Is.EqualTo(-1));
+            Assert.That(TryParseParameterTable(lines, 1, parameters), Is.EqualTo(-1));
+            Assert.That(parameters, Is.Empty);
+            Assert.That(TryParseParameterTable(lines, 2, parameters), Is.EqualTo(3));
+            Assert.That(parameters.Keys, Is.EquivalentTo(new[] { "name" }));
         }
 
         /// <summary>
@@ -469,11 +468,12 @@ namespace UnitySkills.Tests.Core
         {
             var yooAssetSkillNames = LoadCodeSkills()
                 .Keys
-                .Where(name => name.StartsWith("yooasset_", StringComparison.Ordinal))
+                .Where(name => name == "yooasset" || name.StartsWith("yooasset_", StringComparison.Ordinal))
                 .OrderBy(name => name, StringComparer.Ordinal)
                 .ToArray();
             Assert.That(yooAssetSkillNames, Is.Not.Empty, "未发现 YooAsset Skill。");
 
+            SkillsLocalization.Reload();
             var english = GetLocalizationDictionary("_english");
             var chinese = GetLocalizationDictionary("_chinese");
             var issues = new List<string>();
@@ -786,7 +786,9 @@ namespace UnitySkills.Tests.Core
                 foreach (var file in referenceFiles)
                 {
                     var expected = Path.GetFileNameWithoutExtension(file);
-                    var defined = ParseDocumentedSkills(file, pilot.Module, moduleDir, codeSkills);
+                    var defined = ParseDocumentedSkills(file, pilot.Module, moduleDir, codeSkills)
+                        .Where(doc => doc.Action == null)
+                        .ToList();
                     var where = $"{pilot.Module}/reference/{Path.GetFileName(file)}";
 
                     if (defined.Count != 1)
@@ -1760,6 +1762,12 @@ namespace UnitySkills.Tests.Core
             {
                 return -1;
             }
+
+            var header = line.Trim('|').Split('|').Select(cell => cell.Trim()).ToArray();
+            if (header.Length < 3 || !header[0].Equals("Parameter", StringComparison.OrdinalIgnoreCase) ||
+                !header[1].Equals("Type", StringComparison.OrdinalIgnoreCase) ||
+                !header[2].Equals("Required", StringComparison.OrdinalIgnoreCase))
+                return -1;
 
             var parsedAny = false;
             var endIndex = startIndex;

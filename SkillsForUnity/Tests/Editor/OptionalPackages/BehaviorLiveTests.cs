@@ -21,12 +21,12 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class BehaviorSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "behavior_graph_list";
+        protected override string ProbeSkill => "behavior:list_graphs";
 
         private static string CreateGraph(string fileName)
         {
             EnsureProbeFolder();
-            var result = Ok(Run("behavior_graph_create", new JObject { ["savePath"] = $"{ProbeFolder}/{fileName}.asset" }));
+            var result = Ok(Run("behavior", new JObject { ["action"] = "create_graph", ["savePath"] = $"{ProbeFolder}/{fileName}.asset" }));
             var path = result["path"]?.ToString();
             Assert.That(path, Is.Not.Null.And.Not.Empty, result.ToString());
             Assert.That(result["hasRuntimeGraph"]?.Value<bool>(), Is.True, result.ToString());
@@ -72,8 +72,8 @@ namespace UnitySkills.Tests.OptionalPackages
             var path = CreateGraph("R6BlackboardGraph");
             AddFloatBlackboardVariable(path, "R6FloatVar");
 
-            var setResult = Ok(Run("behavior_blackboard_set", new JObject
-            {
+            var setResult = Ok(Run("behavior", new JObject
+            { ["action"] = "set_blackboard",
                 ["graphAssetPath"] = path, ["variable"] = "R6FloatVar", ["value"] = 3.5,
             }));
             Assert.That(setResult["target"]?.ToString(), Is.EqualTo("asset"), setResult.ToString());
@@ -81,7 +81,7 @@ namespace UnitySkills.Tests.OptionalPackages
             Assert.That(setResult["value"]?.Value<float>(), Is.EqualTo(3.5f).Within(1e-5f));
             Assert.That(setResult["warning"]?.Value<string>(), Is.Null, setResult.ToString());
 
-            var list = Ok(Run("behavior_blackboard_list", new JObject { ["graphAssetPath"] = path }));
+            var list = Ok(Run("behavior", new JObject { ["action"] = "blackboard", ["graphAssetPath"] = path }));
             var variable = ((JArray)list["variables"]).FirstOrDefault(v => v["name"]?.ToString() == "R6FloatVar");
             Assert.That(variable, Is.Not.Null, list.ToString());
             Assert.That(variable["value"]?.Value<float>(), Is.EqualTo(3.5f).Within(1e-5f));
@@ -93,12 +93,12 @@ namespace UnitySkills.Tests.OptionalPackages
             var path = CreateGraph("R6AgentGraph");
             Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6BehaviorGo" }));
 
-            var added = Ok(Run("behavior_agent_add", new JObject { ["name"] = "R6BehaviorGo", ["graphAssetPath"] = path }));
+            var added = Ok(Run("behavior", new JObject { ["action"] = "add_agent", ["name"] = "R6BehaviorGo", ["graphAssetPath"] = path }));
             Assert.That(added["componentAdded"]?.Value<bool>(), Is.True, added.ToString());
             Assert.That(added["graphAssetPath"]?.ToString(), Is.EqualTo(path));
             Assert.That(ComponentNamed(Find("R6BehaviorGo"), "BehaviorGraphAgent"), Is.Not.Null);
 
-            var got = Ok(Run("behavior_agent_get", new JObject { ["name"] = "R6BehaviorGo" }));
+            var got = Ok(Run("behavior", new JObject { ["action"] = "agent", ["name"] = "R6BehaviorGo" }));
             Assert.That(got["graphAssetPath"]?.ToString(), Is.EqualTo(path), got.ToString());
         }
 
@@ -107,7 +107,7 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             var path = CreateGraph("R6ListGraph");
 
-            var listed = Ok(Run("behavior_graph_list", new JObject { ["folder"] = ProbeFolder }));
+            var listed = Ok(Run("behavior", new JObject { ["action"] = "list_graphs", ["folder"] = ProbeFolder }));
             Assert.That(listed["count"]?.Value<int>(), Is.GreaterThanOrEqualTo(1), listed.ToString());
             Assert.That(((JArray)listed["graphs"]).Any(g => g["path"]?.ToString() == path), Is.True, listed.ToString());
         }
@@ -120,8 +120,8 @@ namespace UnitySkills.Tests.OptionalPackages
             var second = new GameObject("R6BehaviorTwin");
             GameObjectFinder.InvalidateCache();
 
-            var added = Ok(Run("behavior_agent_add", new JObject
-            {
+            var added = Ok(Run("behavior", new JObject
+            { ["action"] = "add_agent",
                 ["entityId"] = UnityObjectIdUtility.GetEntityId(second), ["graphAssetPath"] = path,
             }));
             Assert.That(added["componentAdded"]?.Value<bool>(), Is.True, added.ToString());

@@ -1,346 +1,428 @@
-﻿using Newtonsoft.Json;
+﻿using System;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace UnitySkills
 {
     /// <summary>
-    /// Built-in Particle System (Shuriken) skills: discovery, typed module configuration, renderer and bursts, with the
-    /// same patch contract for every write. This file holds only the skill entries and their metadata, and compiles
-    /// without the Particle System module (each body then answers MISSING_PACKAGE). The work lives in the partial
-    /// files: Registry (modules/fields), Codec (JSON value shapes), Prepare (validation shared with the dryRun
-    /// planners), Apply (Undo/workflow transaction), Query, Authoring and Planning. Visual Effect Graph is out of scope.
-    /// Calls into other partial files are written ParticleSkills.X(...): OutputsReturnContractTests resolves a bare call
-    /// only within its own file, a qualified one by owner across files.
+    /// Built-in Particle System (Shuriken) skills (v3.5.0): consolidated into two unified skills:
+    /// <list type="bullet">
+    /// <item><c>particle</c>: discovery, inspection, static analysis, creation, and atomic module/renderer/burst/sub-emitter authoring (14 actions; batch via <c>items</c>).</item>
+    /// <item><c>particle_control</c>: transient runtime playback control (<c>play</c>, <c>pause</c>, <c>stop</c>, <c>emit</c>, <c>simulate</c>; non-atomic batch via <c>items</c>).</item>
+    /// </list>
+    /// This file holds only the skill entries, their metadata, and batch item models, and compiles without the
+    /// Particle System module (each entry answers MISSING_PACKAGE, except <c>capabilities</c> which reports unavailable).
+    /// Calls into other partial files are written <c>ParticleSkills.X(...)</c>: <c>OutputsReturnContractTests</c>
+    /// resolves a bare call only within its own file, a qualified one by owner across files.
+    /// Visual Effect Graph is out of scope.
     /// </summary>
     public static partial class ParticleSkills
     {
         internal const string DefaultSystemName = "Particle System";
-        /// <summary>Unity's GameObject > Effects > Particle System turns the object -90 degrees on X so the default cone emits upwards.</summary>
+        /// <summary>Unity's GameObject &gt; Effects &gt; Particle System turns the object -90 degrees on X so the default cone emits upwards.</summary>
         internal const float DefaultRotX = -90f;
 
         private const string LocatorNote = "Target ParticleSystem object: entityId (preferred), name, path or instanceId.";
-        private const string ConfigNote = "configJson: {\"schemaVersion\": 1, \"system\"?: {useAutoRandomSeed, randomSeed}, \"modules\"?: {\"<moduleId>\": {field: value}}}; module ids, field list, value shapes and ranges: particle_get_capabilities.";
+        private const string ConfigNote = "configJson: {\"schemaVersion\": 1, \"system\"?: {useAutoRandomSeed, randomSeed}, \"modules\"?: {\"<moduleId>\": {field: value}}}; module ids, field list, value shapes and ranges: particle (action='capabilities').";
+        private const string PlaybackNote = "Runtime state only: not saved, not undoable; never enters Play Mode.";
+        private const string BatchItemsNote = "JSON array of per-action item objects (at most 100 items, unknown keys rejected). Write actions run all-or-nothing atomically; get_info runs per-item non-atomically.";
+        private const string PlaybackBatchItemsNote = "JSON array of per-action item objects (at most 100 items, unknown keys rejected, no two items reaching the same system). Validates all items first; if any is invalid nothing runs, otherwise runs in order without rollback.";
 
-        // ===================== Discovery and reads =====================
-
-        [UnitySkill("particle_get_capabilities", "Describe the built-in ParticleSystem (Shuriken, not VFX Graph) contract of this Editor: module availability, every module and field with type, unit, range, enum values and curve/gradient modes, the configJson/burstsJson shapes and limits. module: one id (main, emission, shape, renderer, system, ...) or omit for all. Call this before writing configJson.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Query,
-            Tags = new[] { "particle", "particles", "shuriken", "capabilities", "schema", "fields", "modules", "contract" },
-            Outputs = new[] { "available", "schemaVersion", "unityVersion", "modules", "valueTypes", "limits" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleGetCapabilities(
-            [SkillParam("One module id as listed in the unfiltered answer (e.g. system, main, emission, shape, noise, renderer); omit for every module.")]
-            string module = null)
+        private static readonly string[] ValidParticleActions =
         {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return SimulateMissingModuleForTests ? (object)ParticleSkills.UnavailableCapabilities() : ParticleSkills.CapabilitiesCore(module);
-#else
-            return ParticleSkills.UnavailableCapabilities();
-#endif
-        }
+            "capabilities", "find", "get_info", "get_module", "get_renderer", "get_bursts", "get_sub_emitters",
+            "analyze", "create", "add_system", "configure", "set_renderer", "set_bursts", "set_sub_emitters"
+        };
 
-        [UnitySkill("particle_find_all", "List the ParticleSystems in the open scenes in Hierarchy order (no project assets or Prefab Mode objects), optionally under a root object (rootName/rootEntityId/rootInstanceId/rootPath). Returns name, entityId, path, playback flags, duration, loop, maxParticles, emission and renderer summary, paged by limit/offset with total and truncated.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Query,
-            Tags = new[] { "particle", "particles", "find", "list", "scene", "effect", "fx", "shuriken" },
-            Outputs = new[] { "total", "count", "offset", "limit", "truncated", "systems" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleFindAll(string rootName = null, int rootInstanceId = 0,
-            [SkillParam("Only search under this hierarchy path (the root itself included); omit all root* parameters to search every open scene.")]
-            string rootPath = null,
-            [SkillParam("Include systems on inactive objects.")]
-            bool includeInactive = true,
-            [SkillParam("Page size, 1-500.")]
-            int limit = 100,
-            [SkillParam("Systems to skip before the page, in Hierarchy order.")]
-            int offset = 0,
-            string rootEntityId = null)
+        private static readonly string[] ValidControlActions =
         {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_find_all") ?? ParticleSkills.FindAllCore(new Locator(rootName, rootInstanceId, rootPath, rootEntityId), includeInactive, limit, offset);
-#else
-            return ParticleSkills.MissingModuleError("particle_find_all");
-#endif
-        }
+            "play", "pause", "stop", "emit", "simulate"
+        };
 
-        [UnitySkill("particle_get_info", "Summarize one ParticleSystem (name/entityId/instanceId/path): playback state, system seed settings, a Main summary, every module's enabled flag, a renderer summary and the burst count. includeModules=true returns every supported field of every module instead.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Query,
-            Tags = new[] { "particle", "particles", "info", "inspect", "modules", "shuriken" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "playback", "system", "main", "modules", "renderer", "burstCount" },
+        // ===================== Unified authoring, query and analysis skill: particle =====================
+
+        [UnitySkill("particle",
+            "Manage built-in ParticleSystem (Shuriken, not VFX Graph) components via action (capabilities, find, get_info, get_module, get_renderer, get_bursts, get_sub_emitters, analyze, create, add_system, configure, set_renderer, set_bursts, set_sub_emitters). Locates targets by entityId > instanceId > path > name. Write actions and get_info accept an items JSON array for batching.",
+            Category = SkillCategory.Particle,
+            Operation = SkillOperation.Query | SkillOperation.Analyze | SkillOperation.Create | SkillOperation.Modify,
+            Tags = new[]
+            {
+                "particle", "particles", "shuriken", "effect", "fx", "smoke", "fire", "rain", "snow", "sparks",
+                "capabilities", "schema", "find", "inspect", "modules", "main", "emission", "shape", "noise",
+                "velocity", "force", "rotation", "curve", "gradient", "renderer", "material", "sorting",
+                "burst", "bursts", "subemitter", "sub-emitter", "subemitters", "analyze", "diagnose", "lint",
+                "create", "configure", "batch"
+            },
+            Outputs = new[] { "name", "entityId", "instanceId", "path" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            RiskLevel = "medium")]
+        [SkillAction("capabilities",
+            "Describe the built-in ParticleSystem (Shuriken, not VFX Graph) contract of this Editor: module availability, every module and field with type, unit, range, enum values and curve/gradient modes, payload shapes and limits. module: one id (main, emission, shape, renderer, system, ...) or omit for all. Call this before writing configJson.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "module" },
+            Outputs = new[] { "available", "schemaVersion", "unityVersion", "modules", "valueTypes", "limits" })]
+        [SkillAction("find",
+            "List the ParticleSystems in the open scenes in Hierarchy order (no project assets or Prefab Mode objects), optionally under a root object (rootName/rootEntityId/rootInstanceId/rootPath). Paged by limit/offset with total and truncated.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "rootName", "rootInstanceId", "rootPath", "rootEntityId", "includeInactive", "limit", "offset" },
+            Outputs = new[] { "total", "count", "offset", "limit", "truncated", "systems" })]
+        [SkillAction("get_info",
+            "Summarize one ParticleSystem (name/entityId/instanceId/path): playback state, system seed settings, a Main summary, every module's enabled flag, a renderer summary and burst count. includeModules=true returns every supported field of every module. Supports non-atomic items batch.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path", "includeModules", "items" },
             RequiresInput = new[] { "gameObject" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleGetInfo(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("false (default): summary; true: the full readback of every module.")]
-            bool includeModules = false,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_get_info") ?? ParticleSkills.GetInfoCore(new Locator(name, instanceId, path, entityId), includeModules);
-#else
-            return ParticleSkills.MissingModuleError("particle_get_info");
-#endif
-        }
-
-        [UnitySkill("particle_get_info_batch", "particle_get_info for several systems in one call. items: JSON array of {name|entityId|instanceId|path, includeModules?}.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Query,
-            Tags = new[] { "particle", "particles", "info", "batch", "inspect" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleGetInfoBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, includeModules?}; at most 100 items, unknown keys rejected.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_get_info_batch") ?? ParticleSkills.GetInfoBatchCore(items);
-#else
-            return ParticleSkills.MissingModuleError("particle_get_info_batch");
-#endif
-        }
-
-        [UnitySkill("particle_get_module", "Read every supported field of one module of a ParticleSystem (name/entityId/instanceId/path) in the same shape configJson accepts: module = a module id from particle_get_capabilities (e.g. main, shape, noise, system, renderer); a module that is not configurable yet reports only its enabled flag. Lists such as bursts point to their own skills.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Query,
-            Tags = new[] { "particle", "particles", "module", "read", "inspect", "main", "emission", "shape", "noise", "velocity", "force", "rotation", "customdata" },
-            Outputs = new[] { "module", "fields" },
-            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "playback", "system", "main", "modules", "renderer", "burstCount" })]
+        [SkillAction("get_module",
+            "Read every supported field of one module of a ParticleSystem (name/entityId/instanceId/path) in the same shape configJson accepts: module = a module id from capabilities (e.g. main, shape, noise, system, renderer). Lists such as bursts point to their own actions.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path", "module" },
             RequiredParams = new[] { "module" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleGetModule(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("Module id, e.g. main, emission, shape, noise, renderer (see particle_get_capabilities).")]
-            string module = null,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_get_module") ?? ParticleSkills.GetModuleCore(new Locator(name, instanceId, path, entityId), module);
-#else
-            return ParticleSkills.MissingModuleError("particle_get_module");
-#endif
-        }
-
-        [UnitySkill("particle_get_renderer", "Read the ParticleSystemRenderer of a ParticleSystem (name/entityId/instanceId/path): enabled, renderMode, material and mesh references, sorting, alignment and display fields, in the shape particle_set_renderer accepts.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Query,
-            Tags = new[] { "particle", "particles", "renderer", "material", "sorting", "read" },
-            Outputs = new[] { "renderer" },
             RequiresInput = new[] { "gameObject" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleGetRenderer(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null, string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_get_renderer") ?? ParticleSkills.GetRendererCore(new Locator(name, instanceId, path, entityId));
-#else
-            return ParticleSkills.MissingModuleError("particle_get_renderer");
-#endif
-        }
-
-        [UnitySkill("particle_get_bursts", "Read the complete burst list of a ParticleSystem (name/entityId/instanceId/path): time, count (MinMaxCurve), cycleCount, repeatInterval and probability of each burst, with the system's duration and loop.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Query,
-            Tags = new[] { "particle", "particles", "burst", "bursts", "emission", "read" },
-            Outputs = new[] { "count", "bursts", "duration" },
+            Outputs = new[] { "module", "fields" })]
+        [SkillAction("get_renderer",
+            "Read the ParticleSystemRenderer of a ParticleSystem (name/entityId/instanceId/path): enabled, renderMode, material and mesh references, sorting, alignment and display fields, in the shape set_renderer accepts.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path" },
             RequiresInput = new[] { "gameObject" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleGetBursts(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null, string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_get_bursts") ?? ParticleSkills.GetBurstsCore(new Locator(name, instanceId, path, entityId));
-#else
-            return ParticleSkills.MissingModuleError("particle_get_bursts");
-#endif
-        }
-
-        // ===================== Creation =====================
-
-        [UnitySkill("particle_create", "Create a GameObject with a built-in ParticleSystem and its ParticleSystemRenderer (not VFX Graph), optionally configured by configJson in one Undo step. The system is stopped with playOnAwake=false (unless configJson sets it) and gets the render pipeline's default particle material. x/y/z and rotX/rotY/rotZ (degrees; rotX defaults to -90 so the default cone emits upwards, as Unity's menu does) are local to the parent unless space='world'.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Create,
-            Tags = new[] { "particle", "particles", "create", "effect", "fx", "shuriken", "smoke", "fire", "rain", "snow", "sparks" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "parentPath", "position", "localPosition", "rotation", "particleSystem", "renderer", "material", "defaultsApplied", "applied", "state", "playback", "warnings" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleCreate(
-            [SkillParam("Name of the new GameObject.")]
-            string name = DefaultSystemName,
-            [SkillParam("x/y/z: position, local to the parent unless space='world'.")]
-            float x = 0, float y = 0, float z = 0,
-            string parentName = null, int parentInstanceId = 0,
-            [SkillParam("Parent: parentEntityId > parentInstanceId > parentPath > parentName; omit all for a scene-root object. The parent must already exist.")]
-            string parentPath = null, string parentEntityId = null,
-            [SkillParam("rotX/rotY/rotZ: Euler angles in degrees; the default -90/0/0 points the default cone up.")]
-            float rotX = DefaultRotX, float rotY = 0, float rotZ = 0,
-            [SkillParam("'local' (default) or 'world' for x/y/z and rotX/rotY/rotZ.")]
-            string space = "local",
-            [SkillParam("Optional initial configuration, same shape as particle_configure's configJson (may be omitted).")]
-            string configJson = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_create") ?? ParticleSkills.CreateCore(name, x, y, z, new Locator(parentName, parentInstanceId, parentPath, parentEntityId), rotX, rotY, rotZ, space, configJson);
-#else
-            return ParticleSkills.MissingModuleError("particle_create");
-#endif
-        }
-
-        [UnitySkill("particle_create_batch", "Create several ParticleSystem objects in one all-or-nothing call: every item is validated first and nothing is created if any item is invalid. items: JSON array of particle_create parameters {name, x, y, z, rotX, rotY, rotZ, space, parentName|parentEntityId|parentInstanceId|parentPath, configJson}.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Create,
-            Tags = new[] { "particle", "particles", "create", "batch", "effect" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleCreateBatch(
-            [SkillParam("JSON array of {name?, x?, y?, z?, rotX?, rotY?, rotZ?, space?, parentName|parentEntityId|parentInstanceId|parentPath?, configJson?}; at most 100 items, unknown keys rejected; parents must already exist.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_create_batch") ?? ParticleSkills.CreateBatchCore(items);
-#else
-            return ParticleSkills.MissingModuleError("particle_create_batch");
-#endif
-        }
-
-        [UnitySkill("particle_add_system", "Add a ParticleSystem (Unity adds its ParticleSystemRenderer) to an existing object (name/entityId/instanceId/path) that has none, optionally configured by configJson; an object that already has a system is refused, never reset. Like particle_create, playOnAwake becomes false and the default particle material is assigned.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "add", "component", "effect", "shuriken" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "particleSystem", "renderer", "applied", "state", "warnings" },
+            Outputs = new[] { "renderer" })]
+        [SkillAction("get_bursts",
+            "Read the complete burst list of a ParticleSystem (name/entityId/instanceId/path): time, count (MinMaxCurve), cycleCount, repeatInterval and probability of each burst, with the system's duration and loop.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path" },
             RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleAddSystem(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("Optional initial configuration, same shape as particle_configure's configJson.")]
-            string configJson = null,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_add_system") ?? ParticleSkills.AddSystemCore(new Locator(name, instanceId, path, entityId), configJson);
-#else
-            return ParticleSkills.MissingModuleError("particle_add_system");
-#endif
-        }
-
-        [UnitySkill("particle_add_system_batch", "particle_add_system for several objects in one all-or-nothing call. items: JSON array of {name|entityId|instanceId|path, configJson?}.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "add", "component", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleAddSystemBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, configJson?}; at most 100 items, one item per object.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_add_system_batch") ?? ParticleSkills.AddSystemBatchCore(items);
-#else
-            return ParticleSkills.MissingModuleError("particle_add_system_batch");
-#endif
-        }
-
-        // ===================== Configuration =====================
-
-        [UnitySkill("particle_configure", "Configure a built-in ParticleSystem (name/entityId/instanceId/path; Shuriken, not VFX Graph) with a partial configJson patch over system and modules (module ids and fields: particle_get_capabilities), applied atomically: omitted fields keep their value, false and 0 are applied, curves and gradients replace the property, any invalid field rejects the whole call. Needs Edit Mode and a stopped system; returns applied paths and the state read back from Unity. Writing values never enables a module: values of a disabled module are stored with a warning until \"enabled\": true.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "configure", "modules", "main", "emission", "shape", "noise", "velocity", "force", "rotation", "drag", "orbital", "inherit", "customdata", "curve", "gradient", "shuriken" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "applied", "state", "warnings" },
+            Outputs = new[] { "count", "bursts", "duration" })]
+        [SkillAction("get_sub_emitters",
+            "Read the sub-emitter list of a ParticleSystem (name/entityId/instanceId/path): each entry's system (name/entityId/path, or missing:true for a broken reference), type (Birth/Collision/Death/Trigger/Manual), inherited properties, emitProbability, and whether the Sub Emitters module is enabled.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path" },
             RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "enabled", "count", "subEmitters", "warnings" })]
+        [SkillAction("analyze",
+            "Read-only static diagnosis of built-in ParticleSystems: one system (name/entityId/instanceId/path), every system under a root (rootName/rootEntityId/rootInstanceId/rootPath), or every system in the open scenes. Reports missing or pipeline-mismatched materials/shaders, disabled renderer or emission, invisible colors, high caps, collision/light/trail cost and missing references. thresholdsJson overrides limits.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path", "rootName", "rootInstanceId", "rootPath", "rootEntityId", "includeInactive", "limit", "thresholdsJson" },
+            Outputs = new[] { "scope", "systemsAnalyzed", "totalMaxParticles", "findingCount", "counts", "findings", "truncated", "thresholds" })]
+        [SkillAction("create",
+            "Create a GameObject with a built-in ParticleSystem and ParticleSystemRenderer (not VFX Graph), optionally configured by configJson in one Undo step. Stopped with playOnAwake=false (unless configJson sets it) and the render pipeline's default particle material; rotX defaults to -90 so the default cone emits upwards. Supports atomic items batch.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "name", "x", "y", "z", "parentName", "parentInstanceId", "parentPath", "parentEntityId", "rotX", "rotY", "rotZ", "space", "configJson", "items" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "parentPath", "position", "localPosition", "rotation", "particleSystem", "renderer", "material", "defaultsApplied", "applied", "state", "playback", "warnings" })]
+        [SkillAction("add_system",
+            "Add a ParticleSystem (Unity adds its ParticleSystemRenderer) to an existing object (name/entityId/instanceId/path) that has none, optionally configured by configJson; refuses an object that already has one. Supports atomic items batch.",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "name", "entityId", "instanceId", "path", "configJson", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "particleSystem", "renderer", "applied", "state", "warnings" })]
+        [SkillAction("configure",
+            "Configure a built-in ParticleSystem (name/entityId/instanceId/path; Shuriken, not VFX Graph) with an atomic partial configJson patch over system and modules (see capabilities). Edit Mode and stopped system only; writing values never enables a module implicitly. Supports atomic items batch.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "name", "entityId", "instanceId", "path", "configJson", "items" },
             RequiredParams = new[] { "configJson" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleConfigure(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam(ConfigNote)] string configJson = null,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_configure") ?? ParticleSkills.ConfigureCore(new Locator(name, instanceId, path, entityId), configJson);
-#else
-            return ParticleSkills.MissingModuleError("particle_configure");
-#endif
-        }
-
-        [UnitySkill("particle_configure_batch", "particle_configure for several systems in one all-or-nothing call: every item is validated first, nothing is written if any item is invalid, and a failure while applying rolls every item back. items: JSON array of {name|entityId|instanceId|path, configJson}, one item per system.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "configure", "batch", "modules" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleConfigureBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, configJson}; at most 100 items, one item per system, unknown keys rejected.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_configure_batch") ?? ParticleSkills.ConfigureBatchCore(items);
-#else
-            return ParticleSkills.MissingModuleError("particle_configure_batch");
-#endif
-        }
-
-        [UnitySkill("particle_set_renderer", "Configure the ParticleSystemRenderer of a ParticleSystem (name/entityId/instanceId/path) with a partial configJson {\"schemaVersion\": 1, \"renderer\": {enabled, renderMode, material, mesh, sortMode, sortingFudge, sortingLayerName, sortingOrder, alignment, pivot, flip, ...}}. material/mesh are asset references (shared material, never an instance; the asset itself is not modified). Atomic, stopped system and Edit Mode only; returns the read-back state.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "renderer", "material", "sorting", "billboard", "mesh" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "applied", "state", "warnings" },
             RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "applied", "state", "warnings" })]
+        [SkillAction("set_renderer",
+            "Configure the ParticleSystemRenderer of a ParticleSystem (name/entityId/instanceId/path) with an atomic partial configJson {\"schemaVersion\": 1, \"renderer\": {...}}. References shared materials/meshes; Edit Mode and stopped system only. Supports atomic items batch.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "name", "entityId", "instanceId", "path", "configJson", "items" },
             RequiredParams = new[] { "configJson" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleSetRenderer(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("configJson: {\"schemaVersion\": 1, \"renderer\": {field: value}}; fields and ranges: particle_get_capabilities with module=renderer.")]
-            string configJson = null,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_set_renderer") ?? ParticleSkills.SetRendererCore(new Locator(name, instanceId, path, entityId), configJson);
-#else
-            return ParticleSkills.MissingModuleError("particle_set_renderer");
-#endif
-        }
-
-        [UnitySkill("particle_set_renderer_batch", "particle_set_renderer for several systems in one all-or-nothing call. items: JSON array of {name|entityId|instanceId|path, configJson}, one item per system.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "renderer", "material", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleSetRendererBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, configJson}; at most 100 items, one item per system.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_set_renderer_batch") ?? ParticleSkills.SetRendererBatchCore(items);
-#else
-            return ParticleSkills.MissingModuleError("particle_set_renderer_batch");
-#endif
-        }
-
-        [UnitySkill("particle_set_bursts", "Replace the whole burst list of a ParticleSystem (name/entityId/instanceId/path). burstsJson: JSON array of at most 8 {time (s), count (MinMaxCurve or number), cycleCount? (1; 0 repeats forever), repeatInterval? (0.01 s), probability? (1)}; [] clears the list. Atomic, stopped system and Edit Mode only; returns the list read back from Unity.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "burst", "bursts", "emission", "explosion" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "count", "bursts", "warnings" },
             RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "applied", "state", "warnings" })]
+        [SkillAction("set_bursts",
+            "Replace the whole burst list of a ParticleSystem (name/entityId/instanceId/path). burstsJson: JSON array of at most 8 {time, count, cycleCount?, repeatInterval?, probability?}; [] clears the list. Atomic, Edit Mode and stopped system only. Supports atomic items batch.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "name", "entityId", "instanceId", "path", "burstsJson", "items" },
             RequiredParams = new[] { "burstsJson" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleSetBursts(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("The complete burst list as a JSON array (not a patch); [] clears it. Omitting it is an error.")]
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "count", "bursts", "warnings" })]
+        [SkillAction("set_sub_emitters",
+            "Replace the whole sub-emitter list of a ParticleSystem (name/entityId/instanceId/path). subEmittersJson: JSON array of at most 16 {system, type, properties?, emitProbability?}; [] clears it. Self references and cycles are refused (checked across the whole batch). Atomic, Edit Mode and stopped system only. Supports atomic items batch.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "name", "entityId", "instanceId", "path", "subEmittersJson", "items" },
+            RequiredParams = new[] { "subEmittersJson" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "enabled", "count", "subEmitters", "warnings" })]
+        public static object Particle(
+            [SkillParam("Action: capabilities, find, get_info, get_module, get_renderer, get_bursts, get_sub_emitters, analyze, create, add_system, configure, set_renderer, set_bursts, or set_sub_emitters.")]
+            string action,
+            [SkillParam("Target ParticleSystem GameObject name, or name of the new GameObject on create (defaults to 'Particle System').")]
+            string name = null,
+            int instanceId = 0,
+            [SkillParam(LocatorNote)]
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            [SkillParam("Module id as listed by capabilities (e.g. system, main, emission, shape, noise, renderer). Optional on capabilities; required on get_module.")]
+            string module = null,
+            [SkillParam("For get_info: false (default) returns summary; true returns the full readback of every module.")]
+            bool includeModules = false,
+            string rootName = null,
+            int rootInstanceId = 0,
+            [SkillParam("Only search/analyze under this hierarchy path (root itself included); omit all root* parameters for all open scenes.")]
+            string rootPath = null,
+            string rootEntityId = null,
+            [SkillParam("For find/analyze: include systems on inactive objects.")]
+            bool includeInactive = true,
+            [SkillParam("For find/analyze: page size / max findings returned, 1-500.")]
+            int limit = 100,
+            [SkillParam("For find: systems to skip before the page, in Hierarchy order.")]
+            int offset = 0,
+            [SkillParam("For create: x/y/z position, local to the parent unless space='world'.")]
+            float x = 0,
+            float y = 0,
+            float z = 0,
+            string parentName = null,
+            int parentInstanceId = 0,
+            [SkillParam("For create: parentEntityId > parentInstanceId > parentPath > parentName; omit all for a scene-root object. The parent must already exist.")]
+            string parentPath = null,
+            string parentEntityId = null,
+            [SkillParam("For create: rotX/rotY/rotZ Euler angles in degrees; default -90/0/0 points the default cone up.")]
+            float rotX = DefaultRotX,
+            float rotY = 0,
+            float rotZ = 0,
+            [SkillParam("For create: 'local' (default) or 'world' for x/y/z and rotX/rotY/rotZ.")]
+            string space = "local",
+            [SkillParam(ConfigNote)]
+            string configJson = null,
+            [SkillParam("For set_bursts: the complete burst list as a JSON array (not a patch); [] clears it.")]
             string burstsJson = null,
-            string entityId = null)
+            [SkillParam("For set_sub_emitters: the complete sub-emitter list as a JSON array (not a patch); [] clears it.")]
+            string subEmittersJson = null,
+            [SkillParam("For analyze: optional JSON object overriding thresholds (maxParticlesPerSystem, totalMaxParticles, maxSystems, maxLights, minStartSize, maxStartSize, minStartLifetime, maxStartLifetime, maxEmissionRate).")]
+            string thresholdsJson = null,
+            [SkillParam(BatchItemsNote)]
+            string items = null)
         {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            var act = action.Trim().ToLowerInvariant();
+            if (act == "capabilities")
+            {
 #if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_set_bursts") ?? ParticleSkills.SetBurstsCore(new Locator(name, instanceId, path, entityId), burstsJson);
+                return SimulateMissingModuleForTests ? (object)ParticleSkills.UnavailableCapabilities() : ParticleSkills.CapabilitiesCore(module);
 #else
-            return ParticleSkills.MissingModuleError("particle_set_bursts");
+                return ParticleSkills.UnavailableCapabilities();
+#endif
+            }
+
+            if (Array.IndexOf(ValidParticleActions, act) < 0)
+                return SkillParamUtil.InvalidValueError(action, "action", ValidParticleActions);
+
+            var opKey = "particle:" + act;
+#if COM_UNITY_MODULES_PARTICLESYSTEM
+            if (ParticleSkills.Gate(opKey) is object gateErr)
+                return gateErr;
+
+            bool hasItems = !string.IsNullOrEmpty(items);
+            switch (act)
+            {
+                case "find":
+                    return ParticleSkills.FindAllCore(new Locator(rootName, rootInstanceId, rootPath, rootEntityId), includeInactive, limit, offset);
+
+                case "get_info":
+                    return hasItems
+                        ? ParticleSkills.GetInfoBatchCore(items)
+                        : ParticleSkills.GetInfoCore(new Locator(name, instanceId, path, entityId), includeModules);
+
+                case "get_module":
+                    return ParticleSkills.GetModuleCore(new Locator(name, instanceId, path, entityId), module);
+
+                case "get_renderer":
+                    return ParticleSkills.GetRendererCore(new Locator(name, instanceId, path, entityId));
+
+                case "get_bursts":
+                    return ParticleSkills.GetBurstsCore(new Locator(name, instanceId, path, entityId));
+
+                case "get_sub_emitters":
+                    return ParticleSkills.GetSubEmittersCore(new Locator(name, instanceId, path, entityId));
+
+                case "analyze":
+                    return ParticleSkills.AnalyzeCore(
+                        new Locator(name, instanceId, path, entityId),
+                        new Locator(rootName, rootInstanceId, rootPath, rootEntityId),
+                        includeInactive, limit, thresholdsJson);
+
+                case "create":
+                    return hasItems
+                        ? ParticleSkills.CreateBatchCore(items)
+                        : ParticleSkills.CreateCore(name ?? DefaultSystemName, x, y, z,
+                            new Locator(parentName, parentInstanceId, parentPath, parentEntityId),
+                            rotX, rotY, rotZ, space, configJson);
+
+                case "add_system":
+                    return hasItems
+                        ? ParticleSkills.AddSystemBatchCore(items)
+                        : ParticleSkills.AddSystemCore(new Locator(name, instanceId, path, entityId), configJson);
+
+                case "configure":
+                    return hasItems
+                        ? ParticleSkills.ConfigureBatchCore(items)
+                        : ParticleSkills.ConfigureCore(new Locator(name, instanceId, path, entityId), configJson);
+
+                case "set_renderer":
+                    return hasItems
+                        ? ParticleSkills.SetRendererBatchCore(items)
+                        : ParticleSkills.SetRendererCore(new Locator(name, instanceId, path, entityId), configJson);
+
+                case "set_bursts":
+                    return hasItems
+                        ? ParticleSkills.SetBurstsBatchCore(items)
+                        : ParticleSkills.SetBurstsCore(new Locator(name, instanceId, path, entityId), burstsJson);
+
+                case "set_sub_emitters":
+                    return hasItems
+                        ? ParticleSkills.SetSubEmittersBatchCore(items)
+                        : ParticleSkills.SetSubEmittersCore(new Locator(name, instanceId, path, entityId), subEmittersJson);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidParticleActions);
+            }
+#else
+            return ParticleSkills.MissingModuleError(opKey);
 #endif
         }
 
-        [UnitySkill("particle_set_bursts_batch", "particle_set_bursts for several systems in one all-or-nothing call. items: JSON array of {name|entityId|instanceId|path, burstsJson}, one item per system.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "burst", "bursts", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleSetBurstsBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, burstsJson}; at most 100 items, one item per system.")]
-            string items)
+        // ===================== Unified runtime playback skill: particle_control =====================
+        // Runtime control: playback state and live particles are not serialized, so nothing here reaches the Undo stack or
+        // the workflow. TracksWorkflow=false is the deliberate boundary of a transient Execute (not a missing snapshot);
+        // batches validate every item first and then run without a rollback; transactional /skills/batch refuses this
+        // skill (ParticleSkills.IsPlaybackSkill). SkipAutoPresnapshot: a manual workflow task would otherwise store the
+        // whole system (~90 KB) per call with nothing to restore. Nothing enters Play Mode.
+
+        [UnitySkill("particle_control",
+            "Control built-in ParticleSystem playback via action (play, pause, stop, emit, simulate) on one system (name/entityId/instanceId/path) or a non-atomic items batch. " + PlaybackNote + " Refused in transactional /skills/batch.",
+            Category = SkillCategory.Particle,
+            Operation = SkillOperation.Execute,
+            Tags = new[]
+            {
+                "particle", "particles", "play", "pause", "stop", "clear", "emit", "spawn", "burst",
+                "simulate", "preview", "fast-forward", "warmup", "playback", "runtime", "batch", "shuriken"
+            },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "systems", "undoable", "warnings" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path" },
+            MutatesScene = true,
+            SkipAutoPresnapshot = true,
+            RiskLevel = "low")]
+        [SkillAction("play",
+            "Play a built-in ParticleSystem (name/entityId/instanceId/path), with its child systems when withChildren=true, and return the playback state read back from Unity. " + PlaybackNote + " In Edit Mode Unity advances a playing system only while the Scene view previews it, so use simulate to move it by an exact time. Supports non-atomic items batch.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, SkipAutoPresnapshot = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "withChildren", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "withChildren", "playback", "systems", "undoable", "warnings" })]
+        [SkillAction("pause",
+            "Pause a ParticleSystem (name/entityId/instanceId/path), with its child systems when withChildren=true, at its current time keeping its particles, and return the state read back; play resumes it. " + PlaybackNote + " Supports non-atomic items batch.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, SkipAutoPresnapshot = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "withChildren", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "withChildren", "playback", "systems", "undoable", "warnings" })]
+        [SkillAction("stop",
+            "Stop a ParticleSystem (name/entityId/instanceId/path), with its child systems when withChildren=true, and return the state read back. stopBehavior StopEmittingAndClear (default) removes every particle and leaves the system stopped (required before particle writes); StopEmitting lets live particles finish. " + PlaybackNote + " Supports non-atomic items batch.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, SkipAutoPresnapshot = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "withChildren", "stopBehavior", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "withChildren", "stopBehavior", "playback", "systems", "undoable", "warnings" })]
+        [SkillAction("emit",
+            "Emit count particles (1-10000) from a ParticleSystem (name/entityId/instanceId/path) at once with its current settings, returning requested, emitted and particleCount. Not idempotent: check particleCount with particle (action='get_info') before retrying after a timeout. " + PlaybackNote + " Supports non-atomic items batch.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, SkipAutoPresnapshot = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "count", "items" },
+            RequiredParams = new[] { "count" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "requested", "emitted", "particleCount", "playback", "systems", "undoable", "warnings" })]
+        [SkillAction("simulate",
+            "Fast-forward a ParticleSystem (name/entityId/instanceId/path) by seconds in whole Time.fixedDeltaTime steps (fixedTimeStep=false: variable steps), from start (restart=true) or current state, with children when withChildren=true; leaves it paused. Set runAsync=true above the inline work limit (returns accepted + jobId to poll GET /jobs/{id}). Budgets: 300 steps, 10 systems, 100000 summed maxParticles. " + PlaybackNote + " Supports non-atomic items batch.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, SkipAutoPresnapshot = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "seconds", "restart", "withChildren", "fixedTimeStep", "runAsync", "items" },
+            RequiredParams = new[] { "seconds" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "status", "name", "entityId", "instanceId", "path", "steps", "systems", "undoable", "warnings" })]
+        public static object ParticleControl(
+            [SkillParam("Action: play, pause, stop, emit, or simulate.")]
+            string action,
+            string name = null,
+            int instanceId = 0,
+            [SkillParam(LocatorNote)]
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            [SkillParam("Also affect every child ParticleSystem (Unity's withChildren); a dryRun lists the systems it reaches.")]
+            bool withChildren = false,
+            [SkillParam("For stop: StopEmittingAndClear (default) removes every particle and stops immediately; StopEmitting stops emission and lets live particles finish.")]
+            string stopBehavior = DefaultStopBehaviorName,
+            [SkillParam("For emit: particles to emit now, 1-10000 (per-particle EmitParams are not offered).")]
+            int count = 0,
+            [SkillParam("For simulate: simulated time in seconds (> 0), rounded to whole steps; at most 300 steps per simulation.")]
+            float seconds = 0f,
+            [SkillParam("For simulate: true (default) starts from time 0; false continues from current state.")]
+            bool restart = true,
+            [SkillParam("For simulate: true (default) steps of Time.fixedDeltaTime; false uses variable steps.")]
+            bool fixedTimeStep = true,
+            [SkillParam("For simulate: false (default) runs inline (refused above inline work limit); true runs as a sliced main-thread job returning jobId.")]
+            bool runAsync = false,
+            [SkillParam(PlaybackBatchItemsNote)]
+            string items = null)
         {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            var act = action.Trim().ToLowerInvariant();
+            if (Array.IndexOf(ValidControlActions, act) < 0)
+                return SkillParamUtil.InvalidValueError(action, "action", ValidControlActions);
+
+            var opKey = "particle_control:" + act;
 #if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_set_bursts_batch") ?? ParticleSkills.SetBurstsBatchCore(items);
+            if (ParticleSkills.Gate(opKey) is object gateErr)
+                return gateErr;
+
+            bool hasItems = !string.IsNullOrEmpty(items);
+            switch (act)
+            {
+                case "play":
+                    return hasItems
+                        ? ParticleSkills.PlaybackBatchCore<BatchParticlePlaybackItem>(items, opKey, PlaybackOp.Play)
+                        : ParticleSkills.PlaybackCore(opKey, new Locator(name, instanceId, path, entityId),
+                            new PlaybackRequest { Op = PlaybackOp.Play, WithChildren = withChildren });
+
+                case "pause":
+                    return hasItems
+                        ? ParticleSkills.PlaybackBatchCore<BatchParticlePlaybackItem>(items, opKey, PlaybackOp.Pause)
+                        : ParticleSkills.PlaybackCore(opKey, new Locator(name, instanceId, path, entityId),
+                            new PlaybackRequest { Op = PlaybackOp.Pause, WithChildren = withChildren });
+
+                case "stop":
+                    return hasItems
+                        ? ParticleSkills.PlaybackBatchCore<BatchParticleStopItem>(items, opKey, PlaybackOp.Stop)
+                        : ParticleSkills.PlaybackCore(opKey, new Locator(name, instanceId, path, entityId),
+                            new PlaybackRequest { Op = PlaybackOp.Stop, WithChildren = withChildren, StopBehavior = stopBehavior });
+
+                case "emit":
+                    return hasItems
+                        ? ParticleSkills.PlaybackBatchCore<BatchParticleEmitItem>(items, opKey, PlaybackOp.Emit)
+                        : ParticleSkills.PlaybackCore(opKey, new Locator(name, instanceId, path, entityId),
+                            new PlaybackRequest { Op = PlaybackOp.Emit, Count = count });
+
+                case "simulate":
+                    return hasItems
+                        ? ParticleSkills.SimulateBatchCore(items, runAsync)
+                        : ParticleSkills.SimulateCore(new Locator(name, instanceId, path, entityId),
+                            new PlaybackRequest { Op = PlaybackOp.Simulate, Seconds = seconds, Restart = restart, WithChildren = withChildren, FixedTimeStep = fixedTimeStep, RunAsync = runAsync });
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidControlActions);
+            }
 #else
-            return ParticleSkills.MissingModuleError("particle_set_bursts_batch");
+            return ParticleSkills.MissingModuleError(opKey);
 #endif
         }
 
@@ -398,88 +480,6 @@ namespace UnitySkills
             [JsonIgnore] internal Locator Locator => new Locator(name, instanceId, path, entityId);
         }
 
-        // ===================== P1: sub emitters and static analysis =====================
-
-        [UnitySkill("particle_get_sub_emitters", "Read the sub-emitter list of a ParticleSystem (name/entityId/instanceId/path): each entry's system (name/entityId/path, or missing:true for a broken reference), type (Birth/Collision/Death/Trigger/Manual), inherited properties and emitProbability, and whether the Sub Emitters module is enabled.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Query,
-            Tags = new[] { "particle", "particles", "subemitter", "sub-emitter", "subemitters", "read", "firework" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "enabled", "count", "subEmitters", "warnings" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleGetSubEmitters(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null, string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_get_sub_emitters") ?? ParticleSkills.GetSubEmittersCore(new Locator(name, instanceId, path, entityId));
-#else
-            return ParticleSkills.MissingModuleError("particle_get_sub_emitters");
-#endif
-        }
-
-        [UnitySkill("particle_set_sub_emitters", "Replace the whole sub-emitter list of a ParticleSystem (name/entityId/instanceId/path). subEmittersJson: JSON array of at most 16 {system (entityId/name/path of an existing ParticleSystem in the same scene), type (Birth|Collision|Death|Trigger|Manual), properties? (InheritColor/InheritSize/InheritRotation/InheritLifetime/InheritDuration; [] inherits nothing), emitProbability? (0-1, default 1)}; [] clears it. Self references and cycles are refused; nothing is created, reparented or enabled. Atomic, stopped system and Edit Mode only; returns the list read back from Unity.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "subemitter", "sub-emitter", "subemitters", "firework", "explosion", "chain" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "enabled", "count", "subEmitters", "warnings" },
-            RequiresInput = new[] { "gameObject" },
-            RequiredParams = new[] { "subEmittersJson" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleSetSubEmitters(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("The complete sub-emitter list as a JSON array (not a patch); [] clears it. Omitting it is an error.")]
-            string subEmittersJson = null,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_set_sub_emitters") ?? ParticleSkills.SetSubEmittersCore(new Locator(name, instanceId, path, entityId), subEmittersJson);
-#else
-            return ParticleSkills.MissingModuleError("particle_set_sub_emitters");
-#endif
-        }
-
-        [UnitySkill("particle_set_sub_emitters_batch", "particle_set_sub_emitters for several systems in one all-or-nothing call; cycles are checked across the whole batch, so a rocket -> explosion -> sparks chain can be set in one call. items: JSON array of {name|entityId|instanceId|path, subEmittersJson}, one item per system.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Modify,
-            Tags = new[] { "particle", "particles", "subemitter", "subemitters", "batch" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium")]
-        public static object ParticleSetSubEmittersBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, subEmittersJson}; at most 100 items, one item per system.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_set_sub_emitters_batch") ?? ParticleSkills.SetSubEmittersBatchCore(items);
-#else
-            return ParticleSkills.MissingModuleError("particle_set_sub_emitters_batch");
-#endif
-        }
-
-        [UnitySkill("particle_analyze", "Read-only static diagnosis of built-in ParticleSystems: one system (name/entityId/instanceId/path), every system under a root (rootName/rootEntityId/rootInstanceId/rootPath), or every system in the open scenes. Reports missing or pipeline-mismatched materials and shaders, disabled renderer or emission, systems that never emit, invisible colours, odd start size or lifetime, high particle caps, collision/light/trail cost, missing references and side-effect stop actions; each finding has code, severity, evidence and a suggested skill. thresholdsJson overrides the limits. No frame times or GPU cost; nothing is changed.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Analyze,
-            Tags = new[] { "particle", "particles", "analyze", "diagnose", "lint", "check", "performance", "invisible", "pink" },
-            Outputs = new[] { "scope", "systemsAnalyzed", "totalMaxParticles", "findingCount", "counts", "findings", "truncated", "thresholds" },
-            ReadOnly = true, Mode = SkillMode.SemiAuto)]
-        public static object ParticleAnalyze(string name = null, int instanceId = 0,
-            [SkillParam("One system to analyze: entityId (preferred), name, path or instanceId. Omit it and every root* parameter to analyze the open scenes.")]
-            string path = null,
-            string rootName = null, int rootInstanceId = 0,
-            [SkillParam("Analyze every system under this object (itself included); not combinable with a single system.")]
-            string rootPath = null,
-            [SkillParam("Include systems on inactive objects.")]
-            bool includeInactive = true,
-            [SkillParam("Most findings returned, 1-500, most severe first.")]
-            int limit = 100,
-            [SkillParam("Optional JSON object overriding thresholds: maxParticlesPerSystem, totalMaxParticles, maxSystems, maxLights (integers), minStartSize, maxStartSize, minStartLifetime, maxStartLifetime, maxEmissionRate (numbers > 0).")]
-            string thresholdsJson = null,
-            string entityId = null, string rootEntityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_analyze") ?? ParticleSkills.AnalyzeCore(new Locator(name, instanceId, path, entityId),
-                new Locator(rootName, rootInstanceId, rootPath, rootEntityId), includeInactive, limit, thresholdsJson);
-#else
-            return ParticleSkills.MissingModuleError("particle_analyze");
-#endif
-        }
-
         private sealed class BatchParticleSubEmittersItem
         {
             public string name { get; set; }
@@ -489,214 +489,6 @@ namespace UnitySkills
             public JToken subEmittersJson { get; set; }
 
             [JsonIgnore] internal Locator Locator => new Locator(name, instanceId, path, entityId);
-        }
-
-        // ===== P2: playback =====
-        // Runtime control: playback state and live particles are not serialized, so nothing here reaches the Undo stack or
-        // the workflow. TracksWorkflow=false is the deliberate boundary of a transient Execute (not a missing snapshot);
-        // batches validate every item first and then run without a rollback; transactional /skills/batch refuses these
-        // skills (ParticleSkills.IsPlaybackSkill). SkipAutoPresnapshot: a manual workflow task would otherwise store the
-        // whole system (about 90 KB) per call with nothing to restore. Nothing enters Play Mode.
-
-        private const string PlaybackNote = "Runtime state only: not saved, not undoable; never enters Play Mode.";
-
-        [UnitySkill("particle_play", "Play a built-in ParticleSystem (name/entityId/instanceId/path), with its child systems when withChildren=true, and return the playback state read back from Unity. " + PlaybackNote + " In Edit Mode Unity advances a playing system only while the Scene view previews it, so use particle_simulate to move it by an exact time. Refused when a reached system has a stopAction other than None, sends collision or trigger messages, or has a script implementing OnParticleUpdateJobScheduled.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "play", "playback", "preview", "runtime", "effect", "shuriken" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "withChildren", "playback", "systems", "undoable", "warnings" },
-            RequiresInput = new[] { "gameObject" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticlePlay(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("Also play every child ParticleSystem (Unity's withChildren); a dryRun lists the systems it reaches.")]
-            bool withChildren = false,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_play") ?? ParticleSkills.PlaybackCore("particle_play", new Locator(name, instanceId, path, entityId),
-                new PlaybackRequest { Op = PlaybackOp.Play, WithChildren = withChildren });
-#else
-            return ParticleSkills.MissingModuleError("particle_play");
-#endif
-        }
-
-        [UnitySkill("particle_play_batch", "particle_play for several systems: every item is validated first and nothing runs if any item is invalid; then the items run in order and each result reports what happened (not atomic: an item that ran stays played when a later one fails). items: JSON array of {name|entityId|instanceId|path, withChildren?}.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "play", "playback", "batch", "runtime" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticlePlayBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, withChildren?}; at most 100 items, unknown keys rejected, no two items reaching the same system.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_play_batch") ?? ParticleSkills.PlaybackBatchCore<BatchParticlePlaybackItem>(items, "particle_play_batch", PlaybackOp.Play);
-#else
-            return ParticleSkills.MissingModuleError("particle_play_batch");
-#endif
-        }
-
-        [UnitySkill("particle_pause", "Pause a ParticleSystem (name/entityId/instanceId/path), with its child systems when withChildren=true, at its current time keeping its particles, and return the state read back; particle_play resumes it. " + PlaybackNote,
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "pause", "playback", "preview", "runtime" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "withChildren", "playback", "systems", "undoable", "warnings" },
-            RequiresInput = new[] { "gameObject" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticlePause(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("Also pause every child ParticleSystem (Unity's withChildren).")]
-            bool withChildren = false,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_pause") ?? ParticleSkills.PlaybackCore("particle_pause", new Locator(name, instanceId, path, entityId),
-                new PlaybackRequest { Op = PlaybackOp.Pause, WithChildren = withChildren });
-#else
-            return ParticleSkills.MissingModuleError("particle_pause");
-#endif
-        }
-
-        [UnitySkill("particle_pause_batch", "particle_pause for several systems: every item is validated first and nothing runs if any item is invalid; then the items run in order, each result reporting what happened (not atomic). items: JSON array of {name|entityId|instanceId|path, withChildren?}.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "pause", "playback", "batch", "runtime" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticlePauseBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, withChildren?}; at most 100 items, no two items reaching the same system.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_pause_batch") ?? ParticleSkills.PlaybackBatchCore<BatchParticlePlaybackItem>(items, "particle_pause_batch", PlaybackOp.Pause);
-#else
-            return ParticleSkills.MissingModuleError("particle_pause_batch");
-#endif
-        }
-
-        [UnitySkill("particle_stop", "Stop a ParticleSystem (name/entityId/instanceId/path), with its child systems when withChildren=true, and return the state read back. stopBehavior StopEmittingAndClear (default) removes every particle and leaves the system stopped, which the configuration skills need; StopEmitting only stops emission and lets live particles finish. " + PlaybackNote + " Refused when a stopped system has a stopAction other than None.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "stop", "clear", "playback", "runtime" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "withChildren", "stopBehavior", "playback", "systems", "undoable", "warnings" },
-            RequiresInput = new[] { "gameObject" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticleStop(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("Also stop every child ParticleSystem (Unity's withChildren).")]
-            bool withChildren = false,
-            [SkillParam("StopEmittingAndClear (default): remove every particle, the system is stopped at once. StopEmitting: stop emission, live particles finish their lifetime.")]
-            string stopBehavior = DefaultStopBehaviorName,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_stop") ?? ParticleSkills.PlaybackCore("particle_stop", new Locator(name, instanceId, path, entityId),
-                new PlaybackRequest { Op = PlaybackOp.Stop, WithChildren = withChildren, StopBehavior = stopBehavior });
-#else
-            return ParticleSkills.MissingModuleError("particle_stop");
-#endif
-        }
-
-        [UnitySkill("particle_stop_batch", "particle_stop for several systems: every item is validated first and nothing runs if any item is invalid; then the items run in order, each result reporting what happened (not atomic). items: JSON array of {name|entityId|instanceId|path, withChildren?, stopBehavior?}.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "stop", "clear", "batch", "runtime" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticleStopBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, withChildren?, stopBehavior?}; at most 100 items, no two items reaching the same system.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_stop_batch") ?? ParticleSkills.PlaybackBatchCore<BatchParticleStopItem>(items, "particle_stop_batch", PlaybackOp.Stop);
-#else
-            return ParticleSkills.MissingModuleError("particle_stop_batch");
-#endif
-        }
-
-        [UnitySkill("particle_simulate", "Fast-forward a ParticleSystem (name/entityId/instanceId/path) by seconds of simulated time, in whole steps of Time.fixedDeltaTime (fixedTimeStep=false: variable steps), from the start (restart=true) or from its current state (restart=false), with its child systems when withChildren=true; Unity leaves it paused. Inline it returns status completed with time, totalTime, particleCount and isPaused read back; runAsync=true returns status accepted with a jobId (poll GET /jobs/{id}, the same result arrives in resultData). Budgets: 300 steps and 10 systems per simulation, 100000 summed maxParticles per call; a run over the inline work limit needs runAsync=true. " + PlaybackNote,
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "simulate", "preview", "fast-forward", "warmup", "playback", "runtime" },
-            Outputs = new[] { "status", "name", "entityId", "instanceId", "path", "steps", "systems", "undoable", "warnings" },
-            RequiresInput = new[] { "gameObject" },
-            RequiredParams = new[] { "seconds" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticleSimulate(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("Simulated time in seconds (> 0), rounded to whole steps; at most 300 steps per simulation.")]
-            float seconds = 0f,
-            [SkillParam("true (default): start from time 0; false: continue from the current state (a paused system goes on where it is).")]
-            bool restart = true,
-            [SkillParam("Also simulate every child ParticleSystem (Unity's withChildren); a dryRun lists the systems it reaches.")]
-            bool withChildren = false,
-            [SkillParam("true (default): steps of Time.fixedDeltaTime, repeatable with a fixed random seed in the same Editor; false: variable steps.")]
-            bool fixedTimeStep = true,
-            [SkillParam("false (default): run inline (refused above the inline work limit); true: run as a sliced main-thread job and return a jobId at once.")]
-            bool runAsync = false,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_simulate") ?? ParticleSkills.SimulateCore(new Locator(name, instanceId, path, entityId),
-                new PlaybackRequest { Op = PlaybackOp.Simulate, Seconds = seconds, Restart = restart, WithChildren = withChildren, FixedTimeStep = fixedTimeStep, RunAsync = runAsync });
-#else
-            return ParticleSkills.MissingModuleError("particle_simulate");
-#endif
-        }
-
-        [UnitySkill("particle_simulate_batch", "particle_simulate for several systems: every item is validated first (budgets per item and for the whole call) and nothing runs if any item is invalid; then the items run in order without a rollback. Inline it returns the batch envelope with status completed; runAsync=true returns status accepted with a jobId whose resultData is that envelope. items: JSON array of {name|entityId|instanceId|path, seconds, restart?, withChildren?, fixedTimeStep?}.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "simulate", "preview", "batch", "runtime" },
-            Outputs = new[] { "status", "totalItems" },
-            RequiresInput = new[] { "items" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticleSimulateBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, seconds, restart?, withChildren?, fixedTimeStep?}; at most 100 items, no two items reaching the same system.")]
-            string items,
-            [SkillParam("false (default): run inline (refused above the inline work limit); true: run as a sliced main-thread job and return a jobId at once.")]
-            bool runAsync = false)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_simulate_batch") ?? ParticleSkills.SimulateBatchCore(items, runAsync);
-#else
-            return ParticleSkills.MissingModuleError("particle_simulate_batch");
-#endif
-        }
-
-        [UnitySkill("particle_emit", "Emit count particles (1-10000) from a ParticleSystem (name/entityId/instanceId/path) at once with its current settings, and return requested, emitted (Unity keeps at most maxParticles) and particleCount read back. Not idempotent: a retry after a timeout emits again, so read particleCount (particle_get_info) before retrying. " + PlaybackNote + " Refused when the system has a stopAction other than None, sends collision or trigger messages, or has a script implementing OnParticleUpdateJobScheduled.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "emit", "spawn", "burst", "runtime" },
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "action", "requested", "emitted", "particleCount", "playback", "systems", "undoable", "warnings" },
-            RequiresInput = new[] { "gameObject" },
-            RequiredParams = new[] { "count" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticleEmit(string name = null, int instanceId = 0,
-            [SkillParam(LocatorNote)] string path = null,
-            [SkillParam("Particles to emit now, 1-10000 (per-particle EmitParams are not offered).")]
-            int count = 0,
-            string entityId = null)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_emit") ?? ParticleSkills.PlaybackCore("particle_emit", new Locator(name, instanceId, path, entityId),
-                new PlaybackRequest { Op = PlaybackOp.Emit, Count = count });
-#else
-            return ParticleSkills.MissingModuleError("particle_emit");
-#endif
-        }
-
-        [UnitySkill("particle_emit_batch", "particle_emit for several systems: every item is validated first (at most 100000 particles per call) and nothing runs if any item is invalid; then the items run in order without a rollback. Not idempotent: never resend the whole batch after a timeout. items: JSON array of {name|entityId|instanceId|path, count}.",
-            Category = SkillCategory.Particle, Operation = SkillOperation.Execute,
-            Tags = new[] { "particle", "particles", "emit", "spawn", "batch", "runtime" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            MutatesScene = true, SkipAutoPresnapshot = true, RiskLevel = "low")]
-        public static object ParticleEmitBatch(
-            [SkillParam("JSON array of {name|entityId|instanceId|path, count}; at most 100 items, one item per system.")]
-            string items)
-        {
-#if COM_UNITY_MODULES_PARTICLESYSTEM
-            return ParticleSkills.Gate("particle_emit_batch") ?? ParticleSkills.PlaybackBatchCore<BatchParticleEmitItem>(items, "particle_emit_batch", PlaybackOp.Emit);
-#else
-            return ParticleSkills.MissingModuleError("particle_emit_batch");
-#endif
         }
 
         private sealed class BatchParticlePlaybackItem : IPlaybackItem

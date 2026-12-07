@@ -20,8 +20,9 @@ class Client:
         return {"success": True, "dryRunToken": "preview"}
 
     def call(self, skill, **kwargs):
-        self.calls.append(skill)
-        if skill == "editor_get_state":
+        route = (skill, kwargs.get("action"))
+        self.calls.append(route)
+        if route == ("editor", "get_state"):
             return {"success": True, "isPlaying": False}
         self.job += 1
         return {"success": True, "jobId": str(self.job)}
@@ -57,7 +58,7 @@ class RuntimeVerificationTests(unittest.TestCase):
             client = Client([evidence])
             result = runtime.run_verified_scenario(client, self.steps)
             self.assertEqual("failed", result["status"])
-            self.assertNotIn("editor_run_scenario", client.calls)
+            self.assertNotIn(("play_scenario", "run"), client.calls)
 
     def test_assertion_failure_repairs_and_rechecks_compilation(self):
         client = Client([compiled(), scenario(False), compiled(), scenario(True)])
@@ -66,7 +67,7 @@ class RuntimeVerificationTests(unittest.TestCase):
                                                lambda evidence, number, budget: repairs.append(number))
         self.assertEqual("passed", result["status"])
         self.assertEqual([1], repairs)
-        self.assertEqual(2, client.calls.count("debug_force_recompile"))
+        self.assertEqual(2, client.calls.count(("debug", "force_recompile")))
 
     def test_repair_limit(self):
         client = Client([compiled(), scenario(False)] * 4)
@@ -81,7 +82,7 @@ class RuntimeVerificationTests(unittest.TestCase):
         client = Client([proof, scenario(True)])
         result = runtime.run_verified_scenario(client, self.steps, compilation_job_id="fresh")
         self.assertEqual("passed", result["status"])
-        self.assertNotIn("debug_force_recompile", client.calls)
+        self.assertNotIn(("debug", "force_recompile"), client.calls)
 
     def test_pending_compile_is_waited_before_state_read(self):
         client = Client([dict(compiled(), snapshot={"kind": "compile", "startedAt": runtime.time.time()}), scenario(True)])
@@ -95,7 +96,7 @@ class RuntimeVerificationTests(unittest.TestCase):
         client.get_job = get_job
         original_call = client.call
         def call(skill, **kwargs):
-            if skill == "editor_get_state":
+            if (skill, kwargs.get("action")) == ("editor", "get_state"):
                 self.assertTrue(ready[0])
             return original_call(skill, **kwargs)
         client.call = call
@@ -113,19 +114,20 @@ class RuntimeVerificationTests(unittest.TestCase):
         playing = [True]
         original_call = client.call
         def call(skill, **kwargs):
-            if skill == "editor_get_state":
+            route = (skill, kwargs.get("action"))
+            if route == ("editor", "get_state"):
                 return {"success": True, "isPlaying": playing[0]}
-            if skill in ("editor_stop", "editor_play"):
-                client.calls.append(skill)
-                playing[0] = skill == "editor_play"
+            if route in (("editor", "stop"), ("editor", "play")):
+                client.calls.append(route)
+                playing[0] = route == ("editor", "play")
                 return {"success": True}
             return original_call(skill, **kwargs)
         client.call = call
         with patch.object(runtime.time, "sleep"):
             result = runtime.run_verified_scenario(client, self.steps, compilation_job_id="deferred")
         self.assertEqual("passed", result["status"])
-        self.assertEqual(1, client.calls.count("editor_stop"))
-        self.assertEqual(1, client.calls.count("editor_play"))
+        self.assertEqual(1, client.calls.count(("editor", "stop")))
+        self.assertEqual(1, client.calls.count(("editor", "play")))
         self.assertTrue(playing[0])
 
     def test_old_explicit_compile_job_is_rejected(self):
@@ -134,7 +136,7 @@ class RuntimeVerificationTests(unittest.TestCase):
         client = Client([proof])
         result = runtime.run_verified_scenario(client, self.steps, compilation_job_id="old")
         self.assertEqual("interrupted", result["status"])
-        self.assertNotIn("editor_run_scenario", client.calls)
+        self.assertNotIn(("play_scenario", "run"), client.calls)
 
     def test_no_compilation_is_unverified_and_not_a_repair_trigger(self):
         proof = compiled(compiled=False)
@@ -150,7 +152,7 @@ class RuntimeVerificationTests(unittest.TestCase):
         with patch.object(runtime.time, "monotonic", side_effect=[0, 1801]):
             result = runtime.run_verified_scenario(client, self.steps)
         self.assertEqual("interrupted", result["status"])
-        self.assertNotIn("debug_force_recompile", client.calls)
+        self.assertNotIn(("debug", "force_recompile"), client.calls)
 
     def test_permission_failure_is_not_repaired(self):
         client = Client([compiled(), {"success": False, "status": "failed",
@@ -165,7 +167,7 @@ class RuntimeVerificationTests(unittest.TestCase):
         client.dry_run_skill = lambda *args, **kwargs: {"status": "dryRun", "valid": False}
         result = runtime.run_verified_scenario(client, self.steps)
         self.assertEqual("interrupted", result["status"])
-        self.assertNotIn("debug_force_recompile", client.calls)
+        self.assertNotIn(("debug", "force_recompile"), client.calls)
 
     def test_timeout_does_not_replay_or_repair(self):
         client = Client([dict(status="running", timedOut=True, jobId="1")])
@@ -174,7 +176,7 @@ class RuntimeVerificationTests(unittest.TestCase):
         self.assertEqual("interrupted", result["status"])
         self.assertEqual("1", result["jobId"])
         self.assertEqual([], repairs)
-        self.assertEqual(1, client.calls.count("debug_force_recompile"))
+        self.assertEqual(1, client.calls.count(("debug", "force_recompile")))
 
 
 if __name__ == "__main__":

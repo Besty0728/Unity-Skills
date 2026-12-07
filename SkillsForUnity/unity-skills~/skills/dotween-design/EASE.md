@@ -6,7 +6,7 @@ type: reference
 
 # DOTween Easing
 
-Sub-doc of [dotween-design](./MODULE.md). Covers the `Ease` enum and every way to apply easing.
+Sub-doc of [dotween-design](MODULE.md). Covers the `Ease` enum and every way to apply easing.
 
 ## The `Ease` enum — full list
 
@@ -183,4 +183,4 @@ transform.DOPunchPosition(Vector3.up * 0.2f, duration: 0.3f, vibrato: 10, elasti
 - [ ] Default ease in `DOTweenSettings` matches project aesthetic (avoid Linear for UI).
 - [ ] `Ease.Unset` not explicitly passed — lets DOTween fall back to `defaultEaseType`.
 
-See [PITFALLS.md](./PITFALLS.md) for ease-related bugs.
+See [PITFALLS.md](PITFALLS.md) for ease-related bugs.

@@ -1,0 +1,123 @@
+name: Design Doc Freshness Check
+
+"on":
+  workflow_dispatch:
+    inputs:
+      create_issue:
+        description: "Create or update the drift tracking issue if version drift is detected"
+        type: boolean
+        default: true
+  schedule:
+    # Run monthly on the 1st at 02:00 UTC
+    - cron: "0 2 1 * *"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: design-doc-freshness
+  cancel-in-progress: false
+
+jobs:
+  check-freshness:
+    name: Audit *-design Doc Version Anchors
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests for freshness checker
+        run: |
+          python3 -B -m unittest discover -s .github/scripts/tests -p "test_check_design_doc_freshness.py" -v
+
+      - name: Check upstream versions against *-design anchors
+        id: freshness
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B .github/scripts/check_design_doc_freshness.py . \
+            --json-out "${RUNNER_TEMP}/design-doc-freshness.json" \
+            --markdown-out "${RUNNER_TEMP}/design-doc-freshness.md"
+          cat "${RUNNER_TEMP}/design-doc-freshness.md" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Create or update monthly drift tracking issue
+        if: github.event_name == 'schedule' || inputs.create_issue == true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const report = JSON.parse(
+              fs.readFileSync(`${process.env.RUNNER_TEMP}/design-doc-freshness.json`, "utf8")
+            );
+            const markdown = fs.readFileSync(
+              `${process.env.RUNNER_TEMP}/design-doc-freshness.md`,
+              "utf8"
+            );
+
+            const issueTitle = "[Design Docs] Monthly Upstream Version Drift Report";
+            const { owner, repo } = context.repo;
+            const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: "open",
+              per_page: 100,
+            });
+            const existing = openIssues.find(
+              (issue) => !issue.pull_request && issue.title === issueTitle
+            );
+
+            const driftCount = report.summary.drift || 0;
+            const missingCount = report.summary.missing_anchor || 0;
+            const needsAction = driftCount > 0 || missingCount > 0;
+
+            if (needsAction) {
+              const body = [
+                "Automated monthly check of `SkillsForUnity/unity-skills~/skills/*-design/MODULE.md` version anchors.",
+                "",
+                markdown,
+                "",
+                `Run: ${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
+              ].join("\n");
+
+              if (existing) {
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: existing.number,
+                  body,
+                });
+                core.info(`Updated existing drift issue #${existing.number}`);
+              } else {
+                const created = await github.rest.issues.create({
+                  owner,
+                  repo,
+                  title: issueTitle,
+                  body,
+                });
+                core.info(`Created drift issue #${created.data.number}`);
+              }
+            } else if (existing) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: existing.number,
+                body: `All tracked \`*-design\` anchors are up to date as of ${report.checkedAt}. Closing this tracking issue.`,
+              });
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: existing.number,
+                state: "closed",
+              });
+              core.info(`Closed resolved drift issue #${existing.number}`);
+            } else {
+              core.info("No design-doc version drift detected.");
+            }

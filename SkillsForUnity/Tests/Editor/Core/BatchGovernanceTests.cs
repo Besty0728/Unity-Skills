@@ -253,8 +253,8 @@ namespace UnitySkills.Tests.Core
             if (PackageManagerHelper.IsPackageInstalled(PackageManagerHelper.CinemachinePackageId))
                 Assert.Ignore("Cinemachine is installed; missing-package branch is not applicable.");
 
-            Assert.That(SkillRouter.TryGetSkill("cinemachine_get_brain_info", out var skill), Is.True);
-            var outcome = TestSkills.EvaluateSmokeSkill(skill, Array.Empty<string>(), executeReadOnly: true);
+            Assert.That(SkillRouter.TryResolvePermissionKey("cinemachine_rig:brain", out _, out _), Is.True);
+            var outcome = TestSkills.EvaluateSmokeSkill("cinemachine_rig:brain", Array.Empty<string>(), executeReadOnly: true);
 
             Assert.That(outcome.Status, Is.EqualTo("skipped"));
             Assert.That(outcome.ProbeMode, Is.EqualTo("skipped"));
@@ -279,11 +279,11 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void CinemachineSmoke_MissingSceneFixtureIsSkippedInsteadOfFailed()
         {
-            Assert.That(SkillRouter.TryGetSkill("cinemachine_get_brain_info", out var skill), Is.True);
+            Assert.That(SkillRouter.TryResolvePermissionKey("cinemachine_rig:brain", out _, out _), Is.True);
             foreach (var brain in Resources.FindObjectsOfTypeAll<Unity.Cinemachine.CinemachineBrain>())
                 UnityEngine.Object.DestroyImmediate(brain);
 
-            var outcome = TestSkills.EvaluateSmokeSkill(skill, Array.Empty<string>(), executeReadOnly: true);
+            var outcome = TestSkills.EvaluateSmokeSkill("cinemachine_rig:brain", Array.Empty<string>(), executeReadOnly: true);
 
             Assert.That(outcome.Status, Is.EqualTo("skipped"));
             Assert.That(outcome.Error, Does.StartWith("Scene fixture unavailable:"));

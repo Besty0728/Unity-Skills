@@ -1,5 +1,7 @@
 ﻿using UnityEngine;
 using UnityEditor;
+using UnityEngine.Rendering;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnitySkills.Internal;
@@ -7,11 +9,242 @@ using UnitySkills.Internal;
 namespace UnitySkills
 {
     /// <summary>
-    /// Light management skills: create, configure, and query lights.
+    /// Consolidated Light and Lighting skills (<c>light</c>, <c>lighting</c>): create, inspect, find,
+    /// configure, toggle, and delete lights (with atomic <c>items</c> batching), plus light probe groups,
+    /// reflection probes, lightmap baking/settings, and ambient lighting.
     /// </summary>
     public static class LightSkills
     {
         private const string ShadowsNote = "None, Hard or Soft (case-insensitive).";
+        private static readonly string[] ValidLightActions = { "create", "get_info", "find", "configure", "toggle", "delete" };
+        private static readonly string[] ValidLightingActions = { "probe_group", "reflection_probe", "lightmap_bake", "clear_lightmaps", "lightmap_settings", "ambient" };
+        private static readonly string[] ValidBakeOps = { "status", "bake", "bake_async", "cancel" };
+        private static readonly string[] ValidAmbientOps = { "get", "set" };
+
+        [UnitySkill("light",
+            "Manage scene Light components via action (create, get_info, find, configure, toggle, delete). Locates targets by entityId > instanceId > path > name. Write actions (create, configure, toggle, delete) accept an atomic items JSON array for batching.",
+            Category = SkillCategory.Light,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "light", "illumination", "color", "intensity", "shadow", "batch" },
+            Outputs = new[] { "name", "lightType", "intensity", "shadows" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            RiskLevel = "medium")]
+        [SkillAction("create",
+            "Create one or more Light GameObjects (Directional, Point, Spot, Area/Rectangle, Disc; supports atomic items batch).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "lightType", "x", "y", "z", "r", "g", "b", "intensity", "range", "spotAngle", "shadows", "items" },
+            Outputs = new[] { "name", "entityId", "instanceId", "lightType", "position", "color", "intensity", "range", "spotAngle", "shadows" })]
+        [SkillAction("get_info",
+            "Get full properties of a Light component (type, color, intensity, range, spotAngle, shadows, enabled, cullingMask, bounceIntensity).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "lightType", "color", "intensity", "range", "spotAngle", "shadows", "enabled", "cullingMask", "bounceIntensity" })]
+        [SkillAction("find",
+            "Find all Light components in the scene, optionally filtered by lightType.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "lightType", "limit" },
+            Outputs = new[] { "count", "lights" })]
+        [SkillAction("configure",
+            "Set light properties (r/g/b/a, intensity, range, spotAngle, shadows; supports atomic items batch). Validates shadows before writing and reports applied/skipped parameters.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "r", "g", "b", "a", "intensity", "range", "spotAngle", "shadows", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "lightType", "color", "intensity", "range", "spotAngle", "shadows", "applied", "skipped" })]
+        [SkillAction("toggle",
+            "Enable or disable Light component(s) (supports atomic items batch where each item requires explicit enabled true/false).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "enabled", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "enabled" })]
+        [SkillAction("delete",
+            "Delete Light GameObject(s) from the scene (NeverInSemi; supports atomic items batch).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
+            Params = new[] { "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "deleted" })]
+        public static object ManageLight(
+            [SkillParam("Action: create, get_info, find, configure, toggle, or delete.")]
+            string action,
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            [SkillParam("Directional, Point, Spot, Area (= Rectangle) or Disc, case-insensitive.")]
+            string lightType = null,
+            [SkillParam("x/y/z: world position on create (default 0, 3, 0).")]
+            float x = 0, float y = 3, float z = 0,
+            [SkillParam("r/g/b/a: 0-1 floats. On create omitted r/g/b default to 1; on configure omitted channels keep current values.")]
+            float? r = null, float? g = null, float? b = null, float? a = null,
+            [SkillParam("Light.intensity as-is (default 1 on create; omitted keeps current on configure).")]
+            float? intensity = null,
+            [SkillParam("Distance in world units; Point and Spot only (default 10 on create; reported in skipped for other types on configure).")]
+            float? range = null,
+            [SkillParam("Cone angle in degrees; Spot only (default 30 on create; reported in skipped for other types on configure).")]
+            float? spotAngle = null,
+            [SkillParam(ShadowsNote)]
+            string shadows = null,
+            [SkillParam("Target enabled state for toggle (single call defaults to true; batch items require explicit enabled).")]
+            bool enabled = true,
+            [SkillParam("Max lights returned by find (default 50).")]
+            int limit = 50,
+            [SkillParam("JSON array of per-action item objects (atomic batch on create, configure, toggle, delete).")]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            bool hasItems = !string.IsNullOrEmpty(items);
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return hasItems
+                        ? LightCreateBatch(items)
+                        : LightCreate(
+                            string.IsNullOrWhiteSpace(name) ? "New Light" : name,
+                            string.IsNullOrWhiteSpace(lightType) ? "Point" : lightType,
+                            x, y, z,
+                            r ?? 1f, g ?? 1f, b ?? 1f,
+                            intensity ?? 1f,
+                            range ?? 10f,
+                            spotAngle ?? 30f,
+                            string.IsNullOrWhiteSpace(shadows) ? "Soft" : shadows);
+
+                case "get_info":
+                    return ReadLight(name, instanceId, path, entityId);
+
+                case "find":
+                    return LightFindAll(lightType, limit);
+
+                case "configure":
+                    return hasItems
+                        ? LightSetPropertiesBatch(items)
+                        : LightSetProperties(name, instanceId, path, r, g, b, a, intensity, range, spotAngle, shadows, entityId);
+
+                case "toggle":
+                    return hasItems
+                        ? LightSetEnabledBatch(items)
+                        : LightSetEnabled(name, instanceId, path, enabled, entityId);
+
+                case "delete":
+                    return hasItems
+                        ? LightDeleteBatch(items)
+                        : LightDelete(name, instanceId, path, entityId);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidLightActions);
+            }
+        }
+
+        [UnitySkill("lighting",
+            "Manage scene GI and environment lighting via action (probe_group, reflection_probe, lightmap_bake, lightmap_settings, ambient).",
+            Category = SkillCategory.Light,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Execute,
+            Tags = new[] { "lighting", "gi", "lightmap", "lightProbe", "reflectionProbe", "ambient", "bake" },
+            Outputs = new[] { "isRunning" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            RiskLevel = "medium")]
+        [SkillAction("probe_group",
+            "Add a LightProbeGroup to a GameObject, optionally generating a centered 3D probe grid (gridX/Y/Z all > 0).",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path", "gridX", "gridY", "gridZ", "spacingX", "spacingY", "spacingZ" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "probeCount", "existed", "hasGrid" })]
+        [SkillAction("reflection_probe",
+            "Create a ReflectionProbe GameObject at the given world position with box size and cubemap resolution.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "probeName", "x", "y", "z", "sizeX", "sizeY", "sizeZ", "resolution" },
+            Outputs = new[] { "name", "entityId", "instanceId", "resolution", "size", "position" })]
+        [SkillAction("lightmap_bake",
+            "Control lightmap baking (operation: status, bake_async [default], bake [synchronous, blocks main thread], cancel).",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, MutatesAssets = true, LongRunning = true, RiskLevel = "medium",
+            Params = new[] { "operation" },
+            Outputs = new[] { "operation", "isRunning", "lightmapCount" })]
+        [SkillAction("clear_lightmaps",
+            "Clear baked lightmap data (NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            MutatesScene = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new string[0],
+            Outputs = new[] { "operation", "isRunning", "lightmapCount" })]
+        [SkillAction("lightmap_settings",
+            "Get current Lightmap baking settings (reports Unity built-in defaults cleanly when no LightingSettings asset is assigned).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "bakedGI", "realtimeGI", "lightmapSize", "lightmapPadding", "isRunning", "lightmapCount", "hasLightingSettings" })]
+        [SkillAction("ambient",
+            "Get or set RenderSettings ambient lighting (mode: get [default] or set; ambientMode: Skybox/Trilight/Flat, ambientIntensity, r/g/b, sky/equator/ground colors).",
+            Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "mode", "ambientMode", "ambientIntensity", "r", "g", "b", "equatorR", "equatorG", "equatorB", "groundR", "groundG", "groundB" },
+            Outputs = new[] { "ambientMode", "ambientIntensity", "ambientLight", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor" })]
+        public static object ManageLighting(
+            [SkillParam("Action: probe_group, reflection_probe, lightmap_bake, lightmap_settings, or ambient.")]
+            string action,
+            // probe_group target locators
+            string name = null, int instanceId = 0, string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known).")]
+            string entityId = null,
+            [SkillParam("Probes per axis; a grid is built only when gridX, gridY and gridZ are all > 0, replacing existing probes.")]
+            int gridX = 0, int gridY = 0, int gridZ = 0,
+            float spacingX = 2f, float spacingY = 1.5f, float spacingZ = 2f,
+            // reflection_probe params
+            string probeName = "ReflectionProbe",
+            float x = 0, float y = 1, float z = 0,
+            float sizeX = 10, float sizeY = 10, float sizeZ = 10,
+            int resolution = 256,
+            // lightmap_bake param
+            [SkillParam("Bake operation: bake_async (default), bake (synchronous), status, or cancel. Use clear_lightmaps to clear baked data.")]
+            string operation = "bake_async",
+            // ambient params
+            [SkillParam("Ambient action mode: get (default) or set.")]
+            string mode = "get",
+            [SkillParam("Unity AmbientMode: Skybox, Trilight, or Flat (case-insensitive).")]
+            string ambientMode = null,
+            float? ambientIntensity = null,
+            [SkillParam("r/g/b: 0-1 floats for ambientLight (Flat) or ambientSkyColor (Trilight).")]
+            float? r = null, float? g = null, float? b = null,
+            float? equatorR = null, float? equatorG = null, float? equatorB = null,
+            float? groundR = null, float? groundG = null, float? groundB = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "probe_group":
+                    return LightAddProbeGroup(name, instanceId, path, gridX, gridY, gridZ, spacingX, spacingY, spacingZ, entityId);
+                case "reflection_probe":
+                    return LightAddReflectionProbe(probeName, x, y, z, sizeX, sizeY, sizeZ, resolution);
+                case "lightmap_bake":
+                    if (string.Equals(operation?.Trim(), "clear", StringComparison.OrdinalIgnoreCase))
+                        return Newtonsoft.Json.Linq.JObject.Parse(SkillErrorResponse.Build(
+                            SkillErrorCode.SemanticInvalid, "Use lighting action 'clear_lightmaps' to clear baked lightmaps.",
+                            skill: "lighting", suggestedFixes: new[]
+                            {
+                                new SuggestedFix { action = "retry", skill = "lighting", args = new { action = "clear_lightmaps" }, reason = "Clearing lightmaps requires the delete action's permission gate." }
+                            }, retryStrategy: SkillErrorResponse.RetryFixAndRetry));
+                    return LightmapBake(operation);
+                case "clear_lightmaps":
+                    return LightmapBake("clear");
+                case "lightmap_settings":
+                    return LightGetLightmapSettings();
+                case "ambient":
+                    return ManageAmbient(mode, ambientMode, ambientIntensity, r, g, b, equatorR, equatorG, equatorB, groundR, groundG, groundB);
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidLightingActions);
+            }
+        }
 
         /// <summary>
         /// Applies the optional light properties shared by light_set_properties and its batch sibling
@@ -78,25 +311,15 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("light_create", "Create a new light (Directional, Point, Spot, Area)",
-            Category = SkillCategory.Light, Operation = SkillOperation.Create,
-            Tags = new[] { "light", "create", "illumination", "scene" },
-            Outputs = new[] { "name", "instanceId", "lightType", "intensity", "shadows" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object LightCreate(
             string name = "New Light",
-            [SkillParam("Directional, Point, Spot, Area (= Rectangle) or Disc, case-insensitive.")]
             string lightType = "Point",
-            [SkillParam("x/y/z: world position; the light is created at the scene root.")]
             float x = 0, float y = 3, float z = 0,
-            [SkillParam("r/g/b: colour channels as 0-1 floats (not 0-255).")]
             float r = 1, float g = 1, float b = 1,
             float intensity = 1,
-            [SkillParam("Distance in world units; Point and Spot only, ignored for other types.")]
             float range = 10,
-            [SkillParam("Cone angle in degrees; Spot only, ignored for other types.")]
             float spotAngle = 30,
-            [SkillParam(ShadowsNote)] string shadows = "Soft")
+            string shadows = "Soft")
         {
             // Both enums are validated before the GameObject is created, so an invalid value never
             // leaves behind a half-configured light (a switch fallback would let an invalid shadows
@@ -144,23 +367,74 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("light_set_properties", "Set light properties (supports name/entityId/instanceId/path). Colour takes r/g/b/a, each defaulting to the light's current channel. Rejects the whole call if shadows is not a valid value; the response lists which parameters were 'applied' and which were 'skipped' because the light type does not carry them (range needs Point/Spot, spotAngle needs Spot).",
-            Category = SkillCategory.Light, Operation = SkillOperation.Modify,
-            Tags = new[] { "light", "color", "intensity", "shadow" },
-            Outputs = new[] { "lightType", "color", "intensity", "range", "spotAngle", "shadows", "applied", "skipped" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
+        public static object LightCreateBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchLightCreateItem>(items, item =>
+            {
+                var targetName = string.IsNullOrWhiteSpace(item.name) ? "New Light" : item.name;
+                var ltStr = string.IsNullOrWhiteSpace(item.lightType) ? "Point" : item.lightType;
+                var shadowsStr = string.IsNullOrWhiteSpace(item.shadows) ? "Soft" : item.shadows;
+                if (!SkillParamUtil.TryParseRequiredEnum<LightType>(ltStr, "lightType", out var lt, out _))
+                    return SkillParamUtil.InvalidEnumError<LightType>(ltStr, "lightType", targetName);
+                if (!SkillParamUtil.TryParseRequiredEnum<LightShadows>(shadowsStr, "shadows", out var shadowMode, out _))
+                    return SkillParamUtil.InvalidEnumError<LightShadows>(shadowsStr, "shadows", targetName);
+
+                var go = new GameObject(targetName);
+                var light = go.AddComponent<Light>();
+                light.type = lt;
+                go.transform.position = new Vector3(item.x, item.y, item.z);
+                light.color = new Color(item.r ?? 1f, item.g ?? 1f, item.b ?? 1f);
+                light.intensity = item.intensity ?? 1f;
+                if (lt == LightType.Point || lt == LightType.Spot)
+                    light.range = item.range ?? 10f;
+                if (lt == LightType.Spot)
+                    light.spotAngle = item.spotAngle ?? 30f;
+                light.shadows = shadowMode;
+
+                Undo.RegisterCreatedObjectUndo(go, "Batch Create Light");
+                WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+
+                var position = go.transform.position;
+                return new
+                {
+                    success = true,
+                    name = go.name,
+                    entityId = UnityObjectIdUtility.GetEntityId(go),
+                    instanceId = UnityObjectIdUtility.GetObjectId(go),
+                    lightType = light.type.ToString(),
+                    position = new { x = position.x, y = position.y, z = position.z },
+                    color = new { r = light.color.r, g = light.color.g, b = light.color.b },
+                    intensity = light.intensity,
+                    range = light.range,
+                    spotAngle = light.spotAngle,
+                    shadows = light.shadows.ToString()
+                };
+            }, item => item.name ?? "New Light", atomic: true);
+        }
+
+        private class BatchLightCreateItem
+        {
+            public string name { get; set; }
+            public string lightType { get; set; }
+            public float x { get; set; }
+            public float y { get; set; } = 3f;
+            public float z { get; set; }
+            public float? r { get; set; }
+            public float? g { get; set; }
+            public float? b { get; set; }
+            public float? intensity { get; set; }
+            public float? range { get; set; }
+            public float? spotAngle { get; set; }
+            public string shadows { get; set; }
+        }
+
         public static object LightSetProperties(
             string name = null, int instanceId = 0, string path = null,
-            [SkillParam("r/g/b/a: 0-1 floats; each omitted channel keeps the light's current value.")]
             float? r = null, float? g = null, float? b = null, float? a = null,
-            [SkillParam("Light.intensity as-is (it multiplies the colour), no unit conversion; omitted = unchanged.")]
             float? intensity = null,
-            [SkillParam("Distance in world units; Point and Spot only, otherwise reported in skipped.")]
             float? range = null,
-            [SkillParam("Cone angle in degrees; Spot only, otherwise reported in skipped.")]
             float? spotAngle = null,
-            [SkillParam(ShadowsNote)] string shadows = null, string entityId = null)
+            string shadows = null, string entityId = null)
         {
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
@@ -198,31 +472,11 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("light_get_info", "Get information about a light (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.Light, Operation = SkillOperation.Query,
-            Tags = new[] { "light", "info", "inspect" },
-            // Must list every key ReadLight actually returns: omitting one from Outputs means
-            // the caller makes an extra round trip for a value that's already in the response.
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "lightType", "color", "intensity",
-                "range", "spotAngle", "shadows", "enabled", "cullingMask", "bounceIntensity" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object LightGetInfo(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             return ReadLight(name, instanceId, path, entityId);
         }
 
-        [UnitySkill("light_get_properties", "Alias of light_get_info — get information about a light (supports name/entityId/instanceId/path). Same parameters, same response; exists because the setter is light_set_properties and callers reach for the matching getter name.",
-            Category = SkillCategory.Light, Operation = SkillOperation.Query,
-            Tags = new[] { "light", "info", "inspect" },
-            // Must list every key ReadLight actually returns: omitting one from Outputs means
-            // the caller makes an extra round trip for a value that's already in the response.
-            Outputs = new[] { "name", "entityId", "instanceId", "path", "lightType", "color", "intensity",
-                "range", "spotAngle", "shadows", "enabled", "cullingMask", "bounceIntensity" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object LightGetProperties(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             return ReadLight(name, instanceId, path, entityId);
@@ -255,12 +509,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("light_find_all", "Find all lights in the scene",
-            Category = SkillCategory.Light, Operation = SkillOperation.Query,
-            Tags = new[] { "light", "find", "search", "scene" },
-            Outputs = new[] { "count", "lights" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object LightFindAll(string lightType = null, int limit = 50)
         {
             // A misspelled filter value must be an error: letting it through would return every
@@ -287,12 +535,6 @@ namespace UnitySkills
             return new { count = results.Length, lights = results };
         }
 
-        [UnitySkill("light_set_enabled", "Enable or disable a light (supports name/entityId/instanceId/path). Returns: {success, name, enabled}",
-            Category = SkillCategory.Light, Operation = SkillOperation.Modify,
-            Tags = new[] { "light", "enable", "disable", "toggle" },
-            Outputs = new[] { "name", "enabled" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object LightSetEnabled(string name = null, int instanceId = 0, string path = null, bool enabled = true, string entityId = null)
         {
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
@@ -309,15 +551,7 @@ namespace UnitySkills
             return new { success = true, name = go.name, enabled = light.enabled };
         }
 
-        [UnitySkill("light_set_enabled_batch", "Enable/disable multiple lights in one call (Efficient). items: JSON array of {name, instanceId, path, entityId, enabled}",
-            Category = SkillCategory.Light, Operation = SkillOperation.Modify,
-            Tags = new[] { "light", "enable", "batch", "toggle" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object LightSetEnabledBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, enabled (required: true or false)}.")]
-            string items)
+        public static object LightSetEnabledBatch(string items)
         {
             return BatchExecutor.Execute<BatchLightEnabledItem>(items, item =>
             {
@@ -358,15 +592,7 @@ namespace UnitySkills
             public bool? enabled { get; set; }
         }
 
-        [UnitySkill("light_set_properties_batch", "Set properties for multiple lights in one call (Efficient). items: JSON array of {name, instanceId, entityId, r, g, b, a, intensity, range, spotAngle, shadows}",
-            Category = SkillCategory.Light, Operation = SkillOperation.Modify,
-            Tags = new[] { "light", "batch", "properties", "color" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesScene = true)]
-        public static object LightSetPropertiesBatch(
-            [SkillParam("JSON array of {name|path|instanceId|entityId, r?, g?, b?, a? (0-1; omitted keep current), intensity?, range? (Point/Spot only), spotAngle? (Spot only), shadows? (None|Hard|Soft)}. range/spotAngle the light type cannot carry are listed in each result's skipped, as in light_set_properties.")]
-            string items)
+        public static object LightSetPropertiesBatch(string items)
         {
             return BatchExecutor.Execute<BatchLightPropsItem>(items, item =>
             {
@@ -419,14 +645,49 @@ namespace UnitySkills
             public string shadows { get; set; }
         }
 
-        [UnitySkill("light_add_probe_group", "Add a Light Probe Group to a GameObject. Optional grid layout: gridX/gridY/gridZ (count per axis), spacingX/spacingY/spacingZ (meters between probes)",
-            Category = SkillCategory.Light, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "lightProbe", "gi", "globalIllumination", "grid" },
-            Outputs = new[] { "gameObject", "probeCount", "existed", "hasGrid" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
+        public static object LightDelete(string name = null, int instanceId = 0, string path = null, string entityId = null)
+        {
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
+            if (error != null) return error;
+
+            var light = go.GetComponent<Light>();
+            if (light == null)
+                return new { error = $"No Light component on {go.name}" };
+
+            var deletedName = go.name;
+            WorkflowManager.SnapshotObject(go, SnapshotType.Deleted);
+            Undo.DestroyObjectImmediate(go);
+            GameObjectFinder.InvalidateCache();
+            return new { success = true, deleted = deletedName };
+        }
+
+        public static object LightDeleteBatch(string items)
+        {
+            return BatchExecutor.Execute<BatchLightDeleteItem>(items, item =>
+            {
+                var (go, error) = GameObjectFinder.FindOrError(item.name, item.instanceId, item.path, entityId: item.entityId);
+                if (error != null) return new { error = "Object not found", target = item.name ?? item.path ?? item.entityId };
+
+                var light = go.GetComponent<Light>();
+                if (light == null) return new { error = "No Light component", target = go.name };
+
+                var deletedName = go.name;
+                WorkflowManager.SnapshotObject(go, SnapshotType.Deleted);
+                Undo.DestroyObjectImmediate(go);
+                GameObjectFinder.InvalidateCache();
+                return new { target = deletedName, success = true, deleted = deletedName };
+            }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(), atomic: true);
+        }
+
+        private class BatchLightDeleteItem
+        {
+            public string name { get; set; }
+            public string entityId { get; set; }
+            public int instanceId { get; set; }
+            public string path { get; set; }
+        }
+
         public static object LightAddProbeGroup(string name = null, int instanceId = 0, string path = null,
-            [SkillParam("Probes per axis; a grid is built only when gridX, gridY and gridZ are all > 0, replacing existing probes. Positions are local, centred on X/Z, rising from y=0.")]
             int gridX = 0, int gridY = 0, int gridZ = 0,
             float spacingX = 2f, float spacingY = 1.5f, float spacingZ = 2f, string entityId = null)
         {
@@ -457,11 +718,6 @@ namespace UnitySkills
                 existed, hasGrid = gridX > 0 && gridY > 0 && gridZ > 0 };
         }
 
-        [UnitySkill("light_add_reflection_probe", "Create a Reflection Probe at a position",
-            Category = SkillCategory.Light, Operation = SkillOperation.Create,
-            Tags = new[] { "reflectionProbe", "reflection", "environment", "gi" },
-            Outputs = new[] { "name", "instanceId", "resolution", "size" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object LightAddReflectionProbe(string probeName = "ReflectionProbe", float x = 0, float y = 1, float z = 0,
             float sizeX = 10, float sizeY = 10, float sizeZ = 10, int resolution = 256)
         {
@@ -486,12 +742,127 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("light_get_lightmap_settings", "Get Lightmap baking settings",
-            Category = SkillCategory.Light, Operation = SkillOperation.Query,
-            Tags = new[] { "lightmap", "baking", "gi", "settings" },
-            Outputs = new[] { "bakedGI", "realtimeGI", "lightmapSize", "lightmapPadding", "isRunning", "lightmapCount", "hasLightingSettings" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        public static object LightmapBake(string operation = "bake_async")
+        {
+            var op = string.IsNullOrWhiteSpace(operation) ? "bake_async" : operation.Trim().ToLowerInvariant();
+            switch (op)
+            {
+                case "status":
+                    return new
+                    {
+                        success = true,
+                        operation = "status",
+                        isRunning = Lightmapping.isRunning,
+                        lightmapCount = LightmapSettings.lightmaps.Length
+                    };
+                case "bake_async":
+                {
+                    bool started = Lightmapping.BakeAsync();
+                    return new
+                    {
+                        success = started,
+                        operation = "bake_async",
+                        started,
+                        isRunning = Lightmapping.isRunning,
+                        lightmapCount = LightmapSettings.lightmaps.Length
+                    };
+                }
+                case "bake":
+                {
+                    bool baked = Lightmapping.Bake();
+                    return new
+                    {
+                        success = baked,
+                        operation = "bake",
+                        baked,
+                        isRunning = Lightmapping.isRunning,
+                        lightmapCount = LightmapSettings.lightmaps.Length
+                    };
+                }
+                case "cancel":
+                    Lightmapping.Cancel();
+                    return new
+                    {
+                        success = true,
+                        operation = "cancel",
+                        isRunning = Lightmapping.isRunning,
+                        lightmapCount = LightmapSettings.lightmaps.Length
+                    };
+                case "clear":
+                    Lightmapping.Clear();
+                    return new
+                    {
+                        success = true,
+                        operation = "clear",
+                        isRunning = Lightmapping.isRunning,
+                        lightmapCount = LightmapSettings.lightmaps.Length
+                    };
+                default:
+                    return SkillParamUtil.InvalidValueError(operation, "operation", ValidBakeOps);
+            }
+        }
+
+        public static object ManageAmbient(
+            string mode = "get",
+            string ambientMode = null,
+            float? ambientIntensity = null,
+            float? r = null, float? g = null, float? b = null,
+            float? equatorR = null, float? equatorG = null, float? equatorB = null,
+            float? groundR = null, float? groundG = null, float? groundB = null)
+        {
+            var normalized = string.IsNullOrWhiteSpace(mode) ? "get" : mode.Trim().ToLowerInvariant();
+            if (normalized != "get" && normalized != "set")
+                return SkillParamUtil.InvalidValueError(mode, "mode", ValidAmbientOps);
+
+            if (normalized == "set")
+            {
+                AmbientMode? parsedMode = null;
+                if (!string.IsNullOrWhiteSpace(ambientMode))
+                {
+                    if (!Enum.TryParse<AmbientMode>(ambientMode.Trim(), true, out var m) ||
+                        (m != AmbientMode.Skybox && m != AmbientMode.Trilight && m != AmbientMode.Flat))
+                    {
+                        return SkillParamUtil.InvalidValueError(ambientMode, "ambientMode", new[] { "Skybox", "Trilight", "Flat" });
+                    }
+                    parsedMode = m;
+                }
+
+                if (parsedMode.HasValue) RenderSettings.ambientMode = parsedMode.Value;
+                if (ambientIntensity.HasValue) RenderSettings.ambientIntensity = ambientIntensity.Value;
+                if (r.HasValue || g.HasValue || b.HasValue)
+                {
+                    var cur = RenderSettings.ambientMode == AmbientMode.Trilight ? RenderSettings.ambientSkyColor : RenderSettings.ambientLight;
+                    var col = new Color(r ?? cur.r, g ?? cur.g, b ?? cur.b, 1f);
+                    if (RenderSettings.ambientMode == AmbientMode.Trilight)
+                        RenderSettings.ambientSkyColor = col;
+                    else
+                        RenderSettings.ambientLight = col;
+                }
+                if (equatorR.HasValue || equatorG.HasValue || equatorB.HasValue)
+                {
+                    var cur = RenderSettings.ambientEquatorColor;
+                    RenderSettings.ambientEquatorColor = new Color(equatorR ?? cur.r, equatorG ?? cur.g, equatorB ?? cur.b, 1f);
+                }
+                if (groundR.HasValue || groundG.HasValue || groundB.HasValue)
+                {
+                    var cur = RenderSettings.ambientGroundColor;
+                    RenderSettings.ambientGroundColor = new Color(groundR ?? cur.r, groundG ?? cur.g, groundB ?? cur.b, 1f);
+                }
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+            }
+
+            return new
+            {
+                success = true,
+                ambientMode = RenderSettings.ambientMode.ToString(),
+                ambientIntensity = RenderSettings.ambientIntensity,
+                ambientLight = new { r = RenderSettings.ambientLight.r, g = RenderSettings.ambientLight.g, b = RenderSettings.ambientLight.b },
+                ambientSkyColor = new { r = RenderSettings.ambientSkyColor.r, g = RenderSettings.ambientSkyColor.g, b = RenderSettings.ambientSkyColor.b },
+                ambientEquatorColor = new { r = RenderSettings.ambientEquatorColor.r, g = RenderSettings.ambientEquatorColor.g, b = RenderSettings.ambientEquatorColor.b },
+                ambientGroundColor = new { r = RenderSettings.ambientGroundColor.r, g = RenderSettings.ambientGroundColor.g, b = RenderSettings.ambientGroundColor.b }
+            };
+        }
+
         public static object LightGetLightmapSettings()
         {
             // A default project (or a scene that has never created/assigned a Lighting Settings asset)

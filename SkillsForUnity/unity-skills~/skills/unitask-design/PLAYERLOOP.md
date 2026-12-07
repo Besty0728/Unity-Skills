@@ -6,7 +6,7 @@ type: reference
 
 # UniTask PlayerLoop & Timing
 
-Sub-doc of [unitask-design](./MODULE.md). Everything here maps to `PlayerLoopHelper.cs`, `UniTask.Delay.cs`, and Unity's player loop order.
+Sub-doc of [unitask-design](MODULE.md). Everything here maps to `PlayerLoopHelper.cs`, `UniTask.Delay.cs`, and Unity's player loop order.
 
 ## `PlayerLoopTiming` — full enum
 
@@ -143,4 +143,4 @@ Even with Unity 2023.1+, `WaitForEndOfFrameAsync` on WebGL resolves at a similar
 | Sync with end of frame (post-render) | `UniTask.WaitForEndOfFrame(this)` (<2023.1) or `UniTask.WaitForEndOfFrame()` (2023.1+) |
 | Yield to let UI catch up | `UniTask.Yield(PlayerLoopTiming.PreLateUpdate)` |
 
-See [PITFALLS.md](./PITFALLS.md) for common timing bugs.
+See [PITFALLS.md](PITFALLS.md) for common timing bugs.

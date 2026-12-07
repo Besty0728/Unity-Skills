@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?style=for-the-badge&logo=unity" alt="Unity">
-  <img src="https://img.shields.io/badge/Skills-780-green?style=for-the-badge" alt="Skills">
+  <img src="https://img.shields.io/badge/Skills-66-green?style=for-the-badge" alt="Skills">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-orange?style=for-the-badge" alt="License"></a>
   <a href="README_CN.md"><img src="https://img.shields.io/badge/README-中文-blue?style=for-the-badge" alt="中文"></a>
 </p>
@@ -84,7 +84,7 @@ This project is a deep refactoring and feature extension based on the excellent 
 
 ## 🚀 Core Features
 
-- 🛠️ **780 REST Skills Toolkit**: 57 source files across 55 categories, plus 30 advisory design modules, with Batch operations.
+- 🛠️ **66 REST Skills Toolkit**: 57 source files across 55 categories, plus 39 advisory design modules, with Batch operations.
 - ⚡ **UnityCLI Support**: Bind UnityCLI to cold-start the bound project — no need to launch Unity Hub.
 - 🔐 **Three-Tier Permission Modes**: Approval / Auto / Bypass with dual approval channels, aligned with Claude Code permission modes.
 - 🤖 **6 Major IDEs Native Support**: Claude Code / Antigravity / Codex / Cursor / OpenCode / Kimi Code — one-click install and use.
@@ -132,7 +132,7 @@ UnitySkills ships with a true server-side permission system aligned with Claude 
 
 Upgrading users are detected automatically and stay on **Bypass**, preserving the previous Full-Auto behavior with no action required. Dual approval channels (Dialog / Panel), the audit log (`Library/UnitySkillsAudit.jsonl`), Allowlist and installer details → [Operating Modes & Governance](docs/OPERATING_MODES.md).
 
-> 30 advisory design modules (architecture, performance, design patterns, testability, package-specific source rules, etc.) are available in all modes and loaded on demand.
+> 39 advisory design modules (architecture, performance, design patterns, testability, package-specific source rules, etc.) are available in all modes and loaded on demand.
 
 ---
 
@@ -240,69 +240,69 @@ If you're using other tools that support Skills, install according to the Skills
 ---
 
 <details>
-<summary><b>📦 Skills Category Overview (780)</b></summary>
+<summary><b>📦 Skills Category Overview (66)</b></summary>
 
 | Category | Count | Core Functions |
 | :--- | :---: | :--- |
-| **YooAsset** | 40 | Hot-update bundle builds/Collector full CRUD/BuildReport asset and dependency analysis/PlayMode runtime validation/Reporter-Debugger-AssetArtScanner tools |
-| **Behavior** | 10 | Unity Behavior graph assets/agents/blackboard variables (com.unity.behavior, reflection-based) |
-| **HybridCLR** | 12 | HybridCLR hot-update settings/codegen/DLL compile & copy pipeline (com.code-philosophy.hybridclr, reflection-based) |
-| **Workflow** | 42 | Persistent history/Tiered task snapshots/Content-addressed file store/Auto-clean/Session-level undo/Rollback/Clear history/Bookmarks/Batch query-preview-execute jobs |
-| **Cinemachine** | 34 | 2.x/3.x dual version auto-install/MixingCamera/ClearShot/TargetGroup/Spline |
-| **Netcode** | 39 | Netcode for GameObjects setup/prefabs/lifecycle/host-server-client workflows/NGO 2.5+ attachable & component-controller helpers |
-| **UI** | 29 | Canvas/Button/Text/InputField/Dropdown/ScrollView/Layout/Alignment/Image and selectable utilities |
-| **UI Toolkit** | 31 | UXML/USS file management/UIDocument/PanelSettings full property read-write/Template generation/Structure inspection/Batch create/Runtime data binding/UXML upgrade/World-space panels |
-| **ShaderGraph** | 23 | Shader Graph create/inspect/blackboard edit/constrained node editing |
-| **ProBuilder** | 22 | ProBuilder shape creation/face-edge operations/UV tools/pivot edits/batch creation/mesh combination |
-| **XR** | 22 | XR rig setup/interactors/interactables/teleportation/continuous move/UI/haptics/interaction layers |
+| **YooAsset** | 3 | Hot-update bundle builds/Collector full CRUD/BuildReport asset and dependency analysis/PlayMode runtime validation/Reporter-Debugger-AssetArtScanner tools |
+| **Behavior** | 1 | Unity Behavior graph assets/agents/blackboard variables (com.unity.behavior, reflection-based) |
+| **HybridCLR** | 1 | HybridCLR hot-update settings/codegen/DLL compile & copy pipeline (com.code-philosophy.hybridclr, reflection-based) |
+| **Workflow** | 3 | Persistent history/Tiered task snapshots/Content-addressed file store/Auto-clean/Session-level undo/Rollback/Clear history/Bookmarks/Batch query-preview-execute jobs |
+| **Cinemachine** | 2 | 2.x/3.x dual version auto-install/MixingCamera/ClearShot/TargetGroup/Spline |
+| **Netcode** | 3 | Netcode for GameObjects setup/prefabs/lifecycle/host-server-client workflows/NGO 2.5+ attachable & component-controller helpers |
+| **UI** | 1 | Canvas/Button/Text/InputField/Dropdown/ScrollView/Layout/Alignment/Image and selectable utilities |
+| **UI Toolkit** | 2 | UXML/USS file management/UIDocument/PanelSettings full property read-write/Template generation/Structure inspection/Batch create/Runtime data binding/UXML upgrade/World-space panels |
+| **ShaderGraph** | 1 | Shader Graph create/inspect/blackboard edit/constrained node editing |
+| **ProBuilder** | 2 | ProBuilder shape creation/face-edge operations/UV tools/pivot edits/batch creation/mesh combination |
+| **XR** | 2 | XR rig setup/interactors/interactables/teleportation/continuous move/UI/haptics/interaction layers |
 | **Material** | 1 | Batch material property modification/HDR/PBR/Emission/Keywords/Render queue |
-| **PostProcess** | 10 | SRP post-processing effect management |
+| **PostProcess** | 0 | SRP post-processing effect management |
 | **GameObject** | 1 | Create/Find/Transform sync/Batch operations/Hierarchy management/Rename/Duplicate |
-| **Perception** | 18 | Scene summary/health checks/stack detection/context export/dependency analysis/hotspots/diff/tag-layer stats/performance hints |
-| **Volume** | 9 | VolumeProfile/Volume/VolumeComponent creation and parameter editing |
-| **Validation** | 16 | Project validation/Empty folder cleanup/Reference detection/Mesh collider/Shader errors |
-| **URP** | 7 | URP asset/renderer/renderer feature inspection and edits |
-| **Decal** | 7 | URP Decal Projector create/inspect/configure/delete workflows |
-| **DOTween** | 21 | DOTweenAnimation editor-time setup and tuning |
-| **PrimeTween** | 5 | PrimeTween Free inspection, factory discovery, and runtime tween/sequence script generation |
-| **Editor** | 17 | Play mode runtime capture/Frame stepping/Live state inspect/Selection/Undo-Redo/Context retrieval/Change journal/Menu execution |
-| **Physics** | 12 | Raycast/SphereCast/BoxCast/Physics materials/Layer collision matrix |
-| **Script** | 12 | C# script create/Read/Replace/List/Info/Rename/Move/Analyze |
-| **Timeline** | 12 | Track create/Delete/Clip management/Playback control/Binding/Duration |
-| **Asset** | 12 | Asset import/Delete/Move/Copy/Search/Folders/Batch folder creation/Batch operations/Refresh |
-| **AssetImport** | 11 | Texture/Model/Audio/Sprite import settings/Label management/Reimport |
-| **Camera** | 12 | Scene View control/Game Camera create/Properties/Screenshot/Orthographic toggle/List |
-| **Graphics** | 11 | GraphicsSettings/QualitySettings/SRP asset operations |
-| **Package** | 11 | Package management/Install/Remove/Search/Versions/Dependencies/Cinemachine/Splines |
+| **Perception** | 1 | Scene summary/health checks/stack detection/context export/dependency analysis/hotspots/diff/tag-layer stats/performance hints |
+| **Volume** | 1 | VolumeProfile/Volume/VolumeComponent creation and parameter editing |
+| **Validation** | 1 | Project validation/Empty folder cleanup/Reference detection/Mesh collider/Shader errors |
+| **URP** | 0 | URP asset/renderer/renderer feature inspection and edits |
+| **Decal** | 1 | URP Decal Projector create/inspect/configure/delete workflows |
+| **DOTween** | 1 | DOTweenAnimation editor-time setup and tuning |
+| **PrimeTween** | 1 | PrimeTween Free inspection, factory discovery, and runtime tween/sequence script generation |
+| **Editor** | 2 | Play mode runtime capture/Frame stepping/Live state inspect/Selection/Undo-Redo/Context retrieval/Change journal/Menu execution |
+| **Physics** | 1 | Raycast/SphereCast/BoxCast/Physics materials/Layer collision matrix |
+| **Script** | 1 | C# script create/Read/Replace/List/Info/Rename/Move/Analyze |
+| **Timeline** | 1 | Track create/Delete/Clip management/Playback control/Binding/Duration |
+| **Asset** | 1 | Asset import/Delete/Move/Copy/Search/Folders/Batch folder creation/Batch operations/Refresh |
+| **AssetImport** | 1 | Texture/Model/Audio/Sprite import settings/Label management/Reimport |
+| **Camera** | 2 | Scene View control/Game Camera create/Properties/Screenshot/Orthographic toggle/List |
+| **Graphics** | 1 | GraphicsSettings/QualitySettings/SRP asset operations |
+| **Package** | 1 | Package management/Install/Remove/Search/Versions/Dependencies/Cinemachine/Splines |
 | **Prefab** | 2 | Create/Instantiate/Overrides/Variants/Asset queries, components, hierarchy edits and atomic batches |
-| **Shader** | 11 | Shader create/URP templates/Compile check/Keywords/Variant analysis/Global keywords |
-| **Test** | 13 | Test run/Run by name/Categories/Template create/Summary statistics |
-| **Animator** | 10 | Animation controller/Parameters/State machine/Transitions/Assign/Play |
-| **Audio** | 10 | Audio import settings/AudioSource/AudioClip/AudioMixer/Batch |
-| **Cleaner** | 10 | Unused assets/Duplicate files/Empty folders/Missing script fix/Dependency tree |
+| **Shader** | 1 | Shader create/URP templates/Compile check/Keywords/Variant analysis/Global keywords |
+| **Test** | 1 | Test run/Run by name/Categories/Template create/Summary statistics |
+| **Animator** | 1 | Animation controller/Parameters/State machine/Transitions/Assign/Play |
+| **Audio** | 1 | Audio import settings/AudioSource/AudioClip/AudioMixer/Batch |
+| **Cleaner** | 0 | Unused assets/Duplicate files/Empty folders/Missing script fix/Dependency tree |
 | **Component** | 1 | Add/Remove/Property config/Batch operations/Copy/Enable-Disable |
-| **Console** | 10 | Log capture/Clear/Export/Statistics/Pause control/Collapse/Clear on play |
-| **Debug** | 11 | Error logs/Compile check/Stack trace/Assemblies/Define symbols/Memory info/Editor health diagnose |
-| **Event** | 11 | UnityEvent listener management/Batch add/Copy/State control/List |
-| **Light** | 11 | Light create/Type config/Intensity-Color/Batch toggle/Probe groups/Reflection probes/Lightmaps |
-| **Particle** | 31 | Built-in ParticleSystem (Shuriken) create/inspect/configure: typed module patches, renderer, bursts, sub emitters, static analysis, playback control (play/pause/stop/simulate/emit), atomic batches, dryRun and sliced simulation jobs (not VFX Graph) |
-| **Model** | 10 | Model import settings/Mesh info/Material mapping/Animation/Skeleton/Batch |
-| **NavMesh** | 10 | Bake/Path calculation/Agent/Obstacle/Sampling/Area cost |
-| **Optimization** | 10 | Texture compression/Mesh compression/Audio compression/Scene analysis/Static flags/LOD/Duplicate materials/Overdraw |
-| **Profiler** | 10 | FPS/Memory/Texture/Mesh/Material/Audio/Rendering stats/Object count/AssetBundle |
-| **Scene** | 10 | Multi-scene load/Unload/Activate/Screenshot/Context/Dependency analysis/Report export |
-| **ScriptableObject** | 13 | Create/Read-Write/Serialized-property path write (nested/array/reference)/Batch set/Delete/Find/JSON import-export |
-| **Smart** | 10 | Scene SQL query/Spatial query/Auto layout/Snap to ground/Grid snap/Randomize/Replace |
-| **Terrain** | 10 | Terrain create/Heightmap/Perlin noise/Smooth/Flatten/Texture painting |
-| **Texture** | 10 | Texture import settings/Platform settings/Sprite/Type/Size search/Batch |
-| **Project** | 11 | Player builds/Render pipeline/Build settings/Package management/Layer/Tag/PlayerSettings/Quality |
-| **Addressables** | 8 | Addressable asset groups/Profiles/Labels/Build paths/Build/Entry add-remove (com.unity.addressables, reflection-based) |
-| **QFramework** | 20 | QFramework architecture-layer codegen/ViewController & UIKit panel codegen/UIKit settings/ResKit AssetBundle mark-build-clear/architecture scan/API doc query (no UPM package, reflection-based) |
-| **Sample** | 8 | Basic examples: Create/Delete/Transform/Scene info |
+| **Console** | 1 | Log capture/Clear/Export/Statistics/Pause control/Collapse/Clear on play |
+| **Debug** | 1 | Error logs/Compile check/Stack trace/Assemblies/Define symbols/Memory info/Editor health diagnose |
+| **Event** | 1 | UnityEvent listener management/Batch add/Copy/State control/List |
+| **Light** | 2 | Light create/Type config/Intensity-Color/Batch toggle/Probe groups/Reflection probes/Lightmaps |
+| **Particle** | 2 | Built-in ParticleSystem (Shuriken) create/inspect/configure: typed module patches, renderer, bursts, sub emitters, static analysis, playback control (play/pause/stop/simulate/emit), atomic batches, dryRun and sliced simulation jobs (not VFX Graph) |
+| **Model** | 0 | Model import settings/Mesh info/Material mapping/Animation/Skeleton/Batch |
+| **NavMesh** | 1 | Bake/Path calculation/Agent/Obstacle/Sampling/Area cost |
+| **Optimization** | 1 | Texture compression/Mesh compression/Audio compression/Scene analysis/Static flags/LOD/Duplicate materials/Overdraw |
+| **Profiler** | 1 | FPS/Memory/Texture/Mesh/Material/Audio/Rendering stats/Object count/AssetBundle |
+| **Scene** | 1 | Multi-scene load/Unload/Activate/Screenshot/Context/Dependency analysis/Report export |
+| **ScriptableObject** | 1 | Create/Read-Write/Serialized-property path write (nested/array/reference)/Batch set/Delete/Find/JSON import-export |
+| **Smart** | 1 | Scene SQL query/Spatial query/Auto layout/Snap to ground/Grid snap/Randomize/Replace |
+| **Terrain** | 1 | Terrain create/Heightmap/Perlin noise/Smooth/Flatten/Texture painting |
+| **Texture** | 0 | Texture import settings/Platform settings/Sprite/Type/Size search/Batch |
+| **Project** | 1 | Player builds/Render pipeline/Build settings/Package management/Layer/Tag/PlayerSettings/Quality |
+| **Addressables** | 1 | Addressable asset groups/Profiles/Labels/Build paths/Build/Entry add-remove (com.unity.addressables, reflection-based) |
+| **QFramework** | 2 | QFramework architecture-layer codegen/ViewController & UIKit panel codegen/UIKit settings/ResKit AssetBundle mark-build-clear/architecture scan/API doc query (no UPM package, reflection-based) |
+| **Sample** | 1 | Basic examples: Create/Delete/Transform/Scene info |
 
 > ⚠️ Most modules support `*_batch` batch operations. When operating on multiple objects, prioritize batch Skills for better performance.
 >
-> 🧠 `unity-skills/skills/` also includes **30 advisory design modules** for architecture, script design, performance, maintainability, Inspector guidance, and package-specific source rules.
+> 🧠 `unity-skills/skills/` also includes **39 advisory design modules** for architecture, script design, performance, maintainability, Inspector guidance, and package-specific source rules.
 
 </details>
 
@@ -338,14 +338,14 @@ Each task temporarily adds assets under `Assets/__UnitySkillsEval/` and the runn
 │   │   ├── SKILL.md                # Main Skill Definitions (AI-readable)
 │   │   ├── scripts/
 │   │   │   └── unity_skills.py     # Python Client Library
-│   │   ├── skills/                 # 85 module docs (55 REST/module docs + 30 documentation-only docs)
+│   │   ├── skills/                 # 92 module docs (53 REST/module docs + 39 documentation-only docs)
 │   │   └── references/             # Unity Development References
 │   ├── unity-skills-eval~/         # /unity-skills-eval evaluation skill, installed beside unity-skills
 │   │   └── SKILL.md
 │   ├── Evaluation~/                # Evaluation set: run_eval.py runner, usk_eval/, pack/ (manifest + 41 tasks)
 │   └── Editor/
 │       ├── Locales/                # Decoupled JSON Localization Assets (en.json, zh-CN.json, ru.json)
-│       ├── Skills/                 # Core Skill Logic (57 *Skills.cs files → 55 SkillCategory categories, 780 Skills)
+│       ├── Skills/                 # Core Skill Logic (57 *Skills.cs files → 55 SkillCategory categories, 66 Skills)
 │       │   ├── SkillsHttpServer.cs # HTTP Server Core (Producer-Consumer)
 │       │   ├── SkillRouter.cs      # Request Routing & Reflection-based Skill Discovery
 │       │   ├── WorkflowManager.cs  # Persistent Workflow (Task/Session/Snapshot)
@@ -353,7 +353,7 @@ Each task temporarily adds assets under `Assets/__UnitySkillsEval/` and the runn
 │       │   ├── GameObjectFinder.cs # Unified GO Finder (name/entityId/instanceId/path)
 │       │   ├── BatchExecutor.cs    # Generic Batch Processing Framework
 │       │   ├── Localization.cs     # Multi-Language Localization Engine
-│       │   └── ...                 # 780 Skills source code
+│       │   └── ...                 # 66 Skills source code
 │       └── UI/                     # UI Toolkit Windows & Controllers
 │           ├── UnitySkillsWindow.{cs,uxml,uss} # Main Dashboard Window
 │           ├── UnityCliWindow.{cs,uxml,uss}    # Unity CLI Configuration Panel

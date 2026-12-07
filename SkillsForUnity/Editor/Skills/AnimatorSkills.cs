@@ -8,20 +8,213 @@ using System.Collections.Generic;
 namespace UnitySkills
 {
     /// <summary>
-    /// Animator management skills: create controllers, manage parameters, control playback.
+    /// Unified Animator skill (<c>animator</c>): create controllers, inspect Animator components,
+    /// manage parameters, list/add states, add transitions, assign controllers, and play states.
+    /// Scene actions locate targets by name/entityId/instanceId/path.
     /// </summary>
     public static class AnimatorSkills
     {
-        [UnitySkill("animator_create_controller", "Create a new Animator Controller",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Create,
-            Tags = new[] { "animator", "controller", "create", "animation" },
-            Outputs = new[] { "success", "name", "path" },
-            RequiresInput = new[] { "name" },
-            MutatesAssets = true)]
-        public static object AnimatorCreateController(
-            [SkillParam("Bare controller name, no path separators; saved as '<folder>/<name>.controller'.")]
-            string name,
-            string folder = "Assets/Animations")
+        private static readonly string[] ValidActions =
+        {
+            "create_controller", "get_info", "parameter", "state", "transition", "assign", "play"
+        };
+
+        private static readonly string[] ParameterModes = { "add", "get", "set" };
+        private static readonly string[] StateModes = { "list", "add" };
+
+        [UnitySkill("animator",
+            "Manage Animator controllers, parameters, states, transitions, and playback via action (create_controller, get_info, parameter, state, transition, assign, play). Scene actions locate targets by name/entityId/instanceId/path.",
+            Category = SkillCategory.Animator,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Execute,
+            Tags = new[] { "animator", "controller", "parameter", "state", "transition", "animation", "play" },
+            Outputs = new[] { "success", "name", "path", "controller", "gameObject", "entityId", "instanceId" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path", "controllerPath" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            MutatesAssets = true,
+            RiskLevel = "medium")]
+        [SkillAction("create_controller",
+            "Create a new AnimatorController asset at '<folder>/<name>.controller'.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "folder" },
+            RequiredParams = new[] { "name" },
+            Outputs = new[] { "success", "name", "path" })]
+        [SkillAction("get_info",
+            "Get Animator component information on a scene GameObject (supports name/entityId/instanceId/path).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "entityId", "instanceId", "hasController", "controllerPath", "speed", "applyRootMotion", "updateMode", "cullingMode", "layerCount", "parameterCount" })]
+        [SkillAction("parameter",
+            "Manage Animator parameters: mode='add' adds a parameter to a controller asset, mode='get' lists controller parameters, mode='set' sets a parameter value on a GameObject's Animator (auto-inferred when omitted).",
+            Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "mode", "paramName", "paramType", "defaultFloat", "defaultInt", "defaultBool", "floatValue", "intValue", "boolValue" },
+            Outputs = new[] { "controller", "parameters", "parameter", "gameObject" })]
+        [SkillAction("state",
+            "List (mode='list') or add (mode='add') states in an AnimatorController layer (auto-inferred: 'add' when stateName is given, else 'list').",
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "mode", "stateName", "clipPath", "layer" },
+            RequiredParams = new[] { "controllerPath" },
+            RequiresInput = new[] { "controllerPath" },
+            Outputs = new[] { "controller", "layer", "layerName", "stateCount", "states", "stateName" })]
+        [SkillAction("transition",
+            "Add a transition between two states in an AnimatorController layer.",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "fromState", "toState", "layer", "hasExitTime", "duration" },
+            RequiredParams = new[] { "controllerPath", "fromState", "toState" },
+            RequiresInput = new[] { "controllerPath" },
+            Outputs = new[] { "success", "from", "to", "layer", "hasExitTime", "duration" })]
+        [SkillAction("assign",
+            "Assign an AnimatorController asset to a GameObject (adds an Animator component if missing; supports name/entityId/instanceId/path).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new string[0],
+            RequiredParams = new[] { "controllerPath" },
+            RequiresInput = new[] { "gameObject", "controllerPath" },
+            Outputs = new[] { "success", "gameObject", "controller" })]
+        [SkillAction("play",
+            "Play an animation state on a GameObject's Animator (supports name/entityId/instanceId/path).",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, RiskLevel = "low",
+            Params = new[] { "stateName", "layer", "normalizedTime" },
+            RequiredParams = new[] { "stateName" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "gameObject", "state", "layer" })]
+        public static object ManageAnimator(
+            [SkillParam("Action: create_controller, get_info, parameter, state, transition, assign, or play.")]
+            string action,
+            // Shared target / asset locators
+            [SkillParam("Controller bare name (for create_controller, no path separators) or target scene GameObject name.")]
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            [SkillParam("Project asset path of an AnimatorController (e.g. 'Assets/Animations/Player.controller').")]
+            string controllerPath = null,
+            // create_controller
+            string folder = "Assets/Animations",
+            // mode for parameter / state
+            [SkillParam("Sub-mode: 'add'|'get'|'set' for parameter; 'list'|'add' for state (auto-inferred when omitted).")]
+            string mode = null,
+            // parameter
+            string paramName = null,
+            [SkillParam("float, int, bool or trigger (case-insensitive); on parameter:add only the matching defaultFloat/defaultInt/defaultBool is applied; on parameter:set it must match the parameter's declared type on the controller.")]
+            string paramType = "float",
+            float defaultFloat = 0,
+            int defaultInt = 0,
+            bool defaultBool = false,
+            float floatValue = 0,
+            int intValue = 0,
+            bool boolValue = false,
+            // state / play
+            [SkillParam("State name for state:add or play (play also accepts a 'SubMachine.State' dotted path for a state inside a sub-state machine).")]
+            string stateName = null,
+            [SkillParam("Optional AnimationClip asset path to assign to the new state; an invalid path rejects the call before adding the state.")]
+            string clipPath = null,
+            int layer = 0,
+            [SkillParam("Normalized start position within the state's clip: 0 = beginning, 1 = end.")]
+            float normalizedTime = 0,
+            // transition
+            string fromState = null,
+            string toState = null,
+            bool hasExitTime = true,
+            float duration = 0.25f)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create_controller":
+                    return AnimatorCreateController(name, folder);
+
+                case "get_info":
+                    return AnimatorGetInfo(name, instanceId, path, entityId);
+
+                case "parameter":
+                    return DispatchParameter(mode, controllerPath, name, instanceId, path, entityId,
+                        paramName, paramType, defaultFloat, defaultInt, defaultBool, floatValue, intValue, boolValue);
+
+                case "state":
+                    return DispatchState(mode, controllerPath, stateName, clipPath, layer);
+
+                case "transition":
+                    return AnimatorAddTransition(controllerPath, fromState, toState, layer, hasExitTime, duration);
+
+                case "assign":
+                    return AnimatorAssignController(name, instanceId, path, controllerPath, entityId);
+
+                case "play":
+                    return AnimatorPlay(name, instanceId, path, stateName, layer, normalizedTime, entityId);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidActions);
+            }
+        }
+
+        private static object DispatchParameter(
+            string mode, string controllerPath, string name, int instanceId, string path, string entityId,
+            string paramName, string paramType, float defaultFloat, int defaultInt, bool defaultBool,
+            float floatValue, int intValue, bool boolValue)
+        {
+            string resolvedMode;
+            if (!string.IsNullOrWhiteSpace(mode))
+            {
+                resolvedMode = mode.Trim().ToLowerInvariant();
+            }
+            else
+            {
+                bool hasObjectLocator = !string.IsNullOrEmpty(name) || instanceId != 0 ||
+                                        !string.IsNullOrEmpty(path) || UnityObjectIdUtility.IsGivenEntityId(entityId);
+                if (hasObjectLocator && string.IsNullOrEmpty(controllerPath))
+                    resolvedMode = "set";
+                else if (!string.IsNullOrEmpty(controllerPath))
+                    resolvedMode = string.IsNullOrEmpty(paramName) ? "get" : "add";
+                else if (!string.IsNullOrEmpty(paramName))
+                    resolvedMode = "set";
+                else
+                    resolvedMode = "get";
+            }
+
+            switch (resolvedMode)
+            {
+                case "add":
+                    return AnimatorAddParameter(controllerPath, paramName, paramType, defaultFloat, defaultInt, defaultBool);
+                case "get":
+                    return AnimatorGetParameters(controllerPath);
+                case "set":
+                    return AnimatorSetParameter(name, instanceId, path, paramName, paramType, floatValue, intValue, boolValue, entityId);
+                default:
+                    return SkillParamUtil.InvalidValueError(mode, "mode", ParameterModes);
+            }
+        }
+
+        private static object DispatchState(string mode, string controllerPath, string stateName, string clipPath, int layer)
+        {
+            string resolvedMode = !string.IsNullOrWhiteSpace(mode)
+                ? mode.Trim().ToLowerInvariant()
+                : (string.IsNullOrEmpty(stateName) ? "list" : "add");
+
+            switch (resolvedMode)
+            {
+                case "list":
+                    return AnimatorListStates(controllerPath, layer);
+                case "add":
+                    return AnimatorAddState(controllerPath, stateName, clipPath, layer);
+                default:
+                    return SkillParamUtil.InvalidValueError(mode, "mode", StateModes);
+            }
+        }
+
+        // ============================================================
+        // Action implementations (non-skill C# helpers)
+        // ============================================================
+
+        public static object AnimatorCreateController(string name, string folder = "Assets/Animations")
         {
             if (Validate.Required(name, "name") is object nameErr) return nameErr;
             if (name.Contains("/") || name.Contains("\\") || name.Contains(".."))
@@ -44,15 +237,7 @@ namespace UnitySkills
             return new { success = true, name, path };
         }
 
-        [UnitySkill("animator_add_parameter", "Add a parameter to an Animator Controller",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Modify,
-            Tags = new[] { "animator", "parameter", "add", "controller" },
-            Outputs = new[] { "success", "controller", "parameter", "type" },
-            RequiredParams = new[] { "paramName" },
-            RequiresInput = new[] { "controllerPath" },
-            MutatesAssets = true)]
         public static object AnimatorAddParameter(string controllerPath, string paramName,
-            [SkillParam("float, int, bool or trigger (case-insensitive); only the matching defaultFloat/defaultInt/defaultBool is applied.")]
             string paramType = "float",
             float defaultFloat = 0, int defaultInt = 0, bool defaultBool = false)
         {
@@ -65,7 +250,7 @@ namespace UnitySkills
                 return new { error = $"Controller not found: {controllerPath}" };
 
             AnimatorControllerParameterType type;
-            switch (paramType.ToLower())
+            switch ((paramType ?? "float").ToLower())
             {
                 case "float":
                     type = AnimatorControllerParameterType.Float;
@@ -114,13 +299,6 @@ namespace UnitySkills
             return new { success = true, controller = controllerPath, parameter = paramName, type = paramType };
         }
 
-        [UnitySkill("animator_get_parameters", "Get all parameters from an Animator Controller",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Query,
-            Tags = new[] { "animator", "parameter", "list", "controller" },
-            Outputs = new[] { "controller", "parameters" },
-            RequiresInput = new[] { "controllerPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object AnimatorGetParameters(string controllerPath)
         {
             var pathErr = Validate.SafePath(controllerPath, "controllerPath");
@@ -142,17 +320,9 @@ namespace UnitySkills
             return new { controller = controllerPath, parameters };
         }
 
-        [UnitySkill("animator_set_parameter", "Set a parameter value on a GameObject's Animator (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Modify,
-            Tags = new[] { "animator", "parameter", "set", "value" },
-            Outputs = new[] { "success", "gameObject", "parameter", "value" },
-            RequiredParams = new[] { "paramName" },
-            RequiresInput = new[] { "gameObject" },
-            MutatesScene = true)]
         public static object AnimatorSetParameter(
             string name = null, int instanceId = 0, string path = null,
             string paramName = null,
-            [SkillParam("float, int, bool or trigger (case-insensitive); must match the parameter's declared type on the controller, or this errors.")]
             string paramType = "float",
             float floatValue = 0, int intValue = 0, bool boolValue = false, string entityId = null)
         {
@@ -224,17 +394,9 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("animator_play", "Play an animation state on a GameObject (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Execute,
-            Tags = new[] { "animator", "play", "state", "animation" },
-            Outputs = new[] { "success", "gameObject", "state", "layer" },
-            RequiredParams = new[] { "stateName" },
-            RequiresInput = new[] { "gameObject" })]
         public static object AnimatorPlay(string name = null, int instanceId = 0, string path = null,
-            [SkillParam("Simple state name, or a 'SubMachine.State' dotted path for a state inside a sub-state machine.")]
             string stateName = null,
             int layer = 0,
-            [SkillParam("Normalized start position within the state's clip: 0 = beginning, 1 = end.")]
             float normalizedTime = 0, string entityId = null)
         {
             if (Validate.Required(stateName, "stateName") is object err1) return err1;
@@ -271,7 +433,7 @@ namespace UnitySkills
             {
                 return new
                 {
-                    error = $"State '{stateName}' not found on layer {layer} of controller. The state must already exist; add it with animator_add_state first.",
+                    error = $"State '{stateName}' not found on layer {layer} of controller. The state must already exist; add it with animator (action='state', mode='add') first.",
                     errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                     availableStates = availableStates.ToArray()
                 };
@@ -304,13 +466,6 @@ namespace UnitySkills
             return found;
         }
 
-        [UnitySkill("animator_get_info", "Get Animator component information (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Query,
-            Tags = new[] { "animator", "info", "inspect", "controller" },
-            Outputs = new[] { "gameObject", "instanceId", "hasController", "controllerPath", "speed", "layerCount", "parameterCount" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object AnimatorGetInfo(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (animator, error) = GameObjectFinder.FindComponentOrError<Animator>(name, instanceId, path, entityId: entityId);
@@ -336,12 +491,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("animator_assign_controller", "Assign an Animator Controller to a GameObject (supports name/entityId/instanceId/path)",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Modify,
-            Tags = new[] { "animator", "controller", "assign", "bind" },
-            Outputs = new[] { "success", "gameObject", "controller" },
-            RequiresInput = new[] { "gameObject", "controllerPath" },
-            MutatesScene = true)]
         public static object AnimatorAssignController(string name = null, int instanceId = 0, string path = null, string controllerPath = null, string entityId = null)
         {
             if (Validate.Required(controllerPath, "controllerPath") is object err2) return err2;
@@ -351,16 +500,20 @@ namespace UnitySkills
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
+            var controller = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(controllerPath);
+            if (controller == null)
+                return new { error = $"Controller not found: {controllerPath}" };
+
             var animator = go.GetComponent<Animator>();
             if (animator == null)
             {
                 animator = Undo.AddComponent<Animator>(go);
                 WorkflowManager.SnapshotCreatedComponent(animator);
             }
-
-            var controller = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(controllerPath);
-            if (controller == null)
-                return new { error = $"Controller not found: {controllerPath}" };
+            else
+            {
+                WorkflowManager.SnapshotObject(animator);
+            }
 
             Undo.RecordObject(animator, "Assign Animator Controller");
             animator.runtimeAnimatorController = controller;
@@ -368,13 +521,6 @@ namespace UnitySkills
             return new { success = true, gameObject = go.name, controller = controllerPath };
         }
 
-        [UnitySkill("animator_list_states", "List all states in an Animator Controller layer",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Query,
-            Tags = new[] { "animator", "state", "list", "layer" },
-            Outputs = new[] { "controller", "layer", "layerName", "stateCount", "states" },
-            RequiresInput = new[] { "controllerPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object AnimatorListStates(string controllerPath, int layer = 0)
         {
             var pathErr = Validate.SafePath(controllerPath, "controllerPath");
@@ -384,7 +530,7 @@ namespace UnitySkills
             if (controller == null)
                 return new { error = $"Controller not found: {controllerPath}" };
 
-            if (layer >= controller.layers.Length)
+            if (layer < 0 || layer >= controller.layers.Length)
                 return new { error = $"Layer {layer} does not exist. Controller has {controller.layers.Length} layers." };
 
             var stateMachine = controller.layers[layer].stateMachine;
@@ -405,14 +551,7 @@ namespace UnitySkills
                 states
             };
         }
-        [UnitySkill("animator_add_state", "Add a state to an Animator Controller layer",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "animator", "state", "add", "layer" },
-            Outputs = new[] { "success", "controller", "stateName", "layer" },
-            RequiredParams = new[] { "stateName" },
-            RequiresInput = new[] { "controllerPath" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
+
         public static object AnimatorAddState(string controllerPath, string stateName, string clipPath = null, int layer = 0)
         {
             var pathErr = Validate.SafePath(controllerPath, "controllerPath");
@@ -422,6 +561,7 @@ namespace UnitySkills
             var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath);
             if (controller == null) return new { error = $"Controller not found: {controllerPath}" };
             if (layer < 0 || layer >= controller.layers.Length) return new { error = $"Invalid layer: {layer}" };
+
             // Resolved before the state is added: an unresolvable path used to add a state with no motion and report success.
             AnimationClip clip = null;
             if (!string.IsNullOrEmpty(clipPath))
@@ -438,14 +578,6 @@ namespace UnitySkills
             return new { success = true, controller = controllerPath, stateName, layer };
         }
 
-        [UnitySkill("animator_add_transition", "Add a transition between two states in an Animator Controller",
-            Category = SkillCategory.Animator, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "animator", "transition", "state", "flow" },
-            Outputs = new[] { "success", "from", "to", "layer", "hasExitTime", "duration" },
-            RequiredParams = new[] { "fromState", "toState" },
-            RequiresInput = new[] { "controllerPath" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
         public static object AnimatorAddTransition(string controllerPath, string fromState, string toState, int layer = 0, bool hasExitTime = true, float duration = 0.25f)
         {
             var pathErr = Validate.SafePath(controllerPath, "controllerPath");

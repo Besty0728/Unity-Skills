@@ -15,12 +15,12 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class NetcodeSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "netcode_check_setup";
+        protected override string ProbeSkill => "netcode:check";
 
         [Test]
         public void CreateManager_AddsNetworkManagerWithUnityTransport()
         {
-            var result = Ok(Run("netcode_create_manager", new JObject { ["name"] = "R6NetManager" }));
+            var result = Ok(Run("netcode", new JObject { ["action"] = "setup", ["name"] = "R6NetManager" }));
             Assert.That(result["success"]?.Value<bool>(), Is.True, result.ToString());
             Assert.That(result["transportType"]?.ToString(), Is.EqualTo("UnityTransport"));
 
@@ -33,14 +33,14 @@ namespace UnitySkills.Tests.OptionalPackages
         public void AddNetworkObject_ThenGetNetworkObjectInfo_ReadsBackConfiguredFields()
         {
             Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6NetObj" }));
-            var added = Ok(Run("netcode_add_network_object", new JObject
-            {
+            var added = Ok(Run("netcode_object", new JObject
+            { ["action"] = "add_component",
                 ["name"] = "R6NetObj", ["synchronizeTransform"] = true, ["dontDestroyWithOwner"] = true,
             }));
             Assert.That(added["success"]?.Value<bool>(), Is.True, added.ToString());
             Assert.That(ComponentNamed(Find("R6NetObj"), "NetworkObject"), Is.Not.Null);
 
-            var info = Ok(Run("netcode_get_network_object_info", new JObject { ["name"] = "R6NetObj" }));
+            var info = Ok(Run("netcode_object", new JObject { ["action"] = "get_info", ["name"] = "R6NetObj" }));
             Assert.That(info["found"]?.Value<bool>(), Is.True, info.ToString());
             Assert.That(info["synchronizeTransform"]?.Value<bool>(), Is.True);
             Assert.That(info["dontDestroyWithOwner"]?.Value<bool>(), Is.True);
@@ -49,16 +49,16 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void ConfigureManager_InvalidTopology_RejectsAndLeavesTickRateUnwritten()
         {
-            Ok(Run("netcode_create_manager", new JObject { ["name"] = "R6NetManager" }));
+            Ok(Run("netcode", new JObject { ["action"] = "setup", ["name"] = "R6NetManager" }));
 
             // Round6 fix: networkTopology used to be parsed last, so an invalid value still let
             // every other field in the same call (tickRate here) get written before the rejection.
-            AssertSemanticInvalid(Run("netcode_configure_manager", new JObject
-            {
+            AssertSemanticInvalid(Run("netcode", new JObject
+            { ["action"] = "configure",
                 ["name"] = "R6NetManager", ["networkTopology"] = "Bogus", ["tickRate"] = 77,
             }), "networkTopology");
 
-            var info = Ok(Run("netcode_get_manager_info", new JObject { ["name"] = "R6NetManager" }));
+            var info = Ok(Run("netcode", new JObject { ["action"] = "get_info", ["name"] = "R6NetManager" }));
             Assert.That(info["config"]?["tickRate"]?.Value<uint>(), Is.EqualTo(30u), info.ToString());
             Assert.That(info["config"]?["networkTopology"]?.ToString(), Is.EqualTo("ClientServer"));
         }
@@ -66,16 +66,16 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void ConfigureManager_ValidTopology_AppliesAndReadsBackViaGetManagerInfo()
         {
-            Ok(Run("netcode_create_manager", new JObject { ["name"] = "R6NetManager" }));
+            Ok(Run("netcode", new JObject { ["action"] = "setup", ["name"] = "R6NetManager" }));
 
-            var configured = Ok(Run("netcode_configure_manager", new JObject
-            {
+            var configured = Ok(Run("netcode", new JObject
+            { ["action"] = "configure",
                 ["name"] = "R6NetManager", ["networkTopology"] = "DistributedAuthority", ["tickRate"] = 77,
             }));
             Assert.That(configured["applied"]?["networkTopology"]?.ToString(), Is.EqualTo("DistributedAuthority"), configured.ToString());
             Assert.That(configured["applied"]?["tickRate"]?.Value<uint>(), Is.EqualTo(77u));
 
-            var info = Ok(Run("netcode_get_manager_info", new JObject { ["name"] = "R6NetManager" }));
+            var info = Ok(Run("netcode", new JObject { ["action"] = "get_info", ["name"] = "R6NetManager" }));
             Assert.That(info["config"]?["networkTopology"]?.ToString(), Is.EqualTo("DistributedAuthority"), info.ToString());
             Assert.That(info["config"]?["tickRate"]?.Value<uint>(), Is.EqualTo(77u));
         }
@@ -85,9 +85,9 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6NetRb3D" }));
             Ok(Run("component", new JObject { ["action"] = "add", ["name"] = "R6NetRb3D", ["componentType"] = "Rigidbody" }));
-            Ok(Run("netcode_add_network_object", new JObject { ["name"] = "R6NetRb3D" }));
+            Ok(Run("netcode_object", new JObject { ["action"] = "add_component", ["name"] = "R6NetRb3D" }));
 
-            var result = Ok(Run("netcode_add_network_rigidbody", new JObject { ["name"] = "R6NetRb3D" }));
+            var result = Ok(Run("netcode_object", new JObject { ["action"] = "add_rigidbody", ["name"] = "R6NetRb3D" }));
             Assert.That(result["success"]?.Value<bool>(), Is.True, result.ToString());
             Assert.That(result["type"]?.ToString(), Is.EqualTo("NetworkRigidbody"));
             Assert.That(ComponentNamed(Find("R6NetRb3D"), "NetworkRigidbody"), Is.Not.Null);
@@ -98,10 +98,10 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6NetRb2D" }));
             Ok(Run("component", new JObject { ["action"] = "add", ["name"] = "R6NetRb2D", ["componentType"] = "Rigidbody2D" }));
-            Ok(Run("netcode_add_network_object", new JObject { ["name"] = "R6NetRb2D" }));
+            Ok(Run("netcode_object", new JObject { ["action"] = "add_component", ["name"] = "R6NetRb2D" }));
 
-            var result = Ok(Run("netcode_add_network_rigidbody", new JObject
-            {
+            var result = Ok(Run("netcode_object", new JObject
+            { ["action"] = "add_rigidbody",
                 ["name"] = "R6NetRb2D", ["useRigidbody2D"] = true,
             }));
             Assert.That(result["success"]?.Value<bool>(), Is.True, result.ToString());
@@ -114,9 +114,9 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             Ok(Run("gameobject", new JObject { ["action"] = "create", ["name"] = "R6NetAnim" }));
             Ok(Run("component", new JObject { ["action"] = "add", ["name"] = "R6NetAnim", ["componentType"] = "Animator" }));
-            Ok(Run("netcode_add_network_object", new JObject { ["name"] = "R6NetAnim" }));
+            Ok(Run("netcode_object", new JObject { ["action"] = "add_component", ["name"] = "R6NetAnim" }));
 
-            var result = Ok(Run("netcode_add_network_animator", new JObject { ["name"] = "R6NetAnim" }));
+            var result = Ok(Run("netcode_object", new JObject { ["action"] = "add_animator", ["name"] = "R6NetAnim" }));
             Assert.That(result["success"]?.Value<bool>(), Is.True, result.ToString());
             Assert.That(ComponentNamed(Find("R6NetAnim"), "NetworkAnimator"), Is.Not.Null);
         }
@@ -128,7 +128,7 @@ namespace UnitySkills.Tests.OptionalPackages
             var second = new GameObject("R6NetTwin");
             GameObjectFinder.InvalidateCache();
 
-            Ok(Run("netcode_add_network_object", new JObject { ["entityId"] = UnityObjectIdUtility.GetEntityId(second) }));
+            Ok(Run("netcode_object", new JObject { ["action"] = "add_component", ["entityId"] = UnityObjectIdUtility.GetEntityId(second) }));
 
             Assert.That(ComponentNamed(second, "NetworkObject"), Is.Not.Null);
             Assert.That(ComponentNamed(first, "NetworkObject"), Is.Null);
@@ -138,14 +138,14 @@ namespace UnitySkills.Tests.OptionalPackages
         public void SetDebugSimulator_ReturnsStructuredErrorAndLeavesUnityTransportUntouched()
         {
             // UnityTransport.SetDebugSimulatorParameters is a silent no-op from NGO 2.2.0 (an Obsolete error in 3.x); the skill must say so instead of reporting success.
-            Ok(Run("netcode_create_manager", new JObject { ["name"] = "R6NetManager" }));
+            Ok(Run("netcode", new JObject { ["action"] = "setup", ["name"] = "R6NetManager" }));
             var transport = ComponentNamed(Find("R6NetManager"), "UnityTransport");
             var fields = new[] { "PacketDelayMS", "PacketJitterMS", "PacketDropRate" };
             var before = Member(transport, "DebugSimulator");
             var valuesBefore = fields.Select(f => Member(before, f)).ToArray();
 
-            var result = Run("netcode_set_debug_simulator", new JObject
-            {
+            var result = Run("netcode", new JObject
+            { ["action"] = "simulator",
                 ["name"] = "R6NetManager", ["packetDelay"] = 120, ["packetJitter"] = 15, ["dropRate"] = 7,
             });
 

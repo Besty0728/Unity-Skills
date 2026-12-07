@@ -9,29 +9,31 @@ Manage installed Unity packages (UPM) and the helper flows for Cinemachine and S
 - Setting up Cinemachine or Splines
 
 ## Rules
-- Query skills run in every mode. `package_refresh` is the only mutator that a grant can unlock under Approval (on `MODE_RESTRICTED`, run the grant protocol).
-- `package_install`, `package_remove`, `package_install_cinemachine` and `package_install_splines` are high risk and may trigger a reload. They return `MODE_FORBIDDEN` under Approval and Auto, and a grant does not unlock them; they run only in Bypass or when allowlisted. Do not attempt the grant flow for them.
-- Install, remove and refresh return a `jobId` at once. Import and Domain Reload run asynchronously and may make the REST server briefly unavailable. Poll with `job_status` or `job_wait`.
+- Query skills run in every mode. `package:refresh` is the only mutator that a grant can unlock under Approval (on `MODE_RESTRICTED`, run the grant protocol).
+- `package:install`, `package:remove`, `package:install_cinemachine` and `package:install_splines` are high risk and may trigger a reload. They return `MODE_FORBIDDEN` under Approval and Auto, and a grant does not unlock them; they run only in Bypass or when allowlisted. Do not attempt the grant flow for them.
+- Install, remove and refresh return a `jobId` at once. Import and Domain Reload run asynchronously and may make the REST server briefly unavailable. Poll with `job:status` or `job:wait`.
 - Query skills answer `{ success: false, status: "refreshing", cacheReady: false, retryStrategy: "wait_and_retry", retryAfterSeconds: 2 }` during the cold start after a Domain Reload. Retry; do not read this as `installed=false`.
 
 ## Pitfalls
-- `package_search` searches the installed package cache by name or display name. It does not query the Unity Registry.
-- `package_check` before the cache loads returns `installed` and `version` from a direct lookup, with `cacheReady: false` and `isDirectDependency` / `similarInstalled` set to null. Call again for those fields.
-- `package_install_cinemachine` accepts `version` 2 or 3 only; CM3 installs Splines as a dependency. It can return success at once when the requested line is already installed.
+- `package:search` searches the installed package cache by name or display name. It does not query the Unity Registry.
+- `package:check` before the cache loads returns `installed` and `version` from a direct lookup, with `cacheReady: false` and `isDirectDependency` / `similarInstalled` set to null. Call again for those fields.
+- `package:install_cinemachine` accepts `majorVersion` 2 or 3. CM3 installs Splines as a dependency. It can return success at once when the requested line is already installed.
 
 ## Routing
-- Project manifest inspection → `project_get_packages`.
-- Define symbols after a package install → `debug_set_defines`.
+- Project manifest inspection → `project:packages`.
+- Define symbols after a package install → `debug:set_defines`.
 
 ## Skills
 
-### `package_list`
+### package
+
+#### package:list
 List the installed packages cached by UnitySkills.
 **Parameters:** None.
 
 **Returns:** `{ success, count, packages }`
 
-### `package_check`
+#### package:check
 Check whether a package is installed.
 
 | Parameter | Type | Required | Default | Description |
@@ -40,7 +42,7 @@ Check whether a package is installed.
 
 **Returns:** `{ packageId, installed, version, isDirectDependency, cacheReady, checkedPackages, similarInstalled, dependentSkills }`. `isDirectDependency` is true for a `manifest.json` entry, false when only another installed package requires it.
 
-### `package_install`
+#### package:install
 Install a package. Returns an async job when the request is accepted.
 
 | Parameter | Type | Required | Default | Description |
@@ -50,7 +52,7 @@ Install a package. Returns an async job when the request is accepted.
 
 **Returns:** `{ success, status, jobId, message, serverAvailability }`
 
-### `package_remove`
+#### package:remove
 Remove an installed package. Returns an async job when the request is accepted.
 
 | Parameter | Type | Required | Default | Description |
@@ -59,34 +61,34 @@ Remove an installed package. Returns an async job when the request is accepted.
 
 **Returns:** `{ success, status, jobId, message, serverAvailability }`
 
-### `package_refresh`
+#### package:refresh
 Refresh the installed package cache used by the query skills.
 **Parameters:** None.
 
 **Returns:** `{ success, status, jobId, message }`
 
-### `package_install_cinemachine`
+#### package:install_cinemachine
 Install Cinemachine using the supported package and version strategy.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `version` | int | No | 3 | `2` for CM2, `3` for CM3; any other value is rejected |
+| `majorVersion` | int | No | 3 | `2` for CM2, `3` for CM3; any other value is rejected |
 
 **Returns:** `{ success, status?, jobId?, message, serverAvailability? }`
 
-### `package_install_splines`
+#### package:install_splines
 Install or upgrade Unity Splines, using the recommended version for the current Unity editor line.
 **Parameters:** None.
 
 **Returns:** `{ success, status?, jobId?, message, serverAvailability? }`
 
-### `package_get_cinemachine_status`
+#### package:cinemachine_status
 Get the Cinemachine and Splines installation status.
 **Parameters:** None.
 
 **Returns:** `{ cinemachine, splines }`
 
-### `package_search`
+#### package:search
 Search the installed package cache by package name or display name.
 
 | Parameter | Type | Required | Default | Description |
@@ -95,7 +97,7 @@ Search the installed package cache by package name or display name.
 
 **Returns:** `{ success, query, count, packages }`
 
-### `package_get_dependencies`
+#### package:dependencies
 Get the dependencies of one installed package.
 
 | Parameter | Type | Required | Default | Description |
@@ -104,7 +106,7 @@ Get the dependencies of one installed package.
 
 **Returns:** `{ success, packageId, version, dependencyCount, dependencies }`
 
-### `package_get_versions`
+#### package:versions
 Get the available versions of one installed package.
 
 | Parameter | Type | Required | Default | Description |
@@ -114,5 +116,5 @@ Get the available versions of one installed package.
 **Returns:** `{ success, packageId, currentVersion, compatibleVersion, latestVersion, allVersions }`
 
 **DO NOT** (common hallucinations):
-- `package_add` and `package_update` do not exist: use `package_install`.
-- `package_get_info` does not exist: use `package_list`, `package_check`, `package_get_dependencies` or `package_get_versions`.
+- `package_add` and `package_update` do not exist: use `package:install`.
+- `package_get_info` does not exist: use `package:list`, `package:check`, `package:dependencies` or `package:versions`.

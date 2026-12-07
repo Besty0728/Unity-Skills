@@ -27,7 +27,7 @@ namespace UnitySkills.Tests.Core
     /// <c>/skills/meta</c>, in the v1 envelope, and among the spelling-correction candidates.</para>
     ///
     /// <para><b>Silent optimism.</b> For entry points where "whether it's rejected is decided by
-    /// the payload, and the preview never got that payload" (batch_execute and the workflow
+    /// the payload, and the preview never got that payload" (batch_job:execute and the workflow
     /// undo/redo family), the preview answered <c>allowed:true</c> based on metadata alone.</para>
     ///
     /// No skill count is hardcoded: the registry shifts with whichever optional packages are
@@ -73,41 +73,25 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void OperationFilter_AcceptsAFlagsCommaList()
         {
-            var probe = SkillRouter.GetAllSkillsSnapshot()
-                .Where(s => OperationFlagsOf(s).Length >= 2)
-                .OrderBy(s => s.Name, StringComparer.Ordinal)
-                .FirstOrDefault();
-            Assume.That(probe, Is.Not.Null, "No skill declares two operation flags, so the comma list has nothing to match.");
+            const string query = "?operation=Query,Create";
+            var response = JObject.Parse(SkillRouter.GetFilteredManifest(query));
+            Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
 
-            var flags = OperationFlagsOf(probe);
-            string list = $"{flags[0]},{flags[1]}";
-
-            var response = JObject.Parse(SkillRouter.GetFilteredManifest($"?operation={list}"));
-
-            Assert.That(response["errorCode"], Is.Null,
-                $"?operation={list} was rejected, but the filter parses exactly this: {response.ToString(Formatting.None)}");
-            var names = ((JArray)response["skills"]).Select(s => s["name"].ToString()).ToArray();
-            Assert.That(names, Does.Contain(probe.Name),
-                $"{probe.Name} declares {list}; a comma list means 'declares all of these', so it must be in the result.");
+            var names = ((JArray)response["skills"]).Select(skill => skill["name"].ToString()).ToArray();
+            Assert.That(names, Does.Contain("animator"), "The state action declares both operations.");
+            Assert.That(names, Does.Not.Contain("addressables"),
+                "Query and Create occur on separate Addressables actions.");
         }
 
         [Test]
         public void OperationFilter_AcceptsANumericLiteral()
         {
-            // Enum.TryParse also accepts the underlying numeric value, so the filter recognizes
-            // "?operation=4". The guard must be consistent with that — see OperationFilter_AcceptsAFlagsCommaList.
-            var probe = SkillRouter.GetAllSkillsSnapshot()
-                .Where(s => OperationFlagsOf(s).Length == 1)
-                .OrderBy(s => s.Name, StringComparer.Ordinal)
-                .FirstOrDefault();
-            Assume.That(probe, Is.Not.Null, "No skill declares exactly one operation flag.");
-
-            int numeric = (int)probe.Operation;
+            // The guard and filter must interpret the same valid enum value.
+            int numeric = (int)SkillOperation.Query;
             var response = JObject.Parse(SkillRouter.GetFilteredManifest($"?operation={numeric}"));
 
-            Assert.That(response["errorCode"], Is.Null,
-                $"?operation={numeric} was rejected: {response.ToString(Formatting.None)}");
-            Assert.That(((JArray)response["skills"]).Select(s => s["name"].ToString()), Does.Contain(probe.Name));
+            Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
+            Assert.That(((JArray)response["skills"]).Select(s => s["name"].ToString()), Does.Contain("project"));
         }
 
         [Test]
@@ -128,14 +112,7 @@ namespace UnitySkills.Tests.Core
         {
             // Both endpoints go through the same guard, and the fast path on the HTTP thread asks
             // the same question — so a value legal on one endpoint must be legal on the other, and on both paths.
-            var probe = SkillRouter.GetAllSkillsSnapshot()
-                .Where(s => OperationFlagsOf(s).Length >= 2)
-                .OrderBy(s => s.Name, StringComparer.Ordinal)
-                .FirstOrDefault();
-            Assume.That(probe, Is.Not.Null, "No skill declares two operation flags.");
-
-            var flags = OperationFlagsOf(probe);
-            string query = $"?operation={flags[0]},{flags[1]}";
+            const string query = "?operation=Query,Create";
 
             var (statusCode, body) = ProcessRequest("GET", path, query, null);
 
@@ -268,10 +245,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Batch_QueryMode_DoesNotSwallowBodyDryRun()
         {
-            string probe = ParameterlessReadOnlySkill();
             string body = JsonConvert.SerializeObject(new
             {
-                steps = new[] { new { skill = probe, args = new { } } },
+                steps = new[] { new { skill = "project", args = new { action = "layers" } } },
                 dryRun = true,
             });
 
@@ -299,10 +275,9 @@ namespace UnitySkills.Tests.Core
         {
             // When the same key appears in both places, the URL wins. Without this, the fix above
             // would just become "the request body always wins" — the same bug, pointed the other way.
-            string probe = ParameterlessReadOnlySkill();
             string body = JsonConvert.SerializeObject(new
             {
-                steps = new[] { new { skill = probe, args = new { } } },
+                steps = new[] { new { skill = "project", args = new { action = "layers" } } },
                 dryRun = false,
             });
 
@@ -318,10 +293,9 @@ namespace UnitySkills.Tests.Core
         public void Batch_TransactionalWithoutADryRunKey_IsStillTransactional()
         {
             // The reverse counterpart of the transactional=false forcing above: it must only trigger when someone genuinely asked for a preview.
-            string probe = ParameterlessReadOnlySkill();
             string body = JsonConvert.SerializeObject(new
             {
-                steps = new[] { new { skill = probe, args = new { } } },
+                steps = new[] { new { skill = "project", args = new { action = "layers" } } },
             });
 
             var (statusCode, responseJson) = ProcessRequest("POST", "/skills/batch", "?mode=transactional", body);
@@ -336,10 +310,9 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Batch_PlainExecution_EchoesExecuteMode()
         {
-            string probe = ParameterlessReadOnlySkill();
             string body = JsonConvert.SerializeObject(new
             {
-                steps = new[] { new { skill = probe, args = new { } } },
+                steps = new[] { new { skill = "project", args = new { action = "layers" } } },
             });
 
             var (_, responseJson) = ProcessRequest("POST", "/skills/batch", "", body);
@@ -355,7 +328,7 @@ namespace UnitySkills.Tests.Core
             // This per-key split touched the mode parser, which sits right next to the unknown-parameter gate. That gate's behavior must stay unchanged.
             string body = JsonConvert.SerializeObject(new
             {
-                steps = new[] { new { skill = ParameterlessReadOnlySkill(), args = new { } } },
+                steps = new[] { new { skill = "project", args = new { action = "layers" } } },
             });
 
             var (statusCode, responseJson) = ProcessRequest("POST", "/skills/batch", "?nonce=1", body);
@@ -379,11 +352,14 @@ namespace UnitySkills.Tests.Core
             var fullTracked = TrackedSkillsFromMeta();
 
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
-            var visible = new HashSet<string>(
-                SkillRouter.GetAllSkillsSnapshot().Select(s => s.Name), StringComparer.OrdinalIgnoreCase);
-            var withdrawn = fullTracked.Where(name => !visible.Contains(name)).ToArray();
-            Assume.That(withdrawn, Is.Not.Empty,
-                "The guide profile hides no workflow-tracked skill, so this test cannot observe a leak.");
+            var visibleTracked = new HashSet<string>(SkillRouter.GetAllSkillsSnapshot()
+                .Where(skill => skill.HasActions
+                    ? SkillsSurfaceProfile.VisibleActions(skill).Any(action => action.TracksWorkflow)
+                    : skill.TracksWorkflow)
+                .Select(skill => skill.Name), StringComparer.OrdinalIgnoreCase);
+            var withdrawn = fullTracked.Where(name => !visibleTracked.Contains(name)).ToArray();
+            Assert.That(withdrawn, Does.Contain("gameobject"),
+                "The gameobject skill stays visible while the Guide profile hides its tracked actions.");
 
             var guideTracked = TrackedSkillsFromMeta();
             Assert.That(guideTracked.Intersect(withdrawn, StringComparer.OrdinalIgnoreCase), Is.Empty,
@@ -417,37 +393,19 @@ namespace UnitySkills.Tests.Core
                 "would be a silent content change to every v1 envelope.");
         }
 
-        /// <summary>
-        /// Spelling correction reads the registry to find similar-looking names, and that turns
-        /// it into an enumeration channel: asking with a slight typo of a hidden skill gets the
-        /// real name handed back in the error response, wrapped in a "did you mean" that an agent
-        /// naturally follows.
-        /// </summary>
         [Test]
-        public void SkillNotFound_NeverSuggestsAHiddenSkill()
+        public void SkillNotFound_NeverSuggestsAHiddenAction()
         {
+            const string retired = "gameobject_create";
+            var full = JObject.Parse(SkillRouter.Execute(retired, "{}"));
+            Assert.That(full["details"]?["suggestedAction"]?.ToString(), Is.EqualTo("create"));
+
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
-
-            var hidden = FirstHiddenSkill();
-            Assume.That(hidden, Is.Not.Null, "The guide profile hides nothing in this project.");
-
-            // Off by only one character, so as long as the Levenshtein search can see the real name, it will rank it first.
-            string typo = hidden.Name + "x";
-            var response = JObject.Parse(SkillRouter.Execute(typo, "{}"));
-
-            Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SKILL_NOT_FOUND"),
-                response.ToString(Formatting.None));
-
-            var related = (response["relatedSkills"] as JArray)?.Select(t => t.ToString()).ToArray()
-                          ?? Array.Empty<string>();
-            var suggested = (response["suggestedFixes"] as JArray)?
-                .Select(f => f["skill"]?.ToString()).Where(s => s != null).ToArray()
-                          ?? Array.Empty<string>();
-
-            Assert.That(related, Does.Not.Contain(hidden.Name),
-                $"relatedSkills handed back '{hidden.Name}', which the profile withdrew.");
-            Assert.That(suggested, Does.Not.Contain(hidden.Name),
-                $"suggestedFixes handed back '{hidden.Name}', which the profile withdrew.");
+            var guide = JObject.Parse(SkillRouter.Execute(retired, "{}"));
+            Assert.That(guide["errorCode"]?.ToString(), Is.EqualTo("SKILL_NOT_FOUND"), guide.ToString());
+            Assert.That(guide["details"]?["suggestedAction"], Is.Null);
+            Assert.That(guide["suggestedFixes"]?.Any(fix => fix["skill"]?.ToString() == "gameobject" &&
+                fix["args"]?["action"]?.ToString() == "create"), Is.False);
         }
 
         [Test]
@@ -459,7 +417,7 @@ namespace UnitySkills.Tests.Core
                 .OrderBy(s => s.Name, StringComparer.Ordinal)
                 .First();
 
-            var response = JObject.Parse(SkillRouter.Execute(visible.Name + "x", "{}"));
+            var response = JObject.Parse(SkillActionTestCall.Execute(visible.Name + "x", "{}"));
             var related = (response["relatedSkills"] as JArray)?.Select(t => t.ToString()).ToArray()
                           ?? Array.Empty<string>();
 
@@ -477,19 +435,15 @@ namespace UnitySkills.Tests.Core
         /// run at all, and only hit the wall on the first execution attempt.
         /// </summary>
         [Test]
-        public void Plan_OnHiddenSkill_CarriesTheSurfaceExcludedAuthorizationBlock()
+        public void Plan_OnHiddenAction_CarriesTheSurfaceExcludedAuthorizationBlock()
         {
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
-            var hidden = FirstHiddenSkill();
-            Assume.That(hidden, Is.Not.Null, "The guide profile hides nothing in this project.");
-
-            var plan = JObject.Parse(SkillRouter.Plan(hidden.Name, "{}"));
-            Assert.That(plan["status"]?.ToString(), Is.EqualTo("plan"),
-                $"plan failed outright: {plan.ToString(Formatting.None)}");
+            var plan = JObject.Parse(SkillRouter.Plan("gameobject", "{\"action\":\"create\",\"name\":\"Probe\"}"));
+            Assert.That(plan["status"]?.ToString(), Is.EqualTo("plan"), plan.ToString(Formatting.None));
 
             var auth = plan["authorization"] as JObject;
-            Assert.That(auth, Is.Not.Null, $"{hidden.Name}'s plan carries no authorization block.");
+            Assert.That(auth, Is.Not.Null, "The hidden action has no authorization block.");
             Assert.That(auth["allowed"]?.Value<bool>(), Is.False);
             Assert.That(auth["blockedBy"]?.ToString(), Is.EqualTo("SURFACE_EXCLUDED"),
                 "Same verdict, same wire string as the dry-run preview — one contract for the caller.");
@@ -506,12 +460,7 @@ namespace UnitySkills.Tests.Core
             // authorization block on every single plan is pure overhead.
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
 
-            var probe = SkillRouter.GetAllSkillsSnapshot()
-                .Where(s => s.ReadOnly)
-                .OrderBy(s => s.Name, StringComparer.Ordinal)
-                .First();
-
-            var plan = JObject.Parse(SkillRouter.Plan(probe.Name, "{}"));
+            var plan = JObject.Parse(SkillRouter.Plan("project", "{\"action\":\"layers\"}"));
 
             Assert.That(plan["status"]?.ToString(), Is.EqualTo("plan"), plan.ToString(Formatting.None));
             Assert.That(plan.Property("authorization"), Is.Null,
@@ -529,22 +478,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_ReportsLongRunning_ForBothValues()
         {
-            var slow = SkillRouter.GetAllSkillsSnapshot()
-                .Where(s => s.LongRunning)
-                .OrderBy(s => s.Name, StringComparer.Ordinal)
-                .FirstOrDefault();
-            Assume.That(slow, Is.Not.Null, "No skill is annotated LongRunning; the annotations may have been lost.");
+            var slowBlock = DryRunSkillBlock("navmesh", "bake");
+            Assert.That(slowBlock["longRunning"]?.Value<bool>(), Is.True, "navmesh:bake is blocking.");
 
-            var slowBlock = DryRunSkillBlock(slow.Name);
-            Assert.That(slowBlock["longRunning"]?.Value<bool>(), Is.True,
-                $"{slow.Name} declares LongRunning but its preview does not say so.");
-
-            var fast = SkillRouter.GetAllSkillsSnapshot()
-                .Where(s => !s.LongRunning && s.ReadOnly)
-                .OrderBy(s => s.Name, StringComparer.Ordinal)
-                .First();
-
-            var fastBlock = DryRunSkillBlock(fast.Name);
+            var fastBlock = DryRunSkillBlock("navmesh", "get_settings");
             Assert.That(fastBlock.Property("longRunning"), Is.Not.Null,
                 "The field must be present with 'false', not omitted: an absent key is indistinguishable " +
                 "from an older build that never had it, so a caller could not tell 'fast' from 'unknown'.");
@@ -561,22 +498,26 @@ namespace UnitySkills.Tests.Core
             var mismatches = new List<string>();
             int previewed = 0;
 
-            foreach (var skill in SkillRouter.GetAllSkillsSnapshot()
-                         .Where(s => s.ReadOnly)
-                         .OrderBy(s => s.Name, StringComparer.Ordinal)
-                         .Take(40))
+            var probes = SkillRouter.GetAllSkillsSnapshot()
+                .Where(skill => skill.HasActions)
+                .SelectMany(skill => skill.ActionList.Select(action => (skill, action)))
+                .Where(probe => probe.action.ReadOnly && probe.action.SupportsDryRun && (probe.action.RequiresPackages?.Length ?? 0) == 0)
+                .OrderBy(probe => probe.action.PermissionKey, StringComparer.Ordinal)
+                .Take(40);
+            foreach (var (skill, action) in probes)
             {
-                var dry = JObject.Parse(SkillRouter.DryRun(skill.Name, "{}"));
+                var args = new JObject { ["action"] = action.Action };
+                var dry = JObject.Parse(SkillRouter.DryRun(skill.Name, args.ToString(Formatting.None)));
                 if (dry["status"]?.ToString() != "dryRun")
                     continue;
 
                 previewed++;
-                if ((dry["skill"]?["longRunning"] as JValue)?.Value<bool>() != skill.LongRunning)
-                    mismatches.Add(skill.Name);
+                if ((dry["skill"]?["longRunning"] as JValue)?.Value<bool>() != action.LongRunning)
+                    mismatches.Add(action.PermissionKey);
             }
 
-            Assume.That(previewed, Is.GreaterThan(10),
-                $"Only {previewed} previews came back; the sweep is not covering anything.");
+            Assert.That(previewed, Is.GreaterThan(10),
+                $"Only {previewed} action previews came back.");
             Assert.That(mismatches, Is.Empty,
                 "dryRun's longRunning disagrees with the registry for: " + string.Join(", ", mismatches));
         }
@@ -592,28 +533,28 @@ namespace UnitySkills.Tests.Core
         /// </summary>
         private static readonly string[] CarriedWriteSkills =
         {
-            "batch_execute",
-            "batch_retry_failed",
-            "workflow_undo_task",
-            "workflow_redo_task",
-            "workflow_revert_task",
-            "workflow_session_undo",
+            "batch_job:execute",
+            "batch_job:retry_failed",
+            "workflow:undo_task",
+            "workflow:redo_task",
+            "workflow:revert_task",
+            "workflow:session_undo",
         };
 
         // Written out one by one here rather than driven from CarriedWriteSkills: if the two
         // lists ever diverge, that in itself deserves to turn this test red, because the
         // "ordinary skill" test case relies on this exact array for its exclusion.
-        [TestCase("batch_execute")]
-        [TestCase("batch_retry_failed")]
-        [TestCase("workflow_undo_task")]
-        [TestCase("workflow_redo_task")]
-        [TestCase("workflow_revert_task")]
-        [TestCase("workflow_session_undo")]
+        [TestCase("batch_job:execute")]
+        [TestCase("batch_job:retry_failed")]
+        [TestCase("workflow:undo_task")]
+        [TestCase("workflow:redo_task")]
+        [TestCase("workflow:revert_task")]
+        [TestCase("workflow:session_undo")]
         public void DryRun_CarriedWriteSkill_UnderGuide_CarriesThePayloadGate(string skillName)
         {
             Assert.That(CarriedWriteSkills, Has.Some.EqualTo(skillName),
                 "The fixture's carried-write list and this test's cases drifted apart.");
-            Assume.That(SkillRouter.HasSkill(skillName), Is.True, $"{skillName} is not registered.");
+            Assert.That(SkillRouter.TryResolvePermissionKey(skillName, out _, out _), Is.True, $"{skillName} is not registered.");
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
             var auth = DryRunAuthorizationBlock(skillName);
@@ -640,15 +581,15 @@ namespace UnitySkills.Tests.Core
             }
         }
 
-        [TestCase("batch_execute")]
-        [TestCase("batch_retry_failed")]
-        [TestCase("workflow_undo_task")]
-        [TestCase("workflow_redo_task")]
-        [TestCase("workflow_revert_task")]
-        [TestCase("workflow_session_undo")]
+        [TestCase("batch_job:execute")]
+        [TestCase("batch_job:retry_failed")]
+        [TestCase("workflow:undo_task")]
+        [TestCase("workflow:redo_task")]
+        [TestCase("workflow:revert_task")]
+        [TestCase("workflow:session_undo")]
         public void DryRun_CarriedWriteSkill_UnderFullProfile_IsUnchanged(string skillName)
         {
-            Assume.That(SkillRouter.HasSkill(skillName), Is.True, $"{skillName} is not registered.");
+            Assert.That(SkillRouter.TryResolvePermissionKey(skillName, out _, out _), Is.True, $"{skillName} is not registered.");
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
 
             var auth = DryRunAuthorizationBlock(skillName);
@@ -684,10 +625,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void DryRun_CarriedWriteSkill_UnderNoSceneAuthoring_ReportsTheSkillLevelExclusionAlone()
         {
-            Assume.That(SkillRouter.HasSkill("batch_execute"), Is.True, "batch_execute is not registered.");
+            Assert.That(SkillRouter.TryResolvePermissionKey("batch_job:execute", out _, out _), Is.True, "batch_job:execute is not registered.");
             SkillsSurfaceProfile.Current = SurfaceProfileKind.NoSceneAuthoring;
 
-            var auth = DryRunAuthorizationBlock("batch_execute");
+            var auth = DryRunAuthorizationBlock("batch_job:execute");
 
             Assert.That(auth["allowed"]?.Value<bool>(), Is.False);
             Assert.That(auth["blockedBy"]?.ToString(), Is.EqualTo("SURFACE_EXCLUDED"));
@@ -698,10 +639,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Plan_OnCarriedWriteSkill_UnderGuide_CarriesThePayloadGate()
         {
-            Assume.That(SkillRouter.HasSkill("batch_execute"), Is.True, "batch_execute is not registered.");
+            Assert.That(SkillRouter.TryResolvePermissionKey("batch_job:execute", out _, out _), Is.True, "batch_job:execute is not registered.");
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
-            var plan = JObject.Parse(SkillRouter.Plan("batch_execute", "{}"));
+            var plan = JObject.Parse(SkillRouter.Plan("batch_job", "{\"action\":\"execute\"}"));
             Assert.That(plan["status"]?.ToString(), Is.EqualTo("plan"), plan.ToString(Formatting.None));
 
             var auth = plan["authorization"] as JObject;
@@ -714,10 +655,10 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Plan_OnCarriedWriteSkill_UnderFullProfile_HasNoAuthorizationBlock()
         {
-            Assume.That(SkillRouter.HasSkill("batch_execute"), Is.True, "batch_execute is not registered.");
+            Assert.That(SkillRouter.TryResolvePermissionKey("batch_job:execute", out _, out _), Is.True, "batch_job:execute is not registered.");
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
 
-            var plan = JObject.Parse(SkillRouter.Plan("batch_execute", "{}"));
+            var plan = JObject.Parse(SkillRouter.Plan("batch_job", "{\"action\":\"execute\"}"));
             Assert.That(plan.Property("authorization"), Is.Null,
                 "Nothing is withdrawn under the full profile, so the plan must keep its pre-fix bytes.");
         }
@@ -726,7 +667,7 @@ namespace UnitySkills.Tests.Core
 
         private static JObject DryRunAuthorizationBlock(string skillName)
         {
-            var dry = JObject.Parse(SkillRouter.DryRun(skillName, "{}"));
+            var dry = JObject.Parse(SkillActionTestCall.DryRun(skillName, "{}"));
             Assert.That(dry["status"]?.ToString(), Is.EqualTo("dryRun"),
                 $"{skillName}'s dry run failed: {dry.ToString(Formatting.None)}");
 
@@ -742,58 +683,16 @@ namespace UnitySkills.Tests.Core
             return tracked.Select(t => t.ToString()).ToArray();
         }
 
-        private static JObject DryRunSkillBlock(string skillName)
+        private static JObject DryRunSkillBlock(string skillName, string action)
         {
-            var dry = JObject.Parse(SkillRouter.DryRun(skillName, "{}"));
+            var args = new JObject { ["action"] = action };
+            var dry = JObject.Parse(SkillRouter.DryRun(skillName, args.ToString(Formatting.None)));
             Assert.That(dry["status"]?.ToString(), Is.EqualTo("dryRun"),
                 $"{skillName}'s dry run failed: {dry.ToString(Formatting.None)}");
 
             var block = dry["skill"] as JObject;
             Assert.That(block, Is.Not.Null, $"{skillName}'s dry run carries no 'skill' block.");
             return block;
-        }
-
-        /// <summary>Each flag name included in a skill's Operation declaration, in enum order.</summary>
-        private static string[] OperationFlagsOf(SkillRouter.SkillInfo skill)
-        {
-            return Enum.GetValues(typeof(SkillOperation))
-                .Cast<SkillOperation>()
-                .Where(flag => flag != 0 && skill.Operation.HasFlag(flag))
-                .Select(flag => flag.ToString())
-                .ToArray();
-        }
-
-        /// <summary>
-        /// A read-only skill with every parameter optional, so a given batch step can "really
-        /// execute" (for the transactional control case) without touching the project. Prefers
-        /// editor_get_layers — parameterless, no dependency on optional packages, a read-only
-        /// LayerMask — and if it ever gets renamed, falls back to any qualifying skill in the
-        /// registry, so the fixture keeps working.
-        /// </summary>
-        private static string ParameterlessReadOnlySkill()
-        {
-            const string preferred = "editor_get_layers";
-            if (SkillRouter.HasSkill(preferred))
-                return preferred;
-
-            var name = SkillRouter.GetAllSkillsSnapshot()
-                .Where(s => s.ReadOnly &&
-                            (s.Parameters == null || s.Parameters.All(p => p.HasDefaultValue)))
-                .OrderBy(s => s.Name, StringComparer.Ordinal)
-                .Select(s => s.Name)
-                .FirstOrDefault();
-
-            Assert.That(name, Is.Not.Null, "No read-only, parameterless skill to use as a batch probe.");
-            return name;
-        }
-
-        /// <summary>The first skill hidden by the currently active profile — the profile must be set before calling this.</summary>
-        private static SkillRouter.SkillInfo FirstHiddenSkill()
-        {
-            return SkillRouter.GetAllSkillsSnapshotUnfiltered()
-                .Where(s => SkillsSurfaceProfile.IsExcluded(s))
-                .OrderBy(s => s.Name, StringComparer.Ordinal)
-                .FirstOrDefault();
         }
 
         private static string FirstPopulatedCategory()

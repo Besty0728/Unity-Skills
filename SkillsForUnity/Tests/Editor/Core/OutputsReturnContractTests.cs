@@ -162,15 +162,18 @@ namespace UnitySkills.Tests.Core
                 "totalItems", "successCount", "failCount", "results");
 
             // Dictionary<string, object> per-key assignment + assignment inside a helper
-            AssertParsedKeys(index, "ScriptSkills", "ScriptCreate",
+            AssertParsedKeys(index, "ScriptSkills", "CreateSingle",
                 "status", "path", "jobId", "className", "namespaceName");
 
             // JObject indexer initializers in a helper returned through the prefab reader.
             AssertParsedKeys(index, "PrefabAssetEditor", "DescribeNode", "gameObject", "gameObjectPath");
 
             // Nested keys inside a cross-file helper (RenderPipelineSkillsCommon.DescribeVolumeComponent)
-            AssertParsedKeys(index, "PostProcessSkills", "PostProcessGetEffect",
+            AssertParsedKeys(index, "PostProcessSkills", "EffectResponse",
                 "effectType", "parameters");
+
+            // A predeclared local assigned a cross-file helper result in a conditional branch.
+            AssertParsedKeys(index, "DecalSkills", "ManageDecal", "renderer", "feature");
         }
 
         /// <summary>
@@ -1168,11 +1171,16 @@ namespace UnitySkills.Tests.Core
                     }
                 }
 
-                // var x = <initializer expression>;
+                // Only follow actual local declarations, then include later assignments to
+                // them. Without this check, object members and named arguments look like
+                // assignments and make the recursive source scan prohibitively expensive.
                 var declaration = new Regex(
                     @"(?<![.\w])(?:var|[A-Za-z_][A-Za-z0-9_.]*(?:\s*<[^<>;{}]*>)?(?:\s*\[\s*\])?)\s+"
                     + escaped + @"\s*=(?!=)");
-                foreach (Match match in declaration.Matches(body))
+                if (!declaration.IsMatch(body))
+                    return keys;
+                var assignment = new Regex(@"(?<![.\w])" + escaped + @"\s*=(?!=)");
+                foreach (Match match in assignment.Matches(body))
                 {
                     var start = lo + match.Index + match.Length;
                     var end = StatementEnd(start, hi);

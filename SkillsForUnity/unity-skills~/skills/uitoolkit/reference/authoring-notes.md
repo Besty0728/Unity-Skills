@@ -37,10 +37,10 @@ USS is not CSS, and the module's files must follow Unity's rules for UXML and US
 
 - Prefer one UXML root that pulls shared tokens and styles through `<Style src="..."/>`.
 - Keep USS next to its UXML when possible, so relative style references stay short.
-- Run `uitk_inspect_uxml` before structural edits to a file you did not create.
-- `uitk_create_uxml` adds a stylesheet reference automatically when `ussPath` is given.
-- For incremental edits, read with `uitk_read_file`, edit, then write with `uitk_write_file`.
-- Name a `PanelSettings` asset before attaching it: `uitk_create_document` needs a valid `PanelSettings` for runtime rendering.
+- Run `uitoolkit` (`action:"inspect_uxml"`) before structural edits to a file you did not create.
+- `uitoolkit` (`action:"file_write"`, `type:"uxml"`) adds a stylesheet reference automatically when `ussPath` is given.
+- For incremental edits, read with `uitoolkit` (`action:"file_read"`), edit, then write with `uitoolkit` (`action:"file_write"`).
+- Name a `PanelSettings` asset before attaching it: `uitoolkit_document` (`action:"create"`) needs a valid `PanelSettings` for runtime rendering.
 - When USS and UXML share a folder, reference the stylesheet by file name (`<Style src="MyStyle.uss" />`); use a full asset path only across folders.
 - Start with design tokens, then component rules, then layout containers.
 - Writing USS or UXML imports that single asset through `AssetDatabase.ImportAsset`; the skills do not run a project-wide refresh. Dependent `PanelSettings` and `UIDocument` assets may still reimport.

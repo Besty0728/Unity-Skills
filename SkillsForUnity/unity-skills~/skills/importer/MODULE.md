@@ -1,84 +1,75 @@
-# Unity Importer Skills
+# Unity Importer & Audio Skills
 
-Change the import settings of textures, audio and models already in the project. Parameters come from the schema (`GET /skills/schema?category=Importer&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md). Extended helpers, field meanings and presets: [reference/import-reference.md](reference/import-reference.md).
+Inspect and configure Texture, Sprite, Model, and Audio importers (`asset_import`), force reimports, and manage scene AudioSources, AudioClips, AudioMixers, and Editor audio previews (`audio`). Fetch full schemas with `GET /skills/schema?names=asset_import,audio&wire=v2` (or narrow with `&action=<act>`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
-- Adjusting how textures, audio or models import
-- Setting texture compression or sprite modes
-- Applying per-platform overrides, or rig and animation clip splits
+- Reading or batch-updating Texture, Sprite, Model, or Audio import settings
+- Applying per-platform texture overrides, sprite slicing/PPU/pivot settings, model rig setup, or animation clip splits
+- Inspecting mesh topology, embedded model materials, or forcing asset reimports
+- Managing scene `AudioSource` components, searching/inspecting `AudioClip` assets, creating/configuring `AudioMixer` assets, or previewing clips in the Editor
 
 ## Rules
-- Batch first: use the `*_batch` setters when configuring 2 or more assets of one category.
-- Getters and finders run in every mode. Setters and reimports need a grant under Approval.
-- No skill here deletes or reloads the domain. Setters save and reimport the asset themselves; use `asset_reimport` only for changes made outside these setters.
-- `compression` takes `Uncompressed`, `Compressed`, `CompressedHQ` or `CompressedLQ`; Inspector wording is accepted. Per-platform `compressionQuality` is a separate 0-100 integer.
-- `sprite_set_import_settings` forces `textureType` to `Sprite` for `Single`, `Multiple` and `Polygon`.
-- `animationType` `Human` is also accepted as `Humanoid`.
+- **Batch via `items`**: Use `items` (JSON array string) when configuring 2 or more assets in `asset_import` (`set_settings`, `platform_settings`, `sprite_settings`, `reimport`) or `audio` (`source`, `import_settings`).
+- **Auto-detection**: `asset_import(action="get_settings")` and `asset_import(action="set_settings")` auto-detect `TextureImporter`, `ModelImporter`, or `AudioImporter` from `assetPath`.
+- **Automatic reimport**: All importer setters save and reimport automatically; call `asset_import(action="reimport")` only for external changes made outside these setters.
+- **Inspector aliases accepted**:
+  - `textureType`: `Default`, `NormalMap`, `GUI` (alias `EditorGUI`), `Cookie`, `Lightmap`, `Cursor`, `Sprite`, `SingleChannel`, `Shadowmask`, `DirectionalLightmap`. Interior spaces are stripped (e.g. `"Normal Map"`, `"Single Channel"`, `"Editor GUI"`). Deprecated types (`Image`, `Bump`, `Cubemap`, `Reflection`, `Advanced`, `HDRI`) are rejected.
+  - `compression`: `Uncompressed` (`None`), `Compressed` (`Normal`, `NormalQuality`), `CompressedHQ` (`HighQuality`), `CompressedLQ` (`LowQuality`). Per-platform `compressionQuality` is a separate `0..100` integer.
+  - `spriteMode`: `Single`, `Multiple`, `Polygon` force `textureType` to `Sprite`; `None` leaves `textureType` unchanged.
+  - `animationType`: `None`, `Legacy`, `Generic`, `Human` (alias `Humanoid`).
+- **Operating mode**: Read-only actions (`get_settings`, `mesh_info`, `material_mapping`, `clip_info`) are `SemiAuto`. Mutating/execute actions are `FullAuto` and do not delete assets or trigger domain reload.
 
 ## Pitfalls
-- Texture `format` values depend on the editor version: read `validValues` on a rejection.
-- `texture_set_platform_settings` enables `overridden` when you omit it; pass `overridden=false` to keep the platform on default settings.
+- **Platform texture `format` varies by Unity version**: Unity 6000.x rejects legacy `PVRTC_*` / `ATC_*` names and uses renamed spellings (`ASTC_6x6`, not `ASTC_RGB_6x6`). Read `validValues` from a rejection instead of hard-coding a version table.
+- **`platform_settings` auto-override**: Passing any write field (`maxSize`, `format`, `compressionQuality`) enables `overridden: true` unless you explicitly pass `overridden: false`. Omit all write fields to read the current platform override.
+- **Audio presets**: BGM -> `loadType="Streaming"`, `compressionFormat="Vorbis"`, medium `quality` (`0.5..0.7`); short SFX -> `DecompressOnLoad`; large SFX banks -> `CompressedInMemory` (and `forceToMono=true` when 3D spatialized).
+- **AudioSource locator priority**: `entityId` > `instanceId` > `path` > `name`. Omitting target locators on `audio(action="source")` lists all `AudioSource` components in the active scene.
+- **Importing external files**: Copying files from disk into `Assets/` belongs to `asset(action="import")` in [asset](../asset/MODULE.md).
 
-## Texture
+### asset_import
 
-| Skill | Use | Key parameters |
-|-------|-----|----------------|
-| `texture_get_settings` | Read importer settings | `assetPath` |
-| `texture_set_settings` | Set importer settings | `assetPath`, `textureType?`, `maxSize?`, `filterMode?`, `compression?`, `mipmapEnabled?`, `sRGB?`, `readable?`, `wrapMode?` |
-| `texture_set_settings_batch` | Batch texture settings | `items` |
-| `texture_get_import_settings` | Minimal importer settings | `assetPath` |
-| `texture_set_import_settings` | Alternative texture import bridge | texture fields |
-| `texture_find_assets` | Search Texture2D assets | `filter?`, `limit?` (50) |
-| `texture_get_info` | Dimensions, format and runtime memory | `assetPath` |
-| `texture_find_by_size` | Textures in a pixel range | `minSize?` (0), `maxSize?` (99999), `limit?` (50) |
-| `texture_set_type` | Switch texture type | `assetPath`, `textureType` |
-| `texture_set_platform_settings` | Override per-platform settings | `assetPath`, `platform` (`Standalone`, `iPhone`, `Android`, `WebGL`), `maxSize?`, `format?`, `compressionQuality?`, `overridden?` |
-| `texture_get_platform_settings` | Read per-platform override | `assetPath`, `platform` |
-| `texture_set_sprite_settings` | PPU and sprite mode | `assetPath`, `pixelsPerUnit?`, `spriteMode?` |
-| `sprite_set_import_settings` | Sprite importer bridge (PPU, packing tag, pivot) | `assetPath`, `spriteMode?`, `pixelsPerUnit?`, `packingTag?`, `pivotX?`, `pivotY?` |
+Unified Texture, Sprite, Model, and Audio importer skill (`action` selects the operation).
 
-## Audio
+## Actions Overview (`asset_import`)
 
-| Skill | Use | Key parameters |
-|-------|-----|----------------|
-| `audio_get_settings` | Read importer settings | `assetPath` |
-| `audio_set_settings` | Set importer settings | `assetPath`, `forceToMono?`, `loadInBackground?`, `loadType?`, `compressionFormat?`, `quality?` |
-| `audio_set_settings_batch` | Batch audio settings | `items` |
-| `audio_get_import_settings` | Minimal importer defaults | `assetPath` |
-| `audio_set_import_settings` | Alternative audio import bridge | audio fields |
-| `audio_find_clips` | Search AudioClip assets | `filter?`, `limit?` (50) |
-| `audio_get_clip_info` | Length, channels, frequency, samples | `assetPath` |
-| `audio_add_source` | Add an AudioSource to a GameObject | target, `clipPath?`, `playOnAwake?` (false), `loop?` (false), `volume?` (1) |
-| `audio_get_source_info` | AudioSource configuration | target |
-| `audio_set_source_properties` | Update AudioSource fields | target, `clipPath?`, `volume?`, `pitch?`, `loop?`, `playOnAwake?`, `mute?`, `spatialBlend?`, `priority?` |
-| `audio_find_sources_in_scene` | List AudioSources in the active scene | `limit?` (50) |
-| `audio_create_mixer` | Create an AudioMixer asset | `mixerName?` (`NewAudioMixer`), `folder?` (`Assets`) |
+| Action | Mode | Batch `items` | Purpose |
+|---|---|---|---|
+| `get_settings` | SemiAuto (RO) | No | Read importer settings for any Texture, Model, or Audio asset (`assetPath`) |
+| `set_settings` | FullAuto | Yes | Update Texture, Model, or Audio importer fields (`assetPath`, category fields) |
+| `platform_settings` | FullAuto | Yes | Read (omit write params) or override Texture platform settings (`assetPath`, `platform`, `maxSize?`, `format?`, `compressionQuality?`, `overridden?`) |
+| `sprite_settings` | FullAuto | Yes | Configure Sprite importer fields (`assetPath`, `spriteMode?`, `pixelsPerUnit?`, `packingTag?`, `pivotX?`, `pivotY?`) |
+| `mesh_info` | SemiAuto (RO) | No | Inspect Mesh vertices, triangles, submeshes, bounds, and blend shapes (`assetPath` or `name\|entityId\|instanceId\|path`) |
+| `material_mapping` | SemiAuto (RO) | No | Inspect embedded materials and meshes of a 3D model (`assetPath`) |
+| `animation_clips` | FullAuto | No | Read model animation clips (omit `clips`) or split clips (`clips`: JSON array of `{name, takeName?, firstFrame, lastFrame, loop}`) |
+| `skeleton` | FullAuto | No | Read rig/avatar info (omit writes) or set `animationType`, `avatarSetup`, `optimizeGameObjects` (`assetPath`) |
+| `reimport` | FullAuto | Yes | Force reimport by `assetPath`, `items` batch, or `searchFilter` + `folder` + `limit` |
 
-## Model
+Key `set_settings` fields:
+- **Texture**: `textureType`, `maxSize` (32..8192), `filterMode` (`Point|Bilinear|Trilinear`), `compression`, `mipmapEnabled`, `sRGB`, `readable`, `alphaIsTransparency`, `pixelsPerUnit`, `wrapMode` (`Repeat|Clamp|Mirror|MirrorOnce`), `npotScale`.
+- **Model**: `globalScale`, `useFileScale`, `meshCompression` (`Off|Low|Medium|High`), `isReadable`, `generateSecondaryUV`, `generateColliders`, `importBlendShapes`, `importCameras`, `importLights`, `animationType`, `importAnimation`, `materialImportMode`.
+- **Audio**: `forceToMono`, `loadInBackground`, `ambisonic`, `loadType` (`DecompressOnLoad|CompressedInMemory|Streaming`), `compressionFormat` (`PCM|Vorbis|ADPCM`), `quality` (`0.0..1.0`), `sampleRateSetting`.
 
-| Skill | Use | Key parameters |
-|-------|-----|----------------|
-| `model_get_settings` | Read importer settings | `assetPath` |
-| `model_set_settings` | Set importer settings | `assetPath`, `globalScale?`, `meshCompression?`, `isReadable?`, `generateSecondaryUV?`, `animationType?`, `importAnimation?`, `importCameras?`, `importLights?`, `materialImportMode?` |
-| `model_set_settings_batch` | Batch model settings | `items` |
-| `model_get_import_settings` | Minimal importer defaults | `assetPath` |
-| `model_set_import_settings` | Alternative model import bridge | model fields |
-| `model_find_assets` | Search model assets | `filter?`, `limit?` (50) |
-| `model_get_mesh_info` | Vertex, triangle and submesh stats | target or `assetPath` |
-| `model_get_materials_info` | Sub-asset materials embedded in the model | `assetPath` |
-| `model_get_animations_info` | Animation clips and framerates | `assetPath` |
-| `model_get_rig_info` | Rig, avatar and skeleton binding | `assetPath` |
-| `model_set_animation_clips` | Split animation clips | `assetPath`, `clips` (JSON array of `{name, firstFrame, lastFrame, loop}`) |
-| `model_set_rig` | Switch rig mode | `assetPath`, `animationType` (`None`, `Legacy`, `Generic`, `Human`), `avatarSetup?` |
+### audio
 
-## Reimport
+Unified AudioSource, AudioClip, AudioMixer, preview, and audio importer skill (`action` selects the operation).
 
-| Skill | Use |
-|-------|-----|
-| `asset_reimport` | Reimport one asset |
-| `asset_reimport_batch` | Reimport assets matching a search scope |
+## Actions Overview (`audio`)
 
-**DO NOT** (common hallucinations):
-- `importer_import` does not exist: use `asset_import` (`asset` module).
-- `importer_set_format` does not exist: use the category setters.
-- `importer_get_settings` does not exist: use the category getters.
+| Action | Mode | Batch `items` | Purpose |
+|---|---|---|---|
+| `source` | FullAuto | Yes | Scene `AudioSource` ops (`operation`: `find\|get\|add\|set`, target locators, `clipPath?`, `volume?`, `pitch?`, `loop?`, `playOnAwake?`, `mute?`, `spatialBlend?`, `minDistance?`, `maxDistance?`, `priority?`) |
+| `clip_info` | SemiAuto (RO) | No | Inspect one `AudioClip` (`assetPath`) or search clips (`filter?`, `limit?`) |
+| `mixer_create` | FullAuto | No | Create an `.mixer` `AudioMixer` asset (`mixerName?`, `folder?`) |
+| `mixer_configure` | FullAuto | No | Inspect mixer groups/exposed params or set an exposed float (`assetPath`, `parameterName?`, `value?`, `groupFilter?`) |
+| `play_preview` | FullAuto | No | Play (`assetPath`, `startSample?`, `loop?`) or stop (`stop=true`) Editor clip preview (no dryRun) |
+| `import_settings` | FullAuto | Yes | Read (omit writes) or update `AudioImporter` settings (`assetPath`, audio fields) |
+
+## Common Errors
+
+| Error | Trigger and fix |
+|---|---|
+| `TARGET_NOT_FOUND` | Missing asset, importer, GameObject, or AudioSource. Verify via `asset(action="find")` or `audio(action="clip_info")`. |
+| `MISSING_PARAM` | Missing `action`, `assetPath`, or `platform`. Check `GET /skills/schema?names=asset_import,audio&wire=v2`. |
+| `SEMANTIC_INVALID` | Unsupported enum value, invalid platform name, or read-only `Packages/` asset. Inspect `validValues` in the error payload. |
+
+Transport codes -> [error codes](../../references/protocol-error-codes.md).

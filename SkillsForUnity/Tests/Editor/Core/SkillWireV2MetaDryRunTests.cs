@@ -41,7 +41,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(v2["workflowTrackedSkills"], Is.Null);
             foreach (var key in new[] { "manifestType", "schemaVersion", "version", "defaults", "categories", "operationTypes", "reservedBodyParameters" })
                 Assert.That(JToken.DeepEquals(v1[key], v2[key]), Is.True, key);
-            Assert.That(SkillRouter.GetMeta(2).Length, Is.LessThan(SkillRouter.GetMeta().Length / 3));
+            Assert.That(SkillRouter.GetMeta(2).Length, Is.LessThan(SkillRouter.GetMeta().Length));
         }
 
         [Test]

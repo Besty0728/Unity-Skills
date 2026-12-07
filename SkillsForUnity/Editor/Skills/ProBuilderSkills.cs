@@ -29,11 +29,209 @@ namespace UnitySkills
         // Shape creation
         // ==================================================================================
 
-        [UnitySkill("probuilder_create_shape", "Create a ProBuilder primitive shape (Cube/Sphere/Cylinder/Cone/Torus/Prism/Arch/Pipe/Stairs/Door/Plane). x/y/z and rotX/Y/Z are world-space; parent (a GameObject name) must exist and the shape keeps its world placement under it. Returns read-back position, rotation (world euler), size (mesh bounds in world units; sizeRequested is added when it differs) and parentPath.", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Create,
-            Tags = new[] { "probuilder", "shape", "primitive", "mesh", "modeling" },
+        [UnitySkill("probuilder", "Create or combine ProBuilder objects and inspect or center their pivots.",
+            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Create | SkillOperation.Query | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "probuilder", "mesh", "shape", "pivot" })]
+        [SkillAction("create_shape", "Create a ProBuilder primitive shape (Cube/Sphere/Cylinder/Cone/Torus/Prism/Arch/Pipe/Stairs/Door/Plane). x/y/z and rotX/Y/Z are world-space; parent (a GameObject name) must exist and the shape keeps its world placement under it. Returns read-back position, rotation (world euler), size (mesh bounds in world units; sizeRequested is added when it differs) and parentPath.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "shape", "name", "x", "y", "z", "sizeX", "sizeY", "sizeZ", "rotX", "rotY", "rotZ", "parent" },
             Outputs = new[] { "success", "name", "instanceId", "shape", "vertexCount", "faceCount" },
-            MutatesScene = true, RiskLevel = "medium", RequiresPackages = new[] { "com.unity.probuilder" })]
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("create_batch", "Batch create multiple ProBuilder shapes in one call. items: JSON array of {shape, name, x, y, z, sizeX, sizeY, sizeZ, rotX, rotY, rotZ, parent, materialPath}; x/y/z and rot are world-space, parent (defaultParent when omitted) and materialPath must resolve. If any item fails the whole call is rolled back (rolledBack:true, the other items report reverted:true). Each result reads back position, rotation, size and parentPath.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "items", "defaultParent" }, RequiredParams = new[] { "items" },
+            Outputs = new[] { "success", "results" }, RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("get_info", "Get ProBuilder mesh info (vertices, faces, edges, materials, bounds)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "name", "instanceId", "path", "entityId" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "vertexCount", "faceCount", "edgeCount", "triangleCount", "shapeType", "bounds" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("pivot", "Center pivot or set pivot to a world position on a ProBuilder mesh",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "worldX", "worldY", "worldZ", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success", "pivot" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("combine", "Combine multiple ProBuilder meshes into one (for optimization). Provide comma-separated names or 'selected' for Selection",
+            Operation = SkillOperation.Modify | SkillOperation.Delete, TracksWorkflow = true, MutatesScene = true,
+            RiskLevel = "medium", Params = new[] { "names" }, RequiredParams = new[] { "names" },
+            Outputs = new[] { "success", "combinedCount", "vertexCount", "faceCount" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        public static object ManageProBuilder(string action,
+            string shape = "Cube", string name = null, float x = 0, float y = 0, float z = 0, float sizeX = 1,
+            float sizeY = 1, float sizeZ = 1, float rotX = 0, float rotY = 0, float rotZ = 0, string parent = null,
+            string items = null, string defaultParent = null, int instanceId = 0, string path = null,
+            string entityId = null, float? worldX = null, float? worldY = null, float? worldZ = null,
+            string names = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "create_shape":
+                    return ProBuilderCreateShape(shape, name, x, y, z, sizeX, sizeY, sizeZ, rotX, rotY, rotZ, parent);
+                case "create_batch":
+                    return ProBuilderCreateBatch(items, defaultParent);
+                case "get_info":
+                    return ProBuilderGetInfo(name, instanceId, path, entityId);
+                case "pivot":
+                    return ProBuilderCenterPivot(name, instanceId, path, worldX, worldY, worldZ, entityId);
+                case "combine":
+                    return ProBuilderCombineMeshes(names);
+                default:
+                    return new { error = $"Unknown probuilder action: {action}." };
+            }
+        }
+
+        [UnitySkill("probuilder_mesh", "Edit ProBuilder faces, edges, vertices, UV projection, or face materials.",
+            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify | SkillOperation.Create | SkillOperation.Query,
+            Tags = new[] { "probuilder", "mesh", "vertex", "face", "edge" })]
+        [SkillAction("extrude_faces", "Extrude faces on a ProBuilder mesh (method: IndividualFaces/FaceNormal/VertexNormal)",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "distance", "method", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "extrudedFaceCount", "totalFaces", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("delete_faces", "Delete faces from a ProBuilder mesh by index",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "deletedCount", "remainingFaces", "remainingVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("merge_faces", "Merge multiple faces into a single face on a ProBuilder mesh",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "mergedFromCount", "totalFaces", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("flip_normals", "Flip face normals on a ProBuilder mesh",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success", "flippedCount" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("detach_faces", "Detach faces from a ProBuilder mesh (creates independent faces or a new object)",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "deleteSourceFaces", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "detachedFaceCount", "totalFaces", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("bevel_edges", "Bevel (chamfer) edges on a ProBuilder mesh",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "edgeIndexes", "amount", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "beveledEdgeCount", "newFaceCount", "totalFaces", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("extrude_edges", "Extrude edges outward on a ProBuilder mesh to create walls, rails, or flanges",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "edgeIndexes", "distance", "extrudeAsGroup", "enableManifoldExtrude", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "extrudedEdgeCount", "newEdgeCount", "totalFaces", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("bridge_edges", "Bridge two edges with a new face (create doorways, windows, connections)",
+            Operation = SkillOperation.Create | SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "edgeA", "edgeB", "allowNonManifold", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "bridgedEdge", "totalFaces", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("subdivide", "Subdivide a ProBuilder mesh or selected faces",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success", "totalFaces", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("conform_normals", "Make all face normals on a ProBuilder mesh point consistently outward",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success", "status", "faceCount" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("weld_vertices", "Weld (merge) nearby vertices within a radius on a ProBuilder mesh",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "vertexIndexes", "radius", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "inputVertexCount", "weldedVertexCount", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("set_face_material", "Set material on specific faces of a ProBuilder mesh",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "materialPath", "submeshIndex", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success", "affectedFaces", "materialCount" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("project_uv", "Project UVs onto ProBuilder mesh faces using box projection",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "faceIndexes", "channel", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "projectedFaceCount", "channel", "method" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("move_vertices", "Move vertices of a ProBuilder mesh by index. Use to create ramps, slopes, and custom shapes from primitives",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "vertexIndexes", "deltaX", "deltaY", "deltaZ", "entityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "movedVertexCount", "delta", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("set_vertices", "Set absolute positions of specific vertices on a ProBuilder mesh. vertices: JSON array of {index, x, y, z}",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "vertices", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success", "setVertexCount", "totalVertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("get_vertices", "Get vertex positions of a ProBuilder mesh (all or by index). Essential for understanding mesh topology before vertex edits",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "name", "instanceId", "path", "vertexIndexes", "verbose", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "vertexCount", "faceCount", "vertices" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        [SkillAction("set_material", "Set material on an entire ProBuilder mesh (all faces). Quick way to color objects",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "name", "instanceId", "path", "materialPath", "r", "g", "b", "a", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success", "material", "color" },
+            RequiresPackages = new[] { "com.unity.probuilder" })]
+        public static object EditProBuilderMesh(string action,
+            string name = null, int instanceId = 0, string path = null, string faceIndexes = null,
+            float distance = 0.5f, string method = "FaceNormal", string entityId = null,
+            bool deleteSourceFaces = false, string edgeIndexes = null, float amount = 0.2f, bool extrudeAsGroup = true,
+            bool enableManifoldExtrude = false, string edgeA = null, string edgeB = null,
+            bool allowNonManifold = false, string vertexIndexes = null, float radius = 0.01f,
+            string materialPath = null, int submeshIndex = -1, int channel = 0, float deltaX = 0, float deltaY = 0,
+            float deltaZ = 0, string vertices = null, bool verbose = true, float? r = null, float? g = null,
+            float? b = null, float? a = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "extrude_faces":
+                    return ProBuilderExtrudeFaces(name, instanceId, path, faceIndexes, distance, method, entityId);
+                case "delete_faces":
+                    return ProBuilderDeleteFaces(name, instanceId, path, faceIndexes, entityId);
+                case "merge_faces":
+                    return ProBuilderMergeFaces(name, instanceId, path, faceIndexes, entityId);
+                case "flip_normals":
+                    return ProBuilderFlipNormals(name, instanceId, path, faceIndexes, entityId);
+                case "detach_faces":
+                    return ProBuilderDetachFaces(name, instanceId, path, faceIndexes, deleteSourceFaces, entityId);
+                case "bevel_edges":
+                    return ProBuilderBevelEdges(name, instanceId, path, edgeIndexes, amount, entityId);
+                case "extrude_edges":
+                    return ProBuilderExtrudeEdges(
+                        name, instanceId, path, edgeIndexes, distance, extrudeAsGroup, enableManifoldExtrude,
+                        entityId);
+                case "bridge_edges":
+                    return ProBuilderBridgeEdges(name, instanceId, path, edgeA, edgeB, allowNonManifold, entityId);
+                case "subdivide":
+                    return ProBuilderSubdivide(name, instanceId, path, faceIndexes, entityId);
+                case "conform_normals":
+                    return ProBuilderConformNormals(name, instanceId, path, faceIndexes, entityId);
+                case "weld_vertices":
+                    return ProBuilderWeldVertices(name, instanceId, path, vertexIndexes, radius, entityId);
+                case "set_face_material":
+                    return ProBuilderSetFaceMaterial(
+                        name, instanceId, path, faceIndexes, materialPath, submeshIndex, entityId);
+                case "project_uv":
+                    return ProBuilderProjectUV(name, instanceId, path, faceIndexes, channel, entityId);
+                case "move_vertices":
+                    return ProBuilderMoveVertices(name, instanceId, path, vertexIndexes, deltaX, deltaY, deltaZ, entityId);
+                case "set_vertices":
+                    return ProBuilderSetVertices(name, instanceId, path, vertices, entityId);
+                case "get_vertices":
+                    return ProBuilderGetVertices(name, instanceId, path, vertexIndexes, verbose, entityId);
+                case "set_material":
+                    return ProBuilderSetMaterial(name, instanceId, path, materialPath, r, g, b, a, entityId);
+                default:
+                    return new { error = $"Unknown probuilder_mesh action: {action}." };
+            }
+        }
+
         public static object ProBuilderCreateShape(
             string shape = "Cube",
             string name = null,
@@ -87,12 +285,6 @@ namespace UnitySkills
         // Face operations
         // ==================================================================================
 
-        [UnitySkill("probuilder_extrude_faces", "Extrude faces on a ProBuilder mesh (method: IndividualFaces/FaceNormal/VertexNormal)", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "extrude", "face", "modeling" },
-            Outputs = new[] { "success", "extrudedFaceCount", "totalFaces", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderExtrudeFaces(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null,
@@ -148,13 +340,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_delete_faces", "Delete faces from a ProBuilder mesh by index", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "delete", "face", "modeling" },
-            Outputs = new[] { "success", "deletedCount", "remainingFaces", "remainingVertices" },
-            RequiresInput = new[] { "gameObject" },
-            RiskLevel = "medium", MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderDeleteFaces(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null, string entityId = null)
@@ -199,12 +384,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_merge_faces", "Merge multiple faces into a single face on a ProBuilder mesh", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "merge", "face", "combine" },
-            Outputs = new[] { "success", "mergedFromCount", "totalFaces", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderMergeFaces(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null, string entityId = null)
@@ -242,12 +421,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_flip_normals", "Flip face normals on a ProBuilder mesh", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "normals", "flip", "face" },
-            Outputs = new[] { "success", "flippedCount" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderFlipNormals(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null, string entityId = null)
@@ -282,12 +455,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_detach_faces", "Detach faces from a ProBuilder mesh (creates independent faces or a new object)", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "detach", "face", "separate" },
-            Outputs = new[] { "success", "detachedFaceCount", "totalFaces", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderDetachFaces(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null,
@@ -346,12 +513,6 @@ namespace UnitySkills
         // Edge operations
         // ==================================================================================
 
-        [UnitySkill("probuilder_bevel_edges", "Bevel (chamfer) edges on a ProBuilder mesh", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "bevel", "chamfer", "edge" },
-            Outputs = new[] { "success", "beveledEdgeCount", "newFaceCount", "totalFaces", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderBevelEdges(
             string name = null, int instanceId = 0, string path = null,
             string edgeIndexes = null,
@@ -406,12 +567,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_extrude_edges", "Extrude edges outward on a ProBuilder mesh to create walls, rails, or flanges", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "extrude", "edge", "wall" },
-            Outputs = new[] { "success", "extrudedEdgeCount", "newEdgeCount", "totalFaces", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderExtrudeEdges(
             string name = null, int instanceId = 0, string path = null,
             string edgeIndexes = null,
@@ -476,12 +631,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_bridge_edges", "Bridge two edges with a new face (create doorways, windows, connections)", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "probuilder", "bridge", "edge", "connect" },
-            Outputs = new[] { "success", "bridgedEdge", "totalFaces", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderBridgeEdges(
             string name = null, int instanceId = 0, string path = null,
             string edgeA = null,
@@ -529,12 +678,6 @@ namespace UnitySkills
         // Mesh operations
         // ==================================================================================
 
-        [UnitySkill("probuilder_subdivide", "Subdivide a ProBuilder mesh or selected faces", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "subdivide", "mesh", "detail" },
-            Outputs = new[] { "success", "totalFaces", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderSubdivide(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null, string entityId = null)
@@ -580,12 +723,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_conform_normals", "Make all face normals on a ProBuilder mesh point consistently outward", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "normals", "conform", "consistency" },
-            Outputs = new[] { "success", "status", "faceCount" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderConformNormals(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null, string entityId = null)
@@ -621,12 +758,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_weld_vertices", "Weld (merge) nearby vertices within a radius on a ProBuilder mesh", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "weld", "vertex", "merge" },
-            Outputs = new[] { "success", "inputVertexCount", "weldedVertexCount", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderWeldVertices(
             string name = null, int instanceId = 0, string path = null,
             string vertexIndexes = null,
@@ -693,12 +824,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_set_face_material", "Set material on specific faces of a ProBuilder mesh", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "material", "face", "submesh" },
-            Outputs = new[] { "success", "affectedFaces", "materialCount" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderSetFaceMaterial(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null,
@@ -780,14 +905,6 @@ namespace UnitySkills
         // Info and transform
         // ==================================================================================
 
-        [UnitySkill("probuilder_get_info", "Get ProBuilder mesh info (vertices, faces, edges, materials, bounds)",
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Query,
-            Tags = new[] { "probuilder", "info", "mesh", "topology" },
-            Outputs = new[] { "vertexCount", "faceCount", "edgeCount", "triangleCount", "shapeType", "bounds" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderGetInfo(
             string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
@@ -832,12 +949,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_center_pivot", "Center pivot or set pivot to a world position on a ProBuilder mesh", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "pivot", "center", "transform" },
-            Outputs = new[] { "success", "pivot" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderCenterPivot(
             string name = null, int instanceId = 0, string path = null,
             float? worldX = null, float? worldY = null, float? worldZ = null, string entityId = null)
@@ -882,12 +993,6 @@ namespace UnitySkills
         // UV operations
         // ==================================================================================
 
-        [UnitySkill("probuilder_project_uv", "Project UVs onto ProBuilder mesh faces using box projection", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "uv", "projection", "texture" },
-            Outputs = new[] { "success", "projectedFaceCount", "channel", "method" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderProjectUV(
             string name = null, int instanceId = 0, string path = null,
             string faceIndexes = null,
@@ -1034,14 +1139,6 @@ namespace UnitySkills
         // Batching and level building
         // ==================================================================================
 
-        [UnitySkill("probuilder_create_batch", "Batch create multiple ProBuilder shapes in one call. items: JSON array of {shape, name, x, y, z, sizeX, sizeY, sizeZ, rotX, rotY, rotZ, parent, materialPath}; x/y/z and rot are world-space, parent (defaultParent when omitted) and materialPath must resolve. If any item fails the whole call is rolled back (rolledBack:true, the other items report reverted:true). Each result reads back position, rotation, size and parentPath.", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Create,
-            Tags = new[] { "probuilder", "batch", "create", "level-design" },
-            Outputs = new[] { "success", "results" },
-            RequiresInput = new[] { "items" },
-            MutatesScene = true,
-            RiskLevel = "medium",
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderCreateBatch(string items, string defaultParent = null)
         {
 #if !PROBUILDER
@@ -1122,12 +1219,6 @@ namespace UnitySkills
             public string materialPath { get; set; }
         }
 
-        [UnitySkill("probuilder_move_vertices", "Move vertices of a ProBuilder mesh by index. Use to create ramps, slopes, and custom shapes from primitives", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "vertex", "move", "deform" },
-            Outputs = new[] { "success", "movedVertexCount", "delta", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderMoveVertices(
             string name = null, int instanceId = 0, string path = null,
             string vertexIndexes = null,
@@ -1180,12 +1271,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_set_vertices", "Set absolute positions of specific vertices on a ProBuilder mesh. vertices: JSON array of {index, x, y, z}", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "vertex", "position", "absolute" },
-            Outputs = new[] { "success", "setVertexCount", "totalVertices" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderSetVertices(
             string name = null, int instanceId = 0, string path = null,
             string vertices = null, string entityId = null)
@@ -1266,14 +1351,6 @@ namespace UnitySkills
             public float z { get; set; }
         }
 
-        [UnitySkill("probuilder_get_vertices", "Get vertex positions of a ProBuilder mesh (all or by index). Essential for understanding mesh topology before vertex edits",
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Query,
-            Tags = new[] { "probuilder", "vertex", "position", "topology" },
-            Outputs = new[] { "vertexCount", "faceCount", "vertices" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderGetVertices(
             string name = null, int instanceId = 0, string path = null,
             string vertexIndexes = null, bool verbose = true, string entityId = null)
@@ -1326,15 +1403,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_combine_meshes", "Combine multiple ProBuilder meshes into one (for optimization). Provide comma-separated names or 'selected' for Selection", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify | SkillOperation.Delete,
-            Tags = new[] { "probuilder", "combine", "merge", "optimization" },
-            Outputs = new[] { "success", "combinedCount", "vertexCount", "faceCount" },
-            // The real accepted param is "names" (a comma-separated list, or the literal string "selected") -
-            // not the generic name/entityId/instanceId/path locator shape every other ProBuilder skill here uses.
-            RequiresInput = new[] { "names" },
-            RiskLevel = "medium", MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderCombineMeshes(string names = null)
         {
 #if !PROBUILDER
@@ -1395,12 +1463,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("probuilder_set_material", "Set material on an entire ProBuilder mesh (all faces). Quick way to color objects", TracksWorkflow = true,
-            Category = SkillCategory.ProBuilder, Operation = SkillOperation.Modify,
-            Tags = new[] { "probuilder", "material", "color", "appearance" },
-            Outputs = new[] { "success", "material", "color" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.probuilder" })]
         public static object ProBuilderSetMaterial(
             string name = null, int instanceId = 0, string path = null,
             string materialPath = null,
@@ -1479,7 +1541,7 @@ namespace UnitySkills
 
             var pbMesh = go.GetComponent<ProBuilderMesh>();
             if (pbMesh == null)
-                return (null, new { error = $"GameObject '{go.name}' does not have a ProBuilderMesh component. Regular meshes are not converted; create the shape with probuilder_create_shape instead." });
+                return (null, new { error = $"GameObject '{go.name}' does not have a ProBuilderMesh component. Regular meshes are not converted; create the shape with probuilder:create_shape instead." });
 
             return (pbMesh, null);
         }

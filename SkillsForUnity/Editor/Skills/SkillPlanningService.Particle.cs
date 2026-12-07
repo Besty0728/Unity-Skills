@@ -6,11 +6,41 @@ namespace UnitySkills
     internal static partial class SkillPlanningService
     {
         /// <summary>
-        /// The semantic planner of the particle write skills. Validation is ParticleSkills' own Prepare path (the one
-        /// execution runs), so dryRun and execution reach the same verdict; this side only resolves locators, which is
-        /// where objects an earlier step of a /skills/batch dry run will create become nameable.
+        /// Registers the semantic planners for the consolidated <c>particle</c> write actions and
+        /// <c>particle_control</c> playback actions (v3.5.0). Wired from <c>SkillPlanningService.Planners.cs</c>.
+        /// </summary>
+        static partial void RegisterParticlePlanners()
+        {
+            RegisterPlanner("particle", "create", (validation, plan) => AnalyzeParticleAction("particle:create", validation, plan));
+            RegisterPlanner("particle", "add_system", (validation, plan) => AnalyzeParticleAction("particle:add_system", validation, plan));
+            RegisterPlanner("particle", "configure", (validation, plan) => AnalyzeParticleAction("particle:configure", validation, plan));
+            RegisterPlanner("particle", "set_renderer", (validation, plan) => AnalyzeParticleAction("particle:set_renderer", validation, plan));
+            RegisterPlanner("particle", "set_bursts", (validation, plan) => AnalyzeParticleAction("particle:set_bursts", validation, plan));
+            RegisterPlanner("particle", "set_sub_emitters", (validation, plan) => AnalyzeParticleAction("particle:set_sub_emitters", validation, plan));
+
+            RegisterPlanner("particle_control", "play", (validation, plan) => AnalyzeParticleAction("particle_control:play", validation, plan));
+            RegisterPlanner("particle_control", "pause", (validation, plan) => AnalyzeParticleAction("particle_control:pause", validation, plan));
+            RegisterPlanner("particle_control", "stop", (validation, plan) => AnalyzeParticleAction("particle_control:stop", validation, plan));
+            RegisterPlanner("particle_control", "emit", (validation, plan) => AnalyzeParticleAction("particle_control:emit", validation, plan));
+            RegisterPlanner("particle_control", "simulate", (validation, plan) => AnalyzeParticleAction("particle_control:simulate", validation, plan));
+        }
+
+        /// <summary>
+        /// Legacy hook called from <c>SkillPlanningService.Planners.cs</c> until Integration Tail wires
+        /// <see cref="RegisterParticlePlanners"/>. Resolves the active permission key (<c>skill:action</c>).
         /// </summary>
         private static void AnalyzeParticleSkill(SkillRouter.SkillInfo skill, SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
+        {
+            var key = validation?.EffectivePolicy?.PermissionKey ?? skill?.Name;
+            AnalyzeParticleAction(key, validation, plan);
+        }
+
+        /// <summary>
+        /// The semantic planner of the particle write and playback actions. Validation is ParticleSkills' own Prepare
+        /// path (the one execution runs), so dryRun and execution reach the same verdict; this side only resolves
+        /// locators, which is where objects an earlier step of a /skills/batch dry run will create become nameable.
+        /// </summary>
+        private static void AnalyzeParticleAction(string permissionKey, SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
         {
             if (validation?.Args == null)
                 return;
@@ -20,7 +50,7 @@ namespace UnitySkills
             foreach (var duplicate in ParticleSkills.DuplicateKeyPaths(validation.RawJson))
                 AddSemanticError(validation, duplicate, $"Duplicate key at {duplicate}: every key may appear once (a JSON parser keeps only the last one). Merge them.");
 
-            var outcome = ParticleSkills.Plan(skill.Name, validation.Args, ResolveParticleTarget);
+            var outcome = ParticleSkills.Plan(permissionKey, validation.Args, ResolveParticleTarget);
             foreach (var package in outcome.MissingPackages)
             {
                 if (!validation.MissingPackages.Contains(package))

@@ -7,7 +7,7 @@ using UnitySkills.Internal;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// Verifies GitHub Issue #68: POST /skill/editor_stop remains callable while Unity compilation is deferred
+    /// Verifies GitHub Issue #68: POST /skill/editor with action=stop remains callable while Unity compilation is deferred
     /// during Play Mode, without loosening mode/allowlist gates, batch guards, or domain-reload teardown protection.
     /// </summary>
     [TestFixture]
@@ -45,7 +45,7 @@ namespace UnitySkills.Tests.Core
             _savedPlayingForTests = EditorSkills.PlayingForTests;
             _savedSetPlayingForTests = EditorSkills.SetPlayingForTests;
             _savedMode = SkillsModeManager.CurrentMode;
-            _savedEditorStopAllowlisted = SkillsModeManager.IsInAllowlist("editor_stop");
+            _savedEditorStopAllowlisted = SkillsModeManager.IsInAllowlist("editor:stop");
             _savedProfile = SkillsSurfaceProfile.Current;
             _savedDryRunPolicy = DryRunPolicyService.OverrideForTests;
             _savedRequireConfirmation = ConfirmationTokenService.RequireConfirmationOverrideForTests;
@@ -71,9 +71,9 @@ namespace UnitySkills.Tests.Core
             EditorSkills.SetPlayingForTests = _savedSetPlayingForTests;
 
             if (_savedEditorStopAllowlisted)
-                SkillsModeManager.AddToAllowlist("editor_stop");
+                SkillsModeManager.AddToAllowlist("editor:stop");
             else
-                SkillsModeManager.RemoveFromAllowlist("editor_stop");
+                SkillsModeManager.RemoveFromAllowlist("editor:stop");
 
             SkillsModeManager.CurrentMode = _savedMode;
             SkillsSurfaceProfile.Current = _savedProfile;
@@ -88,7 +88,7 @@ namespace UnitySkills.Tests.Core
             ServerAvailabilityHelper.CompilationInProgressOverrideForTests = true;
             string expectInstance = Uri.EscapeDataString(RegistryService.InstanceId ?? "test_instance");
 
-            var (statusCode, json) = ProcessRequest("POST", "/skill/editor_stop", $"?expectInstance={expectInstance}", "{}");
+            var (statusCode, json) = ProcessRequest("POST", "/skill/editor", $"?expectInstance={expectInstance}", "{\"action\":\"stop\"}");
             var body = JObject.Parse(json);
 
             Assert.That(statusCode, Is.EqualTo(200), json);
@@ -104,7 +104,7 @@ namespace UnitySkills.Tests.Core
             _playing = true;
             ServerAvailabilityHelper.CompilationInProgressOverrideForTests = true;
 
-            var (dryStatus, dryJson) = ProcessRequest("POST", "/skill/Editor_Stop", "?mode=dryRun", "{}");
+            var (dryStatus, dryJson) = ProcessRequest("POST", "/skill/Editor", "?mode=dryRun", "{\"Action\":\" StOp \"}");
             var dryBody = JObject.Parse(dryJson);
 
             Assert.That(dryStatus, Is.EqualTo(200), dryJson);
@@ -112,7 +112,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(dryBody["valid"]?.Value<bool>(), Is.True, dryJson);
             Assert.That(_playing, Is.True, "dryRun must not exit Play Mode.");
 
-            var (execStatus, execJson) = ProcessRequest("POST", "/skill/Editor_Stop", string.Empty, "{}");
+            var (execStatus, execJson) = ProcessRequest("POST", "/skill/Editor", string.Empty, "{\"Action\":\"STOP\"}");
             var execBody = JObject.Parse(execJson);
 
             Assert.That(execStatus, Is.EqualTo(200), execJson);
@@ -127,9 +127,9 @@ namespace UnitySkills.Tests.Core
             _playing = true;
             ServerAvailabilityHelper.CompilationInProgressOverrideForTests = true;
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
-            SkillsModeManager.RemoveFromAllowlist("editor_stop");
+            SkillsModeManager.RemoveFromAllowlist("editor:stop");
 
-            var (statusCode, json) = ProcessRequest("POST", "/skill/editor_stop", string.Empty, "{}");
+            var (statusCode, json) = ProcessRequest("POST", "/skill/editor", string.Empty, "{\"action\":\"stop\"}");
             var body = JObject.Parse(json);
 
             Assert.That(statusCode, Is.EqualTo(200), json);
@@ -147,10 +147,10 @@ namespace UnitySkills.Tests.Core
             var requests = new (string Path, string Body)[]
             {
                 ("/skill/gameobject", "{\"action\":\"create\",\"name\":\"CompileGuardProbe\"}"),
-                ("/skill/ui_create_canvas", "{}"),
-                ("/skill/editor_get_state", "{}"),
-                ("/skill/editor_play", "{}"),
-                ("/skills/batch", "{\"steps\":[{\"skill\":\"editor_stop\",\"args\":{}}]}"),
+                ("/skill/ui", "{\"action\":\"create\",\"type\":\"canvas\"}"),
+                ("/skill/editor", "{\"action\":\"get_state\"}"),
+                ("/skill/editor", "{\"action\":\"play\"}"),
+                ("/skills/batch", "{\"steps\":[{\"skill\":\"editor\",\"args\":{\"action\":\"stop\"}}]}"),
             };
 
             foreach (var (path, reqBody) in requests)
@@ -162,7 +162,7 @@ namespace UnitySkills.Tests.Core
                 Assert.That(body["errorCode"]?.ToString(), Is.EqualTo("COMPILING"), $"{path}: {json}");
                 Assert.That(body["details"]?["isPlaying"]?.Value<bool>(), Is.True, $"{path}: {json}");
                 Assert.That(body["details"]?["isCompiling"]?.Value<bool>(), Is.True, $"{path}: {json}");
-                StringAssert.Contains("editor_stop", body["details"]?["suggestion"]?.ToString(), $"{path}: {json}");
+                StringAssert.Contains("POST /skill/editor", body["details"]?["suggestion"]?.ToString(), $"{path}: {json}");
                 Assert.That(_playing, Is.True, $"{path} must not exit Play Mode.");
             }
         }
@@ -174,7 +174,7 @@ namespace UnitySkills.Tests.Core
             ServerAvailabilityHelper.CompilationInProgressOverrideForTests = false;
             SetDomainReloadPending(true);
 
-            var (statusCode, json) = ProcessRequest("POST", "/skill/editor_stop", string.Empty, "{}");
+            var (statusCode, json) = ProcessRequest("POST", "/skill/editor", string.Empty, "{\"action\":\"stop\"}");
             var body = JObject.Parse(json);
 
             Assert.That(statusCode, Is.EqualTo(503), json);

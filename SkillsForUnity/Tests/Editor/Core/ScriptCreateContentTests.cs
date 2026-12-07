@@ -9,7 +9,7 @@ using NUnit.Framework;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// script_create's verbatim content: written byte-for-byte (UTF-8, no BOM) instead of a template, with warnings
+    /// script:create's verbatim content: written byte-for-byte (UTF-8, no BOM) instead of a template, with warnings
     /// when template/namespaceName are ignored or no type carries the file's name. The writer is exercised on a temp
     /// path outside Assets/, so no test ever imports a script and triggers a domain reload.
     /// </summary>
@@ -89,42 +89,42 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Content_IsADeclaredParameter_AndOptional()
         {
-            var dryRun = JObject.Parse(SkillRouter.DryRun("script_create",
-                "{\"scriptName\":\"Foo\",\"content\":\"public class Foo : UnityEngine.MonoBehaviour {}\"}"));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("script",
+                "{\"action\":\"create\",\"scriptName\":\"Foo\",\"content\":\"public class Foo : UnityEngine.MonoBehaviour {}\"}"));
 
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.True, dryRun.ToString());
             var unknown = dryRun["validation"]?["unknownParams"] as JArray;
             Assert.That(unknown == null || unknown.Count == 0, Is.True, "content must not be reported as an unknown parameter.");
 
-            Assert.That(SkillRouter.TryGetSkill("script_create", out var skill), Is.True);
+            Assert.That(SkillRouter.TryGetSkill("script", out var skill), Is.True);
             Assert.That(skill.Parameters.Any(p => p.Name == "content" && p.ParameterType == typeof(string)), Is.True);
             Assert.That(skill.Outputs, Has.Member("waitUrl"));
         }
 
-        [TestCase("script_rename", "newName")]
-        [TestCase("script_replace", "find")]
-        public void BodyRequiredParameters_AreRequiredInTheSchema(string skillName, string parameter)
+        [TestCase("rename", "newName")]
+        [TestCase("replace", "find")]
+        public void BodyRequiredParameters_AreRequiredInTheSchema(string actionName, string parameter)
         {
-            var dryRun = JObject.Parse(SkillRouter.DryRun(skillName, "{\"scriptPath\":\"Assets/Nothing.cs\"}"));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("script", $"{{\"action\":\"{actionName}\",\"scriptPath\":\"Assets/Nothing.cs\"}}"));
             var missing = dryRun["validation"]?["missingParams"] as JArray;
 
             Assert.That(missing?.Select(m => m.ToString()), Has.Member(parameter),
-                $"{skillName} returns MISSING_PARAM for an empty {parameter}; dryRun must report it instead of valid:true. {dryRun}");
+                $"script:{actionName} returns MISSING_PARAM for an empty {parameter}; dryRun must report it instead of valid:true. {dryRun}");
         }
 
-        // Only arguments script_create itself also refuses before writing, so a regressed router guard still writes nothing.
+        // Only arguments script:create itself also refuses before writing, so a regressed router guard still writes nothing.
         [TestCase("Sub/Bad", null)]
         [TestCase("NoWriteProbe", "NoSuchTemplate")]
         public void Execute_WithArgumentsThePlannerRejects_RunsNothing_AndReportsWhatDryRunDoes(string scriptName, string template)
         {
             var folder = "Assets/UnitySkillsNoWriteProbe_" + Guid.NewGuid().ToString("N");
-            var body = new JObject { ["scriptName"] = scriptName, ["folder"] = folder };
+            var body = new JObject { ["action"] = "create", ["scriptName"] = scriptName, ["folder"] = folder };
             if (template != null)
                 body["template"] = template;
             var json = body.ToString(Newtonsoft.Json.Formatting.None);
 
-            var dryRun = JObject.Parse(SkillRouter.DryRun("script_create", json));
-            var executed = JObject.Parse(SkillRouter.Execute("script_create", json));
+            var dryRun = JObject.Parse(SkillRouter.DryRun("script", json));
+            var executed = JObject.Parse(SkillRouter.Execute("script", json));
 
             Assert.That(dryRun["valid"]?.Value<bool>(), Is.False, dryRun.ToString());
             Assert.That(executed["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"), executed.ToString());

@@ -19,7 +19,7 @@ namespace UnitySkills.Tests.OptionalPackages
     [TestFixture]
     public class HybridClrSkillsLiveTests : OptionalPackageTestBase
     {
-        protected override string ProbeSkill => "hybridclr_settings_get";
+        protected override string ProbeSkill => "hybridclr:settings_get";
 
         private const string SettingsFile = "ProjectSettings/HybridCLRSettings.asset";
         private static readonly string[] Api9RemovedFields =
@@ -62,7 +62,7 @@ namespace UnitySkills.Tests.OptionalPackages
             Object.DestroyImmediate(dead);
             SettingsType().GetField("s_Instance", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, dead);
 
-            var set = Ok(Run("hybridclr_settings_set", new JObject { ["maxGenericReferenceIteration"] = 9 }));
+            var set = Ok(Run("hybridclr", new JObject { ["action"] = "settings_set", ["maxGenericReferenceIteration"] = 9 }));
             Assert.That(set["settings"]?["maxGenericReferenceIteration"]?.Value<int>(), Is.EqualTo(9), set.ToString());
             Assert.That(File.Exists(SettingsFile), Is.True, "Save() must have written the settings file.");
         }
@@ -70,7 +70,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void SettingsGet_ReturnsCurrentSettingsShape()
         {
-            var result = Ok(Run("hybridclr_settings_get", new JObject()));
+            var result = Ok(Run("hybridclr", new JObject { ["action"] = "settings_get" }));
             Assert.That(result["settingsAssetPath"]?.ToString(), Is.EqualTo("ProjectSettings/HybridCLRSettings.asset"), result.ToString());
             Assert.That(result["settings"]?["maxGenericReferenceIteration"], Is.Not.Null, result.ToString());
             Assert.That(result["resolved"], Is.Not.Null);
@@ -79,7 +79,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void SettingsGet_ListsExactlyTheFieldsTheInstalledLineNoLongerDeclares()
         {
-            var result = Ok(Run("hybridclr_settings_get", new JObject()));
+            var result = Ok(Run("hybridclr", new JObject { ["action"] = "settings_get" }));
             var unsupported = ((JArray)result["unsupportedFields"]).Values<string>().ToArray();
 
             if (IsApi9)
@@ -102,7 +102,7 @@ namespace UnitySkills.Tests.OptionalPackages
             if (!IsApi9)
                 Assert.Ignore("patchAOTAssemblies and the two output-root dirs still exist on the 8.x line.");
 
-            var json = Run("hybridclr_settings_set", new JObject { ["patchAOTAssemblies"] = new JArray("mscorlib") });
+            var json = Run("hybridclr", new JObject { ["action"] = "settings_set", ["patchAOTAssemblies"] = new JArray("mscorlib") });
             AssertSemanticInvalid(json, "patchAOTAssemblies");
             Assert.That(File.Exists(SettingsFile), Is.EqualTo(_settingsFileExisted), "A rejected call must not save the settings file.");
         }
@@ -130,29 +130,29 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void SettingsSet_MaxGenericReferenceIteration_WritesReadsBackAndRestores()
         {
-            var before = Ok(Run("hybridclr_settings_get", new JObject()))["settings"]["maxGenericReferenceIteration"].Value<int>();
+            var before = Ok(Run("hybridclr", new JObject { ["action"] = "settings_get" }))["settings"]["maxGenericReferenceIteration"].Value<int>();
             var newValue = before == 7 ? 12 : 7;
 
             try
             {
-                var set = Ok(Run("hybridclr_settings_set", new JObject { ["maxGenericReferenceIteration"] = newValue }));
+                var set = Ok(Run("hybridclr", new JObject { ["action"] = "settings_set", ["maxGenericReferenceIteration"] = newValue }));
                 Assert.That(set["changed"]?.Values<string>(), Does.Contain("maxGenericReferenceIteration"), set.ToString());
                 Assert.That(set["settings"]?["maxGenericReferenceIteration"]?.Value<int>(), Is.EqualTo(newValue));
                 Assert.That(((JArray)set["unsupportedFields"]).Count, Is.EqualTo(0), set.ToString());
 
-                var readBack = Ok(Run("hybridclr_settings_get", new JObject()));
+                var readBack = Ok(Run("hybridclr", new JObject { ["action"] = "settings_get" }));
                 Assert.That(readBack["settings"]?["maxGenericReferenceIteration"]?.Value<int>(), Is.EqualTo(newValue));
             }
             finally
             {
-                Ok(Run("hybridclr_settings_set", new JObject { ["maxGenericReferenceIteration"] = before }));
+                Ok(Run("hybridclr", new JObject { ["action"] = "settings_set", ["maxGenericReferenceIteration"] = before }));
             }
         }
 
         [Test]
         public void Status_ReportsInstalledAndScriptingBackend()
         {
-            var result = Ok(Run("hybridclr_status", new JObject()));
+            var result = Ok(Run("hybridclr", new JObject { ["action"] = "status" }));
             Assert.That(result["installed"]?.Value<bool>(), Is.True, result.ToString());
             Assert.That(result["scriptingBackend"]?.ToString(), Is.Not.Null.And.Not.Empty);
             Assert.That(result["hotUpdateAssemblies"], Is.InstanceOf<JArray>());
@@ -161,7 +161,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void Status_ReportsTheApiLineAndTheAotListThatLineHas()
         {
-            var result = Ok(Run("hybridclr_status", new JObject()));
+            var result = Ok(Run("hybridclr", new JObject { ["action"] = "status" }));
             Assert.That(result["apiLine"]?.ToString(), Is.EqualTo(IsApi9 ? "9.x" : "8.x"), result.ToString());
 
             if (IsApi9)
@@ -173,7 +173,7 @@ namespace UnitySkills.Tests.OptionalPackages
         [Test]
         public void InstallStatus_ReportsTheApiLineAndTheUnityVersionsTheReleaseSupports()
         {
-            var result = Ok(Run("hybridclr_install_status", new JObject()));
+            var result = Ok(Run("hybridclr", new JObject { ["action"] = "install_status" }));
             Assert.That(result["apiLine"]?.ToString(), Is.EqualTo(IsApi9 ? "9.x" : "8.x"), result.ToString());
             Assert.That(result["unityVersionSupported"]?.Type, Is.EqualTo(JTokenType.Boolean), result.ToString());
             Assert.That((result["supportedUnityVersions"] as JArray)?.Count, Is.GreaterThan(0), result.ToString());

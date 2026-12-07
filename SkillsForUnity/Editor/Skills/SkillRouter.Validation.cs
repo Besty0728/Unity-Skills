@@ -459,7 +459,7 @@ namespace UnitySkills
         {
             var args = validation.Args;
 
-            if (!SkillDeclaresParameter(skill, "verbose") &&
+            if (!SkillDeclaresParameter(skill, validation.ResolvedAction, "verbose") &&
                 args.TryGetValue("verbose", StringComparison.OrdinalIgnoreCase, out var verboseToken) &&
                 !TryParseVerboseFlag(verboseToken, out _))
             {
@@ -490,7 +490,7 @@ namespace UnitySkills
 
         private static void ValidateReservedPagingParameter(SkillInfo skill, JObject args, ParameterValidationResult validation, string parameterName, int minValue)
         {
-            if (SkillDeclaresParameter(skill, parameterName) ||
+            if (SkillDeclaresParameter(skill, validation.ResolvedAction, parameterName) ||
                 !args.TryGetValue(parameterName, StringComparison.OrdinalIgnoreCase, out var token))
                 return;
 

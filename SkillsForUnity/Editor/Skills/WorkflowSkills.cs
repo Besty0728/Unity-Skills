@@ -14,151 +14,137 @@ namespace UnitySkills
     /// </summary>
     public static class WorkflowSkills
     {
-        // Bookmarks are kept in memory; a domain reload invalidates them
-        private static Dictionary<string, BookmarkData> _bookmarks = new Dictionary<string, BookmarkData>();
-
-        private class BookmarkData
+        [UnitySkill("workflow", "Inspect workflow history and manage checkpoints, tasks, sessions and native Undo.",
+            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute | SkillOperation.Create | SkillOperation.Query | SkillOperation.Delete | SkillOperation.Analyze,
+            Tags = new[] { "workflow", "checkpoint", "undo", "rollback", "history" })]
+        [SkillAction("task_start", "Start a new persistent workflow task to track changes for undo. Call workflow:task_end when done.",
+            Operation = SkillOperation.Execute, Params = new[] { "tag", "description" }, RequiredParams = new[] { "tag" },
+            Outputs = new[] { "taskId", "checkpoint", "message" })]
+        [SkillAction("task_end", "End the current workflow task and save it. Requires an active task (call workflow:task_start first).",
+            Operation = SkillOperation.Execute, Outputs = new[] { "taskId", "snapshotCount", "message" })]
+        [SkillAction("checkpoint", "Name a point in the undo history. Without 'at' it adds a checkpoint before the caller's next recorded step; with 'at' (a c<n> id from workflow:list) it renames that checkpoint. Undo back to it later with its id or label.",
+            Operation = SkillOperation.Create, RiskLevel = "low", Params = new[] { "label", "at" },
+            RequiredParams = new[] { "label" }, Outputs = new[] { "id", "label" })]
+        [SkillAction("list", "List recorded workflow steps and checkpoints newest first as compact rows ('s<seq> time skill target (changes) [@agent] [(undone)]', 'c<n> time \"label\"|auto [@agent]'); pass a row's s<seq> or c<n> id to workflow:undo_task or workflow:checkpoint. Params: limit (default 30, counts all rows), agent ('all', 'self' or an agent id), before (an s<seq> or c<n> id, for the next page), view ('all' default, or 'checkpoints' for one row per checkpoint with the steps it covers), format ('objects' returns the legacy object list).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "limit", "agent", "before", "format", "view" },
+            Outputs = new[] { "count", "agent", "rows", "more", "history" })]
+        [SkillAction("restore", "Restore the scene and project assets to a checkpoint. to is a c<n> id, an s<n> step, 'last' (the caller's newest checkpoint) or a checkpoint label; agents is 'self' (default) or 'all'; conflicts: omit to refuse on conflicts (WORKFLOW_CONFLICT lists them), \"keep\" to skip them, or the ids to overwrite. A guard checkpoint is taken first, so the restore is undone with workflow:restore {\"to\":\"<guard>\"}. scope limits the restore to some targets: comma-separated entity:<id>, object names or paths (trailing / adds children), Assets/ paths (trailing / = folder), setting keys (trailing . = prefix). coverage partial means the change log rotated out part of the window; unknown means the cursor is not in the journal, so some conflicts may go unchecked. Package Manager operations and other external side effects are not rolled back.",
+            Operation = SkillOperation.Execute, MutatesScene = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "to", "agents", "conflicts", "scope" }, RequiredParams = new[] { "to" },
+            Outputs = new[] { "to", "guard", "restored", "deleted", "recreated", "failed", "skipped", "coverage", "undo", "compileTriggered" })]
+        [SkillAction("undo_task", "Undo one step or group (s<seq>, a group id, c<n> or a task UUID): its targets go back to their state before it; later steps on other targets stay; conflicts: omit to refuse on conflicts (WORKFLOW_CONFLICT lists them), \"keep\" to skip them, or the ids to overwrite.",
+            Operation = SkillOperation.Execute, MutatesScene = true, MutatesAssets = true,
+            Params = new[] { "taskId", "conflicts" }, RequiredParams = new[] { "taskId" },
+            Outputs = new[] { "taskId", "to", "guard", "restored", "deleted", "recreated", "failed", "skipped", "coverage", "undo", "compileTriggered" })]
+        [SkillAction("redo_task", "Undo a restore (from workflow:restore or workflow:undo_task): only the targets it changed go back, later steps stay; taskId is the restore's s<seq>, its guard c<n>, or a step it reverted; omitted = your newest restore; conflicts: omit to refuse on conflicts (WORKFLOW_CONFLICT lists them), \"keep\" to skip them, or the ids to overwrite.",
+            Operation = SkillOperation.Execute, MutatesScene = true, MutatesAssets = true,
+            Params = new[] { "taskId", "conflicts" },
+            Outputs = new[] { "to", "guard", "restored", "deleted", "recreated", "failed", "skipped", "coverage", "undo", "compileTriggered" })]
+        [SkillAction("revert_task", "Alias for workflow:undo_task (deprecated, use workflow:undo_task instead)",
+            Operation = SkillOperation.Execute, MutatesScene = true, MutatesAssets = true, Params = new[] { "taskId" },
+            RequiredParams = new[] { "taskId" }, Outputs = new[] { "taskId" })]
+        [SkillAction("undone_list", "List restores that can still be undone with workflow:redo_task.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "restores" })]
+        [SkillAction("delete_task", "Delete a task from history (does not revert changes); taskId is an s<seq> id or UUID.",
+            Operation = SkillOperation.Delete, RiskLevel = "medium", Params = new[] { "taskId" },
+            RequiredParams = new[] { "taskId" }, Outputs = new[] { "deletedId" })]
+        [SkillAction("clear", "Permanently clear ALL workflow history: tasks, restore records, and every backed-up file blob in the content-addressed store. High-risk and irreversible — requires a confirmation token. This ONLY deletes the tracking history; it does NOT undo or revert any change already applied to your project assets, scenes, or settings.",
+            Operation = SkillOperation.Delete, RiskLevel = "high",
+            Outputs = new[] { "success", "before", "after", "message" })]
+        [SkillAction("session_start", "Start a new session (conversation-level). All changes will be tracked and can be undone together.",
+            Operation = SkillOperation.Execute, Params = new[] { "tag" },
+            Outputs = new[] { "sessionId", "checkpoint", "message" })]
+        [SkillAction("session_end", "End the current session and save all tracked changes.",
+            Operation = SkillOperation.Execute, Outputs = new[] { "sessionId", "message" })]
+        [SkillAction("session_undo", "Undo all changes made during a specific session (conversation-level undo); conflicts: omit to refuse on conflicts (WORKFLOW_CONFLICT lists them), \"keep\" to skip them, or the ids to overwrite.",
+            Operation = SkillOperation.Execute, MutatesScene = true, MutatesAssets = true,
+            Params = new[] { "sessionId", "conflicts" },
+            Outputs = new[] { "sessionId", "to", "guard", "restored", "deleted", "recreated", "failed", "skipped", "coverage", "undo", "compileTriggered" })]
+        [SkillAction("session_list", "List all recorded sessions (conversation-level history)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "currentSessionId", "sessions" })]
+        [SkillAction("status", "Get the current session status",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "hasActiveSession", "currentSessionId", "isRecording", "currentTaskId" })]
+        [SkillAction("history", "Get the name of the current undo group",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "currentGroup", "groupIndex" })]
+        [SkillAction("history_undo", "Undo the last operation (or multiple steps)",
+            Operation = SkillOperation.Execute, MutatesScene = true, Params = new[] { "steps" },
+            Outputs = new[] { "undoneSteps" })]
+        [SkillAction("history_redo", "Redo the last undone operation (or multiple steps)",
+            Operation = SkillOperation.Execute, MutatesScene = true, Params = new[] { "steps" },
+            Outputs = new[] { "redoneSteps" })]
+        [SkillAction("snapshot_object", "Manually snapshot an object's state before modification. Requires an active task (call workflow:task_start first).",
+            Operation = SkillOperation.Execute, Params = new[] { "name", "instanceId", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "objectName", "type" })]
+        [SkillAction("snapshot_created", "Record a newly created object for undo tracking. Requires an active task (call workflow:task_start first).",
+            Operation = SkillOperation.Execute, Params = new[] { "name", "instanceId", "entityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "objectName", "type" })]
+        [SkillAction("plan", "Generate a combined execution plan for multiple skills. Returns aggregated risk, dependencies, and per-step plans.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "skillsJson" }, RequiredParams = new[] { "skillsJson" },
+            Outputs = new[] { "totalSteps", "totalRisk", "steps", "dependencies", "warnings" })]
+        public static object ManageWorkflow(string action,
+            string tag = null, string description = "", string label = null, string at = null, int limit = 0,
+            string agent = "all", string before = null, string format = "rows", string view = "all", string to = null,
+            string agents = "self", string conflicts = null, string scope = null, string taskId = null,
+            string sessionId = null, int steps = 1, string name = null, int instanceId = 0, string entityId = null,
+            string skillsJson = null)
         {
-            public string[] selectedEntityIds;
-            public int[] selectedInstanceIds;
-            public Vector3? sceneViewPosition;
-            public Quaternion? sceneViewRotation;
-            public float? sceneViewSize;
-            public string note;
-            public System.DateTime createdAt;
-        }
-
-        [UnitySkill("bookmark_set", "Save current selection and scene view position as a bookmark. Bookmarks live in memory only and are lost on domain reload.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Create,
-            Tags = new[] { "bookmark", "selection", "scene-view", "save" },
-            Outputs = new[] { "bookmark", "selectedCount", "hasSceneView" },
-            RequiresInput = new[] { "bookmarkName" })]
-        public static object BookmarkSet(string bookmarkName, string note = null)
-        {
-            if (string.IsNullOrEmpty(bookmarkName))
-                return new { success = false, error = "bookmarkName is required" };
-
-            var bookmark = new BookmarkData
+            switch (action?.ToLowerInvariant())
             {
-                selectedEntityIds = UnityObjectIdUtility.GetSelectionEntityIds(),
-                selectedInstanceIds = UnityObjectIdUtility.GetSelectionObjectIds(),
-                note = note,
-                createdAt = System.DateTime.Now
-            };
-
-            // Try to record the Scene View camera position
-            var sceneView = SceneView.lastActiveSceneView;
-            if (sceneView != null)
-            {
-                bookmark.sceneViewPosition = sceneView.pivot;
-                bookmark.sceneViewRotation = sceneView.rotation;
-                bookmark.sceneViewSize = sceneView.size;
+                case "task_start":
+                    return WorkflowTaskStart(tag, description);
+                case "task_end":
+                    return WorkflowTaskEnd();
+                case "checkpoint":
+                    return WorkflowCheckpointMark(label, at);
+                case "list":
+                    return WorkflowList(limit, agent, before, format, view);
+                case "restore":
+                    return WorkflowRestore(to, agents, conflicts, scope);
+                case "undo_task":
+                    return WorkflowUndoTask(taskId, conflicts);
+                case "redo_task":
+                    return WorkflowRedoTask(taskId, conflicts);
+                case "revert_task":
+                    return WorkflowRevertTask(taskId);
+                case "undone_list":
+                    return WorkflowUndoneList();
+                case "delete_task":
+                    return WorkflowDeleteTask(taskId);
+                case "clear":
+                    return WorkflowClearHistory();
+                case "session_start":
+                    return WorkflowSessionStart(tag);
+                case "session_end":
+                    return WorkflowSessionEnd();
+                case "session_undo":
+                    return WorkflowSessionUndo(sessionId, conflicts);
+                case "session_list":
+                    return WorkflowSessionList();
+                case "status":
+                    return WorkflowSessionStatus();
+                case "history":
+                    return HistoryGetCurrent();
+                case "history_undo":
+                    return HistoryUndo(steps);
+                case "history_redo":
+                    return HistoryRedo(steps);
+                case "snapshot_object":
+                    return WorkflowSnapshotObject(name, instanceId, entityId);
+                case "snapshot_created":
+                    return WorkflowSnapshotCreated(name, instanceId, entityId);
+                case "plan":
+                    return WorkflowPlan(skillsJson);
+                default:
+                    return new { error = $"Unknown workflow action: {action}." };
             }
-
-            _bookmarks[bookmarkName] = bookmark;
-
-            return new
-            {
-                success = true,
-                bookmark = bookmarkName,
-                selectedCount = (bookmark.selectedEntityIds ?? Array.Empty<string>()).Length,
-                hasSceneView = sceneView != null,
-                note
-            };
         }
 
-        [UnitySkill("bookmark_goto", "Restore selection and scene view from a bookmark",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "bookmark", "selection", "restore", "navigate" },
-            Outputs = new[] { "bookmark", "restoredSelection", "note" },
-            RequiresInput = new[] { "bookmarkName" })]
-        public static object BookmarkGoto(string bookmarkName)
-        {
-            if (!_bookmarks.TryGetValue(bookmarkName, out var bookmark))
-                return new { success = false, error = $"Bookmark '{bookmarkName}' not found" };
-
-            // Restore the selection set. Prefer the Unity 6000.5-safe EntityId; instanceId is kept only for compatibility with older bookmarks.
-            var validEntityIds = (bookmark.selectedEntityIds ?? Array.Empty<string>())
-                .Where(id => UnityObjectIdUtility.EntityIdToObject(id) != null)
-                .ToArray();
-            if (validEntityIds.Length > 0 || bookmark.selectedEntityIds != null)
-            {
-                UnityObjectIdUtility.SetSelectionEntityIds(validEntityIds);
-            }
-            else
-            {
-                var validIds = (bookmark.selectedInstanceIds ?? Array.Empty<int>())
-                    .Where(id => UnityObjectIdUtility.ObjectIdToObject(id) != null)
-                    .ToArray();
-                UnityObjectIdUtility.SetSelectionObjectIds(validIds);
-            }
-
-            // Restore the Scene View perspective
-            if (bookmark.sceneViewPosition.HasValue)
-            {
-                var sceneView = SceneView.lastActiveSceneView;
-                if (sceneView != null)
-                {
-                    sceneView.pivot = bookmark.sceneViewPosition.Value;
-                    if (bookmark.sceneViewRotation.HasValue)
-                        sceneView.rotation = bookmark.sceneViewRotation.Value;
-                    if (bookmark.sceneViewSize.HasValue)
-                        sceneView.size = bookmark.sceneViewSize.Value;
-                    sceneView.Repaint();
-                }
-            }
-
-            return new
-            {
-                success = true,
-                bookmark = bookmarkName,
-                restoredSelection = validEntityIds.Length > 0 || bookmark.selectedEntityIds != null
-                    ? validEntityIds.Length
-                    : (bookmark.selectedInstanceIds ?? Array.Empty<int>()).Count(id => UnityObjectIdUtility.ObjectIdToObject(id) != null),
-                note = bookmark.note
-            };
-        }
-
-        [UnitySkill("bookmark_list", "List all saved bookmarks",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "bookmark", "list", "overview" },
-            Outputs = new[] { "count", "bookmarks" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object BookmarkList()
-        {
-            var list = _bookmarks.Select(kv => new
-            {
-                name = kv.Key,
-                selectedCount = (kv.Value.selectedEntityIds ?? Array.Empty<string>()).Length > 0
-                    ? kv.Value.selectedEntityIds.Length
-                    : (kv.Value.selectedInstanceIds ?? Array.Empty<int>()).Length,
-                hasSceneView = kv.Value.sceneViewPosition.HasValue,
-                note = kv.Value.note,
-                createdAt = kv.Value.createdAt.ToString("HH:mm:ss")
-            }).ToList();
-
-            return new { success = true, count = list.Count, bookmarks = list };
-        }
-
-        [UnitySkill("bookmark_delete", "Delete a bookmark",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Delete,
-            Tags = new[] { "bookmark", "delete", "remove" },
-            Outputs = new[] { "deleted" },
-            RequiresInput = new[] { "bookmarkName" },
-            RiskLevel = "low")]
-        public static object BookmarkDelete(string bookmarkName)
-        {
-            if (_bookmarks.Remove(bookmarkName))
-                return new { success = true, deleted = bookmarkName };
-            return new { success = false, error = $"Bookmark '{bookmarkName}' not found" };
-        }
-
-        [UnitySkill("history_undo", "Undo the last operation (or multiple steps)",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "undo", "history", "revert" },
-            Outputs = new[] { "undoneSteps" },
-            MutatesScene = true)]
         public static object HistoryUndo(int steps = 1)
         {
             if (steps < 1)
@@ -173,11 +159,6 @@ namespace UnitySkills
             return new { success = true, undoneSteps = steps };
         }
 
-        [UnitySkill("history_redo", "Redo the last undone operation (or multiple steps)",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "redo", "history", "restore" },
-            Outputs = new[] { "redoneSteps" },
-            MutatesScene = true)]
         public static object HistoryRedo(int steps = 1)
         {
             if (steps < 1)
@@ -192,12 +173,6 @@ namespace UnitySkills
             return new { success = true, redoneSteps = steps };
         }
 
-        [UnitySkill("history_get_current", "Get the name of the current undo group",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "undo", "history", "current", "group" },
-            Outputs = new[] { "currentGroup", "groupIndex" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object HistoryGetCurrent()
         {
             return new
@@ -210,11 +185,6 @@ namespace UnitySkills
 
         // --- Persistent workflow skills ---
 
-        [UnitySkill("workflow_task_start", "Start a new persistent workflow task to track changes for undo. Call workflow_task_end when done.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "task", "undo", "tracking", "transaction" },
-            Outputs = new[] { "taskId", "checkpoint", "message" },
-            RequiresInput = new[] { "tag" })]
         public static object WorkflowTaskStart(string tag, string description = "")
         {
             var task = WorkflowManager.BeginTask(tag, description);
@@ -228,12 +198,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("workflow_checkpoint", "Name a point in the undo history. Without 'at' it adds a checkpoint before the caller's next recorded step; with 'at' (a c<n> id from workflow_list) it renames that checkpoint. Undo back to it later with its id or label.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Create,
-            Tags = new[] { "checkpoint", "undo", "label" },
-            Outputs = new[] { "id", "label" },
-            RiskLevel = "low",
-            RequiresInput = new[] { "label" })]
         public static object WorkflowCheckpointMark(string label, string at = null)
         {
             if (Validate.Required(label, "label") is object err) return err;
@@ -248,19 +212,13 @@ namespace UnitySkills
             if (!WorkflowManager.RenameCheckpoint(id, label))
                 return new
                 {
-                    error = $"Checkpoint not found: {id}. Use a c<n> id from workflow_list.",
+                    error = $"Checkpoint not found: {id}. Use a c<n> id from workflow:list.",
                     errorCode = SkillErrorCode.NotFound.ToWireString(),
                     retryStrategy = SkillErrorResponse.RetryFixAndRetry
                 };
             return new { id, label };
         }
 
-        [UnitySkill("workflow_restore", "Restore the scene and project assets to a checkpoint. to is a c<n> id, an s<n> step, 'last' (the caller's newest checkpoint) or a checkpoint label; agents is 'self' (default) or 'all'; conflicts: omit to refuse on conflicts (WORKFLOW_CONFLICT lists them), \"keep\" to skip them, or the ids to overwrite. A guard checkpoint is taken first, so the restore is undone with workflow_restore {\"to\":\"<guard>\"}. scope limits the restore to some targets: comma-separated entity:<id>, object names or paths (trailing / adds children), Assets/ paths (trailing / = folder), setting keys (trailing . = prefix). coverage partial means the change log rotated out part of the window; unknown means the cursor is not in the journal, so some conflicts may go unchecked. Package Manager operations and other external side effects are not rolled back.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "workflow", "restore", "undo", "checkpoint" },
-            Outputs = new[] { "to", "guard", "restored", "deleted", "recreated", "failed", "skipped", "coverage", "undo", "compileTriggered" },
-            RequiresInput = new[] { "to" },
-            RiskLevel = "medium", MutatesScene = true, MutatesAssets = true)]
         public static object WorkflowRestore(string to, string agents = "self", string conflicts = null, string scope = null)
         {
             if (Validate.Required(to, "to") is object err) return err;
@@ -270,7 +228,7 @@ namespace UnitySkills
             else return new { error = $"agents must be 'self' or 'all', got '{agents}'", errorCode = SkillErrorCode.SemanticInvalid.ToWireString() };
 
             string caller = WorkflowManager.ResolveCallerAgent();
-            var withdrawn = SurfaceRejectionForTasks("workflow_restore", "restoring these steps' snapshots",
+            var withdrawn = SurfaceRejectionForTasks("workflow:restore", "restoring these steps' snapshots",
                 WorkflowManager.FindStepsForRestore(to, allAgents, caller));
             if (withdrawn != null)
                 return withdrawn;
@@ -294,7 +252,7 @@ namespace UnitySkills
                 ["failed"] = outcome.failed,
                 ["skipped"] = outcome.skipped,
                 ["coverage"] = outcome.coverage,
-                ["undo"] = outcome.guard == null ? null : $"workflow_restore {{\"to\":\"{outcome.guard}\"}}",
+                ["undo"] = outcome.guard == null ? null : $"workflow:restore {{\"to\":\"{outcome.guard}\"}}",
                 ["compileTriggered"] = outcome.compileTriggered
             };
             if (outcome.merged > 0)
@@ -349,10 +307,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("workflow_task_end", "End the current workflow task and save it. Requires an active task (call workflow_task_start first).",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "task", "undo", "tracking", "save" },
-            Outputs = new[] { "taskId", "snapshotCount", "message" })]
         public static object WorkflowTaskEnd()
         {
             if (!WorkflowManager.IsRecording)
@@ -372,15 +326,10 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("workflow_snapshot_object", "Manually snapshot an object's state before modification. Requires an active task (call workflow_task_start first).",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "snapshot", "undo", "object", "state" },
-            Outputs = new[] { "objectName", "type" },
-            RequiresInput = new[] { "gameObject" })]
         public static object WorkflowSnapshotObject(string name = null, int instanceId = 0, string entityId = null)
         {
             if (!WorkflowManager.IsRecording)
-                return new { success = false, error = "No active task. Call workflow_task_start first." };
+                return new { success = false, error = "No active task. Call workflow:task_start first." };
 
             UnityEngine.Object target = null;
             if (!string.IsNullOrWhiteSpace(entityId))
@@ -400,12 +349,6 @@ namespace UnitySkills
         private const int DefaultWorkflowListRows = 30;
         private const int MaxWorkflowListRows = 200;
 
-        [UnitySkill("workflow_list", "List recorded workflow steps and checkpoints newest first as compact rows ('s<seq> time skill target (changes) [@agent] [(undone)]', 'c<n> time \"label\"|auto [@agent]'); pass a row's s<seq> or c<n> id to workflow_undo_task or workflow_checkpoint. Params: limit (default 30, counts all rows), agent ('all', 'self' or an agent id), before (an s<seq> or c<n> id, for the next page), view ('all' default, or 'checkpoints' for one row per checkpoint with the steps it covers), format ('objects' returns the legacy object list).",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "workflow", "history", "list", "task", "checkpoint" },
-            Outputs = new[] { "count", "agent", "rows", "more", "history" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object WorkflowList(int limit = 0, string agent = "all", string before = null, string format = "rows", string view = "all")
         {
             bool objects = string.Equals(format, "objects", StringComparison.OrdinalIgnoreCase);
@@ -585,18 +528,10 @@ namespace UnitySkills
         }
 
 
-        [UnitySkill("workflow_undo_task", "Undo one step or group (s<seq>, a group id, c<n> or a task UUID): its targets go back to their state before it; later steps on other targets stay; conflicts: omit to refuse on conflicts (WORKFLOW_CONFLICT lists them), \"keep\" to skip them, or the ids to overwrite.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "undo", "task", "revert", "restore" },
-            Outputs = new[] { "taskId", "to", "guard", "restored", "deleted", "recreated", "failed", "skipped", "coverage", "undo", "compileTriggered" },
-            RequiresInput = new[] { "taskId" },
-            // Restoring a snapshot rewrites everything that task touched: scene objects, and --
-            // via UndoMovedSnapshot / RedoDeletedSnapshot / RestoreModifiedSnapshot -- project assets.
-            MutatesScene = true, MutatesAssets = true)]
         public static object WorkflowUndoTask(string taskId, string conflicts = null)
         {
             var steps = WorkflowManager.FindStepsForUndo(taskId);
-            var withdrawn = SurfaceRejectionForTasks("workflow_undo_task", "restoring this task's snapshots", steps);
+            var withdrawn = SurfaceRejectionForTasks("workflow:undo_task", "restoring this task's snapshots", steps);
             if (withdrawn != null)
                 return withdrawn;
             if (steps.Count == 0)
@@ -615,15 +550,10 @@ namespace UnitySkills
             return result;
         }
 
-        [UnitySkill("workflow_redo_task", "Undo a restore (from workflow_restore or workflow_undo_task): only the targets it changed go back, later steps stay; taskId is the restore's s<seq>, its guard c<n>, or a step it reverted; omitted = your newest restore; conflicts: omit to refuse on conflicts (WORKFLOW_CONFLICT lists them), \"keep\" to skip them, or the ids to overwrite.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "redo", "task", "restore", "changes" },
-            Outputs = new[] { "to", "guard", "restored", "deleted", "recreated", "failed", "skipped", "coverage", "undo", "compileTriggered" },
-            MutatesScene = true, MutatesAssets = true)]
         public static object WorkflowRedoTask(string taskId = null, string conflicts = null)
         {
             var steps = WorkflowManager.FindStepsForRedo(taskId);
-            var withdrawn = SurfaceRejectionForTasks("workflow_redo_task", "re-applying this task's snapshots", steps);
+            var withdrawn = SurfaceRejectionForTasks("workflow:redo_task", "re-applying this task's snapshots", steps);
             if (withdrawn != null)
                 return withdrawn;
 
@@ -631,12 +561,6 @@ namespace UnitySkills
             return outcome.error != null ? RestoreError(outcome) : RestoreResponse(outcome, outcome.to);
         }
 
-        [UnitySkill("workflow_undone_list", "List restores that can still be undone with workflow_redo_task.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "undo", "redo", "list", "history" },
-            Outputs = new[] { "count", "restores" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object WorkflowUndoneList()
         {
             var restores = WorkflowManager.GetUndoableRestores().Select(restore => new
@@ -651,17 +575,11 @@ namespace UnitySkills
             return new { success = true, count = restores.Count, restores };
         }
 
-        [UnitySkill("workflow_revert_task", "Alias for workflow_undo_task (deprecated, use workflow_undo_task instead)",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "undo", "task", "revert", "deprecated" },
-            Outputs = new[] { "taskId" },
-            RequiresInput = new[] { "taskId" },
-            MutatesScene = true, MutatesAssets = true)]
         public static object WorkflowRevertTask(string taskId)
         {
-            // Query using this skill's own name rather than handing it off to the delegate: the agent called workflow_revert_task, but if the rejection message shows
-            // workflow_undo_task instead, it reads like "the alias is fine, the target is the problem," which would only bait a pointless retry.
-            var withdrawn = SurfaceRejectionForTasks("workflow_revert_task", "restoring this task's snapshots",
+            // Query using this skill's own name rather than handing it off to the delegate: the agent called workflow:revert_task, but if the rejection message shows
+            // workflow:undo_task instead, it reads like "the alias is fine, the target is the problem," which would only bait a pointless retry.
+            var withdrawn = SurfaceRejectionForTasks("workflow:revert_task", "restoring this task's snapshots",
                 WorkflowManager.History.tasks.Where(t => WorkflowManager.MatchesTaskId(t, taskId)));
             if (withdrawn != null)
                 return withdrawn;
@@ -669,15 +587,10 @@ namespace UnitySkills
             return WorkflowUndoTask(taskId);
         }
 
-        [UnitySkill("workflow_snapshot_created", "Record a newly created object for undo tracking. Requires an active task (call workflow_task_start first).",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "snapshot", "undo", "created", "tracking" },
-            Outputs = new[] { "objectName", "type" },
-            RequiresInput = new[] { "gameObject" })]
         public static object WorkflowSnapshotCreated(string name = null, int instanceId = 0, string entityId = null)
         {
             if (!WorkflowManager.IsRecording)
-                return new { success = false, error = "No active task. Call workflow_task_start first." };
+                return new { success = false, error = "No active task. Call workflow:task_start first." };
 
             UnityEngine.Object target = null;
             if (!string.IsNullOrWhiteSpace(entityId))
@@ -698,24 +611,12 @@ namespace UnitySkills
             return new { success = true, objectName = target.name, type = target.GetType().Name };
         }
 
-        [UnitySkill("workflow_delete_task", "Delete a task from history (does not revert changes); taskId is an s<seq> id or UUID.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Delete,
-            Tags = new[] { "task", "delete", "history", "cleanup" },
-            Outputs = new[] { "deletedId" },
-            RequiresInput = new[] { "taskId" },
-            RiskLevel = "medium")]
         public static object WorkflowDeleteTask(string taskId)
         {
             WorkflowManager.DeleteTask(taskId);
             return new { success = true, deletedId = taskId };
         }
 
-        [UnitySkill("workflow_clear_history",
-            "Permanently clear ALL workflow history: tasks, restore records, and every backed-up file blob in the content-addressed store. High-risk and irreversible — requires a confirmation token. This ONLY deletes the tracking history; it does NOT undo or revert any change already applied to your project assets, scenes, or settings.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Delete,
-            Tags = new[] { "workflow", "history", "clear", "cleanup", "delete" },
-            Outputs = new[] { "success", "before", "after", "message" },
-            RiskLevel = "high")]
         public static object WorkflowClearHistory()
         {
             var history = WorkflowManager.History;
@@ -749,10 +650,6 @@ namespace UnitySkills
 
         // --- Session management (conversation-level undo) ---
 
-        [UnitySkill("workflow_session_start", "Start a new session (conversation-level). All changes will be tracked and can be undone together.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "session", "conversation", "tracking", "start" },
-            Outputs = new[] { "sessionId", "checkpoint", "message" })]
         public static object WorkflowSessionStart(string tag = null)
         {
             string sessionId = WorkflowManager.BeginSession(tag);
@@ -766,10 +663,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("workflow_session_end", "End the current session and save all tracked changes.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "session", "conversation", "tracking", "end" },
-            Outputs = new[] { "sessionId", "message" })]
         public static object WorkflowSessionEnd()
         {
             if (!WorkflowManager.HasActiveSession)
@@ -785,11 +678,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("workflow_session_undo", "Undo all changes made during a specific session (conversation-level undo); conflicts: omit to refuse on conflicts (WORKFLOW_CONFLICT lists them), \"keep\" to skip them, or the ids to overwrite.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Execute,
-            Tags = new[] { "session", "undo", "conversation", "revert" },
-            Outputs = new[] { "sessionId", "to", "guard", "restored", "deleted", "recreated", "failed", "skipped", "coverage", "undo", "compileTriggered" },
-            MutatesScene = true, MutatesAssets = true)]
         public static object WorkflowSessionUndo(string sessionId = null, string conflicts = null)
         {
             // When sessionId isn't given, take the most recent session
@@ -801,7 +689,7 @@ namespace UnitySkills
                 sessionId = sessions[0].sessionId;
             }
 
-            var withdrawn = SurfaceRejectionForTasks("workflow_session_undo", "restoring this session's snapshots",
+            var withdrawn = SurfaceRejectionForTasks("workflow:session_undo", "restoring this session's snapshots",
                 WorkflowManager.FindStepsForSession(sessionId));
             if (withdrawn != null)
                 return withdrawn;
@@ -814,12 +702,6 @@ namespace UnitySkills
             return result;
         }
 
-        [UnitySkill("workflow_session_list", "List all recorded sessions (conversation-level history)",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "session", "list", "history", "conversation" },
-            Outputs = new[] { "count", "currentSessionId", "sessions" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object WorkflowSessionList()
         {
             var sessions = WorkflowManager.GetSessions();
@@ -840,12 +722,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("workflow_session_status", "Get the current session status",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Query,
-            Tags = new[] { "session", "status", "current", "recording" },
-            Outputs = new[] { "hasActiveSession", "currentSessionId", "isRecording", "currentTaskId" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object WorkflowSessionStatus()
         {
             return new
@@ -861,13 +737,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("workflow_plan", "Generate a combined execution plan for multiple skills. Returns aggregated risk, dependencies, and per-step plans.",
-            Category = SkillCategory.Workflow, Operation = SkillOperation.Analyze,
-            Tags = new[] { "workflow", "plan", "preview", "multi-skill", "aggregate" },
-            Outputs = new[] { "totalSteps", "totalRisk", "steps", "dependencies", "warnings" },
-            RequiresInput = new[] { "skillsJson" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object WorkflowPlan(string skillsJson)
         {
             if (string.IsNullOrWhiteSpace(skillsJson))

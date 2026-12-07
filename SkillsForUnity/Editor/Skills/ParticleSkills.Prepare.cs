@@ -99,7 +99,7 @@ namespace UnitySkills
             return patch;
         }
 
-        /// <summary>particle_set_renderer's configJson: {"schemaVersion": 1, "renderer": {...}}.</summary>
+        /// <summary>particle (action='set_renderer') configJson: {"schemaVersion": 1, "renderer": {...}}.</summary>
         internal static Patch PrepareRendererConfig(JToken payload, string basePath, PrepareTarget target, Problems problems, List<string> warnings)
         {
             var patch = new Patch();
@@ -136,7 +136,7 @@ namespace UnitySkills
                 return false;
             if (version != SchemaVersion)
             {
-                problems.Add(versionPath, $"Unsupported {versionPath} {version}: this Editor speaks schemaVersion {SchemaVersion} (see particle_get_capabilities).");
+                problems.Add(versionPath, $"Unsupported {versionPath} {version}: this Editor speaks schemaVersion {SchemaVersion} (see particle action='capabilities').");
                 return false;
             }
             return true;
@@ -278,7 +278,7 @@ namespace UnitySkills
         // ===================== bursts =====================
 
         /// <summary>
-        /// particle_set_bursts' burstsJson: the complete new list (an empty array clears it). At most 8 bursts, Unity's
+        /// particle (action='set_bursts') burstsJson: the complete new list (an empty array clears it). At most 8 bursts, Unity's
         /// limit; a burst after the system's duration is kept but warned about.
         /// </summary>
         internal static ParticleSystem.Burst[] PrepareBursts(JToken payload, string basePath, PrepareTarget target, Problems problems, List<string> warnings)

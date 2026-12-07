@@ -12,16 +12,16 @@ Not runtime classes here: `XRHand`, `XRPlayer`, `XRTeleporter`, `GrabInteractor`
 
 ### Rig setup
 
-1. Run `xr_check_setup`.
-2. Create the rig with `xr_setup_rig`.
-3. Make sure the XR UI input exists with `xr_setup_event_system`.
+1. Run `xr:check`.
+2. Create the rig with `xr:setup_rig`.
+3. Make sure the XR UI input exists with `xr:setup_event_system`.
 4. Add at least one interactor per controller.
 
 ### Grab setup
 
-- Direct hand grab: `xr_add_direct_interactor` and `xr_add_grab_interactable`.
-- Distance grab: `xr_add_ray_interactor` and `xr_add_grab_interactable`.
-- Socket placement: `xr_add_socket_interactor` and a grabbable object.
+- Direct hand grab: `xr_component:add_direct_interactor` and `xr_component:add_grab_interactable`.
+- Distance grab: `xr_component:add_ray_interactor` and `xr_component:add_grab_interactable`.
+- Socket placement: `xr_component:add_socket_interactor` and a grabbable object.
 
 `movementType` defaults matter:
 - `VelocityTracking`: the best general-purpose physical grab.
@@ -30,14 +30,14 @@ Not runtime classes here: `XRHand`, `XRPlayer`, `XRTeleporter`, `GrabInteractor`
 
 ### Locomotion setup
 
-- Teleport: `xr_setup_teleportation`, `xr_add_ray_interactor`, then `xr_add_teleport_area` or `xr_add_teleport_anchor`.
-- Continuous locomotion: `xr_setup_continuous_move`.
-- Turn: `xr_setup_turn_provider`. For comfort, use a snap turn and a moderate move speed (about 2.0 m/s).
+- Teleport: `xr:setup_teleportation`, `xr_component:add_ray_interactor`, then `xr:add_teleport_area` or `xr:add_teleport_anchor`.
+- Continuous locomotion: `xr:setup_continuous_move`.
+- Turn: `xr:setup_turn_provider`. For comfort, use a snap turn and a moderate move speed (about 2.0 m/s).
 
 ### XR UI
 
-1. Convert the Canvas with `xr_setup_ui_canvas`.
-2. Make sure `xr_setup_event_system` has run.
+1. Convert the Canvas with `xr:setup_ui`.
+2. Make sure `xr:setup_event_system` has run.
 3. Add a ray interactor to the controller that should click UI.
 
 ## Collider configuration

@@ -8,7 +8,7 @@ using UnityEngine;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// gameobject:find, scene_find_objects, batch_query_*, batch_query_assets and the batch previews used to stop at
+    /// gameobject:find, scene_find_objects, batch_query_*, batch_job:query_assets and the batch previews used to stop at
     /// their limit without saying so, so a capped list read as the complete answer (P3, P11). count keeps its meaning
     /// (what came back, or what was found under the cap); the match total before the cap (totalMatched) and a
     /// truncated flag now sit beside it. The find skills deliberately do not echo limit or call the total totalCount:
@@ -152,7 +152,7 @@ namespace UnitySkills.Tests.Core
             AssertFindShape(json, count: 50, totalMatched: 60, truncated: true);
         }
 
-        // ---------- batch_query_gameobjects / batch_query_components ----------
+        // ---------- batch_job:query_objects / batch_job:query_components ----------
 
         [Test]
         public void BatchQueryGameObjects_LimitBelowMatches_ReportsTotalMatchedAndTruncated()
@@ -228,7 +228,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(json["summary"]?.ToString(), Is.EqualTo("Matched 7 objects with component filters."));
         }
 
-        // ---------- batch_query_assets ----------
+        // ---------- batch_job:query_assets ----------
 
         [Test]
         public void QueryAssets_WithNamePattern_TotalMatchedCountsTheFilteredAssets()
@@ -355,12 +355,12 @@ namespace UnitySkills.Tests.Core
         // ---------- declared Outputs ----------
 
         [TestCase("gameobject", "{\"action\":\"find\",\"name\":\"" + Probe + "\"}", new[] { "count", "totalMatched", "truncated", "objects" })]
-        [TestCase("scene_find_objects", "{\"namePattern\":\"" + Probe + "\"}", new[] { "count", "totalMatched", "truncated", "objects" })]
-        [TestCase("batch_query_gameobjects", "{\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\"}", new[] { "count", "totalMatched", "truncated", "objects", "summary" })]
-        [TestCase("batch_query_components", "{\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\"}", new[] { "count", "totalMatched", "truncated", "objects", "summary" })]
-        [TestCase("batch_query_assets", "{\"typeFilter\":\"t:Script\",\"folder\":\"" + ScriptFolder + "\",\"maxResults\":2}", new[] { "count", "totalMatched", "truncated", "assets", "summary" })]
-        [TestCase("batch_preview_rename", "{\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\",\"mode\":\"prefix\",\"prefix\":\"X_\"}", new[] { "targetCount", "totalMatched", "truncated", "sampleChanges" })]
-        [TestCase("batch_cleanup_temp_objects", "{\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\"}", new[] { "targetCount", "totalMatched", "truncated", "sampleChanges" })]
+        [TestCase("scene_query", "{\"action\":\"find\",\"namePattern\":\"" + Probe + "\"}", new[] { "count", "totalMatched", "truncated", "objects" })]
+        [TestCase("batch_job", "{\"action\":\"query_objects\",\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\"}", new[] { "count", "totalMatched", "truncated", "objects", "summary" })]
+        [TestCase("batch_job", "{\"action\":\"query_components\",\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\"}", new[] { "count", "totalMatched", "truncated", "objects", "summary" })]
+        [TestCase("batch_job", "{\"action\":\"query_assets\",\"typeFilter\":\"t:Script\",\"folder\":\"" + ScriptFolder + "\",\"maxResults\":2}", new[] { "count", "totalMatched", "truncated", "assets", "summary" })]
+        [TestCase("batch_job", "{\"action\":\"preview_rename\",\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\",\"mode\":\"prefix\",\"prefix\":\"X_\"}", new[] { "targetCount", "totalMatched", "truncated", "sampleChanges" })]
+        [TestCase("project_validate", "{\"action\":\"cleanup_temp\",\"queryJson\":\"{\\\"name\\\":\\\"" + Probe + "\\\"}\"}", new[] { "targetCount", "totalMatched", "truncated", "sampleChanges" })]
         public void NewKeys_AreDeclaredAndReturned(string skill, string argsJson, string[] keys)
         {
             Assert.That(SkillRouter.TryGetSkill(skill, out var info), Is.True);
@@ -379,18 +379,18 @@ namespace UnitySkills.Tests.Core
                 Assert.That(result[key], Is.Not.Null, $"{skill} declares '{key}' but did not return it: {result.ToString(Formatting.None)}");
         }
 
-        [TestCase("batch_preview_rename")]
-        [TestCase("batch_preview_set_property")]
-        [TestCase("batch_preview_replace_material")]
-        [TestCase("batch_fix_missing_scripts")]
-        [TestCase("batch_standardize_naming")]
-        [TestCase("batch_set_render_layer")]
-        [TestCase("batch_replace_material")]
-        [TestCase("batch_cleanup_temp_objects")]
-        public void EveryPreviewSkill_DeclaresTheCutAmongItsOutputs(string skill)
+        [TestCase("batch_job:preview_rename")]
+        [TestCase("batch_job:preview_set_property")]
+        [TestCase("batch_job:preview_replace_material")]
+        [TestCase("project_validate:preview_fix_missing_scripts")]
+        [TestCase("project_validate:standardize_naming")]
+        [TestCase("project_optimize:set_render_layer")]
+        [TestCase("project_optimize:replace_material")]
+        [TestCase("project_validate:cleanup_temp")]
+        public void EveryPreviewAction_DeclaresTheCutAmongItsOutputs(string key)
         {
-            Assert.That(SkillRouter.TryGetSkill(skill, out var info), Is.True);
-            Assert.That(info.Outputs, Is.SupersetOf(new[] { "confirmToken", "targetCount", "totalMatched", "truncated" }));
+            Assert.That(SkillRouter.TryResolvePermissionKey(key, out _, out var action), Is.True, key);
+            Assert.That(action.Outputs, Is.SupersetOf(new[] { "confirmToken", "targetCount", "totalMatched", "truncated" }), key);
         }
 
         // ---------- helpers ----------
@@ -418,7 +418,7 @@ namespace UnitySkills.Tests.Core
 
         private static JToken ExecuteResult(string skill, JObject args)
         {
-            var response = JObject.Parse(SkillRouter.Execute(skill, args.ToString(Formatting.None)));
+            var response = JObject.Parse(SkillActionTestCall.Execute(skill, args.ToString(Formatting.None)));
             Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString(Formatting.None));
             return response["result"];
         }

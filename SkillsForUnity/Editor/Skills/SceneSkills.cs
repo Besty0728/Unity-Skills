@@ -16,16 +16,176 @@ namespace UnitySkills
     {
         private const string SceneNameNote = "Bare scene name, no '.unity' extension or folder path -- appending either breaks the match against loaded scenes.";
 
+        private static readonly string[] ValidActions =
+        {
+            "create", "load", "unload", "save", "set_active",
+            "get_info", "get_hierarchy", "list", "dependencies", "export_dependencies", "diff", "report"
+        };
+
         internal static bool? PlayingOverrideForTests;
         private static bool IsPlaying => PlayingOverrideForTests ?? EditorApplication.isPlaying;
 
-        [UnitySkill("scene_create", "Create a new empty scene",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Create,
-            Tags = new[] { "new", "empty", "setup" },
-            Outputs = new[] { "scenePath", "sceneName" },
-            RequiredParams = new[] { "scenePath" },
+        [UnitySkill("scene",
+            "Manage scenes via action (create, load, unload, save, set_active, get_info, get_hierarchy, list, dependencies, export_dependencies, diff, report). Read actions (get_info, get_hierarchy, list, dependencies, diff) are ReadOnly/SemiAuto; write/load actions carry per-action risk policies.",
+            Category = SkillCategory.Scene,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Execute | SkillOperation.Analyze,
+            Tags = new[] { "scene", "hierarchy", "load", "save", "multi-scene", "dependencies", "diff", "report" },
+            Outputs = new[] { "sceneName", "scenePath" },
             TracksWorkflow = true,
-            MutatesScene = true, MutatesAssets = true, RiskLevel = "high")]
+            MutatesScene = true,
+            MutatesAssets = true,
+            RiskLevel = "medium")]
+        [SkillAction("create",
+            "Create a new empty scene and save it to scenePath.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, MutatesAssets = true, RiskLevel = "high",
+            Params = new[] { "scenePath" },
+            RequiredParams = new[] { "scenePath" },
+            Outputs = new[] { "scenePath", "sceneName" })]
+        [SkillAction("load",
+            "Load an existing scene (additive=false replaces open scenes; additive=true keeps them open).",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, RiskLevel = "high",
+            Params = new[] { "scenePath", "additive" },
+            RequiredParams = new[] { "scenePath" },
+            RequiresInput = new[] { "scenePath" },
+            Outputs = new[] { "sceneName", "scenePath" })]
+        [SkillAction("unload",
+            "Unload a loaded scene in multi-scene editing (saves dirty scene first; refused in Play Mode or if it is the only loaded scene).",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "sceneName" },
+            RequiredParams = new[] { "sceneName" },
+            RequiresInput = new[] { "sceneName" },
+            Outputs = new[] { "unloaded" })]
+        [SkillAction("save",
+            "Save the current scene. Undo restores the on-disk .unity file when the scene is closed; while it is open, undo marks it dirty until saved.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "high",
+            Params = new[] { "scenePath" },
+            Outputs = new[] { "scenePath" })]
+        [SkillAction("set_active",
+            "Set the active scene for multi-scene editing.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "sceneName" },
+            RequiredParams = new[] { "sceneName" },
+            RequiresInput = new[] { "sceneName" },
+            Outputs = new[] { "activeScene" })]
+        [SkillAction("get_info",
+            "Get active scene metadata (name, path, isDirty, rootObjectCount, rootObjects).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "sceneName", "scenePath", "isDirty", "rootObjectCount", "rootObjects" })]
+        [SkillAction("get_hierarchy",
+            "Get the active scene's hierarchy as a JSON tree (inactive and DontDestroyOnLoad objects included).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "maxDepth" },
+            Outputs = new[] { "sceneName", "hierarchy" })]
+        [SkillAction("list",
+            "List all currently loaded scenes (including DontDestroyOnLoad pseudo-scene when populated).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "count", "scenes" })]
+        [SkillAction("dependencies",
+            "Analyze scene object dependencies or N-hop script dependency closure without writing a file.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "targetPath", "scriptName", "maxHops", "includeDetails" },
+            Outputs = new[] { "sceneName", "target", "totalReferences", "objectsAnalyzed", "analysis", "markdown", "entryScript", "totalScriptsReached", "scripts", "edges", "suggestedReadOrder" })]
+        [SkillAction("export_dependencies",
+            "Analyze scene object dependencies and write a markdown report to savePath.",
+            Operation = SkillOperation.Analyze | SkillOperation.Create, Mode = SkillMode.FullAuto,
+            MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "targetPath", "savePath" }, RequiredParams = new[] { "savePath" },
+            Outputs = new[] { "sceneName", "target", "totalReferences", "objectsAnalyzed", "analysis", "savedTo", "markdown" })]
+        [SkillAction("diff",
+            "Compare current active scene against a previous snapshot. Omit snapshotJson to capture a snapshot; pass snapshotJson to compute added/removed/modified objects.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "snapshotJson" },
+            Outputs = new[] { "mode", "snapshot", "added", "removed", "modified", "summary" })]
+        [SkillAction("report",
+            "Export complete scene structure and script dependency report as a markdown asset (default Assets/Docs/SceneReport.md).",
+            Operation = SkillOperation.Analyze | SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "savePath", "maxDepth", "maxObjects" },
+            Outputs = new[] { "savedTo", "objectCount", "userScriptCount", "referenceCount" })]
+        public static object Scene(
+            [SkillParam("Action: create, load, unload, save, set_active, get_info, get_hierarchy, list, dependencies, export_dependencies, diff, or report.")]
+            string action,
+            [SkillParam("Asset path for create/load/save (e.g. Assets/Scenes/Main.unity). On save, omit to overwrite the active scene's own file.")]
+            string scenePath = null,
+            [SkillParam(SceneNameNote)]
+            string sceneName = null,
+            [SkillParam("true = OpenSceneMode.Additive, keeps other loaded scenes open; false = Single, closes them first.")]
+            bool additive = false,
+            [SkillParam("Levels of children expanded below roots (default 3 on get_hierarchy, 10 on report).")]
+            int? maxDepth = null,
+            [SkillParam("Max objects included in report export (default 500).")]
+            int maxObjects = 500,
+            [SkillParam("Optional GameObject hierarchy path to scope scene dependency analysis.")]
+            string targetPath = null,
+            [SkillParam("Output markdown asset path (required on export_dependencies; defaults to Assets/Docs/SceneReport.md on report).")]
+            string savePath = null,
+            [SkillParam("When provided on dependencies, runs N-hop script dependency closure instead of scene object dependency analysis.")]
+            string scriptName = null,
+            [SkillParam("Maximum hop depth for script dependency closure on dependencies (default 2).")]
+            int maxHops = 2,
+            [SkillParam("Include script member details in script dependency closure (default true).")]
+            bool includeDetails = true,
+            [SkillParam("Snapshot JSON returned by a prior diff call; omit to capture a fresh snapshot.")]
+            string snapshotJson = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return SceneCreate(scenePath);
+                case "load":
+                    return SceneLoad(scenePath, additive);
+                case "unload":
+                    return SceneUnload(sceneName);
+                case "save":
+                    return SceneSave(scenePath);
+                case "set_active":
+                    return SceneSetActive(sceneName);
+                case "get_info":
+                    return SceneGetInfo();
+                case "get_hierarchy":
+                    return SceneGetHierarchy(maxDepth ?? 3);
+                case "list":
+                    return SceneGetLoaded();
+                case "dependencies":
+                    if (!string.IsNullOrEmpty(savePath))
+                        return Newtonsoft.Json.Linq.JObject.Parse(SkillErrorResponse.Build(
+                            SkillErrorCode.SemanticInvalid, "Use scene action 'export_dependencies' to write a dependency report.",
+                            skill: "scene", suggestedFixes: new[]
+                            {
+                                new SuggestedFix { action = "retry", skill = "scene", args = new { action = "export_dependencies", targetPath, savePath }, reason = "Writing a report requires the write action's permission gate." }
+                            }, retryStrategy: SkillErrorResponse.RetryFixAndRetry));
+                    return !string.IsNullOrEmpty(scriptName)
+                        ? PerceptionSkills.ScriptDependencyGraph(scriptName, maxHops, includeDetails)
+                        : PerceptionSkills.SceneDependencyAnalyze(targetPath, null);
+                case "export_dependencies":
+                    if (Validate.Required(savePath, "savePath") is object savePathErr) return savePathErr;
+                    return PerceptionSkills.SceneDependencyAnalyze(targetPath, savePath);
+                case "diff":
+                    return PerceptionSkills.SceneDiff(snapshotJson);
+                case "report":
+                    return PerceptionSkills.SceneExportReport(
+                        string.IsNullOrWhiteSpace(savePath) ? "Assets/Docs/SceneReport.md" : savePath,
+                        maxDepth ?? 10,
+                        maxObjects);
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidActions);
+            }
+        }
+
+        // ============================================================
+        // Action implementations (public static helpers for tests & sibling skills)
+        // ============================================================
+
         public static object SceneCreate(string scenePath)
         {
             if (Validate.Required(scenePath, "scenePath") is object err) return err;
@@ -48,16 +208,9 @@ namespace UnitySkills
             return new { success = true, scenePath, sceneName = scene.name };
         }
 
-        [UnitySkill("scene_load", "Load an existing scene",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Execute,
-            Tags = new[] { "open", "load", "additive" },
-            Outputs = new[] { "sceneName", "scenePath" },
-            RequiresInput = new[] { "scenePath" },
-            MutatesScene = true, RiskLevel = "high")]
-        public static object SceneLoad(string scenePath,
-            [SkillParam("true = OpenSceneMode.Additive, keeps other loaded scenes open; false = Single, closes them first.")]
-            bool additive = false)
+        public static object SceneLoad(string scenePath, bool additive = false)
         {
+            if (Validate.Required(scenePath, "scenePath") is object reqErr) return reqErr;
             if (!File.Exists(scenePath))
                 return new { error = $"Scene not found: {scenePath}" };
 
@@ -67,15 +220,7 @@ namespace UnitySkills
             return new { success = true, sceneName = scene.name, scenePath = scene.path };
         }
 
-        [UnitySkill("scene_save", "Save the current scene. Undo restores the on-disk .unity file when the scene is closed; while it is open, undo leaves the file alone and marks the scene dirty, so save it to apply.",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Execute,
-            Tags = new[] { "save", "persist", "write" },
-            Outputs = new[] { "scenePath" },
-            TracksWorkflow = true,
-            MutatesAssets = true, RiskLevel = "high")]
-        public static object SceneSave(
-            [SkillParam("Omit to overwrite the active scene's own file; a different path re-associates the active scene with that file (Save As), not a copy.")]
-            string scenePath = null)
+        public static object SceneSave(string scenePath = null)
         {
             if (!string.IsNullOrEmpty(scenePath) && Validate.SafePath(scenePath, "scenePath") is object pathErr) return pathErr;
 
@@ -88,7 +233,7 @@ namespace UnitySkills
                     retryStrategy = SkillErrorResponse.RetryFixAndRetry,
                     suggestedFixes = new[]
                     {
-                        new { action = "retry", skill = "editor_stop", reason = "Exit Play Mode first, then save the scene." }
+                        new { action = "retry", skill = "editor", args = new { action = "stop" }, reason = "Exit Play Mode first, then save the scene." }
                     }
                 };
 
@@ -122,12 +267,6 @@ namespace UnitySkills
             return new { success = true, scenePath = path };
         }
 
-        [UnitySkill("scene_get_info", "Get current scene information",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Query,
-            Tags = new[] { "info", "status", "roots" },
-            Outputs = new[] { "sceneName", "scenePath", "isDirty", "rootObjectCount", "rootObjects" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneGetInfo()
         {
             var scene = SceneManager.GetActiveScene();
@@ -149,15 +288,7 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_get_hierarchy", "Get the active scene's hierarchy as a JSON tree, inactive objects included. Always the whole scene: there is no rootPath or includeInactive parameter; for one parent's children use batch_query_gameobjects (queryJson parentPath).",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Query,
-            Tags = new[] { "hierarchy", "tree", "structure" },
-            Outputs = new[] { "sceneName", "hierarchy" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object SceneGetHierarchy(
-            [SkillParam("Levels of children expanded below the root objects (0 = roots only). A node cut off by it reports childCount > 0 and no children.")]
-            int maxDepth = 3)
+        public static object SceneGetHierarchy(int maxDepth = 3)
         {
             var scene = SceneManager.GetActiveScene();
             var roots = scene.GetRootGameObjects();
@@ -219,13 +350,7 @@ namespace UnitySkills
             return names.ToArray();
         }
 
-        [UnitySkill("scene_screenshot", "Capture a screenshot of the GAME VIEW (the final composited frame of all cameras + UI; in Play mode this is the live runtime image, NOT the Scene/editor view). filename is a bare filename only (no path separators); saved under Assets/Screenshots/. Async: the PNG is written ~1 frame later, so if an immediate read fails, wait ~200ms and retry. Set returnImage=true to also get a PNG as base64 in the response, for clients without filesystem access (e.g. remote/MCP) — captured via a separate synchronous read of the last-rendered Game View frame, so it may be a moment older than the file written to disk.",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Execute,
-            Tags = new[] { "screenshot", "capture", "image", "gameview", "playmode" },
-            Outputs = new[] { "path", "width", "height", "isPlaying", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes" })]
-        public static object SceneScreenshot(string filename = "screenshot.png", int width = 1920, int height = 1080, bool returnImage = false,
-            [SkillParam("Caps the longest side of the returnImage base64 PNG (clamped 256-4096); the file written to disk is unaffected.")]
-            int maxDimension = 1280)
+        public static object SceneScreenshot(string filename = "screenshot.png", int width = 1920, int height = 1080, bool returnImage = false, int maxDimension = 1280)
         {
             // Strip all path components, to prevent writing outside Screenshots/
             filename = Path.GetFileName(filename);
@@ -245,7 +370,7 @@ namespace UnitySkills
             bool isPlaying = EditorApplication.isPlaying;
             string note = isPlaying
                 ? "Game View captured (live runtime frame). The PNG is written ~1 frame later; if your immediate read fails, wait ~200ms and retry."
-                : "Game View captured in Edit mode — this is the last rendered Game View frame and may be static or blank. Enter Play mode (editor_play) for a live runtime frame. The PNG is written ~1 frame later; if your immediate read fails, wait ~200ms and retry.";
+                : "Game View captured in Edit mode — this is the last rendered Game View frame and may be static or blank. Enter Play mode (editor action='play') for a live runtime frame. The PNG is written ~1 frame later; if your immediate read fails, wait ~200ms and retry.";
 
             var result = new Dictionary<string, object> { ["success"] = true, ["path"] = path, ["width"] = width, ["height"] = height, ["isPlaying"] = isPlaying, ["note"] = note };
             if (returnImage)
@@ -277,12 +402,6 @@ namespace UnitySkills
             return result;
         }
 
-        [UnitySkill("scene_get_loaded", "Get list of all currently loaded scenes",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Query,
-            Tags = new[] { "loaded", "list", "multi-scene" },
-            Outputs = new[] { "count", "scenes" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object SceneGetLoaded()
         {
             var scenes = new System.Collections.Generic.List<object>();
@@ -320,13 +439,10 @@ namespace UnitySkills
             return new { success = true, count = scenes.Count, scenes };
         }
 
-        [UnitySkill("scene_unload", "Unload a loaded scene (additive)",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Execute,
-            Tags = new[] { "unload", "close", "multi-scene" },
-            Outputs = new[] { "unloaded" },
-            RequiresInput = new[] { "sceneName" })]
-        public static object SceneUnload([SkillParam(SceneNameNote)] string sceneName)
+        public static object SceneUnload(string sceneName)
         {
+            if (Validate.Required(sceneName, "sceneName") is object reqErr) return reqErr;
+
             // Unloading saves a dirty scene first, and EditorSceneManager cannot save in Play Mode.
             if (IsPlaying)
                 return new
@@ -336,7 +452,7 @@ namespace UnitySkills
                     retryStrategy = SkillErrorResponse.RetryFixAndRetry,
                     suggestedFixes = new[]
                     {
-                        new { action = "retry", skill = "editor_stop", reason = "Exit Play Mode first, then unload the scene." }
+                        new { action = "retry", skill = "editor", args = new { action = "stop" }, reason = "Exit Play Mode first, then unload the scene." }
                     }
                 };
 
@@ -366,13 +482,9 @@ namespace UnitySkills
             return new { success = true, unloaded = sceneName };
         }
 
-        [UnitySkill("scene_set_active", "Set the active scene (for multi-scene editing)",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Modify,
-            Tags = new[] { "active", "focus", "multi-scene" },
-            Outputs = new[] { "activeScene" },
-            RequiresInput = new[] { "sceneName" })]
-        public static object SceneSetActive([SkillParam(SceneNameNote)] string sceneName)
+        public static object SceneSetActive(string sceneName)
         {
+            if (Validate.Required(sceneName, "sceneName") is object reqErr) return reqErr;
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
@@ -388,18 +500,7 @@ namespace UnitySkills
             }
             return new { success = false, error = $"Scene '{sceneName}' not found in loaded scenes" };
         }
-        [UnitySkill("scene_find_objects", "Search GameObjects by name pattern, tag, or component type. For advanced search (regex, layer, path) use gameobject with action 'find'.",
-            Category = SkillCategory.Scene, Operation = SkillOperation.Query,
-            Tags = new[] { "search", "filter", "find", "objects" },
-            Outputs = new[] { "count", "totalMatched", "truncated", "objects", "instanceId", "path" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object SceneFindObjects(
-            [SkillParam("Case-insensitive substring match, not a wildcard or regex pattern (for regex use gameobject with action 'find').")]
-            string namePattern = null,
-            string tag = null, string componentType = null,
-            [SkillParam("Max objects returned. count is how many came back, totalMatched every match; truncated=true means limit cut the list, so raise it to see the rest.")]
-            int limit = 50)
+        public static object SceneFindObjects(string namePattern = null, string tag = null, string componentType = null, int limit = 50)
         {
             IEnumerable<GameObject> objects = GameObjectFinder.GetSceneObjects();
 

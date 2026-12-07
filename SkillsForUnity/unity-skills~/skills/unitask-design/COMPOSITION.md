@@ -6,7 +6,7 @@ type: reference
 
 # UniTask Composition
 
-Sub-doc of [unitask-design](./MODULE.md). Covers every combinator that lets you run UniTasks in parallel or chained.
+Sub-doc of [unitask-design](MODULE.md). Covers every combinator that lets you run UniTasks in parallel or chained.
 
 ## `UniTask.WhenAll`
 
@@ -114,7 +114,7 @@ var (isTimeout, result) = await LongWork().TimeoutWithoutException(TimeSpan.From
 
 ## `.AttachExternalCancellation`
 
-Covered in [CANCELLATION.md](./CANCELLATION.md). Wraps an uncancelable UniTask so the await respects a new token.
+Covered in [CANCELLATION.md](CANCELLATION.md). Wraps an uncancelable UniTask so the await respects a new token.
 
 ## Fire-and-forget: `.Forget()`
 
@@ -135,7 +135,7 @@ LongRunningSideEffect().Forget(ex => Debug.LogError(ex));
 
 ## `Preserve()` â€” reusable UniTask
 
-See [BASICS.md](./BASICS.md). Call `.Preserve()` once to obtain a UniTask that can be awaited multiple times. Required when the same result must be shared across multiple `WhenAll`s or multiple consumers.
+See [BASICS.md](BASICS.md). Call `.Preserve()` once to obtain a UniTask that can be awaited multiple times. Required when the same result must be shared across multiple `WhenAll`s or multiple consumers.
 
 ```csharp
 UniTask<Config> configTask = LoadConfig().Preserve();
@@ -176,4 +176,4 @@ Pass `factory` (not a UniTask value) because each retry needs a fresh UniTask â€
 - [ ] Reusable results use `.Preserve()` ONCE, then the returned UniTask is shared.
 - [ ] Retry loops recreate the UniTask from a factory rather than awaiting a stored value.
 
-See [PITFALLS.md](./PITFALLS.md) for composition-related bugs.
+See [PITFALLS.md](PITFALLS.md) for composition-related bugs.

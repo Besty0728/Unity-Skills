@@ -1,103 +1,60 @@
 # Unity ShaderGraph Skills
 
-Shader Graph asset workflows for Unity 2022.3+: template handling, MultiJson inspection and constrained internal-editor reflection writes. Parameters come from the schema (`GET /skills/schema?names=<skill>&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+Create, inspect, edit (blackboard properties/keywords, nodes, edges), validate, and read target settings of Shader Graph (`.shadergraph`) and Sub Graph (`.shadersubgraph`) assets via the unified `shadergraph` skill. Fetch full action schemas with `GET /skills/schema?names=shadergraph&wire=v2` (or narrow with `&action=node`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
-- Creating a Shader Graph
-- Inspecting graph structure
-- Making controlled blackboard or node edits
+- Creating `.shadergraph` or `.shadersubgraph` assets
+- Inspecting live graph topology (`nodeId`, `slotId`, edges, blackboard properties/keywords, target settings)
+- Making constrained blackboard, node, or edge edits on Unity 2022.3+ / Unity 6
 
 ## Rules
-- HLSL text shaders belong to the [shader](../shader/MODULE.md) module. Load [shadergraph-design](../shadergraph-design/MODULE.md) before proposing graph architecture.
-- Always call `shadergraph_get_structure` before a node-level edit. Treat its `nodeId` and `slotId` values as the only valid identifiers.
-- Never invent slot names, node ids or template names from memory. Confirm node types, settings and slot layout with `shadergraph_list_supported_nodes`.
-- `shadergraph_set_node_defaults` applies only to unconnected input slots; disconnect the slot first if it is connected.
-- `shadergraph_set_node_settings` writes only the whitelist that `shadergraph_list_supported_nodes` exposes.
-- A `PropertyNode` binds only an existing blackboard property; create the property first with `shadergraph_add_property`.
-- SubGraph editing is limited to ordinary nodes; this module does not edit `SubGraphOutputNode` structure.
-- If an error mentions a reflection or type lookup failure, report the version mismatch and stop. Do not retry with different argument shapes.
-- Internal types are pinned to `com.unity.shadergraph` 14.0.x (Unity 2022.3) with limited Unity 6 coverage. A package update that changes internal types or the `MultiJson` schema can make mutators fail or silently no-op until the registry is updated.
-- Unity 2022.3 with `com.unity.shadergraph@14.0.12` ships no `GraphTemplates/`; `shadergraph_create_graph` then falls back to a blank graph. Unity 6 may provide template directories.
-- The supported node subset is filtered at runtime. In live validation 28 nodes overlapped; `AppendVectorNode` is Unity 6 only.
+- **Related modules**: Handwritten HLSL `.shader` files belong to [shader](../shader/MODULE.md). Load [shadergraph-design](../shadergraph-design/MODULE.md) before proposing Shader Graph architecture.
+- **Inspect topology first**: Always call `shadergraph(action="inspect", mode="structure", assetPath=...)` before any node or edge edit, and treat its returned `nodeId` and `slotId` values as the only valid identifiers. Re-read `structure` after edits when later steps depend on topology.
+- **Confirm supported nodes**: Never invent node types, slot layouts, or setting keys from memory; inspect the runtime-filtered whitelist via `shadergraph(action="inspect", mode="supported_nodes")`. (`AppendVectorNode` is Unity 6 only.)
+- **Constrained node editing**:
+  - `node(operation="set_defaults")` applies only to **unconnected** input slots; disconnect the edge first if connected.
+  - `node(operation="set_settings")` writes only the whitelisted settings returned by `supported_nodes`.
+  - A `PropertyNode` binds only an existing blackboard property; create the property first via `blackboard(operation="add_property")`.
+  - SubGraph editing is limited to ordinary nodes; `SubGraphOutputNode` structure is not edited here.
+- **Template fallback**: Unity 2022.3 (`com.unity.shadergraph@14.0.12`) ships no `GraphTemplates/`, so `create(kind="graph")` falls back to a blank graph (check `creationMode` in the response). Unity 6 may provide package templates (check `inspect(mode="templates")`).
+- **Reflection guard**: Internal types target `com.unity.shadergraph` 14.0.x with Unity 6 coverage. If an error reports a reflection or internal type lookup failure, report the version mismatch and stop rather than retrying with different arguments.
+- **Operating mode**: `inspect` and `target_settings` are read-only (`SemiAuto`). `create`, `blackboard`, `node`, `edge`, and `validate` are `FullAuto` and require `com.unity.shadergraph` where mutating.
 
 ## Pitfalls
-- Reading structure first and then editing by `nodeId` avoids most failures. Re-read `shadergraph_get_structure` after an edit when the next step depends on topology.
+- `node_remove` also removes all edges connected to the node.
+- Disconnecting an edge (`edge(operation="disconnect")`) requires the exact four-value tuple (`fromNodeId`, `fromSlotId`, `toNodeId`, `toSlotId`) from `inspect(mode="structure")`.
 
-## Skills
+### shadergraph
 
-### shadergraph_list_templates
-List Shader Graph templates shipped by the installed package.
+Unified Shader Graph and Sub Graph authoring, inspection, and constrained editing skill (`action` selects the operation).
 
-### shadergraph_create_graph
-Create a Shader Graph asset from a package template, or a blank graph as fallback.
+## Actions Overview
 
-### shadergraph_create_subgraph
-Create a blank Shader Sub Graph asset with a configured output slot.
-
-### shadergraph_list_assets
-List Shader Graph and Sub Graph assets in the project.
-
-### shadergraph_get_info
-Get a high-level summary of a Shader Graph or Sub Graph asset.
-
-### shadergraph_get_structure
-Inspect the live graph structure. Returns real `nodeId`, `position`, `slots`, `edges`, `properties` and `keywords`.
-
-### shadergraph_list_supported_nodes
-List the constrained node whitelist, supported versions, slots and editable settings.
-
-### shadergraph_add_node
-Add a supported node by `nodeType`, with optional initial settings and position.
-
-### shadergraph_remove_node
-Remove a node by its serialized `nodeId`; related edges are removed with it.
-
-### shadergraph_move_node
-Move a node by its serialized `nodeId`.
-
-### shadergraph_connect_nodes
-Connect an output slot to an input slot using `nodeId` and `slotId`.
-
-### shadergraph_disconnect_nodes
-Disconnect one exact edge, using the same four-value tuple.
-
-### shadergraph_set_node_defaults
-Set the default value of an unconnected input slot.
-
-### shadergraph_set_node_settings
-Write whitelisted node settings only.
-
-### shadergraph_list_properties
-List graph blackboard properties.
-
-### shadergraph_add_property
-Add a constrained blackboard property.
-
-### shadergraph_update_property
-Update a constrained blackboard property.
-
-### shadergraph_remove_property
-Remove a graph property.
-
-### shadergraph_list_keywords
-List graph blackboard keywords.
-
-### shadergraph_add_keyword
-Add a graph keyword.
-
-### shadergraph_update_keyword
-Update a graph keyword.
-
-### shadergraph_remove_keyword
-Remove a graph keyword.
-
-### shadergraph_reimport
-Force a reimport of a Shader Graph asset after external edits.
+| Action | Mode | Purpose |
+|---|---|---|
+| `create` | FullAuto | Create `.shadergraph` (`kind="graph"`, `templateName?`, `templatePath?`) or `.shadersubgraph` (`kind="subgraph"`, `outputType?`, `graphPath?`) at `savePath` |
+| `inspect` | SemiAuto (RO) | Read-only inspection by `mode`: `info`, `structure`, `assets`, `templates`, `supported_nodes`, `properties`, or `keywords` |
+| `blackboard` | FullAuto | Property/keyword add, update and list via `operation` |
+| `blackboard_remove` | NeverInSemi | Remove a property or keyword with `operation`: `remove_property` or `remove_keyword` |
+| `node` | FullAuto | Constrained node edits via `operation`: `add`, `move`, `set_defaults`, `set_settings` |
+| `node_remove` | NeverInSemi | Remove a node and its connected edges |
+| `edge` | FullAuto | Wire slots via `operation`: `connect` or `disconnect` (`fromNodeId`, `fromSlotId`, `toNodeId`, `toSlotId`) |
+| `validate` | FullAuto | Validate graph structure and compiled shader errors (`assetPath`, `reimport=true` to force reimport first) |
+| `target_settings` | SemiAuto (RO) | Inspect active render pipeline target/subtarget settings (`surfaceType`, `alphaClip`, `twoSided`, `renderFace`, `graphPrecision`, `graphPath`) |
 
 ## Workflow
+1. Create (`create`) or locate (`inspect(mode="assets")`) the target graph.
+2. Inspect topology with `inspect(mode="structure")` and whitelist with `inspect(mode="supported_nodes")`.
+3. Create blackboard properties/keywords first (`blackboard`) if needed by `PropertyNode`.
+4. Add/move/configure nodes (`node`) and connect/disconnect slots (`edge`) using live `nodeId` and `slotId`.
+5. Run `validate(reimport=true)` to confirm clean shader compilation.
 
-1. Create or locate the target graph.
-2. Read `shadergraph_get_structure`.
-3. Create blackboard properties or keywords first when the edit needs them.
-4. Confirm node type, settings whitelist and slot layout with `shadergraph_list_supported_nodes`.
-5. Add or move nodes, then connect or disconnect them by live `nodeId` and `slotId`.
+## Common Errors
+
+| Error | Trigger and fix |
+|---|---|
+| `TARGET_NOT_FOUND` | Missing graph asset, `nodeId`, `slotId`, or blackboard property. Re-read `inspect(mode="structure")`. |
+| `MISSING_PARAM` | Missing `action`, `operation`, `savePath`, `assetPath`, or edge tuple. Query `GET /skills/schema?names=shadergraph&action=<act>&wire=v2`. |
+| `SEMANTIC_INVALID` | Unsupported `nodeType`, non-whitelisted setting, connected slot on `set_defaults`, or missing `com.unity.shadergraph`. |
+
+Transport codes -> [error codes](../../references/protocol-error-codes.md).

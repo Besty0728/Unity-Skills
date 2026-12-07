@@ -1,6 +1,6 @@
 # FSMKit, TableKit, PoolKit & GridKit
 
-Sub-doc of [qframework-design](./MODULE.md). Four small, independent data-structure kits: a runtime state machine, an indexed table for join-style queries, two object pools, and 2D grid containers.
+Sub-doc of [qframework-design](MODULE.md). Four small, independent data-structure kits: a runtime state machine, an indexed table for join-style queries, two object pools, and 2D grid containers.
 
 ## FSMKit: pure in-memory runtime state machine
 
@@ -145,4 +145,4 @@ dynaGrid.ForEach((x, y, data) => Debug.Log($"{x} {y} {data.Key}"));
 
 ## See also
 
-- Reactive `BindableList<T>` / `BindableDictionary<TKey,TValue>` are outside the scope of this page; see [BINDABLE_QUERY.md](./BINDABLE_QUERY.md).
+- Reactive `BindableList<T>` / `BindableDictionary<TKey,TValue>` are outside the scope of this page; see [BINDABLE_QUERY.md](BINDABLE_QUERY.md).

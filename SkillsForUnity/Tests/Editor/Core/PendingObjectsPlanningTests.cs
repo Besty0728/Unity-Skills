@@ -274,34 +274,34 @@ namespace UnitySkills.Tests.Core
         // ---------- creates whose preview predicts no object ----------
 
         [Test]
-        public void Scope_AnUnplannedCreateIsNameableByLaterSteps()
+        public void Scope_ALightCreateIsNameableByLaterSteps()
         {
             var light = _root + "_Key";
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
                 DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = _root });
-                var create = DryRun("light_create", new JObject { ["name"] = light });
+                var create = DryRun("light", new JObject { ["action"] = "create", ["name"] = light });
                 Assert.That(create["valid"]?.Value<bool>(), Is.True, create.ToString(Formatting.None));
 
                 var setParent = DryRun("gameobject", new JObject { ["action"] = "set_parent", ["childName"] = light, ["parentName"] = _root });
                 Assert.That(setParent["valid"]?.Value<bool>(), Is.True,
-                    "light_create's preview has no create entry, yet execution makes the light: " + setParent.ToString(Formatting.None));
+                    "The light created by an earlier step must be available: " + setParent.ToString(Formatting.None));
                 Assert.That(StringArray(setParent["validation"]?["warnings"]).Any(w => w.Contains($"child '{light}'") && w.Contains("earlier step")),
                     Is.True, setParent.ToString(Formatting.None));
             }
 
-            DryRun("light_create", new JObject { ["name"] = light });
+            DryRun("light", new JObject { ["action"] = "create", ["name"] = light });
             var outside = DryRun("gameobject", new JObject { ["action"] = "set_parent", ["childName"] = light });
             Assert.That(outside["valid"]?.Value<bool>(), Is.False, "Without a scope a preview registers nothing.");
         }
 
         [Test]
-        public void Scope_AnUnplannedCreateUnderAParent_IsNameableByItsPredictedPath()
+        public void Scope_AUiChildIsNameableByItsPredictedPath()
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                DryRun("ui_create_canvas", new JObject { ["name"] = _root });
-                var panel = DryRun("ui_create_panel", new JObject { ["name"] = "Panel", ["parent"] = _root });
+                DryRun("ui", new JObject { ["action"] = "create", ["type"] = "canvas", ["name"] = _root });
+                var panel = DryRun("ui", new JObject { ["action"] = "create", ["type"] = "panel", ["name"] = "Panel", ["parent"] = _root });
                 Assert.That(panel["valid"]?.Value<bool>(), Is.True, panel.ToString(Formatting.None));
 
                 var byPath = DryRun("gameobject", new JObject { ["action"] = "rename", ["path"] = _root + "/Panel", ["newName"] = "Renamed" });
@@ -316,7 +316,7 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                DryRun("ui_create_panel", new JObject { ["name"] = _root });
+                DryRun("ui", new JObject { ["action"] = "create", ["type"] = "panel", ["name"] = _root });
 
                 var byName = DryRun("gameobject", new JObject { ["action"] = "rename", ["name"] = _root, ["newName"] = "Renamed" });
                 Assert.That(byName["valid"]?.Value<bool>(), Is.True, byName.ToString(Formatting.None));
@@ -333,8 +333,8 @@ namespace UnitySkills.Tests.Core
             var button = _root + "_Button";
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                DryRun("ui_create_panel", new JObject { ["name"] = _root });
-                var create = DryRun("ui_create_button", new JObject { ["name"] = button, ["parent"] = _root });
+                DryRun("ui", new JObject { ["action"] = "create", ["type"] = "panel", ["name"] = _root });
+                var create = DryRun("ui", new JObject { ["action"] = "create", ["type"] = "button", ["name"] = button, ["parent"] = _root });
                 Assert.That(create["valid"]?.Value<bool>(), Is.True, create.ToString(Formatting.None));
 
                 var byPath = DryRun("gameobject", new JObject { ["action"] = "rename", ["path"] = _root + "/" + button, ["newName"] = "Renamed" });
@@ -354,7 +354,7 @@ namespace UnitySkills.Tests.Core
             var child = _root + "_Child";
             using (SkillPlanningService.BeginPendingObjectsScope())
             {
-                DryRun("ui_create_panel", new JObject { ["name"] = _root });
+                DryRun("ui", new JObject { ["action"] = "create", ["type"] = "panel", ["name"] = _root });
                 var create = DryRun("gameobject", new JObject { ["action"] = "create", ["name"] = child, ["parentName"] = _root });
                 Assert.That(create["valid"]?.Value<bool>(), Is.True, create.ToString(Formatting.None));
 

@@ -396,8 +396,8 @@ namespace UnitySkills
                         "particles/second", SystemTime, "Particles emitted per second.", min: 0)
                     .Curve("rateOverDistance", p => p.System.emission.rateOverDistance, (p, v) => { var e = p.System.emission; e.rateOverDistance = v; },
                         "particles/unit", SystemTime, "Particles emitted per unit the emitter moves.", min: 0)
-                    .ReadOnlyInt("burstCount", p => p.System.emission.burstCount, "Bursts are written with particle_set_bursts.", "Number of bursts.")
-                    .Collection("bursts", "particle_get_bursts", "particle_set_bursts", p => p.System.emission.burstCount);
+                    .ReadOnlyInt("burstCount", p => p.System.emission.burstCount, "Bursts are written with particle (action='set_bursts').", "Number of bursts.")
+                    .Collection("bursts", "particle:get_bursts", "particle:set_bursts", p => p.System.emission.burstCount);
                 return b.Module;
             }
 
@@ -1072,12 +1072,12 @@ namespace UnitySkills
                 var b = ParticleModule("subEmitters", "SubEmittersModule", "Sub Emitters: other systems spawned at each particle's birth, collision, death, trigger or manually. The list is read and replaced with its own skills.")
                     .Bool("enabled", p => p.System.subEmitters.enabled, (p, v) => { var m = p.System.subEmitters; m.enabled = v; }, "Whether the module is enabled.")
                     .Default(false)
-                    .ReadOnlyInt("subEmittersCount", p => StoredSubEmitterCount(p.System), "The list is written with particle_set_sub_emitters.", "Number of sub-emitter entries, broken ones included (as the Inspector lists them).")
-                    .Collection("subEmitters", "particle_get_sub_emitters", "particle_set_sub_emitters", p => StoredSubEmitterCount(p.System))
+                    .ReadOnlyInt("subEmittersCount", p => StoredSubEmitterCount(p.System), "The list is written with particle (action='set_sub_emitters').", "Number of sub-emitter entries, broken ones included (as the Inspector lists them).")
+                    .Collection("subEmitters", "particle:get_sub_emitters", "particle:set_sub_emitters", p => StoredSubEmitterCount(p.System))
                     .Rule(check =>
                     {
                         if (check.Requested("enabled", out var enabled) && enabled is bool on && on && check.Binding != null && StoredSubEmitterCount(check.Binding.System) == 0)
-                            check.Warn($"{check.PathOf("enabled")}: the module is enabled with an empty list; set the list with particle_set_sub_emitters.");
+                            check.Warn($"{check.PathOf("enabled")}: the module is enabled with an empty list; set the list with particle (action='set_sub_emitters').");
                     });
                 b.Module.Phase = "P1";
                 return b.Module;

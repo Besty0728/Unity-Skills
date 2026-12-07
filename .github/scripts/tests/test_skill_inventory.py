@@ -231,6 +231,17 @@ class CodeParserTests(unittest.TestCase):
         self.assertEqual(self.skills["foo_find"].return_fields, {"success", "count", "instanceId", "entityId"})
         self.assertIsNone(self.skills["foo_batch"].return_fields)
 
+    def test_nested_outputs_follow_only_returned_local_initializers(self):
+        source = """{
+            var unrelated = new { ghost = 4 };
+            var selected = objects.Select(go => new { name = go.name, instanceId = go.GetInstanceID() }).ToArray();
+            return new { count = selected.Length, objects = selected };
+        }"""
+        nc, sk = inv.mask_source(source)
+        fields = inv.nested_return_field_sets(nc, sk)
+        self.assertTrue({"count", "objects", "name", "instanceId"}.issubset(fields))
+        self.assertNotIn("ghost", fields)
+
     def test_counts_exclude_uncategorized(self):
         self.assertEqual(self.audit.counts["cats"], 2)
         self.assertEqual((self.audit.counts["docs"], self.audit.counts["advisory"]), (2, 1))
@@ -248,6 +259,12 @@ class DocParserTests(unittest.TestCase):
         entry = self.parse(REF_FIND.replace("entityId}", "results: [{a, b}], warnings?}"))[0]
         self.assertEqual([n for n, _ in entry.params], ["name", "instanceId", "map"])
         self.assertEqual(entry.returns, ["success", "count", "instanceId", "results", "warnings"])
+
+    def test_multiple_returns_preserve_top_level_and_nested_fields(self):
+        entry = self.parse("### sample\n**Returns** on preview: `{token, items: [{name, instanceId}]}`\n\n"
+                           "**Returns** on confirm: `{deletedCount, items: [{path}]}`\n")[0]
+        self.assertEqual(entry.returns, ["token", "items", "deletedCount"])
+        self.assertEqual(set(entry.nested_returns), {"token", "items", "deletedCount", "name", "instanceId", "path"})
 
     def test_item_properties_stop_at_prose_and_keep_or_aliases(self):
         entry = self.parse(REF_BATCH)[0]
@@ -401,6 +418,15 @@ class CountSyncTests(unittest.TestCase):
     def test_sync_rewrites_anchors(self):
         _, _, text = self.run_sync(True)
         self.assertEqual(text, "-> 1 *Skills.cs / 2 SkillCategory / 3 skills`. 1 vs 2:\n")
+
+    def test_category_table_includes_empty_enum_categories(self):
+        audit = inv.Audit(".", run_frontmatter=False)
+        audit.categories = ["Foo", "Empty", "Uncategorized"]
+        audit.by_category = {"Foo": ["foo"]}
+        text = "<summary><b>Categories (1)</b></summary>\n| **Foo** | 1 | x |\n| **Empty** | 10 | x |\n</details>"
+        updated, drifts = audit.sync_category_table("README.md", text)
+        self.assertIn("| **Empty** | 0 | x |", updated)
+        self.assertEqual([(d["key"], d["actual"]) for d in drifts], [("table:Empty", 0)])
 
 
 REF_FIND_DEFAULTS = """### foo_find

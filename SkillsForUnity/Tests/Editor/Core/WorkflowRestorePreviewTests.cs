@@ -62,7 +62,7 @@ namespace UnitySkills.Tests.Core
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WpKeep"), ("x", 0f)));
                 Call("gameobject", Args(("action", "create"), ("name", "WpDel"), ("x", 1f)));
-                Call("workflow_checkpoint", Args(("label", "wpBase")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wpBase")));
                 Call("gameobject", Args(("action", "create"), ("name", "WpNew"), ("x", 2f)));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WpKeep"), ("posX", 5f)));
                 Call("component", Args(("action", "add"), ("name", "WpKeep"), ("componentType", "BoxCollider")));
@@ -72,7 +72,7 @@ namespace UnitySkills.Tests.Core
                 int restores = WorkflowManager.History.restores.Count;
                 int tasks = WorkflowManager.History.tasks.Count;
 
-                var dry = DryRunJson("workflow_restore", Args(("to", "wpBase")));
+                var dry = DryRunJson("workflow", Args(("action", "restore"), ("to", "wpBase")));
 
                 Assert.That(dry.Value<bool>("valid"), Is.True, dry.ToString());
                 // A transform step snapshots the GameObject and its Transform, so both are restored: two modifies.
@@ -100,11 +100,11 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WpUser"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wpUser")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wpUser")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WpUser"), ("posX", 5f)));
                 UserEdit("WpUser", 9f);
 
-                var dry = DryRunJson("workflow_restore", Args(("to", "wpUser")));
+                var dry = DryRunJson("workflow", Args(("action", "restore"), ("to", "wpUser")));
                 var conflicts = dry["changes"]["conflicts"] as JArray;
                 Assert.That(conflicts.Count, Is.EqualTo(1), dry.ToString());
                 string previewed = conflicts[0].Value<string>("id");
@@ -121,7 +121,7 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                var dry = DryRunJson("workflow_restore", Args(("to", "wpNoSuchPosition")));
+                var dry = DryRunJson("workflow", Args(("action", "restore"), ("to", "wpNoSuchPosition")));
 
                 Assert.That(dry.Value<bool>("valid"), Is.False, dry.ToString());
                 var errors = dry["validation"]["semanticErrors"] as JArray;
@@ -146,7 +146,7 @@ namespace UnitySkills.Tests.Core
                     .ToList();
                 var middle = transforms[transforms.Count - 2];
 
-                var dry = DryRunJson("workflow_undo_task", Args(("taskId", "s" + middle.seq)));
+                var dry = DryRunJson("workflow", Args(("action", "undo_task"), ("taskId", "s" + middle.seq)));
 
                 // The step moved the Transform. Its GameObject snapshot is unchanged by the step, so it is pruned.
                 // The later step moved the same property on, so the Transform merges: its change is kept as a conflicting property.
@@ -164,11 +164,11 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "wpMany")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wpMany")));
                 for (int i = 0; i < 25; i++)
                     Call("gameobject", Args(("action", "create"), ("name", "WpMany" + i), ("x", (float)i)));
 
-                var dry = DryRunJson("workflow_restore", Args(("to", "wpMany")));
+                var dry = DryRunJson("workflow", Args(("action", "restore"), ("to", "wpMany")));
 
                 Assert.That(Plan(dry, "delete"), Is.EqualTo(25), dry.ToString());
                 Assert.That(dry["changes"]["items"].Count(), Is.EqualTo(20), dry.ToString());
@@ -195,7 +195,7 @@ namespace UnitySkills.Tests.Core
 
         // The whole response, refusals included.
         private static JObject RestoreRaw(string to, string conflicts = null) =>
-            Call("workflow_restore", Args(("to", to), ("conflicts", conflicts)));
+            Call("workflow", Args(("action", "restore"), ("to", to), ("conflicts", conflicts)));
 
         private static string Args(params (string Key, object Value)[] values)
         {

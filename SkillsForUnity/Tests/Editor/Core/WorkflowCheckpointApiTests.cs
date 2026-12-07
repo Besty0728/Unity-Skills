@@ -12,8 +12,8 @@ using UnityEngine;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// The P1a checkpoint API: the <c>_checkpoint</c> envelope key on execute, dryRun and batches, <c>workflow_checkpoint</c>,
-    /// the task and session checkpoints, and the checkpoint rows of <c>workflow_list</c>.
+    /// The P1a checkpoint API: the <c>_checkpoint</c> envelope key on execute, dryRun and batches, <c>workflow:checkpoint</c>,
+    /// the task and session checkpoints, and the checkpoint rows of <c>workflow:list</c>.
     /// </summary>
     [TestFixture]
     public class WorkflowCheckpointApiTests
@@ -63,7 +63,7 @@ namespace UnitySkills.Tests.Core
             const string body = "{\"action\":\"create\",\"name\":\"CpBadType\",\"_checkpoint\":5}";
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                var executed = JObject.Parse(SkillRouter.Execute("gameobject", body));
+                var executed = JObject.Parse(SkillActionTestCall.Execute("gameobject", body));
                 var previewed = JObject.Parse(SkillRouter.DryRun("gameobject", body));
 
                 Assert.That(executed["errorCode"]?.ToString(), Is.EqualTo("TYPE_MISMATCH"), executed.ToString(Formatting.None));
@@ -77,7 +77,7 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                var response = JObject.Parse(SkillRouter.Execute("gameobject", "{\"action\":\"create\",\"name\":\"CpLabelled\",\"_checkpoint\":\"before x\"}"));
+                var response = JObject.Parse(SkillActionTestCall.Execute("gameobject", "{\"action\":\"create\",\"name\":\"CpLabelled\",\"_checkpoint\":\"before x\"}"));
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
             }
 
@@ -93,11 +93,11 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                var failed = JObject.Parse(SkillRouter.Execute("gameobject",
+                var failed = JObject.Parse(SkillActionTestCall.Execute("gameobject",
                     "{\"action\":\"set_transform\",\"name\":\"CpNoSuchObject\",\"posX\":1,\"_checkpoint\":\"lost\"}"));
                 Assert.That(failed["errorCode"], Is.Not.Null, failed.ToString(Formatting.None));
 
-                JObject.Parse(SkillRouter.Execute("gameobject", "{\"action\":\"create\",\"name\":\"CpAfterFailure\"}"));
+                JObject.Parse(SkillActionTestCall.Execute("gameobject", "{\"action\":\"create\",\"name\":\"CpAfterFailure\"}"));
             }
 
             Assert.That(WorkflowManager.GetCheckpoints().Any(c => c.label == "lost"), Is.False);
@@ -109,7 +109,7 @@ namespace UnitySkills.Tests.Core
             JObject added;
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                added = JObject.Parse(SkillRouter.Execute("workflow_checkpoint", "{\"label\":\"before lighting\"}"));
+                added = JObject.Parse(SkillActionTestCall.Execute("workflow", "{\"action\":\"checkpoint\",\"label\":\"before lighting\"}"));
             }
             var id = added["result"]?["id"]?.ToString();
             Assert.That(id, Is.Not.Null, added.ToString(Formatting.None));
@@ -118,7 +118,7 @@ namespace UnitySkills.Tests.Core
             JObject renamed;
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                renamed = JObject.Parse(SkillRouter.Execute("workflow_checkpoint", "{\"label\":\"renamed\",\"at\":\"" + id + "\"}"));
+                renamed = JObject.Parse(SkillActionTestCall.Execute("workflow", "{\"action\":\"checkpoint\",\"label\":\"renamed\",\"at\":\"" + id + "\"}"));
             }
             Assert.That(renamed["result"]?["id"]?.ToString(), Is.EqualTo(id), renamed.ToString(Formatting.None));
             Assert.That(WorkflowManager.FindCheckpoint(id).label, Is.EqualTo("renamed"));
@@ -126,21 +126,21 @@ namespace UnitySkills.Tests.Core
             JObject unknown;
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                unknown = JObject.Parse(SkillRouter.Execute("workflow_checkpoint", "{\"label\":\"x\",\"at\":\"c999999\"}"));
+                unknown = JObject.Parse(SkillActionTestCall.Execute("workflow", "{\"action\":\"checkpoint\",\"label\":\"x\",\"at\":\"c999999\"}"));
             }
             Assert.That(unknown["errorCode"]?.ToString(), Is.EqualTo("NOT_FOUND"), unknown.ToString(Formatting.None));
-            Assert.That(unknown["error"]?.ToString(), Does.Contain("workflow_list"));
+            Assert.That(unknown["error"]?.ToString(), Does.Contain("workflow:list"));
         }
 
         [Test]
         public void CheckpointSkills_ReturnOnlyDeclaredOutputs()
         {
-            var attribute = typeof(WorkflowSkills).GetMethod("WorkflowCheckpointMark").GetCustomAttribute<UnitySkillAttribute>();
+            Assert.That(SkillRouter.TryResolvePermissionKey("workflow:checkpoint", out _, out var attribute), Is.True);
             var result = JObject.FromObject(WorkflowSkills.WorkflowCheckpointMark("outputs probe"));
             foreach (var property in result.Properties())
-                Assert.That(attribute.Outputs, Does.Contain(property.Name), "workflow_checkpoint returns an undeclared key: " + property.Name);
+                Assert.That(attribute.Outputs, Does.Contain(property.Name), "workflow:checkpoint returns an undeclared key: " + property.Name);
 
-            var taskAttribute = typeof(WorkflowSkills).GetMethod("WorkflowTaskStart").GetCustomAttribute<UnitySkillAttribute>();
+            Assert.That(SkillRouter.TryResolvePermissionKey("workflow:task_start", out _, out var taskAttribute), Is.True);
             Assert.That(taskAttribute.Outputs, Does.Contain("checkpoint"));
             Assert.That(JObject.FromObject(WorkflowSkills.WorkflowTaskStart("outputs probe"))["checkpoint"], Is.Not.Null);
             WorkflowManager.AbortTask();
@@ -250,7 +250,7 @@ namespace UnitySkills.Tests.Core
         {
             using (SkillsAuditLog.BeginRequestContext(-1, Agent, true))
             {
-                var response = JObject.Parse(SkillRouter.Execute("workflow_list", body));
+                var response = JObject.Parse(SkillActionTestCall.Execute("workflow:list", body));
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
                 return (JObject)response["result"];
             }

@@ -72,64 +72,38 @@ namespace UnitySkills.Tests.Core
                 string.Join("\n", errors));
         }
 
-        /// <summary>
-        /// The impact declared by <c>X_batch</c> must be no less than that of <c>X</c>.
-        ///
-        /// <para>This deliberately re-derives the check rather than reading the conclusion from
-        /// <c>ValidateMetadata</c>. If that rule were ever removed from the audit, both sides would pass —
-        /// expected and actual would zero out together, and the assertion would stay green. The cost of this
-        /// duplicate copy is having to update it in lockstep when the rule changes, and that break is exactly the alarm we want.</para>
-        ///
-        /// <para>An under-declared batch skill is the kind that sails through every gate its singular twin gets
-        /// stopped by, while acting on N objects at once instead of one.</para>
-        /// </summary>
         [Test]
-        public void EveryBatchSkill_DeclaresAtLeastTheImpactOfItsSingularTwin()
+        public void BatchItems_AreDeclaredByTheirSingleAction()
         {
-            const string suffix = "_batch";
-            var registry = SkillRouter.GetAllSkillsSnapshotUnfiltered();
-            var byName = registry.ToDictionary(s => s.Name, s => s, StringComparer.Ordinal);
+            var batchActions = SkillRouter.GetAllSkillsSnapshotUnfiltered()
+                .Where(skill => skill.HasActions)
+                .SelectMany(skill => skill.ActionList)
+                .Where(action => action.SupportsBatchItems)
+                .ToArray();
 
-            var violations = new List<string>();
-            int pairsChecked = 0;
-
-            foreach (var batch in registry
-                         .Where(s => s.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                         .OrderBy(s => s.Name, StringComparer.Ordinal))
+            Assert.That(batchActions.Select(action => action.PermissionKey), Is.SupersetOf(new[]
             {
-                var singularName = batch.Name.Substring(0, batch.Name.Length - suffix.Length);
-                // Only recognizes strict X / X_batch pairs. Batch skills whose twin name is spelled differently
-                // (material_set_colors_batch vs. material_set_color) are skipped rather than guessed at.
-                if (!byName.TryGetValue(singularName, out var single))
-                    continue;
-
-                pairsChecked++;
-
-                if (single.MutatesScene && !batch.MutatesScene)
-                    violations.Add($"{batch.Name}: MutatesScene=false but {singularName} declares true");
-                if (single.MutatesAssets && !batch.MutatesAssets)
-                    violations.Add($"{batch.Name}: MutatesAssets=false but {singularName} declares true");
-                if (single.TracksWorkflow && !batch.TracksWorkflow)
-                    violations.Add($"{batch.Name}: TracksWorkflow=false but {singularName} declares true");
-                if (RiskRank(batch.RiskLevel) < RiskRank(single.RiskLevel))
-                    violations.Add($"{batch.Name}: RiskLevel='{batch.RiskLevel}' below {singularName}'s '{single.RiskLevel}'");
-                if (single.ReadOnly != batch.ReadOnly)
-                    violations.Add($"{batch.Name}: ReadOnly={batch.ReadOnly} but {singularName} declares {single.ReadOnly}");
-            }
-
-            Assert.That(pairsChecked, Is.GreaterThan(0),
-                "No X / X_batch pairs found — the mirror check would be vacuous. Did the naming convention change?");
-            Assert.That(violations, Is.Empty,
-                $"{violations.Count} batch skill(s) declare less impact than the singular skill they " +
-                "repeat N times over:\n" + string.Join("\n", violations));
+                "gameobject:create", "component:set", "asset:move", "ui:configure"
+            }));
+            foreach (var action in batchActions)
+                Assert.That(action.AllowedParameterSet.Contains("items"), Is.True, action.PermissionKey);
         }
 
-        /// <summary>low &lt; medium &lt; high; everything else ranks lowest, matching the attribute default.</summary>
-        private static int RiskRank(string riskLevel)
+        [Test]
+        public void ActionPermission_AppliesToBothSingleAndBatchItems()
         {
-            if (string.Equals(riskLevel, "high", StringComparison.OrdinalIgnoreCase)) return 2;
-            if (string.Equals(riskLevel, "medium", StringComparison.OrdinalIgnoreCase)) return 1;
-            return 0;
+            const string key = "gameobject:delete";
+            SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
+            var single = JObject.Parse(SkillRouter.DryRun("gameobject", "{\"action\":\"delete\",\"name\":\"Probe\"}"));
+            var batch = JObject.Parse(SkillRouter.DryRun("gameobject", "{\"action\":\"delete\",\"items\":[{\"name\":\"Probe\"}]}"));
+
+            foreach (var preview in new[] { single, batch })
+            {
+                Assert.That(preview["status"]?.ToString(), Is.EqualTo("dryRun"), preview.ToString());
+                Assert.That(preview["authorization"]?["blockedBy"]?.ToString(), Is.EqualTo("SURFACE_EXCLUDED"), key);
+                Assert.That(preview["skill"]?["mutatesScene"]?.Value<bool>(), Is.True, key);
+                Assert.That(preview["skill"]?["riskLevel"]?.ToString(), Is.EqualTo("medium"), key);
+            }
         }
 
         /// <summary>
@@ -216,13 +190,6 @@ namespace UnitySkills.Tests.Core
         {
             var exemptions = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["console_set_pause_on_error"] = "writes ConsoleWindow's s_ConsoleFlags static field (EditorPrefs fallback) - an editor session toggle, not scene/asset content",
-                ["console_set_collapse"] = "same as console_set_pause_on_error",
-                ["console_set_clear_on_play"] = "same as console_set_pause_on_error",
-                ["qframework_set_reskit_build_options"] = "writes EditorPrefs keys ResKitView itself reads, plus ResKitEditorAPI.SimulationMode which is EditorPrefs-backed inside QFramework - no scene/asset write",
-                ["qframework_set_editor_locale"] = "writes QFramework's own EditorPrefs-backed LocaleKitEditor.IsCN - no scene/asset write",
-                ["workflow_snapshot_object"] = "records the target's *current* state into workflow history for a later manual-change rollback; does not itself modify the target",
-                ["workflow_snapshot_created"] = "same as workflow_snapshot_object",
             };
 
             var root = GetSkillsSourceRoot();
@@ -242,6 +209,7 @@ namespace UnitySkills.Tests.Core
 
             var issues = new List<string>();
             var checkedCount = 0;
+            var candidates = 0;
 
             foreach (var skill in SkillRouter.GetAllSkillsSnapshotUnfiltered().OrderBy(s => s.Name, StringComparer.Ordinal))
             {
@@ -250,6 +218,7 @@ namespace UnitySkills.Tests.Core
                 if (exemptions.ContainsKey(skill.Name))
                     continue;
 
+                candidates++;
                 var declaringType = skill.Method?.DeclaringType;
                 if (declaringType == null)
                     continue;
@@ -272,14 +241,9 @@ namespace UnitySkills.Tests.Core
                 }
             }
 
-            // Recalibrated 2026-09-06: the 194-skill fix this test's own doc comment describes (skills that
-            // write but didn't declare Mutates*) shrank the "not yet declaring" candidate pool from >600 down to
-            // ~362 in the same pass that added this assertion - the threshold was checking a pre-fix world
-            // against a post-fix number. 300 stays comfortably below today's real count while still catching a
-            // scan that's actually broken (finds near-zero method bodies).
-            Assert.That(checkedCount, Is.GreaterThan(300),
-                $"Only matched {checkedCount} skill bodies in source - the source scan is likely broken, " +
-                "and a green result here would be meaningless.");
+            Assert.That(checkedCount, Is.GreaterThan(0), "The scan must inspect source bodies.");
+            Assert.That(checkedCount, Is.GreaterThanOrEqualTo(candidates * 0.9),
+                $"Matched {checkedCount} of {candidates} non-writing skill bodies in source.");
 
             Assert.That(issues, Is.Empty,
                 $"{issues.Count} skill(s) write to the scene or an asset without declaring it:\n" + string.Join("\n", issues));
@@ -333,24 +297,30 @@ namespace UnitySkills.Tests.Core
             Assert.That(SourceMask.FindMethodBodies(masked, "CanaryRead"), Has.Count.EqualTo(1), "The body must be found at all.");
         }
 
-        /// <summary>
-        /// Two skills that used to be declared <c>ReadOnly=true</c> while actually writing to disk.
-        /// <c>scene_dependency_analyze</c> writes a markdown report (its own <c>savedTo</c> output names the
-        /// file), and <c>scriptableobject_export_json</c> writes a JSON file. So neither of these can be hidden by any profile.
-        ///
-        /// <para>These are called out by name rather than left to the registry-wide scans above, because
-        /// neither declares MutatesAssets nor a write-type Operation — no derived check could catch them if
-        /// they regressed. This assertion is specifically about these two skills.</para>
-        /// </summary>
-        [TestCase("scene_dependency_analyze")]
-        [TestCase("scriptableobject_export_json")]
-        public void FileWritingAnalysisSkills_AreNotDeclaredReadOnly(string skill)
+        /// <summary>File-producing analysis must use a write policy even when its non-writing counterpart is readable.</summary>
+        [TestCase("scene", "export_dependencies")]
+        [TestCase("scriptable_object", "export_json")]
+        public void FileWritingAnalysisActions_AreNotDeclaredReadOnly(string skillName, string actionName)
         {
-            Assert.That(SkillRouter.TryGetSkill(skill, out var info), Is.True, $"{skill} is not registered.");
+            Assert.That(SkillRouter.TryGetSkill(skillName, out var skill), Is.True);
+            Assert.That(skill.TryGetAction(actionName, out var action), Is.True);
+            Assert.That(action.ReadOnly, Is.False, $"{skillName}:{actionName} writes a file.");
+            Assert.That(action.MutatesAssets, Is.True);
+            Assert.That(action.Mode, Is.EqualTo(SkillMode.FullAuto));
+        }
 
-            Assert.That(info.ReadOnly, Is.False,
-                $"{skill} writes a file to the project, so ReadOnly=true makes it unhideable by " +
-                "every surface profile — the one property no profile can withdraw.");
+        [Test]
+        public void SemiAutoActions_DeclareNoWrites()
+        {
+            var offenders = SkillRouter.GetAllSkillsSnapshotUnfiltered()
+                .Where(skill => skill.HasActions)
+                .SelectMany(skill => skill.ActionList.Select(action => new { skill.Name, Action = action }))
+                .Where(item => item.Action.Mode == SkillMode.SemiAuto &&
+                    (item.Action.MutatesScene || item.Action.MutatesAssets || item.Action.MayTriggerReload ||
+                     item.Action.MayEnterPlayMode || item.Action.TracksWorkflow))
+                .Select(item => item.Name + ":" + item.Action.Action)
+                .ToArray();
+            Assert.That(offenders, Is.Empty, "SemiAuto actions must not write or trigger reloads.");
         }
 
         /// <summary>
@@ -411,24 +381,16 @@ namespace UnitySkills.Tests.Core
             Assert.That(offenders, Is.Empty, string.Join("\n", offenders));
         }
 
-        /// <summary>
-        /// An alias skill must mirror its target's impact declarations. An alias is the same code invoked under
-        /// a second name, so once the declarations diverge, one of the two names ends up under the wrong
-        /// gate's jurisdiction — and there's no way for an agent to tell which one.
-        /// </summary>
-        [TestCase("light_get_properties", "light_get_info")]
-        public void AliasSkill_MirrorsItsTargetsImpactDeclarations(string alias, string target)
+        [TestCase("light_get_properties")]
+        [TestCase("light_get_info")]
+        public void RetiredLightReaders_ResolveToTheSameReadOnlyAction(string retired)
         {
-            Assert.That(SkillRouter.TryGetSkill(alias, out var aliasInfo), Is.True, $"{alias} is not registered.");
-            Assert.That(SkillRouter.TryGetSkill(target, out var targetInfo), Is.True, $"{target} is not registered.");
-
-            Assert.That(aliasInfo.ReadOnly, Is.EqualTo(targetInfo.ReadOnly));
-            Assert.That(aliasInfo.MutatesScene, Is.EqualTo(targetInfo.MutatesScene));
-            Assert.That(aliasInfo.MutatesAssets, Is.EqualTo(targetInfo.MutatesAssets));
-            Assert.That(aliasInfo.TracksWorkflow, Is.EqualTo(targetInfo.TracksWorkflow));
-            Assert.That(aliasInfo.RiskLevel, Is.EqualTo(targetInfo.RiskLevel));
-            Assert.That(aliasInfo.Category, Is.EqualTo(targetInfo.Category));
-            Assert.That(aliasInfo.Outputs, Is.EqualTo(targetInfo.Outputs));
+            Assert.That(SkillRouter.HasSkill(retired), Is.False);
+            Assert.That(SkillMisnomers.TryGetCorrection(retired, out var skill, out var action), Is.True);
+            Assert.That((skill, action), Is.EqualTo(("light", "get_info")));
+            Assert.That(SkillRouter.TryResolvePermissionKey("light:get_info", out _, out var target), Is.True);
+            Assert.That(target.ReadOnly, Is.True);
+            Assert.That(target.Mode, Is.EqualTo(SkillMode.SemiAuto));
         }
 
         /// <summary>
@@ -626,44 +588,43 @@ namespace UnitySkills.Tests.Core
         /// the optional package is installed (package detection happens inside the method body), so a missing
         /// name here means the skill was renamed or removed, not that a package is missing.</para>
         /// </summary>
-        [TestCase("batch_replace_material")]
-        [TestCase("batch_set_render_layer")]
-        [TestCase("behavior_blackboard_list")]
-        [TestCase("decal_get_info")]
-        [TestCase("find_objects_by_name")]
-        [TestCase("netcode_get_network_object_info")]
-        [TestCase("netcode_list_network_prefabs")]
-        [TestCase("script_find_in_file")]
-        [TestCase("shader_find")]
-        [TestCase("smart_scene_query")]
-        [TestCase("yooasset_get_build_settings")]
-        [TestCase("yooasset_runtime_get_validation_result")]
-        public void SkillsNeedingAnArgument_DeclareItAndRefuseAnEmptyBodyBeforeExecuting(string skillName)
+        [TestCase("project_optimize:replace_material")]
+        [TestCase("project_optimize:set_render_layer")]
+        [TestCase("behavior:blackboard")]
+        [TestCase("decal:delete")]
+        [TestCase("sample:find_objects")]
+        [TestCase("netcode_object:get_info")]
+        [TestCase("netcode:list_prefabs")]
+        [TestCase("script:analyze")]
+        [TestCase("shader:info")]
+        [TestCase("scene_query:sql")]
+        [TestCase("yooasset:config")]
+        [TestCase("yooasset:validation_result")]
+        public void SkillsNeedingAnArgument_DeclareItAndRefuseAnEmptyBodyBeforeExecuting(string permissionKey)
         {
-            Assert.That(SkillRouter.TryGetSkill(skillName, out var skill), Is.True,
-                $"{skillName} is not registered.");
+            Assert.That(SkillRouter.TryResolvePermissionKey(permissionKey, out var skill, out var action), Is.True,
+                $"{permissionKey} is not registered.");
 
-            Assert.That(skill.RequiresInput, Is.Not.Null.And.Not.Empty,
-                $"{skillName} cannot do anything without an argument, so it must declare RequiresInput — " +
-                "without it the schema advertises every parameter as optional and an empty body " +
-                "executes into a failure the caller was told would not happen.");
+            var requiredInputs = action == null ? skill.RequiresInput : action.RequiresInput;
+            var requiredParams = action == null ? skill.RequiredParams : action.RequiredParams;
+            Assert.That((requiredInputs?.Length ?? 0) + (requiredParams?.Length ?? 0), Is.Positive,
+                $"{permissionKey} needs at least one required input.");
 
+            var accepted = action?.AllowedParameterSet ?? skill.AllowedParameterSet;
             var groups = RequiredInputGroups();
-            foreach (var token in skill.RequiresInput)
+            foreach (var token in requiredInputs ?? Array.Empty<string>())
             {
-                bool namesAnAcceptedKey = token.Split('|').Any(part => SkillAcceptsParameter(skill, part));
+                bool namesAnAcceptedKey = token.Split('|').Any(accepted.Contains);
                 bool resolvesThroughAGroup = groups.TryGetValue(token, out var candidates) &&
-                                             candidates.Any(candidate => SkillAcceptsParameter(skill, candidate));
-
+                                             candidates.Any(accepted.Contains);
                 Assert.That(namesAnAcceptedKey || resolvesThroughAGroup, Is.True,
-                    $"{skillName}: RequiresInput token '{token}' neither names a parameter it accepts nor " +
-                    "maps to a group whose candidates it accepts, so it enforces nothing and an agent " +
-                    "reading it literally gets UNKNOWN_PARAM.");
+                    $"{permissionKey}: required input '{token}' cannot be supplied to this action.");
             }
 
-            var dry = JObject.Parse(SkillRouter.DryRun(skillName, "{}"));
+            var args = action == null ? new JObject() : new JObject { ["action"] = action.Action };
+            var dry = JObject.Parse(SkillRouter.DryRun(skill.Name, args.ToString(Formatting.None)));
             Assert.That(dry["valid"]?.Value<bool>(), Is.False,
-                $"An empty body still dry-runs as valid for {skillName}: {dry["validation"]?.ToString(Formatting.None)}");
+                $"An empty body still dry-runs as valid for {permissionKey}: {dry["validation"]?.ToString(Formatting.None)}");
         }
 
         private static bool SkillAcceptsParameter(SkillRouter.SkillInfo skill, string parameterName)

@@ -27,12 +27,198 @@ namespace UnitySkills
         // Free version runtime / project diagnostics
         // ==================================================================================
 
-        [UnitySkill("dotween_get_status",
-            "Get DOTween installation status, Pro availability, DOTweenSettings presence, and visible module count. Works with DOTween Free or Pro.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Query,
-            Tags = new[] { "dotween", "free", "status", "installed", "modules" },
-            Outputs = new[] { "isDOTweenInstalled", "isDOTweenProInstalled", "settingsFound", "moduleCount" },
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("dotween", "Inspect DOTween and its shortcuts, generate scripts, or edit DOTween Pro animations.",
+            Category = SkillCategory.DOTween, Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "dotween", "tween", "animation", "sequence", "shortcuts" })]
+        [SkillAction("check", "Get DOTween installation status, Pro availability, DOTweenSettings presence, and visible module count. Works with DOTween Free or Pro.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto,
+            Outputs = new[] { "isDOTweenInstalled", "isDOTweenProInstalled", "settingsFound", "moduleCount" })]
+        [SkillAction("settings", "Read common fields from Resources/DOTweenSettings.asset. Works with DOTween Free or Pro.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, Outputs = new[] { "success", "path", "fields" })]
+        [SkillAction("find_settings", "Find DOTweenSettings assets in the project. Works with DOTween Free or Pro.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto,
+            Outputs = new[] { "count", "paths", "resourcesLoadPath" })]
+        [SkillAction("validate_settings", "Validate basic DOTweenSettings health: missing asset, invalid capacities, SafeMode/logBehaviour visibility. Works with DOTween Free or Pro.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto,
+            Outputs = new[] { "success", "isValid", "issues", "warnings" })]
+        [SkillAction("list_modules", "List visible DOTween module and extension types loaded in the current Unity domain. Works with DOTween Free or Pro.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto,
+            Params = new[] { "includeMethods", "methodLimit" }, Outputs = new[] { "count", "types" })]
+        [SkillAction("list_shortcuts", "List public DOTween shortcut/extension methods, optionally filtered by target type and method prefix. Works with DOTween Free or Pro.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto,
+            Params = new[] { "targetType", "methodPrefix", "limit" }, Outputs = new[] { "count", "methods" })]
+        [SkillAction("generate_tween", "Generate a minimal runtime DOTween MonoBehaviour script for DOTween Free/Pro. Does not attach it to scene objects.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "high",
+            Params = new[] { "className", "folder", "namespaceName", "targetKind", "tweenKind", "duration", "ease", "loops", "autoPlay", "useSetLink" },
+            RequiredParams = new[] { "className" }, Outputs = new[] { "success", "path", "className" })]
+        [SkillAction("generate_sequence", "Generate a minimal runtime DOTween Sequence MonoBehaviour script. stepsJson optionally accepts [{op,tweenKind,duration}]. Does not attach it to scene objects.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "high",
+            Params = new[] { "className", "folder", "namespaceName", "targetKind", "tweenKind", "duration", "ease", "loops", "autoPlay", "useSetLink", "stepsJson" },
+            RequiredParams = new[] { "className" }, Outputs = new[] { "success", "path", "className" })]
+        [SkillAction("generate_lifetime", "Generate a DOTween lifetime-safe MonoBehaviour wrapper that uses SetLink by default and kills owned tweens on disable/destroy.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "high",
+            Params = new[] { "className", "folder", "namespaceName", "targetKind", "tweenKind", "duration", "ease", "loops", "autoPlay", "useSetLink" },
+            RequiredParams = new[] { "className" }, Outputs = new[] { "success", "path", "className" })]
+        [SkillAction("add", "Add a DOTweenAnimation component to a GameObject and configure it (DOTween Pro only). " +
+            "animationType: Move/LocalMove/Rotate/LocalRotate/Scale/Punch*/Shake*/AnchorPos3D/AnchorPos/UIWidthHeight/Fade/FillAmount/CameraOrthoSize/CameraFieldOfView/Value/Color/CameraBackgroundColor/Text/UIRect. " +
+            "Supply the matching endValue* param for the type (V3/V2/Float/Color/String/Rect). " +
+            "ease: one of 38 Ease enum names (OutQuad default). loopType: Yoyo/Restart/Incremental. " +
+            "An unknown animationType/ease/loopType, a duration <= 0, a loops value other than -1 or >= 1, and a negative delay are all rejected before anything is added to the scene.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            RiskLevel = "low",
+            Params = new[] { "target", "targetInstanceId", "targetPath", "animationType", "endValueV3", "endValueFloat", "endValueColor", "endValueV2", "endValueString", "endValueRect", "duration", "ease", "loops", "loopType", "delay", "isRelative", "isFrom", "autoPlay", "autoKill", "id", "targetEntityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success", "component", "animationIndex" })]
+        [SkillAction("add_batch", "Add the same DOTweenAnimation to multiple GameObjects. targetsJson is a JSON array of names or paths.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "targetsJson", "animationType", "endValueV3", "endValueFloat", "endValueColor", "endValueV2", "endValueString", "endValueRect", "duration", "ease", "loops", "loopType", "delay", "isRelative", "isFrom", "autoPlay", "autoKill", "id" },
+            RequiredParams = new[] { "targetsJson" }, Outputs = new[] { "success", "added", "failed" })]
+        [SkillAction("stagger", "Batch-add DOTweenAnimation with incrementing delay (UI cascade entrance). " +
+            "Each target i gets delay = baseDelay + i * staggerDelay; both must be >= 0 (DOTween clamps a negative delay away silently, so it is rejected instead).",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "targetsJson", "animationType", "endValueV3", "endValueFloat", "endValueColor", "endValueV2", "duration", "ease", "loops", "loopType", "baseDelay", "staggerDelay", "isFrom", "autoPlay", "autoKill" },
+            RequiredParams = new[] { "targetsJson" }, Outputs = new[] { "success", "added" })]
+        [SkillAction("set_duration", "Set the duration (seconds) of an existing DOTweenAnimation. duration is required and must be > 0. " +
+            "Use animationIndex when a GameObject has multiple DOTweenAnimation components (default 0) — take the index from dotween:list, which numbers per GameObject in component order. " +
+            "The response echoes 'applied' plus the value read back off the component.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "target", "targetInstanceId", "targetPath", "animationIndex", "duration", "targetEntityId" },
+            RequiredParams = new[] { "duration" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "applied", "duration", "gameObject", "animationIndex" })]
+        [SkillAction("set_ease", "Set the ease of an existing DOTweenAnimation (Ease enum name, or easeCurveJson for a custom AnimationCurve — easeCurveJson wins when both are sent). " +
+            "An unknown ease name or an unparseable easeCurveJson is rejected with the accepted values; the response echoes 'applied' plus the ease read back off the component.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "target", "targetInstanceId", "targetPath", "animationIndex", "ease", "easeCurveJson", "targetEntityId" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "applied", "ease", "gameObject", "animationIndex" })]
+        [SkillAction("set_loops", "Set loops count and/or loopType for an existing DOTweenAnimation. loops=-1 means infinite; DOTween has no other negative loop count, so anything below -1 (and 0) is rejected. " +
+            "Send loops, loopType, or both — omitting both is refused rather than silently resetting loops to 1. The response echoes 'applied' plus the values read back off the component.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "target", "targetInstanceId", "targetPath", "animationIndex", "loops", "loopType", "targetEntityId" },
+            RequiresInput = new[] { "gameObject", "loops|loopType" },
+            Outputs = new[] { "success", "applied", "loops", "loopType", "gameObject", "animationIndex" })]
+        [SkillAction("configure", "Generic field setter for a DOTweenAnimation component. " +
+            "Use the dedicated skills (dotween:set_duration, dotween:set_ease or dotween:set_loops) for those common fields — this skill rejects duration/ease/easeType/easeCurve/loops/loopType. " +
+            "Valid targets: delay / isRelative / isFrom / autoPlay / autoKill / id / endValueV3 / endValueFloat / endValueColor / optionalFloat0 / etc. " +
+            "fieldValue is required (vec/color parsed automatically) — send \"\" to deliberately clear a string field. " +
+            "An unknown fieldName is rejected with the settable field list; the response echoes 'applied' plus the value read back off the component.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "target", "targetInstanceId", "targetPath", "animationIndex", "fieldName", "fieldValue", "targetEntityId" },
+            RequiredParams = new[] { "fieldName", "fieldValue" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "applied", "fieldName", "fieldValue", "gameObject", "animationIndex" })]
+        [SkillAction("get_info", "Read all serialized fields of a single DOTweenAnimation component (use animationIndex to pick one).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "target", "targetInstanceId", "targetPath", "animationIndex", "targetEntityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "fields" })]
+        [SkillAction("list", "List all DOTweenAnimation components under a target (set recursive=true for the whole hierarchy). " +
+            "animationIndex is the component order on its own GameObject — the same index every dotween_pro_* setter/remover addresses.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "target", "targetInstanceId", "targetPath", "recursive", "targetEntityId" },
+            Outputs = new[] { "success", "count", "animations" })]
+        [SkillAction("copy", "Copy all fields of a DOTweenAnimation from sourceTarget[sourceIndex] to destTarget (adds a new component).",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "sourceTarget", "destTarget", "sourceIndex" },
+            RequiredParams = new[] { "sourceTarget", "destTarget" }, Outputs = new[] { "success", "skippedFields" })]
+        [SkillAction("remove", "Remove a single DOTweenAnimation component by animationIndex (default 0).",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "target", "targetInstanceId", "targetPath", "animationIndex", "targetEntityId" },
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "success" })]
+        [SkillAction("configure_settings", "Configure Resources/DOTweenSettings.asset (defaultEaseType/defaultAutoKill/defaultLoopType/safeMode/logBehaviour/tweenersCapacity/sequencesCapacity). " +
+            "Any parameter left null is not modified. Fields this DOTween version's DOTweenSettings does not declare are reported in 'unsupported' instead of being silently swallowed as success.",
+            Operation = SkillOperation.Modify, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "defaultEaseType", "defaultAutoKill", "defaultLoopType", "safeMode", "logBehaviour", "tweenersCapacity", "sequencesCapacity" },
+            Outputs = new[] { "success", "modified", "unsupported" })]
+        public static object ManageDotween(string action,
+            bool includeMethods = false, int methodLimit = 20, string targetType = null, string methodPrefix = null,
+            int limit = 100, string className = null, string folder = "Assets/Scripts/DOTween",
+            string namespaceName = null, string targetKind = "Transform", string tweenKind = null,
+            float? duration = null, string ease = null, int? loops = null, bool autoPlay = true,
+            bool useSetLink = true, string stepsJson = null, string target = null, int targetInstanceId = 0,
+            string targetPath = null, string animationType = "Move", string endValueV3 = null,
+            float? endValueFloat = null, string endValueColor = null, string endValueV2 = null,
+            string endValueString = null, string endValueRect = null, string loopType = null, float delay = 0f,
+            bool isRelative = false, bool? isFrom = null, bool autoKill = true, string id = null,
+            string targetEntityId = null, string targetsJson = null, float baseDelay = 0f, float staggerDelay = 0.1f,
+            int animationIndex = 0, string easeCurveJson = null, string fieldName = null, string fieldValue = null,
+            bool recursive = false, string sourceTarget = null, string destTarget = null, int sourceIndex = 0,
+            string defaultEaseType = null, bool? defaultAutoKill = null, string defaultLoopType = null,
+            bool? safeMode = null, string logBehaviour = null, int? tweenersCapacity = null,
+            int? sequencesCapacity = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "check":
+                    return DOTweenGetStatus();
+                case "settings":
+                    return DOTweenSettingsGet();
+                case "find_settings":
+                    return DOTweenSettingsFind();
+                case "validate_settings":
+                    return DOTweenSettingsValidate();
+                case "list_modules":
+                    return DOTweenListModules(includeMethods, methodLimit);
+                case "list_shortcuts":
+                    return DOTweenListShortcuts(targetType, methodPrefix, limit);
+                case "generate_tween":
+                    return DOTweenGenerateTweenScript(
+                        className, folder, namespaceName, targetKind, tweenKind ?? "DOMove", duration ?? 1f,
+                        ease ?? "OutQuad", loops ?? 1, autoPlay, useSetLink);
+                case "generate_sequence":
+                    return DOTweenGenerateSequenceScript(
+                        className, folder, namespaceName, targetKind, tweenKind ?? "DOMove", duration ?? 1f,
+                        ease ?? "OutQuad", loops ?? 1, autoPlay, useSetLink, stepsJson);
+                case "generate_lifetime":
+                    return DOTweenGenerateLifetimeScript(
+                        className, folder, namespaceName, targetKind, tweenKind ?? "DOScale", duration ?? 1f,
+                        ease ?? "OutQuad", loops ?? 1, autoPlay, useSetLink);
+                case "add":
+                    return DOTweenProAddAnimation(
+                        target, targetInstanceId, targetPath, animationType, endValueV3, endValueFloat,
+                        endValueColor, endValueV2, endValueString, endValueRect, duration ?? 1f, ease ?? "OutQuad",
+                        loops ?? 1, loopType ?? "Yoyo", delay, isRelative, isFrom ?? false, autoPlay, autoKill, id,
+                        targetEntityId);
+                case "add_batch":
+                    return DOTweenProBatchAddAnimation(
+                        targetsJson, animationType, endValueV3, endValueFloat, endValueColor, endValueV2,
+                        endValueString, endValueRect, duration ?? 1f, ease ?? "OutQuad", loops ?? 1,
+                        loopType ?? "Yoyo", delay, isRelative, isFrom ?? false, autoPlay, autoKill, id);
+                case "stagger":
+                    return DOTweenProStaggerAnimations(
+                        targetsJson, animationType, endValueV3, endValueFloat, endValueColor, endValueV2,
+                        duration ?? 0.5f, ease ?? "OutBack", loops ?? 1, loopType ?? "Yoyo", baseDelay, staggerDelay,
+                        isFrom ?? true, autoPlay, autoKill);
+                case "set_duration":
+                    return DOTweenProSetDuration(
+                        target, targetInstanceId, targetPath, animationIndex, duration, targetEntityId);
+                case "set_ease":
+                    return DOTweenProSetEase(
+                        target, targetInstanceId, targetPath, animationIndex, ease ?? "OutQuad", easeCurveJson,
+                        targetEntityId);
+                case "set_loops":
+                    return DOTweenProSetLoops(
+                        target, targetInstanceId, targetPath, animationIndex, loops, loopType, targetEntityId);
+                case "configure":
+                    return DOTweenProSetAnimationField(
+                        target, targetInstanceId, targetPath, animationIndex, fieldName, fieldValue, targetEntityId);
+                case "get_info":
+                    return DOTweenProGetAnimation(target, targetInstanceId, targetPath, animationIndex, targetEntityId);
+                case "list":
+                    return DOTweenProListAnimations(target, targetInstanceId, targetPath, recursive, targetEntityId);
+                case "copy":
+                    return DOTweenProCopyAnimation(sourceTarget, destTarget, sourceIndex);
+                case "remove":
+                    return DOTweenProRemoveAnimation(target, targetInstanceId, targetPath, animationIndex, targetEntityId);
+                case "configure_settings":
+                    return DOTweenSettingsConfigure(
+                        defaultEaseType, defaultAutoKill, defaultLoopType, safeMode, logBehaviour, tweenersCapacity,
+                        sequencesCapacity);
+                default:
+                    return new { error = $"Unknown dotween action: {action}." };
+            }
+        }
+
         public static object DOTweenGetStatus()
         {
             var dotweenType = DOTweenReflectionHelper.FindTypeInAssemblies(DOTweenReflectionHelper.DOTweenTypeName);
@@ -53,12 +239,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("dotween_settings_get",
-            "Read common fields from Resources/DOTweenSettings.asset. Works with DOTween Free or Pro.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Query,
-            Tags = new[] { "dotween", "free", "settings", "read", "query" },
-            Outputs = new[] { "success", "path", "fields" },
-            Mode = SkillMode.SemiAuto)]
         public static object DOTweenSettingsGet()
         {
             if (!DOTweenReflectionHelper.IsDOTweenInstalled) return NoDOTween();
@@ -74,12 +254,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("dotween_settings_find",
-            "Find DOTweenSettings assets in the project. Works with DOTween Free or Pro.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Query,
-            Tags = new[] { "dotween", "free", "settings", "find", "asset" },
-            Outputs = new[] { "count", "paths", "resourcesLoadPath" },
-            Mode = SkillMode.SemiAuto)]
         public static object DOTweenSettingsFind()
         {
             var paths = FindDOTweenSettingsPaths();
@@ -93,12 +267,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("dotween_settings_validate",
-            "Validate basic DOTweenSettings health: missing asset, invalid capacities, SafeMode/logBehaviour visibility. Works with DOTween Free or Pro.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Query,
-            Tags = new[] { "dotween", "free", "settings", "validate", "diagnostic" },
-            Outputs = new[] { "success", "isValid", "issues", "warnings" },
-            Mode = SkillMode.SemiAuto)]
         public static object DOTweenSettingsValidate()
         {
             if (!DOTweenReflectionHelper.IsDOTweenInstalled) return NoDOTween();
@@ -138,12 +306,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("dotween_list_modules",
-            "List visible DOTween module and extension types loaded in the current Unity domain. Works with DOTween Free or Pro.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Query,
-            Tags = new[] { "dotween", "free", "modules", "extensions", "reflection" },
-            Outputs = new[] { "count", "types" },
-            Mode = SkillMode.SemiAuto)]
         public static object DOTweenListModules(bool includeMethods = false, int methodLimit = 20)
         {
             if (!DOTweenReflectionHelper.IsDOTweenInstalled) return NoDOTween();
@@ -170,12 +332,6 @@ namespace UnitySkills
             return new { count = types.Length, types };
         }
 
-        [UnitySkill("dotween_list_shortcuts",
-            "List public DOTween shortcut/extension methods, optionally filtered by target type and method prefix. Works with DOTween Free or Pro.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Query,
-            Tags = new[] { "dotween", "free", "shortcut", "extension", "methods" },
-            Outputs = new[] { "count", "methods" },
-            Mode = SkillMode.SemiAuto)]
         public static object DOTweenListShortcuts(string targetType = null, string methodPrefix = null, int limit = 100)
         {
             if (!DOTweenReflectionHelper.IsDOTweenInstalled) return NoDOTween();
@@ -196,13 +352,6 @@ namespace UnitySkills
             return new { count = methods.Length, methods };
         }
 
-        [UnitySkill("dotween_generate_tween_script",
-            "Generate a minimal runtime DOTween MonoBehaviour script for DOTween Free/Pro. Does not attach it to scene objects.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Create,
-            Tags = new[] { "dotween", "free", "generate", "script", "runtime", "tween" },
-            Outputs = new[] { "success", "path", "className" },
-            RequiresInput = new[] { "className" },
-            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
         public static object DOTweenGenerateTweenScript(
             string className,
             string folder = "Assets/Scripts/DOTween",
@@ -224,13 +373,6 @@ namespace UnitySkills
             return WriteGeneratedScript(className, folder, content);
         }
 
-        [UnitySkill("dotween_generate_sequence_script",
-            "Generate a minimal runtime DOTween Sequence MonoBehaviour script. stepsJson optionally accepts [{op,tweenKind,duration}]. Does not attach it to scene objects.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Create,
-            Tags = new[] { "dotween", "free", "generate", "script", "runtime", "sequence" },
-            Outputs = new[] { "success", "path", "className" },
-            RequiresInput = new[] { "className" },
-            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
         public static object DOTweenGenerateSequenceScript(
             string className,
             string folder = "Assets/Scripts/DOTween",
@@ -267,13 +409,6 @@ namespace UnitySkills
             return WriteGeneratedScript(className, folder, content);
         }
 
-        [UnitySkill("dotween_generate_lifetime_script",
-            "Generate a DOTween lifetime-safe MonoBehaviour wrapper that uses SetLink by default and kills owned tweens on disable/destroy.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Create,
-            Tags = new[] { "dotween", "free", "generate", "script", "lifetime", "safe" },
-            Outputs = new[] { "success", "path", "className" },
-            RequiresInput = new[] { "className" },
-            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
         public static object DOTweenGenerateLifetimeScript(
             string className,
             string folder = "Assets/Scripts/DOTween",
@@ -299,17 +434,6 @@ namespace UnitySkills
         // A. Generation
         // ==================================================================================
 
-        [UnitySkill("dotween_pro_add_animation",
-            "Add a DOTweenAnimation component to a GameObject and configure it (DOTween Pro only). " +
-            "animationType: Move/LocalMove/Rotate/LocalRotate/Scale/Punch*/Shake*/AnchorPos3D/AnchorPos/UIWidthHeight/Fade/FillAmount/CameraOrthoSize/CameraFieldOfView/Value/Color/CameraBackgroundColor/Text/UIRect. " +
-            "Supply the matching endValue* param for the type (V3/V2/Float/Color/String/Rect). " +
-            "ease: one of 38 Ease enum names (OutQuad default). loopType: Yoyo/Restart/Incremental. " +
-            "An unknown animationType/ease/loopType, a duration <= 0, a loops value other than -1 or >= 1, and a negative delay are all rejected before anything is added to the scene.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Create,
-            Tags = new[] { "dotween", "animation", "tween", "ui", "pro", "add" },
-            Outputs = new[] { "success", "component", "animationIndex" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProAddAnimation(
             string target = null, int targetInstanceId = 0, string targetPath = null,
             string animationType = "Move",
@@ -345,13 +469,6 @@ namespace UnitySkills
             return result;
         }
 
-        [UnitySkill("dotween_pro_batch_add_animation",
-            "Add the same DOTweenAnimation to multiple GameObjects. targetsJson is a JSON array of names or paths.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Create,
-            Tags = new[] { "dotween", "animation", "batch", "ui", "pro" },
-            Outputs = new[] { "success", "added", "failed" },
-            RequiresInput = new[] { "targetsJson" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProBatchAddAnimation(
             string targetsJson,
             string animationType = "Move",
@@ -400,14 +517,6 @@ namespace UnitySkills
             return new { success = failed.Count == 0, added, failed };
         }
 
-        [UnitySkill("dotween_pro_stagger_animations",
-            "Batch-add DOTweenAnimation with incrementing delay (UI cascade entrance). " +
-            "Each target i gets delay = baseDelay + i * staggerDelay; both must be >= 0 (DOTween clamps a negative delay away silently, so it is rejected instead).",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Create,
-            Tags = new[] { "dotween", "animation", "stagger", "cascade", "ui", "pro" },
-            Outputs = new[] { "success", "added" },
-            RequiresInput = new[] { "targetsJson" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProStaggerAnimations(
             string targetsJson,
             string animationType = "Move",
@@ -458,15 +567,6 @@ namespace UnitySkills
         // B. Tuning — 3 dedicated setters + 2 generic ones
         // ==================================================================================
 
-        [UnitySkill("dotween_pro_set_duration",
-            "Set the duration (seconds) of an existing DOTweenAnimation. duration is required and must be > 0. " +
-            "Use animationIndex when a GameObject has multiple DOTweenAnimation components (default 0) — take the index from dotween_pro_list_animations, which numbers per GameObject in component order. " +
-            "The response echoes 'applied' plus the value read back off the component.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Modify,
-            Tags = new[] { "dotween", "duration", "tweak", "animation", "pro" },
-            Outputs = new[] { "success", "applied", "duration", "gameObject", "animationIndex" },
-            RequiresInput = new[] { "gameObject", "duration" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProSetDuration(
             string target = null, int targetInstanceId = 0, string targetPath = null,
             int animationIndex = 0, float? duration = null, string targetEntityId = null)
@@ -497,14 +597,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("dotween_pro_set_ease",
-            "Set the ease of an existing DOTweenAnimation (Ease enum name, or easeCurveJson for a custom AnimationCurve — easeCurveJson wins when both are sent). " +
-            "An unknown ease name or an unparseable easeCurveJson is rejected with the accepted values; the response echoes 'applied' plus the ease read back off the component.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Modify,
-            Tags = new[] { "dotween", "ease", "curve", "animation", "pro" },
-            Outputs = new[] { "success", "applied", "ease", "gameObject", "animationIndex" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProSetEase(
             string target = null, int targetInstanceId = 0, string targetPath = null,
             int animationIndex = 0, string ease = "OutQuad", string easeCurveJson = null, string targetEntityId = null)
@@ -557,14 +649,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("dotween_pro_set_loops",
-            "Set loops count and/or loopType for an existing DOTweenAnimation. loops=-1 means infinite; DOTween has no other negative loop count, so anything below -1 (and 0) is rejected. " +
-            "Send loops, loopType, or both — omitting both is refused rather than silently resetting loops to 1. The response echoes 'applied' plus the values read back off the component.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Modify,
-            Tags = new[] { "dotween", "loops", "loop", "animation", "pro" },
-            Outputs = new[] { "success", "applied", "loops", "loopType", "gameObject", "animationIndex" },
-            RequiresInput = new[] { "gameObject", "loops|loopType" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProSetLoops(
             string target = null, int targetInstanceId = 0, string targetPath = null,
             int animationIndex = 0, int? loops = null, string loopType = null, string targetEntityId = null)
@@ -615,17 +699,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("dotween_pro_set_animation_field",
-            "Generic field setter for a DOTweenAnimation component. " +
-            "Use the dedicated skills (dotween_pro_set_duration / _set_ease / _set_loops) for those common fields — this skill rejects duration/ease/easeType/easeCurve/loops/loopType. " +
-            "Valid targets: delay / isRelative / isFrom / autoPlay / autoKill / id / endValueV3 / endValueFloat / endValueColor / optionalFloat0 / etc. " +
-            "fieldValue is required (vec/color parsed automatically) — send \"\" to deliberately clear a string field. " +
-            "An unknown fieldName is rejected with the settable field list; the response echoes 'applied' plus the value read back off the component.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Modify,
-            Tags = new[] { "dotween", "field", "reflection", "animation", "pro" },
-            Outputs = new[] { "success", "applied", "fieldName", "fieldValue", "gameObject", "animationIndex" },
-            RequiresInput = new[] { "gameObject", "fieldName", "fieldValue" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProSetAnimationField(
             string target = null, int targetInstanceId = 0, string targetPath = null,
             int animationIndex = 0, string fieldName = null, string fieldValue = null, string targetEntityId = null)
@@ -635,7 +708,7 @@ namespace UnitySkills
                 return new
                 {
                     error = $"Field '{fieldName}' must be modified via the dedicated skill " +
-                            "(dotween_pro_set_duration / dotween_pro_set_ease / dotween_pro_set_loops). " +
+                            "(dotween:set_duration / dotween:set_ease / dotween:set_loops). " +
                             "This keeps intent explicit and avoids accidental ease/loop type mismatches.",
                     errorCode = SkillParamUtil.SemanticInvalidCode,
                     parameter = "fieldName",
@@ -673,14 +746,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("dotween_pro_get_animation",
-            "Read all serialized fields of a single DOTweenAnimation component (use animationIndex to pick one).",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Query,
-            Tags = new[] { "dotween", "inspect", "animation", "pro" },
-            Outputs = new[] { "fields" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DOTweenProGetAnimation(
             string target = null, int targetInstanceId = 0, string targetPath = null,
             int animationIndex = 0, string targetEntityId = null)
@@ -696,14 +761,6 @@ namespace UnitySkills
         // C. Helpers — list / copy / remove
         // ==================================================================================
 
-        [UnitySkill("dotween_pro_list_animations",
-            "List all DOTweenAnimation components under a target (set recursive=true for the whole hierarchy). " +
-            "animationIndex is the component order on its own GameObject — the same index every dotween_pro_* setter/remover addresses.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Query,
-            Tags = new[] { "dotween", "list", "animation", "pro" },
-            Outputs = new[] { "success", "count", "animations" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DOTweenProListAnimations(
             string target = null, int targetInstanceId = 0, string targetPath = null,
             bool recursive = false, string targetEntityId = null)
@@ -748,15 +805,6 @@ namespace UnitySkills
             return new { success = true, count = list.Count, animations = list };
         }
 
-        [UnitySkill("dotween_pro_copy_animation",
-            "Copy all fields of a DOTweenAnimation from sourceTarget[sourceIndex] to destTarget (adds a new component).",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Create,
-            Tags = new[] { "dotween", "copy", "duplicate", "animation", "pro" },
-            Outputs = new[] { "success", "skippedFields" },
-            // sourceTarget and destTarget are two independently required fields (AND, not "one of") -
-            // each is added directly since both are real, literal parameter names.
-            RequiresInput = new[] { "sourceTarget", "destTarget" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProCopyAnimation(
             string sourceTarget, string destTarget, int sourceIndex = 0)
         {
@@ -785,13 +833,6 @@ namespace UnitySkills
             return new { success = true, sourceGameObject = srcComp.gameObject.name, destGameObject = destGo.name, skippedFields = skipped.ToArray() };
         }
 
-        [UnitySkill("dotween_pro_remove_animation",
-            "Remove a single DOTweenAnimation component by animationIndex (default 0).",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Delete,
-            Tags = new[] { "dotween", "remove", "delete", "animation", "pro" },
-            Outputs = new[] { "success" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProRemoveAnimation(
             string target = null, int targetInstanceId = 0, string targetPath = null,
             int animationIndex = 0, string targetEntityId = null)
@@ -808,13 +849,6 @@ namespace UnitySkills
         // D. Settings
         // ==================================================================================
 
-        [UnitySkill("dotween_settings_configure",
-            "Configure Resources/DOTweenSettings.asset (defaultEaseType/defaultAutoKill/defaultLoopType/safeMode/logBehaviour/tweenersCapacity/sequencesCapacity). " +
-            "Any parameter left null is not modified. Fields this DOTween version's DOTweenSettings does not declare are reported in 'unsupported' instead of being silently swallowed as success.",
-            Category = SkillCategory.DOTween, Operation = SkillOperation.Modify,
-            Tags = new[] { "dotween", "settings", "configure", "capacity", "safemode" },
-            Outputs = new[] { "success", "modified", "unsupported" },
-            MutatesAssets = true, RiskLevel = "low")]
         public static object DOTweenSettingsConfigure(
             string defaultEaseType = null,
             bool? defaultAutoKill = null,
@@ -1425,7 +1459,7 @@ namespace UnitySkills
             AssetDatabase.ImportAsset(path);
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(path);
             if (asset != null) WorkflowManager.SnapshotCreatedAsset(asset);
-            return new { success = true, path, className, nextAction = "Unity may start compiling. After compilation finishes, call script_get_compile_feedback if needed." };
+            return new { success = true, path, className, nextAction = "Unity may start compiling. After compilation finishes, call script:analyze with the generated scriptPath if needed." };
         }
 
         private static bool IsValidClassName(string className)
@@ -1720,7 +1754,7 @@ namespace UnitySkills
 
             var comps = go.GetComponents(type);
             if (comps == null || comps.Length == 0)
-                return (null, new { error = $"'{go.name}' has no DOTweenAnimation component. Add one with dotween_pro_add_animation first." });
+                return (null, new { error = $"'{go.name}' has no DOTweenAnimation component. Add one with dotween:add first." });
             if (animationIndex < 0 || animationIndex >= comps.Length)
                 return (null, new { error = $"animationIndex {animationIndex} out of range (found {comps.Length} DOTweenAnimation components)" });
 

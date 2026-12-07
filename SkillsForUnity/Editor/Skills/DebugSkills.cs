@@ -34,7 +34,7 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Registers the Scripting Define restorer, so debug_set_defines changes can be rolled
+        /// Registers the Scripting Define restorer, so debug:set_defines changes can be rolled
         /// back through workflow undo/redo. Runs on domain load.
         /// </summary>
         [InitializeOnLoadMethod]
@@ -215,20 +215,64 @@ namespace UnitySkills
             return results;
         }
 
-        [UnitySkill("debug_get_errors", "Get only errors and exceptions from Unity Console logs. Reads existing console history directly (no setup needed). For all log types use console_get_logs.",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Query,
-            Tags = new[] { "errors", "console", "logs", "exceptions" },
-            Outputs = new[] { "count", "logs" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("debug", "Diagnose editor, compilation, assembly, and scripting-define state.",
+            Category = SkillCategory.Debug, Operation = SkillOperation.Analyze | SkillOperation.Query | SkillOperation.Execute | SkillOperation.Modify,
+            Tags = new[] { "debug", "compile", "diagnostics", "assembly", "define" })]
+        [SkillAction("diagnose", "Aggregated Editor health snapshot — console errors, compile state, recent workflow tasks, recent jobs, server stats. Call this FIRST when triaging problems.",
+            Operation = SkillOperation.Analyze | SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "errorLimit", "includeWarnings", "includeRecentJobs" },
+            Outputs = new[] { "summary", "compile", "console", "workflow", "server", "recentJobs" })]
+        [SkillAction("compile_check", "Check if Unity is currently compiling scripts, and whether the last finished compilation succeeded (lastCompilation: succeeded, errorCount, finishedAtUtc, errors; null until a compilation finishes in this editor session).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "isCompiling", "isUpdating", "lastCompilation" })]
+        [SkillAction("force_recompile", "Request script recompilation (no parameters); returns jobId and waitUrl. Poll the job for cycle-specific compilation and domain-load proof. Unity may defer this request until Play Mode exits.",
+            Operation = SkillOperation.Execute, MayTriggerReload = true,
+            Outputs = new[] { "message", "jobId", "waitUrl" })]
+        [SkillAction("assemblies", "Get project assembly information",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "assemblies" })]
+        [SkillAction("defines", "Get scripting define symbols for current platform",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "buildTargetGroup", "defines" })]
+        [SkillAction("set_defines", "Set scripting define symbols for current platform",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            Params = new[] { "defines" }, RequiredParams = new[] { "defines" },
+            Outputs = new[] { "buildTargetGroup", "defines", "serverAvailability" })]
+        [SkillAction("system_info", "Get Editor and System capabilities.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "unityVersion", "platform", "processorType", "systemMemorySize", "graphicsDeviceName" })]
+        [SkillAction("get_logs", "Get console logs filtered by type (Error/Warning/Log) and content. Reads existing console history directly (no setup needed). Prefer console:get_logs for all-type queries with timestamp support.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "type", "filter", "limit" }, Outputs = new[] { "count", "logs" })]
+        public static object RunDiagnostics(string action,
+            int errorLimit = 20, bool includeWarnings = true, bool includeRecentJobs = true, string defines = null,
+            string type = "Error", string filter = null, int limit = 50)
+        {
+            switch (action?.ToLowerInvariant())
+            {
+                case "diagnose":
+                    return DiagnoseSkills.Diagnose(errorLimit, includeWarnings, includeRecentJobs);
+                case "compile_check":
+                    return DebugCheckCompilation();
+                case "force_recompile":
+                    return DebugForceRecompile();
+                case "assemblies":
+                    return DebugGetAssemblyInfo();
+                case "defines":
+                    return DebugGetDefines();
+                case "set_defines":
+                    return DebugSetDefines(defines);
+                case "system_info":
+                    return DebugGetSystemInfo();
+                case "get_logs":
+                    return DebugGetLogs(type, filter, limit);
+                default:
+                    return new { error = $"Unknown debug action: {action}." };
+            }
+        }
+
         public static object DebugGetErrors(int limit = 50) => DebugGetLogs("Error", null, limit);
 
-        [UnitySkill("debug_get_logs", "Get console logs filtered by type (Error/Warning/Log) and content. Reads existing console history directly (no setup needed). Prefer console_get_logs for all-type queries with timestamp support.",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Query,
-            Tags = new[] { "logs", "console", "filter", "warning", "error" },
-            Outputs = new[] { "count", "logs" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DebugGetLogs(string type = "Error", string filter = null, int limit = 50)
         {
             if (!TryParseLogTypeMask(type, ErrorModeMask, out var targetMask))
@@ -260,12 +304,6 @@ namespace UnitySkills
             return mask != 0;
         }
 
-        [UnitySkill("debug_check_compilation", "Check if Unity is currently compiling scripts, and whether the last finished compilation succeeded (lastCompilation: succeeded, errorCount, finishedAtUtc, errors; null until a compilation finishes in this editor session).",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Query,
-            Tags = new[] { "compilation", "compiling", "status", "check" },
-            Outputs = new[] { "isCompiling", "isUpdating", "lastCompilation" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DebugCheckCompilation()
         {
             // isCompiling=false alone reads like success after a failed compilation, while the old assemblies keep running.
@@ -286,11 +324,6 @@ namespace UnitySkills
 
         internal static Action ForceRecompileOverrideForTests;
 
-        [UnitySkill("debug_force_recompile", "Request script recompilation (no parameters); returns jobId and waitUrl. Poll the job for cycle-specific compilation and domain-load proof. Unity may defer this request until Play Mode exits.",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Execute,
-            Tags = new[] { "recompile", "refresh", "scripts", "compilation" },
-            Outputs = new[] { "message", "jobId", "waitUrl" },
-            MayTriggerReload = true)]
         public static object DebugForceRecompile()
         {
             var job = AsyncJobService.StartRefreshCompileJob(Array.Empty<string>(), DateTime.UtcNow.Ticks,
@@ -314,12 +347,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("debug_get_system_info", "Get Editor and System capabilities.",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Query,
-            Tags = new[] { "system", "info", "hardware", "unity-version" },
-            Outputs = new[] { "unityVersion", "platform", "processorType", "systemMemorySize", "graphicsDeviceName" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DebugGetSystemInfo()
         {
             return new
@@ -335,12 +362,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("debug_get_stack_trace", "Get stack trace for a log entry by index",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Query,
-            Tags = new[] { "stack-trace", "log", "debug", "entry" },
-            Outputs = new[] { "index", "message", "stackTrace" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DebugGetStackTrace(int entryIndex)
         {
             if (!EnsureReflection())
@@ -365,12 +386,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("debug_get_assembly_info", "Get project assembly information",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Query,
-            Tags = new[] { "assembly", "project", "compilation", "info" },
-            Outputs = new[] { "count", "assemblies" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DebugGetAssemblyInfo()
         {
             var assemblies = CompilationPipeline.GetAssemblies(AssembliesType.Player)
@@ -379,12 +394,6 @@ namespace UnitySkills
             return new { success = true, count = assemblies.Length, assemblies };
         }
 
-        [UnitySkill("debug_get_defines", "Get scripting define symbols for current platform",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Query,
-            Tags = new[] { "defines", "symbols", "preprocessor", "platform" },
-            Outputs = new[] { "buildTargetGroup", "defines" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DebugGetDefines()
         {
             var group = EditorUserBuildSettings.selectedBuildTargetGroup;
@@ -404,12 +413,6 @@ namespace UnitySkills
             }
         }
 
-        [UnitySkill("debug_set_defines", "Set scripting define symbols for current platform", TracksWorkflow = true,
-            Category = SkillCategory.Debug, Operation = SkillOperation.Modify,
-            Tags = new[] { "defines", "symbols", "preprocessor", "set" },
-            Outputs = new[] { "buildTargetGroup", "defines", "serverAvailability" },
-            RequiresInput = new[] { "defines" },
-            MayTriggerReload = true, MutatesAssets = true)]
         public static object DebugSetDefines(string defines)
         {
             if (Validate.Required(defines, "defines") is object definesErr) return definesErr;
@@ -444,12 +447,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("debug_get_memory_info", "Get memory usage information",
-            Category = SkillCategory.Debug, Operation = SkillOperation.Query,
-            Tags = new[] { "memory", "profiler", "usage", "heap" },
-            Outputs = new[] { "totalAllocatedMB", "totalReservedMB", "monoUsedSizeMB", "monoHeapSizeMB" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object DebugGetMemoryInfo()
         {
             return new

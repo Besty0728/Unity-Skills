@@ -1,6 +1,6 @@
 # EVENT_TOOLS - TypeEventSystem / EasyEvent / IOCContainer vs IOCKit / Unregister Patterns
 
-`Doc.md:3198` says verbatim: "QFramework also provides three tools that can be used outside the architecture: TypeEventSystem, EasyEvent, BindableProperty, IOCContainer". The original text says "three" but lists four names, a typo in the tutorial. The tool count is not really three. These four tools are the building blocks that `Architecture<T>` assembles internally (for BindableProperty see [BINDABLE_QUERY.md](./BINDABLE_QUERY.md)).
+`Doc.md:3198` says verbatim: "QFramework also provides three tools that can be used outside the architecture: TypeEventSystem, EasyEvent, BindableProperty, IOCContainer". The original text says "three" but lists four names, a typo in the tutorial. The tool count is not really three. These four tools are the building blocks that `Architecture<T>` assembles internally (for BindableProperty see [BINDABLE_QUERY.md](BINDABLE_QUERY.md)).
 
 ## 1. TypeEventSystem
 

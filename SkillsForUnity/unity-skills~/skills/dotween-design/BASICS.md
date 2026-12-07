@@ -6,7 +6,7 @@ type: reference
 
 # DOTween Basics
 
-Sub-doc of [dotween-design](./MODULE.md). Covers what happens between "import the package" and "write your first tween".
+Sub-doc of [dotween-design](MODULE.md). Covers what happens between "import the package" and "write your first tween".
 
 ## `DOTween.Init` — the entry point
 
@@ -181,4 +181,4 @@ DOTween.timeScale = 1;           // DOTween animations still run IF they opt in 
 - [ ] `SetTweensCapacity` tuned for the scene with the highest concurrent tween count.
 - [ ] `DOTween.Clear(destroy: true)` in Test Runner teardown only.
 
-See [PITFALLS.md](./PITFALLS.md) for bootstrap-related pitfalls.
+See [PITFALLS.md](PITFALLS.md) for bootstrap-related pitfalls.

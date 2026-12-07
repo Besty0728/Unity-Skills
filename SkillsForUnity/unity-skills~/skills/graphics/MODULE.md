@@ -1,48 +1,49 @@
-# Unity Graphics Skills
+# Unity Graphics & URP Skills
 
-Project-wide graphics and quality settings (GraphicsSettings and QualitySettings) for Unity 2022.3+. Works in Built-in, URP and HDRP, and does not depend on any SRP package being installed. Parameters come from the schema (`GET /skills/schema?category=Graphics&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+Project-wide `GraphicsSettings`, `QualitySettings`, SRP pipeline asset assignment, and URP asset / renderer / renderer-feature management via the unified `graphics` skill. Fetch full action schemas with `GET /skills/schema?names=graphics&wire=v2` (or narrow with `&action=urp_asset`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
-- Configuring project graphics and quality settings
-- Assigning an SRP asset
-- Adjusting quality levels
+- Reading or updating `GraphicsSettings` (Always Included Shaders, shader stripping modes) and `QualitySettings`
+- Listing, assigning, or clearing default and per-quality `RenderPipelineAsset` bindings (Built-in, URP, or HDRP)
+- Inspecting or modifying URP asset settings (HDR, MSAA, renderScale, shadows, camera depth/opaque textures)
+- Listing URP `UniversalRendererData` assets and adding, ensuring, toggling, or removing built-in `ScriptableRendererFeature`s
 
 ## Rules
-- Query skills (`graphics_get_overview`, `graphics_get_quality_settings`, `graphics_get_render_pipeline_assets`, `graphics_list_always_included_shaders`, `graphics_get_shader_stripping`) are read-only and run under Approval.
-- Mutating skills (`graphics_set_quality_level`, `graphics_set_default_render_pipeline`, `graphics_set_quality_render_pipeline`, `graphics_add_always_included_shader`, `graphics_remove_always_included_shader`, `graphics_set_shader_stripping`) need a grant under Approval. `graphics_remove_always_included_shader` edits a list; it is not delete-class.
-- For the detected render pipeline only, use `project_get_render_pipeline`. SRP and quality configuration belongs to this module.
+- **Pipeline availability**: `get_settings`, `set_settings`, `quality`, and `srp_asset` work in Built-in, URP, and HDRP with no SRP package required. URP actions (`urp_asset`, `urp_renderer`, `urp_feature`, `urp_feature_remove`) require `com.unity.render-pipelines.universal`; when URP is absent they return `{ error: "Universal Render Pipeline package ... is not installed." }` (a diagnostic payload, not a permission denial).
+- **Check URP creatable features first**: Call `graphics(action="urp_asset")` before `urp_feature(operation="add"|"ensure")`, and use only names from `creatableRendererFeatures`. Unity 2022.3 (URP 14) exposes a smaller built-in set than Unity 6 (URP 17) — do not assume `RenderObjects`, `FullScreenPassRendererFeature`, or `ScreenSpaceReflectionRendererFeature` exist, and do not try to instantiate arbitrary custom features here.
+- **Resolve existing features before toggling/removing**: Call `graphics(action="urp_feature", operation="list")` before `set_active` or `urp_feature_remove` to get exact `featureName` and `featureIndex`.
+- **Atomic URP validation**: Invalid URP parameters (for example `msaaSampleCount` outside `1|2|4|8`) are rejected before any field is written.
+- **Related modules**: URP decals belong to [decal](../decal/MODULE.md), SRP Volumes & Post-Processing to [volume](../volume/MODULE.md), and Shader Graph to [shadergraph](../shadergraph/MODULE.md).
+- **Operating mode**: `get_settings` and `urp_renderer` are read-only (`SemiAuto`). `set_settings`, `quality`, `srp_asset`, `urp_asset`, and `urp_feature` are `FullAuto` with workflow rollback. `urp_feature_remove` deletes the renderer feature and requires its own delete permission.
 
-## Skills
+## Pitfalls
+- Omitting write parameters on `quality`, `srp_asset`, or `urp_asset` performs a non-mutating read of current settings; passing write parameters updates and persists the asset.
+- On `urp_feature`, `rendererDataPath` takes precedence over `rendererIndex` (default `-1` = default renderer) and must point to a `UniversalRendererData` asset referenced by the resolved URP asset.
+- Passing `clear: true` on `srp_asset` clears the default or quality-level `RenderPipelineAsset` (falling back to Built-in or default pipeline).
 
-### graphics_get_overview
-Get a graphics/quality/render-pipeline summary.
+### graphics
 
-### graphics_get_quality_settings
-List quality levels and their render pipeline overrides.
+Unified GraphicsSettings, QualitySettings, SRP pipeline, and URP asset/renderer/feature skill (`action` selects the operation).
 
-### graphics_set_quality_level
-Switch the active quality level.
+## Actions Overview
 
-### graphics_get_render_pipeline_assets
-List default/current/per-quality render pipeline assets.
+| Action | Mode | Purpose |
+|---|---|---|
+| `get_settings` | SemiAuto (RO) | Read GraphicsSettings by `section`: `overview` (default), `always_included_shaders`, or `shader_stripping` |
+| `set_settings` | FullAuto | Add/remove Always Included Shaders (`addShader`, `removeShader`) and/or set shader stripping (`lightmapMode`, `fogMode`, `instancingMode` or `*Value`) |
+| `quality` | FullAuto | List quality levels and per-level pipelines (omit args) or switch active quality level (`level` or `levelName`) |
+| `srp_asset` | FullAuto | List default/current/per-quality SRP assets (`scope="list"`), or assign/clear default (`scope="default"`) or per-quality (`scope="quality"`, `level\|levelName`) `assetPath`/`clear` |
+| `urp_asset` | FullAuto | Read active/specified URP asset info + `creatableRendererFeatures` (omit writes) or update `supportsHDR`, `msaaSampleCount` (`1\|2\|4\|8`), `renderScale`, `shadowDistance`, light shadows, depth/opaque texture (`assetPath?`) |
+| `urp_renderer` | SemiAuto (RO) | List `UniversalRendererData` assets on the active or specified URP asset (`assetPath?`) |
+| `urp_feature` | FullAuto | Manage built-in `ScriptableRendererFeature`s via `operation`: `list` (default), `add`, `ensure`, or `set_active` (`assetPath?`, `rendererIndex?`, `rendererDataPath?`, `featureType?`, `featureName?`, `featureIndex?`, `active?`) |
+| `urp_feature_remove` | FullAuto (NeverInSemi) | Remove a renderer feature by index, name, or type (`assetPath?`, `rendererIndex?`, `rendererDataPath?`, `featureIndex?`, `featureName?`, `featureType?`) |
 
-### graphics_set_default_render_pipeline
-Set or clear the default SRP asset.
+## Common Errors
 
-### graphics_set_quality_render_pipeline
-Assign or clear the SRP asset for a specific quality level.
+| Error | Trigger and fix |
+|---|---|
+| `TARGET_NOT_FOUND` | Missing quality level, SRP/URP asset, renderer data asset, shader, or renderer feature. Inspect with `quality`, `srp_asset`, `urp_renderer`, or `urp_feature(operation="list")`. |
+| `MISSING_PARAM` | Missing `action` or required feature/asset argument. Query `GET /skills/schema?names=graphics&action=<act>&wire=v2`. |
+| `SEMANTIC_INVALID` | Invalid `msaaSampleCount` (`1|2|4|8`), unknown stripping mode, renderer not owned by URP asset, or unsupported built-in `featureType`. |
 
-### graphics_list_always_included_shaders
-List shaders in Always Included Shaders.
-
-### graphics_add_always_included_shader
-Add a shader to Always Included Shaders.
-
-### graphics_remove_always_included_shader
-Remove a shader from Always Included Shaders.
-
-### graphics_get_shader_stripping
-Inspect shader stripping configuration in GraphicsSettings.
-
-### graphics_set_shader_stripping
-Modify shader stripping configuration in GraphicsSettings.
+Transport codes -> [error codes](../../references/protocol-error-codes.md).

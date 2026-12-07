@@ -59,7 +59,7 @@ Calling a hidden skill returns `SURFACE_EXCLUDED`, and the response names the do
 
 ## dryRun policy
 
-`dryRunPolicy` (on `/health`, `/permission/status` and `unity_diagnose`) says which writes must be previewed first. Only the user sets it, per project, in the UnitySkills panel; no REST call changes it.
+`dryRunPolicy` (on `/health`, `/permission/status` and `debug:diagnose`) says which writes must be previewed first. Only the user sets it, per project, in the UnitySkills panel; no REST call changes it.
 
 | Policy | Gated skills |
 |---|---|
@@ -67,7 +67,7 @@ Calling a hidden skill returns `SURFACE_EXCLUDED`, and the response names the do
 | `highRisk` | the never-in-semi writes: `Operation.Delete`, `mayTriggerReload`, `mayEnterPlayMode`, `riskLevel` high |
 | `allWrites` | every skill that is not `readOnly` |
 
-Never gated: `supportsDryRun:false` skills, skills with their own `confirmToken` step (`batch_execute`, `cleaner_delete_assets`), and, while `RequireConfirmation` is on, the high-risk skills its `CONFIRMATION_REQUIRED` challenge already covers (that challenge carries the preview). The Allowlist, the operating mode and the surface profile do not change the gated set.
+Never gated: `supportsDryRun:false` skills, skills with their own `confirmToken` step (`batch_job:execute`, `project_validate:delete_assets`), and, while `RequireConfirmation` is on, the high-risk skills its `CONFIRMATION_REQUIRED` challenge already covers (that challenge carries the preview). The Allowlist, the operating mode and the surface profile do not change the gated set.
 
 - **Token.** A valid `POST /skill/<name>?mode=dryRun` of a gated call carries `dryRunToken` right after `valid`. Execute with the same body plus `?dryRunToken=<token>`: single use, 300 s, bound to the skill and the body. Key order and whitespace do not matter; `verbose`, the paging keys and `_confirm` are ignored unless the skill declares a parameter of that name.
 - **No usable token** → `DRYRUN_REQUIRED` (HTTP 200, nothing ran). `details.dryRun` is the v2 preview, `details.dryRunToken` a fresh token, `details.reason` one of `missingToken` / `tokenUnknownOrUsed` / `tokenExpired` / `argsChanged`, and `suggestedFixes[0]` the exact re-call. "dryRun first" and "execute, then resend" both take two calls. A domain reload clears tokens; the next rejection issues a new one.
@@ -171,5 +171,5 @@ The REST surface is partitioned by `[UnitySkill]` `Mode` and runtime metadata. U
 
 SemiAuto (read/query/analyze) skills are directly callable in every mode and span the modules below; use `GET /skills?category=<Category>` for the exact list (write skills in the same modules stay FullAuto):
 
-- **script** (`script_read` / `script_list` / `script_get_info` / `script_find_in_file` / `script_get_compile_feedback`) · **perception** (`scene_analyze` / `scene_context` / `scene_health_check` / `scene_find_hotspots` / `project_stack_detect` — the module is named perception but its skills carry the `scene_*` prefix) · **scene** (`scene_get_info` / `scene_get_hierarchy` / `scene_get_loaded` / `scene_find_objects`) · **editor** (`editor_get_context` / `editor_get_state` / `editor_get_selection` / `editor_get_tags` / `editor_get_layers`) · **asset** (`asset_find` / `asset_get_info`) · **workflow** (`workflow_list` / `workflow_session_*` / `workflow_plan` — prefer workflow & batch helpers for planning/preview/jobs/rollback) · **debug + console** (`debug_check_compilation` / `debug_get_errors` / `debug_get_system_info` / `debug_get_memory_info` / `debug_get_logs` / `console_get_logs`)
+- **script** (`script_read` / `script_list` / `script_get_info` / `script_find_in_file` / `script_get_compile_feedback`) · **perception** (`scene_analyze` / `scene_context` / `scene_health_check` / `scene_find_hotspots` / `project_stack_detect` — the module is named perception but its skills carry the `scene_*` prefix) · **scene** (`scene_get_info` / `scene_get_hierarchy` / `scene_get_loaded` / `scene_find_objects`) · **editor** (`editor:context` / `editor:get_state` / `editor:selection` / `editor:tags` / `editor:layers`) · **asset** (`asset_find` / `asset_get_info`) · **workflow** (`workflow:list` / `workflow_session_*` / `workflow:plan` — prefer workflow & batch helpers for planning/preview/jobs/rollback) · **debug + console** (`debug:compile_check` / `console:get_errors` / `debug:system_info` / `profiler:system_memory` / `debug:get_logs` / `console:get_logs`)
 - plus most modules' own info / list / get / find skills. **Advisory**: `30` docs-only modules (design guides, `manual-*`, `unity-cli`; no REST skills) — see the module index in `skills/INDEX.md`.

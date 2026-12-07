@@ -34,12 +34,74 @@ namespace UnitySkills
             catch { return -1; }
         }
 
-        [UnitySkill("profiler_get_stats", "Get performance statistics (FPS, Memory, Batches)",
+        [UnitySkill("profiler", "Read editor and runtime counters, asset memory, object counts and render statistics.",
             Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "fps", "memory", "batches", "performance" },
-            Outputs = new[] { "fps", "frameTime", "triangles", "batches", "memory" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
+            Tags = new[] { "performance", "profiling", "memory", "rendering", "counts" })]
+        [SkillAction("memory_audit", "Get memory usage overview (total allocated, reserved, mono heap)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "totalAllocatedMB", "totalReservedMB", "unusedReservedMB", "monoHeapMB", "monoUsedMB" })]
+        [SkillAction("runtime_memory", "Get top N objects by runtime memory usage in the scene",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "totalTrackedMB", "showing", "objects" })]
+        [SkillAction("rendering_stats", "Get rendering statistics (batches, triangles, vertices, etc.)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "frameTime", "renderTime", "triangles", "vertices", "batches", "drawCalls" })]
+        [SkillAction("object_counts", "Count all loaded objects grouped by type",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "topN" },
+            Outputs = new[] { "totalObjects", "topTypes" })]
+        [SkillAction("assetbundle_stats", "Get information about all loaded AssetBundles",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "bundles" })]
+        [SkillAction("stats", "Get performance statistics (FPS, Memory, Batches)",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "fps", "frameTime", "triangles", "batches", "memory" })]
+        [SkillAction("texture_memory", "Get memory usage of all loaded textures",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "totalCount", "totalMB", "topTextures" })]
+        [SkillAction("mesh_memory", "Get memory usage of all loaded meshes",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "totalCount", "totalMB", "topMeshes" })]
+        [SkillAction("material_memory", "Get memory usage of all loaded materials",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "totalCount", "totalMB", "topMaterials" })]
+        [SkillAction("audio_memory", "Get memory usage of all loaded AudioClips",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
+            Outputs = new[] { "totalCount", "totalMB", "topClips" })]
+        [SkillAction("system_memory", "Get memory usage information",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "totalAllocatedMB", "totalReservedMB", "monoUsedSizeMB", "monoHeapSizeMB" })]
+        public static object InspectProfiler(string action,
+            int? limit = null, int topN = 20)
+        {
+            switch (action?.ToLowerInvariant())
+            {
+                case "memory_audit":
+                    return ProfilerGetMemory();
+                case "runtime_memory":
+                    return ProfilerGetRuntimeMemory(limit ?? 20);
+                case "rendering_stats":
+                    return ProfilerGetRenderingStats();
+                case "object_counts":
+                    return ProfilerGetObjectCount(topN);
+                case "assetbundle_stats":
+                    return ProfilerGetAssetBundleStats();
+                case "stats":
+                    return ProfilerGetStats();
+                case "texture_memory":
+                    return ProfilerGetTextureMemory(limit ?? 50);
+                case "mesh_memory":
+                    return ProfilerGetMeshMemory(limit ?? 50);
+                case "material_memory":
+                    return ProfilerGetMaterialMemory(limit ?? 50);
+                case "audio_memory":
+                    return ProfilerGetAudioMemory(limit ?? 50);
+                case "system_memory":
+                    return DebugSkills.DebugGetMemoryInfo();
+                default:
+                    return new { error = $"Unknown profiler action: {action}." };
+            }
+        }
+
         public static object ProfilerGetStats()
         {
             long totalAllocatedMemory = Profiler.GetTotalAllocatedMemoryLong();
@@ -85,12 +147,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("profiler_get_memory", "Get memory usage overview (total allocated, reserved, mono heap)",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "memory", "heap", "allocated" },
-            Outputs = new[] { "totalAllocatedMB", "totalReservedMB", "unusedReservedMB", "monoHeapMB", "monoUsedMB" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetMemory()
         {
             return new
@@ -104,12 +160,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("profiler_get_runtime_memory", "Get top N objects by runtime memory usage in the scene",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "memory", "runtime", "objects" },
-            Outputs = new[] { "totalTrackedMB", "showing", "objects" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetRuntimeMemory(int limit = 20)
         {
             var allObjects = Resources.FindObjectsOfTypeAll<UnityEngine.Object>();
@@ -127,12 +177,6 @@ namespace UnitySkills
             return new { success = true, totalTrackedMB = totalMem / (1024f * 1024f), showing = top.Length, objects = top };
         }
 
-        [UnitySkill("profiler_get_texture_memory", "Get memory usage of all loaded textures",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "memory", "texture", "vram" },
-            Outputs = new[] { "totalCount", "totalMB", "topTextures" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetTextureMemory(int limit = 50)
         {
             var textures = Resources.FindObjectsOfTypeAll<Texture>();
@@ -149,12 +193,6 @@ namespace UnitySkills
                 topTextures = items.OrderByDescending(i => i.size).Take(limit).Select(i => i.info).ToArray() };
         }
 
-        [UnitySkill("profiler_get_mesh_memory", "Get memory usage of all loaded meshes",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "memory", "mesh", "vertices" },
-            Outputs = new[] { "totalCount", "totalMB", "topMeshes" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetMeshMemory(int limit = 50)
         {
             var meshes = Resources.FindObjectsOfTypeAll<Mesh>();
@@ -170,12 +208,6 @@ namespace UnitySkills
                 topMeshes = items.OrderByDescending(i => i.size).Take(limit).Select(i => i.info).ToArray() };
         }
 
-        [UnitySkill("profiler_get_material_memory", "Get memory usage of all loaded materials",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "memory", "material", "shader" },
-            Outputs = new[] { "totalCount", "totalMB", "topMaterials" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetMaterialMemory(int limit = 50)
         {
             var materials = Resources.FindObjectsOfTypeAll<Material>();
@@ -191,12 +223,6 @@ namespace UnitySkills
                 topMaterials = items.OrderByDescending(i => i.size).Take(limit).Select(i => i.info).ToArray() };
         }
 
-        [UnitySkill("profiler_get_audio_memory", "Get memory usage of all loaded AudioClips",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "memory", "audio", "clips" },
-            Outputs = new[] { "totalCount", "totalMB", "topClips" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetAudioMemory(int limit = 50)
         {
             var clips = Resources.FindObjectsOfTypeAll<AudioClip>();
@@ -212,12 +238,6 @@ namespace UnitySkills
                 topClips = items.OrderByDescending(i => i.size).Take(limit).Select(i => i.info).ToArray() };
         }
 
-        [UnitySkill("profiler_get_object_count", "Count all loaded objects grouped by type",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "objects", "count", "types" },
-            Outputs = new[] { "totalObjects", "topTypes" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetObjectCount(int topN = 20)
         {
             var all = Resources.FindObjectsOfTypeAll<UnityEngine.Object>();
@@ -227,12 +247,6 @@ namespace UnitySkills
             return new { success = true, totalObjects = all.Length, topTypes = groups };
         }
 
-        [UnitySkill("profiler_get_rendering_stats", "Get rendering statistics (batches, triangles, vertices, etc.)",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "rendering", "drawcalls", "batches" },
-            Outputs = new[] { "frameTime", "renderTime", "triangles", "vertices", "batches", "drawCalls" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetRenderingStats()
         {
             return new
@@ -252,12 +266,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("profiler_get_asset_bundle_stats", "Get information about all loaded AssetBundles",
-            Category = SkillCategory.Profiler, Operation = SkillOperation.Query,
-            Tags = new[] { "profiler", "assetbundle", "loaded", "stats" },
-            Outputs = new[] { "count", "bundles" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object ProfilerGetAssetBundleStats()
         {
             var bundles = AssetBundle.GetAllLoadedAssetBundles().ToArray();

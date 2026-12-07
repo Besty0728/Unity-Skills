@@ -211,7 +211,7 @@ namespace UnitySkills.Tests.Core
             // the same keys as unknown and refuse a request the guard already let through.
             string body = JsonConvert.SerializeObject(new
             {
-                steps = new[] { new { skill = "scene_get_info", args = new { } } },
+                steps = new[] { new { skill = "scene", args = new { action = "get_info" } } },
             });
 
             var (statusCode, responseJson) = ProcessRequest("POST", "/skills/batch",

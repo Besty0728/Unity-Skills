@@ -35,7 +35,7 @@ namespace UnitySkills
         private sealed class SmokeRuntimeContext
         {
             public BatchJobRecord Job;
-            public SkillRouter.SkillInfo[] Skills;
+            public string[] Keys;
             public string[] MetadataIssues;
             public int FailureItemLimit;
         }
@@ -680,7 +680,7 @@ namespace UnitySkills
             jobForWarnings?.warnings.Add(
                 $"Test filter '{filter}' did not match any cached Unity Test Runner discovery result. " +
                 "Falling back to an escaped group-name filter. " +
-                "Run test_discover_start first to ensure accurate filtering.");
+                "Run test:discover first to ensure accurate filtering.");
             return filterObj;
         }
 
@@ -737,13 +737,13 @@ namespace UnitySkills
         }
 
         internal static BatchJobRecord StartSmokeJob(
-            SkillRouter.SkillInfo[] skills,
+            string[] skillKeys,
             string[] metadataIssues,
             bool executeReadOnly,
             int chunkSize,
             int failureItemLimit)
         {
-            var skillNames = skills?.Select(skill => skill.Name).ToArray() ?? Array.Empty<string>();
+            var skillNames = skillKeys ?? Array.Empty<string>();
             var metadata = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
             {
                 ["executeReadOnly"] = executeReadOnly,
@@ -781,7 +781,7 @@ namespace UnitySkills
             SmokeRuntimeJobs[job.jobId] = new SmokeRuntimeContext
             {
                 Job = job,
-                Skills = skills ?? Array.Empty<SkillRouter.SkillInfo>(),
+                Keys = skillNames,
                 MetadataIssues = metadataIssues ?? Array.Empty<string>(),
                 FailureItemLimit = Mathf.Clamp(failureItemLimit, 1, 200)
             };
@@ -1137,7 +1137,7 @@ namespace UnitySkills
                     ["hasErrors"] = false,
                     ["errorCount"] = 0,
                     ["errors"] = Array.Empty<object>(),
-                    ["nextAction"] = "No script compilation ran after the refresh, so the loaded scripts are unchanged. If you edited a script, check it is saved under Assets/ (or a local package), then call asset_refresh again."
+                    ["nextAction"] = "No script compilation ran after the refresh, so the loaded scripts are unchanged. If you edited a script, check it is saved under Assets/ (or a local package), then call asset with action=refresh again."
                 }
             };
             if (GetMetadataBool(job, "requireCompilation", false))
@@ -1176,7 +1176,7 @@ namespace UnitySkills
                 ["errors"] = errors,
                 ["finishedAtUtc"] = outcome.FinishedAtUtc,
                 ["nextAction"] = outcome.HasErrors
-                    ? "Fix the reported compile errors (they are project-wide), save, then call asset_refresh again and GET its new waitUrl."
+                    ? "Fix the reported compile errors (they are project-wide), save, then call asset with action=refresh again and GET its new waitUrl."
                     : outcome.AssemblyCount > 0 ? "Compilation succeeded and the new script domain is loaded."
                     : "The cycle finished without compiling assemblies; loaded scripts are unchanged."
             };
@@ -1407,30 +1407,30 @@ namespace UnitySkills
                 SmokeRuntimeJobs[job.jobId] = runtime;
             }
 
-            var start = Mathf.Clamp(job.processedItems, 0, runtime.Skills.Length);
-            if (start >= runtime.Skills.Length)
+            var start = Mathf.Clamp(job.processedItems, 0, runtime.Keys.Length);
+            if (start >= runtime.Keys.Length)
             {
                 CompleteSmokeJob(runtime);
                 return;
             }
 
-            var endExclusive = Math.Min(runtime.Skills.Length, start + Math.Max(1, job.chunkSize));
-            Transition(job, "running", $"chunk_{(start / Math.Max(1, job.chunkSize)) + 1}", job.progress, $"Smoke probe {start + 1}-{endExclusive}/{runtime.Skills.Length}.", "smoke_chunk");
+            var endExclusive = Math.Min(runtime.Keys.Length, start + Math.Max(1, job.chunkSize));
+            Transition(job, "running", $"chunk_{(start / Math.Max(1, job.chunkSize)) + 1}", job.progress, $"Smoke probe {start + 1}-{endExclusive}/{runtime.Keys.Length}.", "smoke_chunk");
 
             for (var i = start; i < endExclusive; i++)
             {
-                var outcome = TestSkills.EvaluateSmokeSkill(runtime.Skills[i], runtime.MetadataIssues, GetMetadataBool(job, "executeReadOnly", true));
+                var outcome = TestSkills.EvaluateSmokeSkill(runtime.Keys[i], runtime.MetadataIssues, GetMetadataBool(job, "executeReadOnly", true));
                 RecordSmokeOutcome(job, outcome, runtime.FailureItemLimit);
             }
 
             job.processedItems = endExclusive;
-            job.progress = runtime.Skills.Length == 0
+            job.progress = runtime.Keys.Length == 0
                 ? 100
-                : (int)Math.Round(job.processedItems * 100.0 / runtime.Skills.Length);
+                : (int)Math.Round(job.processedItems * 100.0 / runtime.Keys.Length);
             job.updatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             job.resultSummary = BuildSmokeSummary(job);
 
-            if (job.processedItems >= runtime.Skills.Length)
+            if (job.processedItems >= runtime.Keys.Length)
             {
                 CompleteSmokeJob(runtime);
                 return;
@@ -1567,17 +1567,10 @@ namespace UnitySkills
             if (skillNames.Length == 0)
                 return null;
 
-            var skills = new List<SkillRouter.SkillInfo>(skillNames.Length);
-            foreach (var skillName in skillNames)
-            {
-                if (SkillRouter.TryGetSkill(skillName, out var skill))
-                    skills.Add(skill);
-            }
-
             return new SmokeRuntimeContext
             {
                 Job = job,
-                Skills = skills.ToArray(),
+                Keys = skillNames,
                 MetadataIssues = (job.resultData != null && job.resultData.TryGetValue("metadataWarnings", out var warningsValue) && warningsValue is IEnumerable<object> warningsObjects)
                     ? warningsObjects.Select(item => item?.ToString()).Where(item => !string.IsNullOrWhiteSpace(item)).ToArray()
                     : Array.Empty<string>(),

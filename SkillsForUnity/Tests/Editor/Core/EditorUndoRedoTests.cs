@@ -35,11 +35,11 @@ namespace UnitySkills.Tests.Core
             Assert.That(create["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(GameObject.Find("UndoProbe"), Is.Not.Null);
 
-            var undo = Execute("editor_undo", "{}");
+            var undo = Execute("editor", "{\"action\":\"undo\"}");
             Assert.That(undo["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(GameObject.Find("UndoProbe"), Is.Null);
 
-            var redo = Execute("editor_redo", "{}");
+            var redo = Execute("editor", "{\"action\":\"redo\"}");
             Assert.That(redo["status"]?.ToString(), Is.EqualTo("success"));
             Assert.That(GameObject.Find("UndoProbe"), Is.Not.Null);
         }

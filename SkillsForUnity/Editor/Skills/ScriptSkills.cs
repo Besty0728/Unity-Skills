@@ -12,31 +12,201 @@ using Newtonsoft.Json.Linq;
 namespace UnitySkills
 {
     /// <summary>
-    /// Script management skills: create, read, modify.
+    /// Consolidated C# Script skill (<c>script</c>, v3.5.0): create, read, replace, append, list,
+    /// info, rename, move, delete, and analyze (grep search or compile diagnostics).
+    /// Preserves <see cref="AdvisoryRouter.SuggestDocsForScript"/> on create/replace/append and
+    /// <see cref="GetCompilationFeedbackSnapshot"/> for <see cref="AsyncJobService"/>.
     /// </summary>
     public static class ScriptSkills
     {
         private const int DefaultDiagnosticLimit = 20;
 
-        [UnitySkill("script_create", "Create a C# script: content writes the complete source verbatim (template and namespaceName are then ignored); without it a template is filled (template: MonoBehaviour by default, ScriptableObject, Editor, EditorWindow; namespaceName wraps it). scriptName is the file name, and a MonoBehaviour/ScriptableObject class must carry the same name (content that declares none only warns). GET the returned waitUrl (/jobs/<jobId>?wait=90) to get the compile result in one call. Before generating gameplay scripts, actively consider coupling, performance, and maintainability.", TracksWorkflow = true,
-            Category = SkillCategory.Script, Operation = SkillOperation.Create,
-            Tags = new[] { "script", "csharp", "create", "template" },
-            Outputs = new[] { "path", "className", "namespaceName", "jobId", "waitUrl" },
-            MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
-        public static object ScriptCreate(
-            [SkillParam("File name without .cs and without path separators, written as <folder>/<scriptName>.cs; a template's class gets the same name.")]
+        private static readonly string[] ValidActions =
+        {
+            "create", "read", "replace", "append", "list",
+            "info", "rename", "move", "delete", "analyze"
+        };
+
+        #region Consolidated Skill Entry Point
+
+        [UnitySkill("script",
+            "Create, inspect, edit, refactor, delete, and analyze C# scripts via action (create, read, replace, append, list, info, rename, move, delete, analyze). Mutating actions return jobId and waitUrl (/jobs/<jobId>?wait=90) to await compilation and diagnostics. Before generating gameplay scripts, actively consider coupling, performance, and maintainability.",
+            Category = SkillCategory.Script,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Analyze,
+            Tags = new[] { "script", "csharp", "create", "read", "replace", "append", "rename", "move", "delete", "compile", "search" },
+            Outputs = new[] { "path", "className", "namespaceName", "jobId", "waitUrl", "lines", "content", "replacements", "insertedAtLine", "insertionScope", "count", "scripts", "oldPath", "newName", "newPath", "deleted", "mode" },
+            TracksWorkflow = true,
+            MutatesAssets = true,
+            RiskLevel = "medium")]
+        [SkillAction("create",
+            "Create a C# script (supports items batch). content writes complete source verbatim (template/namespaceName ignored); without content, template fills MonoBehaviour (default), ScriptableObject, Editor, or EditorWindow. GET waitUrl (/jobs/<jobId>?wait=90) for compile diagnostics.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, SupportsBatchItems = true, RiskLevel = "high",
+            Params = new[] { "scriptName", "name", "folder", "template", "namespaceName", "checkCompile", "diagnosticLimit", "content", "items" },
+            Outputs = new[] { "path", "className", "namespaceName", "jobId", "waitUrl" })]
+        [SkillAction("read",
+            "Read the full UTF-8 contents and line count of a C# script file.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "scriptPath" },
+            RequiredParams = new[] { "scriptPath" },
+            RequiresInput = new[] { "scriptPath" },
+            Outputs = new[] { "path", "lines", "content" })]
+        [SkillAction("replace",
+            "Find and replace text (literal or .NET regex) inside a C# script (supports items batch). Omitted replace deletes every match.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, SupportsBatchItems = true, RiskLevel = "high",
+            Params = new[] { "scriptPath", "find", "replace", "isRegex", "checkCompile", "diagnosticLimit", "items" },
+            RequiredParams = new[] { "scriptPath", "find" },
+            RequiresInput = new[] { "scriptPath" },
+            Outputs = new[] { "path", "replacements", "jobId", "waitUrl" })]
+        [SkillAction("append",
+            "Insert/append C# code into a script with namespace-aware brace placement (supports items batch). Pass atLine for exact 0-based line insertion.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, SupportsBatchItems = true, RiskLevel = "high",
+            Params = new[] { "scriptPath", "content", "atLine", "checkCompile", "diagnosticLimit", "items" },
+            RequiredParams = new[] { "scriptPath", "content" },
+            RequiresInput = new[] { "scriptPath" },
+            Outputs = new[] { "path", "jobId", "waitUrl", "insertedAtLine", "insertionScope" })]
+        [SkillAction("list",
+            "List C# MonoScript files in the project under folder, optionally filtered by substring.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "folder", "filter", "limit" },
+            Outputs = new[] { "count", "scripts" })]
+        [SkillAction("info",
+            "Inspect a compiled MonoScript's class name, base class, namespace, public methods, and public fields.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "scriptPath" },
+            RequiredParams = new[] { "scriptPath" },
+            RequiresInput = new[] { "scriptPath" },
+            Outputs = new[] { "path", "className" })]
+        [SkillAction("rename",
+            "Rename a C# script file in place (file only, not the class declaration inside it).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high",
+            Params = new[] { "scriptPath", "newName", "checkCompile", "diagnosticLimit" },
+            RequiredParams = new[] { "scriptPath", "newName" },
+            RequiresInput = new[] { "scriptPath" },
+            Outputs = new[] { "path", "oldPath", "newName", "jobId", "waitUrl" })]
+        [SkillAction("move",
+            "Move a C# script to a destination folder (creating intermediate Unity folders as needed).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high",
+            Params = new[] { "scriptPath", "newFolder", "checkCompile", "diagnosticLimit" },
+            RequiredParams = new[] { "scriptPath", "newFolder" },
+            RequiresInput = new[] { "scriptPath", "newFolder" },
+            Outputs = new[] { "oldPath", "newPath", "jobId", "waitUrl" })]
+        [SkillAction("delete",
+            "Delete one or more C# script files to trash with workflow rollback snapshot (NeverInSemi; supports items batch).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, MayTriggerReload = true, SupportsBatchItems = true, RiskLevel = "high",
+            Params = new[] { "scriptPath", "items" },
+            RequiredParams = new[] { "scriptPath" },
+            RequiresInput = new[] { "scriptPath" },
+            Outputs = new[] { "deleted", "jobId", "waitUrl" })]
+        [SkillAction("analyze",
+            "Search for a substring/regex pattern across scripts (pass pattern, optional folder/isRegex/limit) OR get compile diagnostics for one script (pass scriptPath, optional limit).",
+            Operation = SkillOperation.Query | SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "scriptPath", "pattern", "folder", "isRegex", "limit" },
+            RequiresInput = new[] { "scriptPath|pattern" },
+            Outputs = new[] { "mode" })]
+        public static object ManageScript(
+            [SkillParam("Action to perform: create, read, replace, append, list, info, rename, move, delete, or analyze.")]
+            string action,
+            [SkillParam("Project path to a .cs script (e.g. Assets/Scripts/Player.cs).")]
+            string scriptPath = null,
+            [SkillParam("File name without .cs and without path separators for create; template class gets the same name.")]
             string scriptName = null,
-            [SkillParam("Alias of scriptName, used only when scriptName is omitted.")]
+            [SkillParam("Alias of scriptName for create, used only when scriptName is omitted.")]
             string name = null,
-            [SkillParam("Must start with Assets/ or Packages/; created if missing. Editor/EditorWindow templates switch the default Assets/Scripts to Assets/Editor.")]
-            string folder = "Assets/Scripts",
-            [SkillParam("MonoBehaviour (default), ScriptableObject, Editor or EditorWindow, case/space-insensitive; another bare name is rejected; text containing code is a literal template ({CLASS}/{NAMESPACE} substituted). Ignored when content is given.")]
+            [SkillParam("Folder under Assets/ or Packages/ (default 'Assets/Scripts' on create, 'Assets' on list/analyze). Editor/EditorWindow templates switch default 'Assets/Scripts' to 'Assets/Editor'.")]
+            string folder = null,
+            [SkillParam("MonoBehaviour (default), ScriptableObject, Editor or EditorWindow (case/space-insensitive), or literal template text containing code ({CLASS}/{NAMESPACE} substituted). Ignored when content is given.")]
             string template = null,
             [SkillParam("Wraps the template class in this namespace; ignored when content is given.")]
             string namespaceName = null,
+            [SkillParam("Complete C# source written verbatim on create (template/namespaceName ignored), or code snippet to insert on append.")]
+            string content = null,
+            [SkillParam("0-based line index to insert before on append; line count appends at end; -1 auto-places before the last closing brace (or last class brace inside a namespace).")]
+            int atLine = -1,
+            [SkillParam("Literal case-sensitive text (or .NET regex when isRegex=true) to search for on replace.")]
+            string find = null,
+            [SkillParam("Replacement text on replace (omitted/null deletes matches; with isRegex, $1/${name} substitutions apply).")]
+            string replace = null,
+            [SkillParam("Case-sensitive substring or .NET regex pattern to grep across scripts on analyze.")]
+            string pattern = null,
+            [SkillParam("Treat find (replace) or pattern (analyze) as a .NET regular expression.")]
+            bool isRegex = false,
+            [SkillParam("Substring path filter for list.")]
+            string filter = null,
+            [SkillParam("New file name without .cs for rename (renames the file only, not the class inside it).")]
+            string newName = null,
+            [SkillParam("Destination folder under Assets/ or Packages/ for move (created if missing).")]
+            string newFolder = null,
+            [SkillParam("Start async compile-check job after mutating a script (default true).")]
+            bool checkCompile = true,
+            [SkillParam("Max compile diagnostics attached to mutation jobs (default 20).")]
+            int diagnosticLimit = DefaultDiagnosticLimit,
+            [SkillParam("Max results returned (default 100 for list, 50 for analyze search, 20 for analyze compile feedback).")]
+            int? limit = null,
+            [SkillParam("JSON array of per-item objects for batch execution on create, replace, append, or delete.")]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr) return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return !string.IsNullOrEmpty(items)
+                        ? CreateBatch(items)
+                        : CreateSingle(scriptName, name, string.IsNullOrEmpty(folder) ? "Assets/Scripts" : folder, template, namespaceName, checkCompile, diagnosticLimit, content);
+                case "read":
+                    return ReadScript(scriptPath);
+                case "replace":
+                    return !string.IsNullOrEmpty(items)
+                        ? ReplaceBatch(items, checkCompile, diagnosticLimit)
+                        : ReplaceSingle(scriptPath, find, replace, isRegex, checkCompile, diagnosticLimit);
+                case "append":
+                    return !string.IsNullOrEmpty(items)
+                        ? AppendBatch(items, checkCompile, diagnosticLimit)
+                        : AppendSingle(scriptPath, content, atLine, checkCompile, diagnosticLimit);
+                case "list":
+                    return ListScripts(string.IsNullOrEmpty(folder) ? "Assets" : folder, filter, limit ?? 100);
+                case "info":
+                    return GetScriptInfo(scriptPath);
+                case "rename":
+                    return RenameScript(scriptPath, newName, checkCompile, diagnosticLimit);
+                case "move":
+                    return MoveScript(scriptPath, newFolder, checkCompile, diagnosticLimit);
+                case "delete":
+                    return !string.IsNullOrEmpty(items)
+                        ? DeleteBatch(items)
+                        : DeleteSingle(scriptPath);
+                case "analyze":
+                    return AnalyzeScripts(scriptPath, pattern, string.IsNullOrEmpty(folder) ? "Assets" : folder, isRegex, limit);
+                default:
+                    return new
+                    {
+                        error = $"Unknown script action '{action}'. Valid actions: {string.Join(", ", ValidActions)}.",
+                        errorCode = SkillParamUtil.SemanticInvalidCode,
+                        retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                        parameter = "action",
+                        validValues = ValidActions
+                    };
+            }
+        }
+
+        #endregion
+
+        #region Action: create
+
+        private static object CreateSingle(
+            string scriptName = null,
+            string name = null,
+            string folder = "Assets/Scripts",
+            string template = null,
+            string namespaceName = null,
             bool checkCompile = true,
             int diagnosticLimit = DefaultDiagnosticLimit,
-            [SkillParam("Complete C# source, written verbatim (template and namespaceName are ignored). A MonoBehaviour/ScriptableObject must declare a class named scriptName.")]
             string content = null)
         {
             long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
@@ -53,7 +223,7 @@ namespace UnitySkills
                 return templateErr;
 
             if (fromTemplate && IsEditorOnlyTemplate(template) &&
-                string.Equals(folder, "Assets/Scripts", System.StringComparison.OrdinalIgnoreCase))
+                string.Equals(folder, "Assets/Scripts", StringComparison.OrdinalIgnoreCase))
             {
                 folder = "Assets/Editor";
             }
@@ -74,7 +244,7 @@ namespace UnitySkills
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(path);
             if (asset != null) WorkflowManager.SnapshotCreatedAsset(asset);
 
-            var result = CreateScriptMutationResult(path, "script_create", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
+            var result = CreateScriptMutationResult(path, "script:create", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
             result["className"] = scriptName;
             result["namespaceName"] = fromTemplate ? namespaceName : DeclaredNamespace(content);
             if (warnings.Count > 0)
@@ -83,85 +253,22 @@ namespace UnitySkills
             return result;
         }
 
-        /// <summary>
-        /// Writes a new script file (UTF-8, no BOM) and returns the source written: content verbatim when given,
-        /// otherwise the filled template. Warnings about verbatim content are added to warnings.
-        /// </summary>
-        internal static string WriteNewScriptFile(string path, string scriptName, string template, string namespaceName,
-            string content, List<string> warnings)
+        private static object CreateBatch(string items)
         {
-            string source;
-            if (string.IsNullOrEmpty(content))
+            return BatchExecutor.Execute<BatchScriptCreateItem>(items, item =>
             {
-                if (!TryResolveTemplate(template, namespaceName, out var templateSource, out var templateErr))
-                    throw new System.ArgumentException(SkillResultHelper.TryGetError(templateErr, out var message) ? message : "Unknown template");
-                source = templateSource
-                    .Replace("{CLASS}", scriptName)
-                    .Replace("{NAMESPACE}", string.IsNullOrEmpty(namespaceName) ? "DefaultNamespace" : namespaceName);
-            }
-            else
-            {
-                source = content;
-                warnings?.AddRange(CheckVerbatimContent(content, scriptName, template, namespaceName));
-            }
-
-            File.WriteAllText(path, source, SkillsCommon.Utf8NoBom);
-            return source;
-        }
-
-        /// <summary>
-        /// Warnings for verbatim script content, which is written as-is even when they apply: template/namespaceName
-        /// passed alongside it are ignored, and a MonoBehaviour or ScriptableObject only binds to its asset when the
-        /// class name equals the file name, so content declaring no type named scriptName is flagged.
-        /// </summary>
-        internal static List<string> CheckVerbatimContent(string content, string scriptName, string template, string namespaceName)
-        {
-            var warnings = new List<string>();
-            if (!string.IsNullOrEmpty(template) || !string.IsNullOrEmpty(namespaceName))
-                warnings.Add("content was written verbatim, so template and namespaceName were ignored.");
-            if (!DeclaresTypeNamed(content, scriptName))
-                warnings.Add($"content declares no type named '{scriptName}'. Unity attaches a MonoBehaviour or ScriptableObject only when its class name equals the file name ({scriptName}.cs); rename the class or the file (script_rename) if this one is meant to be one.");
-            return warnings;
-        }
-
-        internal static bool DeclaresTypeNamed(string source, string typeName)
-        {
-            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(typeName))
-                return false;
-            return Regex.IsMatch(source, @"\b(?:class|struct|interface|enum|record)\s+" + Regex.Escape(typeName) + @"\b",
-                RegexOptions.None, System.TimeSpan.FromSeconds(1));
-        }
-
-        private static string DeclaredNamespace(string source)
-        {
-            var match = Regex.Match(source ?? string.Empty, @"^\s*namespace\s+([\w.]+)", RegexOptions.Multiline, System.TimeSpan.FromSeconds(1));
-            return match.Success ? match.Groups[1].Value : null;
-        }
-
-        [UnitySkill("script_create_batch", "Create multiple scripts efficiently. Before batch-generating gameplay scripts, actively consider coupling, performance, and maintainability for each class role. items: JSON array of {scriptName, folder, template, namespace, content} (content = verbatim source, as in script_create)", TracksWorkflow = true,
-            Category = SkillCategory.Script, Operation = SkillOperation.Create,
-            Tags = new[] { "script", "batch", "create", "bulk" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            MayTriggerReload = true, MutatesAssets = true,
-            RiskLevel = "high")]
-        public static object ScriptCreateBatch(
-            [SkillParam("JSON array of {scriptName|name, folder?, template?, namespaceName|namespace?, content?}, each as in script_create.")]
-            string items)
-        {
-            return BatchExecutor.Execute<BatchScriptItem>(items, item =>
-            {
-                var result = ScriptCreate(
+                var result = CreateSingle(
                     item.scriptName ?? item.name,
                     null,
                     item.folder ?? "Assets/Scripts",
                     item.template,
                     item.namespaceName ?? item.@namespace,
+                    item.checkCompile ?? true,
+                    item.diagnosticLimit ?? DefaultDiagnosticLimit,
                     content: item.content);
                 if (!SkillResultHelper.TryGetError(result, out _))
                     return result;
 
-                // The item fails with the single call's structured error (errorCode, validValues, ...) kept intact.
                 var failed = new JObject { ["target"] = item.scriptName ?? item.name, ["success"] = false };
                 foreach (var property in JObject.FromObject(result, JsonSerializer.Create(SkillsCommon.JsonSettings)).Properties())
                     failed[property.Name] = property.Value;
@@ -169,7 +276,7 @@ namespace UnitySkills
             }, item => item.scriptName ?? item.name);
         }
 
-        private class BatchScriptItem
+        private class BatchScriptCreateItem
         {
             public string scriptName { get; set; }
             public string name { get; set; }
@@ -178,42 +285,38 @@ namespace UnitySkills
             public string namespaceName { get; set; }
             public string @namespace { get; set; }
             public string content { get; set; }
+            public bool? checkCompile { get; set; }
+            public int? diagnosticLimit { get; set; }
         }
 
-        [UnitySkill("script_read", "Read the contents of a script",
-            Category = SkillCategory.Script, Operation = SkillOperation.Query,
-            Tags = new[] { "script", "read", "content", "source" },
-            Outputs = new[] { "path", "lines", "content" },
-            RequiresInput = new[] { "scriptPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object ScriptRead(string scriptPath)
+        #endregion
+
+        #region Action: read, delete, list, info, rename, move, analyze
+
+        private static object ReadScript(string scriptPath)
         {
+            if (Validate.Required(scriptPath, "scriptPath") is object reqErr) return reqErr;
             if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
             if (!File.Exists(scriptPath))
-                return new { error = $"Script not found: {scriptPath}" };
+                return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
 
-            var content = File.ReadAllText(scriptPath, System.Text.Encoding.UTF8);
-            return new { path = NormalizePath(scriptPath), lines = content.Split('\n').Length, content };
+            var content = File.ReadAllText(scriptPath, Encoding.UTF8);
+            return new { success = true, path = NormalizePath(scriptPath), lines = content.Split('\n').Length, content };
         }
 
-        [UnitySkill("script_delete", "Delete a script file", TracksWorkflow = true, SkipAutoPresnapshot = true,
-            Category = SkillCategory.Script, Operation = SkillOperation.Delete,
-            Tags = new[] { "script", "delete", "remove", "file" },
-            Outputs = new[] { "deleted", "jobId", "waitUrl" },
-            RequiresInput = new[] { "scriptPath" },
-            MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
-        public static object ScriptDelete(string scriptPath)
+        private static object DeleteSingle(string scriptPath)
         {
             long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
             int compilationStartsBefore = CompilationResultService.CompilationStartCount;
+            if (Validate.Required(scriptPath, "scriptPath") is object reqErr) return reqErr;
             if (Validate.SafePath(scriptPath, "scriptPath", isDelete: true) is object pathErr) return pathErr;
             if (!File.Exists(scriptPath))
-                return new { error = $"Script not found: {scriptPath}" };
+                return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
 
             if (!WorkflowManager.DeleteAssetToTrash(scriptPath))
                 return new { error = $"Failed to delete script: {scriptPath}" };
-            var job = AsyncJobService.StartScriptMutationJob("script_delete", NormalizePath(scriptPath), checkCompile: false, diagnosticLimit: DefaultDiagnosticLimit, supportsDiagnostics: false, requestStartedUtcTicks: compileRequestStartedUtcTicks, compilationStartsBefore: compilationStartsBefore);
+
+            var job = AsyncJobService.StartScriptMutationJob("script:delete", NormalizePath(scriptPath), checkCompile: false, diagnosticLimit: DefaultDiagnosticLimit, supportsDiagnostics: false, requestStartedUtcTicks: compileRequestStartedUtcTicks, compilationStartsBefore: compilationStartsBefore);
             var result = new Dictionary<string, object>
             {
                 ["success"] = true,
@@ -229,29 +332,163 @@ namespace UnitySkills
             return result;
         }
 
-        [UnitySkill("script_find_in_file", "Search for pattern in scripts",
-            Category = SkillCategory.Script, Operation = SkillOperation.Query,
-            Tags = new[] { "script", "search", "pattern", "grep" },
-            Outputs = new[] { "pattern", "matchCount", "matches" },
-            // This parameter has no CLR default value, but IsParameterRequired treats a no-default
-            // reference-type parameter as optional, so schema reports required:false while Validate.Required rejects both missing and empty string -- the two must agree here.
-            RequiresInput = new[] { "pattern" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object ScriptFindInFile(
-            [SkillParam("Case-sensitive substring matched per line; with isRegex a .NET regex.")]
-            string pattern,
-            string folder = "Assets", bool isRegex = false, int limit = 50)
+        private static object DeleteBatch(string items)
         {
+            return BatchExecutor.Execute<BatchScriptDeleteItem>(items, item => DeleteSingle(item.scriptPath),
+                item => item.scriptPath);
+        }
+
+        private class BatchScriptDeleteItem
+        {
+            public string scriptPath { get; set; }
+        }
+
+        private static object ListScripts(string folder, string filter, int limit)
+        {
+            if (limit < 1)
+                return new { error = "limit must be positive", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "limit" };
             if (!string.IsNullOrEmpty(folder) && Validate.SafePath(folder, "folder") is object folderErr) return folderErr;
-            if (Validate.Required(pattern, "pattern") is object err) return err;
 
-            if (!Directory.Exists(folder))
-                return new { error = $"Directory not found: {folder}" };
+            var guids = AssetDatabase.FindAssets("t:MonoScript", new[] { folder });
+            var scripts = guids
+                .Select(g => AssetDatabase.GUIDToAssetPath(g))
+                .Where(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                .Where(p => string.IsNullOrEmpty(filter) || p.Contains(filter))
+                .Take(limit)
+                .Select(p => new { path = p, name = Path.GetFileNameWithoutExtension(p) })
+                .ToArray();
 
+            return new { success = true, count = scripts.Length, scripts };
+        }
+
+        private static object GetScriptInfo(string scriptPath)
+        {
+            if (Validate.Required(scriptPath, "scriptPath") is object reqErr) return reqErr;
+            var monoScript = AssetDatabase.LoadAssetAtPath<MonoScript>(scriptPath);
+            if (monoScript == null)
+                return new { error = $"MonoScript not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+            var type = monoScript.GetClass();
+            if (type == null)
+                return new { success = true, path = NormalizePath(scriptPath), className = "(unknown)", note = "Class not yet compiled or abstract" };
+
+            var methods = type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+                .Select(m => m.Name)
+                .ToArray();
+            var fields = type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                .Select(f => new { name = f.Name, type = f.FieldType.Name })
+                .ToArray();
+
+            return new
+            {
+                success = true,
+                path = NormalizePath(scriptPath),
+                className = type.Name,
+                baseClass = type.BaseType?.Name,
+                namespaceName = type.Namespace,
+                isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(type),
+                publicMethods = methods,
+                publicFields = fields
+            };
+        }
+
+        private static object RenameScript(string scriptPath, string newName, bool checkCompile, int diagnosticLimit)
+        {
+            long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
+            int compilationStartsBefore = CompilationResultService.CompilationStartCount;
+            if (Validate.Required(scriptPath, "scriptPath") is object reqErr) return reqErr;
+            if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
+            if (!File.Exists(scriptPath))
+                return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+            if (Validate.Required(newName, "newName") is object newNameErr) return newNameErr;
+            if (HasPathSeparators(newName))
+                return new { error = "newName must not contain path separators" };
+
+            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
+            if (asset != null) WorkflowManager.SnapshotObject(asset);
+
+            var renameResult = AssetDatabase.RenameAsset(scriptPath, newName);
+            if (!string.IsNullOrEmpty(renameResult)) return new { error = renameResult };
+
+            var renamedPath = Path.Combine(Path.GetDirectoryName(scriptPath) ?? "", newName + ".cs");
+            var result = CreateScriptMutationResult(renamedPath, "script:rename", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
+            result["oldPath"] = NormalizePath(scriptPath);
+            result["newName"] = newName;
+            return result;
+        }
+
+        private static object MoveScript(string scriptPath, string newFolder, bool checkCompile, int diagnosticLimit)
+        {
+            long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
+            int compilationStartsBefore = CompilationResultService.CompilationStartCount;
+            if (Validate.Required(scriptPath, "scriptPath") is object reqErr) return reqErr;
+            if (Validate.Required(newFolder, "newFolder") is object folderReq) return folderReq;
+            if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
+            if (!File.Exists(scriptPath))
+                return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+            if (Validate.SafePath(newFolder, "newFolder") is object folderErr) return folderErr;
+
+            var fileName = Path.GetFileName(scriptPath);
+            var newPath = Path.Combine(newFolder, fileName);
+            // EnsureAssetFolderExists registers intermediate folders via AssetDatabase.CreateFolder.
+            RenderPipelineSkillsCommon.EnsureAssetFolderExists(newPath);
+            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
+            if (asset != null) WorkflowManager.SnapshotObject(asset);
+
+            var moveResult = AssetDatabase.MoveAsset(scriptPath, newPath);
+            if (!string.IsNullOrEmpty(moveResult)) return new { error = moveResult };
+
+            var result = CreateScriptMutationResult(newPath, "script:move", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
+            result["oldPath"] = NormalizePath(scriptPath);
+            result["newPath"] = NormalizePath(newPath);
+            return result;
+        }
+
+        private static object AnalyzeScripts(string scriptPath, string pattern, string folder, bool isRegex, int? limit)
+        {
+            if (!string.IsNullOrEmpty(pattern))
+            {
+                if (!string.IsNullOrEmpty(folder) && Validate.SafePath(folder, "folder") is object folderErr) return folderErr;
+                int searchLimit = limit ?? 50;
+                if (searchLimit < 1)
+                    return new { error = "limit must be positive", errorCode = SkillParamUtil.SemanticInvalidCode, parameter = "limit" };
+
+                if (!string.IsNullOrEmpty(scriptPath))
+                {
+                    if (Validate.SafePath(scriptPath, "scriptPath") is object spErr) return spErr;
+                    if (!File.Exists(scriptPath))
+                        return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+                    return SearchPatternInFiles(new[] { scriptPath }, pattern, isRegex, searchLimit);
+                }
+
+                if (!Directory.Exists(folder))
+                    return new { error = $"Directory not found: {folder}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+                var files = Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories);
+                return SearchPatternInFiles(files, pattern, isRegex, searchLimit);
+            }
+
+            if (!string.IsNullOrEmpty(scriptPath))
+            {
+                if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
+                if (!File.Exists(scriptPath))
+                    return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+                var snapshot = GetCompilationFeedbackSnapshot(scriptPath, limit ?? DefaultDiagnosticLimit);
+                snapshot["mode"] = "compile_feedback";
+                return snapshot;
+            }
+
+            return new
+            {
+                error = "Provide 'pattern' to search scripts or 'scriptPath' to read compile feedback.",
+                errorCode = SkillParamUtil.SemanticInvalidCode,
+                retryStrategy = SkillErrorResponse.RetryFixAndRetry
+            };
+        }
+
+        private static object SearchPatternInFiles(IEnumerable<string> files, string pattern, bool isRegex, int limit)
+        {
             var results = new List<object>();
-            var files = Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories);
-
             foreach (var file in files)
             {
                 if (results.Count >= limit) break;
@@ -260,7 +497,7 @@ namespace UnitySkills
                 for (int i = 0; i < lines.Length; i++)
                 {
                     bool match = isRegex
-                        ? Regex.IsMatch(lines[i], pattern, RegexOptions.None, System.TimeSpan.FromSeconds(1))
+                        ? Regex.IsMatch(lines[i], pattern, RegexOptions.None, TimeSpan.FromSeconds(1))
                         : lines[i].Contains(pattern);
 
                     if (!match) continue;
@@ -276,25 +513,21 @@ namespace UnitySkills
                 }
             }
 
-            return new { pattern, matchCount = results.Count, matches = results };
+            return new { success = true, mode = "search", pattern, matchCount = results.Count, matches = results };
         }
 
-        [UnitySkill("script_append", "Append content to a script", TracksWorkflow = true,
-            Category = SkillCategory.Script, Operation = SkillOperation.Modify,
-            Tags = new[] { "script", "append", "insert", "code" },
-            Outputs = new[] { "path", "jobId", "waitUrl", "insertedAtLine", "insertionScope" },
-            RequiresInput = new[] { "scriptPath" },
-            MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
-        public static object ScriptAppend(string scriptPath, string content,
-            [SkillParam("0-based line index to insert before; the line count appends at the end. -1 or out of range: before the last line that is only '}', except that in a namespaced file a member (not a type) goes before its last class's closing brace. insertedAtLine/insertionScope report where it went.")]
-            int atLine = -1,
-            bool checkCompile = true, int diagnosticLimit = DefaultDiagnosticLimit)
+        #endregion
+
+        #region Action: append & replace
+
+        private static object AppendSingle(string scriptPath, string content, int atLine = -1, bool checkCompile = true, int diagnosticLimit = DefaultDiagnosticLimit)
         {
             long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
             int compilationStartsBefore = CompilationResultService.CompilationStartCount;
+            if (Validate.Required(scriptPath, "scriptPath") is object reqErr) return reqErr;
             if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
             if (!File.Exists(scriptPath))
-                return new { error = $"Script not found: {scriptPath}" };
+                return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
 
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
             if (asset != null) WorkflowManager.SnapshotObject(asset);
@@ -305,13 +538,132 @@ namespace UnitySkills
 
             File.WriteAllLines(scriptPath, lines, SkillsCommon.Utf8NoBom);
             AssetDatabase.ImportAsset(scriptPath);
-            var result = CreateScriptMutationResult(scriptPath, "script_append", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
+            var result = CreateScriptMutationResult(scriptPath, "script:append", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
             result["insertedAtLine"] = placement.Index;
             result["insertionScope"] = placement.Scope;
             if (placement.Warning != null)
                 result["warnings"] = new List<string> { placement.Warning };
             AttachSuggestedDocs(result, string.Join("\n", lines));
             return result;
+        }
+
+        private static object AppendBatch(string items, bool defaultCheckCompile, int defaultDiagnosticLimit)
+        {
+            return BatchExecutor.Execute<BatchScriptAppendItem>(items, item =>
+                AppendSingle(item.scriptPath, item.content, item.atLine ?? -1, item.checkCompile ?? defaultCheckCompile, item.diagnosticLimit ?? defaultDiagnosticLimit),
+                item => item.scriptPath);
+        }
+
+        private class BatchScriptAppendItem
+        {
+            public string scriptPath { get; set; }
+            public string content { get; set; }
+            public int? atLine { get; set; }
+            public bool? checkCompile { get; set; }
+            public int? diagnosticLimit { get; set; }
+        }
+
+        internal static object ReplaceSingle(string scriptPath, string find, string replace, bool isRegex = false, bool checkCompile = true, int diagnosticLimit = DefaultDiagnosticLimit)
+        {
+            long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
+            int compilationStartsBefore = CompilationResultService.CompilationStartCount;
+            if (Validate.Required(scriptPath, "scriptPath") is object reqErr) return reqErr;
+            if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
+            if (Validate.Required(find, "find") is object findErr) return findErr;
+            // Omitted replace deletes every match; normalize null to "" so Regex.Replace doesn't throw.
+            replace = replace ?? "";
+            if (!File.Exists(scriptPath))
+                return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
+            if (asset != null) WorkflowManager.SnapshotObject(asset);
+
+            var content = File.ReadAllText(scriptPath, Encoding.UTF8);
+            string newContent = isRegex
+                ? Regex.Replace(content, find, replace, RegexOptions.None, TimeSpan.FromSeconds(2))
+                : content.Replace(find, replace);
+            int changes = isRegex
+                ? Regex.Matches(content, find, RegexOptions.None, TimeSpan.FromSeconds(2)).Count
+                : (content.Length - content.Replace(find, "").Length) / (find.Length > 0 ? find.Length : 1);
+
+            File.WriteAllText(scriptPath, newContent, SkillsCommon.Utf8NoBom);
+            AssetDatabase.ImportAsset(scriptPath);
+
+            var result = CreateScriptMutationResult(scriptPath, "script:replace", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
+            result["replacements"] = changes;
+            AttachSuggestedDocs(result, newContent);
+            return result;
+        }
+
+        private static object ReplaceBatch(string items, bool defaultCheckCompile, int defaultDiagnosticLimit)
+        {
+            return BatchExecutor.Execute<BatchScriptReplaceItem>(items, item =>
+                ReplaceSingle(item.scriptPath, item.find, item.replace, item.isRegex ?? false, item.checkCompile ?? defaultCheckCompile, item.diagnosticLimit ?? defaultDiagnosticLimit),
+                item => item.scriptPath);
+        }
+
+        private class BatchScriptReplaceItem
+        {
+            public string scriptPath { get; set; }
+            public string find { get; set; }
+            public string replace { get; set; }
+            public bool? isRegex { get; set; }
+            public bool? checkCompile { get; set; }
+            public int? diagnosticLimit { get; set; }
+        }
+
+        #endregion
+
+        #region Preserved Internal Helpers (Tested Directly & Called by AsyncJobService / Planners)
+
+        /// <summary>
+        /// Writes a new script file (UTF-8, no BOM) and returns the source written: content verbatim when given,
+        /// otherwise the filled template. Warnings about verbatim content are added to warnings.
+        /// </summary>
+        internal static string WriteNewScriptFile(string path, string scriptName, string template, string namespaceName,
+            string content, List<string> warnings)
+        {
+            string source;
+            if (string.IsNullOrEmpty(content))
+            {
+                if (!TryResolveTemplate(template, namespaceName, out var templateSource, out var templateErr))
+                    throw new ArgumentException(SkillResultHelper.TryGetError(templateErr, out var message) ? message : "Unknown template");
+                source = templateSource
+                    .Replace("{CLASS}", scriptName)
+                    .Replace("{NAMESPACE}", string.IsNullOrEmpty(namespaceName) ? "DefaultNamespace" : namespaceName);
+            }
+            else
+            {
+                source = content;
+                warnings?.AddRange(CheckVerbatimContent(content, scriptName, template, namespaceName));
+            }
+
+            File.WriteAllText(path, source, SkillsCommon.Utf8NoBom);
+            return source;
+        }
+
+        internal static List<string> CheckVerbatimContent(string content, string scriptName, string template, string namespaceName)
+        {
+            var warnings = new List<string>();
+            if (!string.IsNullOrEmpty(template) || !string.IsNullOrEmpty(namespaceName))
+                warnings.Add("content was written verbatim, so template and namespaceName were ignored.");
+            if (!DeclaresTypeNamed(content, scriptName))
+                warnings.Add($"content declares no type named '{scriptName}'. Unity attaches a MonoBehaviour or ScriptableObject only when its class name equals the file name ({scriptName}.cs); rename the class or the file (script action='rename') if this one is meant to be one.");
+            return warnings;
+        }
+
+        internal static bool DeclaresTypeNamed(string source, string typeName)
+        {
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(typeName))
+                return false;
+            return Regex.IsMatch(source, @"\b(?:class|struct|interface|enum|record)\s+" + Regex.Escape(typeName) + @"\b",
+                RegexOptions.None, TimeSpan.FromSeconds(1));
+        }
+
+        private static string DeclaredNamespace(string source)
+        {
+            var match = Regex.Match(source ?? string.Empty, @"^\s*namespace\s+([\w.]+)", RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+            return match.Success ? match.Groups[1].Value : null;
         }
 
         internal readonly struct AppendPlacement
@@ -328,13 +680,6 @@ namespace UnitySkills
             }
         }
 
-        /// <summary>
-        /// Where script_append inserts <paramref name="content"/>. An in-range atLine is taken verbatim and atLine ==
-        /// line count appends; otherwise the default is the last line that is only '}', as before, except when that
-        /// brace closes a namespace and the content is a member: a member is never valid directly in a namespace,
-        /// so it goes before the closing brace of the namespace's last class instead. Any doubt about the brace
-        /// structure keeps the old placement ("legacy").
-        /// </summary>
         internal static AppendPlacement PlanAppend(IReadOnlyList<string> lines, string content, int atLine)
         {
             if (atLine >= 0 && atLine < lines.Count)
@@ -389,10 +734,6 @@ namespace UnitySkills
 
         private static readonly Regex UsingDirectiveRegex = new Regex(@"^(?:global\s+)?using\s+(?:static\s+)?[\w.@]+\s*(?:=\s*[^;(]+)?;", RegexOptions.Compiled);
 
-        /// <summary>
-        /// True when the first significant line of <paramref name="content"/> (after blank, comment, attribute-only
-        /// and preprocessor lines) declares a type, a namespace or a using directive: things a namespace may contain.
-        /// </summary>
         internal static bool IsNamespaceLevelDeclaration(string content)
         {
             foreach (var raw in (content ?? string.Empty).Split('\n'))
@@ -414,12 +755,9 @@ namespace UnitySkills
             public BraceBlock Parent;
             public string Namespace;
             public string TypeName;
-            // class / struct / record: a body that can hold methods and fields.
             public bool HoldsMembers;
         }
 
-        // The namespace's last class/struct/record whose closing brace starts its own line, searching nested namespaces
-        // when the namespace itself declares none.
         private static BraceBlock LastTypeBody(BraceBlock ns, List<BraceBlock> blocks, IReadOnlyList<string> lines)
         {
             var children = blocks.Where(b => b.Parent == ns).OrderBy(b => b.CloseLine).ToList();
@@ -431,16 +769,11 @@ namespace UnitySkills
             return nested != null ? LastTypeBody(nested, blocks, lines) : null;
         }
 
-        /// <summary>
-        /// Every brace-delimited block of a C# source, skipping comments, string/char literals (verbatim and interpolated,
-        /// holes included) and preprocessor lines. Null when the structure does not balance.
-        /// </summary>
         private static List<BraceBlock> ScanBraceBlocks(IReadOnlyList<string> lines)
         {
             var blocks = new List<BraceBlock>();
             var open = new Stack<BraceBlock>();
             var header = new StringBuilder();
-            // Interpolation holes still open: brace depth inside the hole, and whether the owning string is verbatim.
             var holes = new Stack<(int depth, bool verbatim)>();
             var mode = LexMode.Code;
 
@@ -494,7 +827,6 @@ namespace UnitySkills
                             continue;
                     }
 
-                    // Code
                     if (c == '/' && next == '/')
                         break;
                     if (c == '/' && next == '*') { mode = LexMode.BlockComment; i += 2; continue; }
@@ -520,7 +852,6 @@ namespace UnitySkills
 
                     if (holes.Count > 0)
                     {
-                        // Inside an interpolation hole every brace is part of the expression.
                         var hole = holes.Pop();
                         if (c == '{') holes.Push((hole.depth + 1, hole.verbatim));
                         else if (c == '}' && hole.depth > 0) holes.Push((hole.depth - 1, hole.verbatim));
@@ -558,7 +889,6 @@ namespace UnitySkills
                     i++;
                 }
 
-                // A regular string or char literal cannot run past the end of its line.
                 if (mode == LexMode.String || mode == LexMode.InterpolatedString)
                     return null;
                 header.Append(' ');
@@ -584,189 +914,6 @@ namespace UnitySkills
             block.TypeName = type.Groups["name"].Value;
             var kind = type.Groups["kind"].Value;
             block.HoldsMembers = kind.StartsWith("class") || kind.StartsWith("struct") || kind.StartsWith("record");
-        }
-
-        [UnitySkill("script_replace", "Find and replace content in a script file", TracksWorkflow = true,
-            Category = SkillCategory.Script, Operation = SkillOperation.Modify,
-            Tags = new[] { "script", "replace", "find", "refactor" },
-            Outputs = new[] { "path", "replacements", "jobId", "waitUrl" },
-            RequiresInput = new[] { "scriptPath" },
-            RequiredParams = new[] { "find" },
-            MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
-        public static object ScriptReplace(string scriptPath,
-            [SkillParam("Literal, case-sensitive text, every occurrence replaced; with isRegex a .NET regex.")]
-            string find,
-            [SkillParam("Replacement text; with isRegex, $1 / ${name} substitutions apply.")]
-            string replace,
-            bool isRegex = false, bool checkCompile = true, int diagnosticLimit = DefaultDiagnosticLimit)
-        {
-            long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
-            int compilationStartsBefore = CompilationResultService.CompilationStartCount;
-            if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
-            if (Validate.Required(find, "find") is object findErr) return findErr;
-            // Omitted replace deletes every match: string.Replace(old, null) already treats a null
-            // replacement as empty, but Regex.Replace(input, pattern, replacement, ...) throws
-            // ArgumentNullException on a null replacement - normalizing here keeps both paths behaving
-            // like a delete instead of the regex path crashing.
-            replace = replace ?? "";
-            if (!File.Exists(scriptPath))
-                return new { error = $"Script not found: {scriptPath}" };
-
-            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
-            if (asset != null) WorkflowManager.SnapshotObject(asset);
-
-            var content = File.ReadAllText(scriptPath, System.Text.Encoding.UTF8);
-            string newContent = isRegex
-                ? Regex.Replace(content, find, replace, RegexOptions.None, System.TimeSpan.FromSeconds(2))
-                : content.Replace(find, replace);
-            int changes = isRegex
-                ? Regex.Matches(content, find, RegexOptions.None, System.TimeSpan.FromSeconds(2)).Count
-                : (content.Length - content.Replace(find, "").Length) / (find.Length > 0 ? find.Length : 1);
-
-            File.WriteAllText(scriptPath, newContent, SkillsCommon.Utf8NoBom);
-            AssetDatabase.ImportAsset(scriptPath);
-
-            var result = CreateScriptMutationResult(scriptPath, "script_replace", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
-            result["replacements"] = changes;
-            AttachSuggestedDocs(result, newContent);
-            return result;
-        }
-
-        [UnitySkill("script_list", "List C# script files in the project",
-            Category = SkillCategory.Script, Operation = SkillOperation.Query,
-            Tags = new[] { "script", "list", "project", "files" },
-            Outputs = new[] { "count", "scripts" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object ScriptList(string folder = "Assets", string filter = null, int limit = 100)
-        {
-            var guids = AssetDatabase.FindAssets("t:MonoScript", new[] { folder });
-            var scripts = guids
-                .Select(g => AssetDatabase.GUIDToAssetPath(g))
-                .Where(p => p.EndsWith(".cs"))
-                .Where(p => string.IsNullOrEmpty(filter) || p.Contains(filter))
-                .Take(limit)
-                .Select(p => new { path = p, name = Path.GetFileNameWithoutExtension(p) })
-                .ToArray();
-
-            return new { count = scripts.Length, scripts };
-        }
-
-        [UnitySkill("script_get_info", "Get script info (class name, base class, methods)",
-            Category = SkillCategory.Script, Operation = SkillOperation.Query,
-            Tags = new[] { "script", "info", "class", "reflection" },
-            Outputs = new[] { "path", "className", "baseClass", "publicMethods", "publicFields" },
-            RequiresInput = new[] { "scriptPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object ScriptGetInfo(string scriptPath)
-        {
-            var monoScript = AssetDatabase.LoadAssetAtPath<MonoScript>(scriptPath);
-            if (monoScript == null) return new { error = $"MonoScript not found: {scriptPath}" };
-
-            var type = monoScript.GetClass();
-            if (type == null) return new { path = NormalizePath(scriptPath), className = "(unknown)", note = "Class not yet compiled or abstract" };
-
-            var methods = type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
-                .Select(m => m.Name)
-                .ToArray();
-            var fields = type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
-                .Select(f => new { name = f.Name, type = f.FieldType.Name })
-                .ToArray();
-
-            return new
-            {
-                path = NormalizePath(scriptPath),
-                className = type.Name,
-                baseClass = type.BaseType?.Name,
-                namespaceName = type.Namespace,
-                isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(type),
-                publicMethods = methods,
-                publicFields = fields
-            };
-        }
-
-        [UnitySkill("script_rename", "Rename a script file", TracksWorkflow = true,
-            Category = SkillCategory.Script, Operation = SkillOperation.Modify,
-            Tags = new[] { "script", "rename", "refactor", "file" },
-            Outputs = new[] { "path", "oldPath", "newName", "jobId", "waitUrl" },
-            RequiresInput = new[] { "scriptPath" },
-            RequiredParams = new[] { "newName" },
-            MayTriggerReload = true, RiskLevel = "high", MutatesAssets = true)]
-        public static object ScriptRename(string scriptPath,
-            [SkillParam("New file name without .cs; only the file is renamed, not the class inside it.")]
-            string newName,
-            bool checkCompile = true, int diagnosticLimit = DefaultDiagnosticLimit)
-        {
-            long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
-            int compilationStartsBefore = CompilationResultService.CompilationStartCount;
-            if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
-            if (!File.Exists(scriptPath)) return new { error = $"Script not found: {scriptPath}" };
-            if (Validate.Required(newName, "newName") is object newNameErr) return newNameErr;
-            if (HasPathSeparators(newName))
-                return new { error = "newName must not contain path separators" };
-
-            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
-            if (asset != null) WorkflowManager.SnapshotObject(asset);
-
-            var renameResult = AssetDatabase.RenameAsset(scriptPath, newName);
-            if (!string.IsNullOrEmpty(renameResult)) return new { error = renameResult };
-
-            var renamedPath = Path.Combine(Path.GetDirectoryName(scriptPath) ?? "", newName + ".cs");
-            var result = CreateScriptMutationResult(renamedPath, "script_rename", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
-            result["oldPath"] = NormalizePath(scriptPath);
-            result["newName"] = newName;
-            return result;
-        }
-
-        [UnitySkill("script_move", "Move a script to a new folder", TracksWorkflow = true,
-            Category = SkillCategory.Script, Operation = SkillOperation.Modify,
-            Tags = new[] { "script", "move", "reorganize", "file" },
-            Outputs = new[] { "oldPath", "newPath", "jobId", "waitUrl" },
-            RequiresInput = new[] { "scriptPath", "newFolder" },
-            MayTriggerReload = true, RiskLevel = "high", MutatesAssets = true)]
-        public static object ScriptMove(string scriptPath,
-            [SkillParam("Destination folder, must start with Assets/ or Packages/; created if missing.")]
-            string newFolder,
-            bool checkCompile = true, int diagnosticLimit = DefaultDiagnosticLimit)
-        {
-            long compileRequestStartedUtcTicks = DateTime.UtcNow.Ticks;
-            int compilationStartsBefore = CompilationResultService.CompilationStartCount;
-            if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
-            if (!File.Exists(scriptPath)) return new { error = $"Script not found: {scriptPath}" };
-            if (Validate.SafePath(newFolder, "newFolder") is object folderErr) return folderErr;
-
-            var fileName = Path.GetFileName(scriptPath);
-            var newPath = Path.Combine(newFolder, fileName);
-            // Can't use System.IO to create the directory: that only touches the filesystem, and
-            // AssetDatabase won't know about the folder until Refresh runs, so MoveAsset fails on an
-            // unregistered parent directory ("Could not find parent directory GUID:0000...") and leaves
-            // an orphan directory with no .meta. EnsureAssetFolderExists uses AssetDatabase.CreateFolder to create level by level, registering as it goes.
-            RenderPipelineSkillsCommon.EnsureAssetFolderExists(newPath);
-            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
-            if (asset != null) WorkflowManager.SnapshotObject(asset);
-
-            var moveResult = AssetDatabase.MoveAsset(scriptPath, newPath);
-            if (!string.IsNullOrEmpty(moveResult)) return new { error = moveResult };
-
-            var result = CreateScriptMutationResult(newPath, "script_move", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
-            result["oldPath"] = NormalizePath(scriptPath);
-            result["newPath"] = NormalizePath(newPath);
-            return result;
-        }
-
-        [UnitySkill("script_get_compile_feedback", "Get compile diagnostics related to a specific script. Use after script_create/script_append/script_replace/script_rename/script_move, or GET the waitUrl they return (/jobs/<jobId>?wait=90), which answers once compilation settles with the same diagnostics in resultData.compilation.",
-            Category = SkillCategory.Script, Operation = SkillOperation.Query,
-            Tags = new[] { "script", "compile", "diagnostics", "errors" },
-            Outputs = new[] { "scriptPath", "isCompiling", "hasErrors", "errorCount", "errors" },
-            RequiresInput = new[] { "scriptPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object ScriptGetCompileFeedback(string scriptPath, int limit = DefaultDiagnosticLimit)
-        {
-            if (Validate.SafePath(scriptPath, "scriptPath") is object pathErr) return pathErr;
-            if (!File.Exists(scriptPath)) return new { error = $"Script not found: {scriptPath}" };
-            return GetCompilationFeedbackSnapshot(scriptPath, limit);
         }
 
         private static Dictionary<string, object> CreateScriptMutationResult(string scriptPath, string operation, bool checkCompile, int diagnosticLimit, long requestStartedUtcTicks, int compilationStartsBefore)
@@ -816,9 +963,9 @@ namespace UnitySkills
                 ["errorCount"] = diagnostics.Length,
                 ["errors"] = diagnostics,
                 ["nextAction"] = isCompiling
-                    ? "Unity is still compiling. Call script_get_compile_feedback again after compilation finishes."
+                    ? "Unity is still compiling. Call script (action='analyze') again after compilation finishes."
                     : diagnostics.Length > 0
-                        ? "Fix the script based on the reported errors, then call script_get_compile_feedback again."
+                        ? "Fix the script based on the reported errors, then call script (action='analyze') again."
                         : "No compile errors were found for this script."
             };
             if (diagnostics.Length > 0)
@@ -856,17 +1003,17 @@ namespace UnitySkills
             string logFile = NormalizePath(log.file);
             if (!string.IsNullOrEmpty(logFile))
             {
-                if (logFile.EndsWith(normalizedPath, System.StringComparison.OrdinalIgnoreCase) ||
-                    logFile.EndsWith("/" + fileName, System.StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(Path.GetFileName(logFile), fileName, System.StringComparison.OrdinalIgnoreCase))
+                if (logFile.EndsWith(normalizedPath, StringComparison.OrdinalIgnoreCase) ||
+                    logFile.EndsWith("/" + fileName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(Path.GetFileName(logFile), fileName, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
             }
 
             string message = log.message ?? "";
-            return message.IndexOf(fileName, System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                   (!string.IsNullOrEmpty(className) && message.IndexOf(className, System.StringComparison.OrdinalIgnoreCase) >= 0);
+            return message.IndexOf(fileName, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   (!string.IsNullOrEmpty(className) && message.IndexOf(className, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private static bool HasPathSeparators(string value)
@@ -876,16 +1023,8 @@ namespace UnitySkills
 
         internal static readonly string[] TemplateNames = { "MonoBehaviour", "ScriptableObject", "Editor", "EditorWindow" };
 
-        // One line of letters, digits, '_', ' ', '.' or '-': no C# compilation unit can be written with only these
-        // (every declaration needs braces or a semicolon, a comment starts with '/'), so such a template is a
-        // misspelt template name, never literal source.
         private static readonly Regex BareTemplateNameRegex = new Regex(@"^[\p{L}_][\p{L}\p{Nd}_ \t.\-]*\z", RegexOptions.Compiled);
 
-        /// <summary>
-        /// Resolves <paramref name="template"/> to source with {CLASS}/{NAMESPACE} placeholders: blank is
-        /// MonoBehaviour, a known name matches ignoring case and spaces, any text containing code is a literal
-        /// template, and a bare unknown name is rejected with the valid names.
-        /// </summary>
         internal static bool TryResolveTemplate(string template, string namespaceName, out string source, out object error)
         {
             error = null;
@@ -921,13 +1060,12 @@ namespace UnitySkills
             return true;
         }
 
-        // The known template a value names (blank = MonoBehaviour), or null for anything else.
         private static string CanonicalTemplateName(string template)
         {
             if (string.IsNullOrWhiteSpace(template))
                 return "MonoBehaviour";
             var compact = template.Replace(" ", string.Empty);
-            return TemplateNames.FirstOrDefault(known => string.Equals(known, compact, System.StringComparison.OrdinalIgnoreCase));
+            return TemplateNames.FirstOrDefault(known => string.Equals(known, compact, StringComparison.OrdinalIgnoreCase));
         }
 
         private static string TemplateSource(string canonicalName, string namespaceName)
@@ -1004,6 +1142,8 @@ public class {CLASS} : MonoBehaviour
         {
             return string.IsNullOrEmpty(path) ? path : path.Replace("\\", "/");
         }
+
+        #endregion
     }
 }
 

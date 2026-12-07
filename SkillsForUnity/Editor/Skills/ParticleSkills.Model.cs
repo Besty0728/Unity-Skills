@@ -69,7 +69,7 @@ namespace UnitySkills
             public ModuleAdapter Module;
             /// <summary>
             /// The value a freshly added ParticleSystem has, for the fields cross-field rules read. Validation of
-            /// particle_create / particle_add_system uses it because no system exists yet (a dryRun must not make one);
+            /// particle (action='create' / 'add_system') uses it because no system exists yet (a dryRun must not make one);
             /// a test compares every declared default with a real new system.
             /// </summary>
             public object Default;

@@ -23,13 +23,58 @@ namespace UnitySkills
         private const string ConfigTypeName = "PrimeTween.PrimeTweenConfig";
         private const string ShakeTypeName = "PrimeTween.Shake";
 
-        [UnitySkill("primetween_get_status",
-            "Get PrimeTween Free installation status, package version, and the available core API types.",
-            Category = SkillCategory.PrimeTween, Operation = SkillOperation.Query,
-            Tags = new[] { "primetween", "free", "status", "installed", "package" },
-            Outputs = new[] { "isInstalled", "packageVersion", "types" },
-            RequiresPackages = new[] { PackageName },
-            Mode = SkillMode.SemiAuto)]
+        [UnitySkill("primetween", "Inspect PrimeTween settings, discover factories, or generate a tween or sequence script.",
+            Category = SkillCategory.PrimeTween, Operation = SkillOperation.Query | SkillOperation.Create,
+            Tags = new[] { "primetween", "tween", "factory", "sequence" })]
+        [SkillAction("check", "Get PrimeTween Free installation status, package version, and the available core API types.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto,
+            Outputs = new[] { "isInstalled", "packageVersion", "types" }, RequiresPackages = new[] { PackageName })]
+        [SkillAction("inspect", "Read PrimeTween's current global runtime configuration. These values are static runtime settings, not a project asset.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, Outputs = new[] { "success", "properties" },
+            RequiresPackages = new[] { PackageName })]
+        [SkillAction("discover_factories", "List PrimeTween Free public factory methods on Tween, Sequence, Shake, or PrimeTweenConfig.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto,
+            Params = new[] { "typeName", "methodPrefix", "limit" }, Outputs = new[] { "count", "methods" },
+            RequiresPackages = new[] { PackageName })]
+        [SkillAction("generate_script", "Generate a PrimeTween Free MonoBehaviour for a supported Transform animation. The generated script owns and stops its tween; it does not create DOTween-style links.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "high",
+            Params = new[] { "className", "folder", "namespaceName", "tweenKind", "duration", "ease", "cycles", "cycleMode", "autoPlay" },
+            RequiredParams = new[] { "className" }, Outputs = new[] { "success", "path", "className" },
+            RequiresPackages = new[] { PackageName })]
+        [SkillAction("generate_sequence", "Generate a PrimeTween Free MonoBehaviour that composes supported Transform tweens with Sequence.Chain and Sequence.Group.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true,
+            RiskLevel = "high",
+            Params = new[] { "className", "folder", "namespaceName", "tweenKind", "duration", "ease", "cycles", "sequenceCycleMode", "autoPlay", "stepsJson" },
+            RequiredParams = new[] { "className" }, Outputs = new[] { "success", "path", "className" },
+            RequiresPackages = new[] { PackageName })]
+        public static object ManagePrimeTween(string action,
+            string typeName = "Tween", string methodPrefix = null, int limit = 100, string className = null,
+            string folder = "Assets/Scripts/PrimeTween", string namespaceName = null, string tweenKind = null,
+            float? duration = null, string ease = null, int cycles = 1, string cycleMode = "Restart",
+            bool autoPlay = true, string sequenceCycleMode = "Restart", string stepsJson = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "check":
+                    return PrimeTweenGetStatus();
+                case "inspect":
+                    return PrimeTweenGetConfig();
+                case "discover_factories":
+                    return PrimeTweenListFactories(typeName, methodPrefix, limit);
+                case "generate_script":
+                    return PrimeTweenGenerateTweenScript(
+                        className, folder, namespaceName, tweenKind ?? "LocalPosition", duration ?? 1f,
+                        ease ?? "OutQuad", cycles, cycleMode, autoPlay);
+                case "generate_sequence":
+                    return PrimeTweenGenerateSequenceScript(
+                        className, folder, namespaceName, tweenKind ?? "Scale", duration ?? 0.2f, ease ?? "OutBack",
+                        cycles, sequenceCycleMode, autoPlay, stepsJson);
+                default:
+                    return new { error = $"Unknown primetween action: {action}." };
+            }
+        }
+
         public static object PrimeTweenGetStatus()
         {
             var tweenType = FindType(TweenTypeName);
@@ -66,13 +111,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("primetween_get_config",
-            "Read PrimeTween's current global runtime configuration. These values are static runtime settings, not a project asset.",
-            Category = SkillCategory.PrimeTween, Operation = SkillOperation.Query,
-            Tags = new[] { "primetween", "free", "config", "runtime", "query" },
-            Outputs = new[] { "success", "properties" },
-            RequiresPackages = new[] { PackageName },
-            Mode = SkillMode.SemiAuto)]
         public static object PrimeTweenGetConfig()
         {
             var configType = FindType(ConfigTypeName);
@@ -117,13 +155,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("primetween_list_factories",
-            "List PrimeTween Free public factory methods on Tween, Sequence, Shake, or PrimeTweenConfig.",
-            Category = SkillCategory.PrimeTween, Operation = SkillOperation.Query,
-            Tags = new[] { "primetween", "free", "api", "factory", "reflection" },
-            Outputs = new[] { "count", "methods" },
-            RequiresPackages = new[] { PackageName },
-            Mode = SkillMode.SemiAuto)]
         public static object PrimeTweenListFactories(string typeName = "Tween", string methodPrefix = null, int limit = 100)
         {
             var type = ResolveApiType(typeName);
@@ -154,14 +185,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("primetween_generate_tween_script",
-            "Generate a PrimeTween Free MonoBehaviour for a supported Transform animation. The generated script owns and stops its tween; it does not create DOTween-style links.",
-            Category = SkillCategory.PrimeTween, Operation = SkillOperation.Create,
-            Tags = new[] { "primetween", "free", "generate", "script", "runtime", "tween" },
-            Outputs = new[] { "success", "path", "className" },
-            RequiresInput = new[] { "className" },
-            RequiresPackages = new[] { PackageName },
-            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
         public static object PrimeTweenGenerateTweenScript(
             string className,
             string folder = "Assets/Scripts/PrimeTween",
@@ -195,14 +218,6 @@ namespace UnitySkills
                 BuildTweenScript(className, namespaceName, spec, duration, ease, cycles, cycleMode, autoPlay));
         }
 
-        [UnitySkill("primetween_generate_sequence_script",
-            "Generate a PrimeTween Free MonoBehaviour that composes supported Transform tweens with Sequence.Chain and Sequence.Group.",
-            Category = SkillCategory.PrimeTween, Operation = SkillOperation.Create,
-            Tags = new[] { "primetween", "free", "generate", "script", "runtime", "sequence" },
-            Outputs = new[] { "success", "path", "className" },
-            RequiresInput = new[] { "className" },
-            RequiresPackages = new[] { PackageName },
-            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "high")]
         public static object PrimeTweenGenerateSequenceScript(
             string className,
             string folder = "Assets/Scripts/PrimeTween",
@@ -424,7 +439,7 @@ namespace UnitySkills
         {
             return new
             {
-                error = $"Unsupported PrimeTween generator tweenKind '{tweenKind}'. Supported values: Position, LocalPosition, EulerAngles, LocalEulerAngles, Scale. Use primetween_list_factories to inspect other PrimeTween APIs."
+                error = $"Unsupported PrimeTween generator tweenKind '{tweenKind}'. Supported values: Position, LocalPosition, EulerAngles, LocalEulerAngles, Scale. Use primetween:discover_factories to inspect other PrimeTween APIs."
             };
         }
 
@@ -441,7 +456,7 @@ namespace UnitySkills
 
             if (!IsEnumValue("PrimeTween.Ease", ease))
             {
-                return new { error = $"Invalid PrimeTween Ease value '{ease}'. Use primetween_list_factories typeName=Tween to inspect available APIs." };
+                return new { error = $"Invalid PrimeTween Ease value '{ease}'. Use primetween:discover_factories typeName=Tween to inspect available APIs." };
             }
 
             if (!IsEnumValue(cycleModeTypeName, cycleMode))
@@ -524,7 +539,7 @@ namespace UnitySkills
                 success = true,
                 path,
                 className,
-                nextAction = "Unity may start compiling. After compilation finishes, call script_get_compile_feedback if needed."
+                nextAction = "Unity may start compiling. After compilation finishes, call script:analyze with the generated scriptPath if needed."
             };
         }
 

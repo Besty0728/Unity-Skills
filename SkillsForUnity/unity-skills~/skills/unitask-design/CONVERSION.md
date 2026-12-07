@@ -6,7 +6,7 @@ type: reference
 
 # UniTask Conversion & Interop
 
-Sub-doc of [unitask-design](./MODULE.md). Covers every bridge between UniTask and Unity's legacy `AsyncOperation` / `Coroutine`, and between UniTask and `System.Threading.Tasks.Task`.
+Sub-doc of [unitask-design](MODULE.md). Covers every bridge between UniTask and Unity's legacy `AsyncOperation` / `Coroutine`, and between UniTask and `System.Threading.Tasks.Task`.
 
 ## `AsyncOperation.ToUniTask`
 
@@ -216,4 +216,4 @@ await op.ToUniTask(progress: progress);
 - [ ] `UniTask.RunOnThreadPool` / `UniTask.Run` is guarded with `#if !UNITY_WEBGL` on WebGL-targeted code.
 - [ ] Progress callbacks use `Progress.Create` / `CreateOnlyValueChanged` rather than raw closures to avoid per-frame GC.
 
-See [PITFALLS.md](./PITFALLS.md) for interop bugs (double-progress-callback, WebGL ThreadPool crash, etc.).
+See [PITFALLS.md](PITFALLS.md) for interop bugs (double-progress-callback, WebGL ThreadPool crash, etc.).

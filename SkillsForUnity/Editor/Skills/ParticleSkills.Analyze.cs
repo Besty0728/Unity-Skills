@@ -18,7 +18,7 @@ namespace UnitySkills
         internal const string SeverityInfo = "info";
 
         /// <summary>
-        /// The configurable limits of particle_analyze. They are judgement calls, not Unity limits: a high cap or many
+        /// The configurable limits of particle (action='analyze'). They are judgement calls, not Unity limits: a high cap or many
         /// systems is a hint to measure, never a frame-time prediction.
         /// </summary>
         internal sealed class AnalyzeThresholds
@@ -95,13 +95,13 @@ namespace UnitySkills
             {
                 return Error(CodeSemantic, "Give either a single system (name/entityId/instanceId/path) or a root (rootName/rootEntityId/rootInstanceId/rootPath), not both.",
                     parameter: "rootPath",
-                    fixes: new object[] { Fix("fix_param", "particle_analyze", "Drop the root to analyze one system, or the target to analyze everything under the root.") });
+                    fixes: new object[] { Fix("fix_param", "particle", "Drop the root to analyze one system, or the target to analyze everything under the root.", new { action = "analyze" }) });
             }
 
             var problems = new Problems();
             var thresholds = ReadThresholds(thresholdsJson, problems);
             if (problems.Any)
-                return ProblemsError("particle_analyze", problems);
+                return ProblemsError("particle:analyze", problems);
 
             List<ParticleSystem> systems;
             Dictionary<string, object> scope;
@@ -147,7 +147,7 @@ namespace UnitySkills
                     Code = "TOTAL_MAX_PARTICLES_HIGH", Severity = SeverityWarning, Order = int.MaxValue, Field = "modules.main.maxParticles",
                     Message = $"The {systems.Count} analyzed systems allow {totalMaxParticles} particles alive at once (threshold {thresholds.TotalMaxParticles}). A cap is an upper bound, not a cost; profile the scene before lowering caps.",
                     Evidence = new JObject { ["totalMaxParticles"] = totalMaxParticles, ["threshold"] = thresholds.TotalMaxParticles, ["systems"] = systems.Count },
-                    Fix = Fix("fix_param", "particle_configure_batch", "Lower modules.main.maxParticles of the systems that never reach their cap.")
+                    Fix = Fix("fix_param", "particle", "Lower modules.main.maxParticles of the systems that never reach their cap.", new { action = "configure" })
                 });
             }
             if (systems.Count > thresholds.MaxSystems)
@@ -293,7 +293,7 @@ namespace UnitySkills
                         ["rateOverDistanceMax"] = CurveMax(emission.rateOverDistance),
                         ["burstCount"] = emission.burstCount
                     },
-                    ConfigureFix(new JObject { ["emission"] = new JObject { ["rateOverTime"] = 10 } }, "Give it a rate, or add bursts with particle_set_bursts."));
+                    ConfigureFix(new JObject { ["emission"] = new JObject { ["rateOverTime"] = 10 } }, "Give it a rate, or add bursts with particle (action='set_bursts')."));
             }
             if (emission.enabled && CurveMax(emission.rateOverTime) > thresholds.MaxEmissionRate)
             {
@@ -416,7 +416,7 @@ namespace UnitySkills
                     if (child == null)
                     {
                         Add("SUB_EMITTER_MISSING", SeverityError, $"{SubEmittersPath}[{i}].system", $"Sub emitter {i} is a missing reference: it spawns nothing.",
-                            fix: Fix("fix_param", "particle_set_sub_emitters", "Replace the list without the broken entry, or point it at an existing system."));
+                            fix: Fix("fix_param", "particle", "Replace the list without the broken entry, or point it at an existing system.", new { action = "set_sub_emitters" }));
                     }
                     else if (!child.transform.IsChildOf(system.transform))
                     {
@@ -596,15 +596,15 @@ namespace UnitySkills
 
         private static Dictionary<string, object> ConfigureFix(JObject modules, string reason)
         {
-            var fix = Fix("fix_param", "particle_configure", reason);
-            fix["args"] = new JObject { ["configJson"] = new JObject { ["schemaVersion"] = SchemaVersion, ["modules"] = modules } };
+            var fix = Fix("fix_param", "particle", reason);
+            fix["args"] = new JObject { ["action"] = "configure", ["configJson"] = new JObject { ["schemaVersion"] = SchemaVersion, ["modules"] = modules } };
             return fix;
         }
 
         private static Dictionary<string, object> SetRendererFix(JObject renderer, string reason)
         {
-            var fix = Fix("fix_param", "particle_set_renderer", reason);
-            fix["args"] = new JObject { ["configJson"] = new JObject { ["schemaVersion"] = SchemaVersion, ["renderer"] = renderer } };
+            var fix = Fix("fix_param", "particle", reason);
+            fix["args"] = new JObject { ["action"] = "set_renderer", ["configJson"] = new JObject { ["schemaVersion"] = SchemaVersion, ["renderer"] = renderer } };
             return fix;
         }
 
@@ -613,7 +613,7 @@ namespace UnitySkills
             var material = DefaultParticleMaterial();
             return material != null
                 ? SetRendererFix(new JObject { ["material"] = Codec.AssetToJson(material) }, reason)
-                : Fix("fix_param", "particle_set_renderer", reason);
+                : Fix("fix_param", "particle", reason, new { action = "set_renderer" });
         }
     }
 }

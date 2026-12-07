@@ -14,7 +14,7 @@ namespace UnitySkills.Tests.OptionalPackages
     {
         // Checks IsDOTweenProInstalled only, regardless of whether the base DOTween type is present, so this
         // reports MISSING_PACKAGE whether DOTween is entirely absent or only the Free tier is installed.
-        protected override string ProbeSkill => "dotween_pro_list_animations";
+        protected override string ProbeSkill => "dotween:list";
 
         private static void CreateTarget(string name) => new GameObject(name);
 
@@ -23,8 +23,8 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             CreateTarget("R6DOTweenTarget");
 
-            var result = Ok(Run("dotween_pro_add_animation", new JObject
-            {
+            var result = Ok(Run("dotween", new JObject
+            { ["action"] = "add",
                 ["target"] = "R6DOTweenTarget",
                 ["animationType"] = "Move",
                 ["endValueV3"] = "1,2,3",
@@ -52,12 +52,12 @@ namespace UnitySkills.Tests.OptionalPackages
         public void SetDuration_ReadsBackFromComponentAndResponse()
         {
             CreateTarget("R6DOTweenTarget");
-            Ok(Run("dotween_pro_add_animation", new JObject
-            {
+            Ok(Run("dotween", new JObject
+            { ["action"] = "add",
                 ["target"] = "R6DOTweenTarget", ["animationType"] = "Move", ["endValueV3"] = "0,0,0", ["duration"] = 1f,
             }));
 
-            var result = Ok(Run("dotween_pro_set_duration", new JObject { ["target"] = "R6DOTweenTarget", ["duration"] = 4.2 }));
+            var result = Ok(Run("dotween", new JObject { ["action"] = "set_duration", ["target"] = "R6DOTweenTarget", ["duration"] = 4.2 }));
             Assert.That(result["applied"]?.ToObject<string[]>(), Does.Contain("duration"), result.ToString());
             Assert.That(result["duration"]?.Value<float>(), Is.EqualTo(4.2f).Within(1e-4f), result.ToString());
 
@@ -69,12 +69,12 @@ namespace UnitySkills.Tests.OptionalPackages
         public void ListAnimations_ReportsAddedAnimation()
         {
             CreateTarget("R6DOTweenTarget");
-            Ok(Run("dotween_pro_add_animation", new JObject
-            {
+            Ok(Run("dotween", new JObject
+            { ["action"] = "add",
                 ["target"] = "R6DOTweenTarget", ["animationType"] = "Fade", ["endValueFloat"] = 0.5, ["duration"] = 1f,
             }));
 
-            var list = Ok(Run("dotween_pro_list_animations", new JObject { ["target"] = "R6DOTweenTarget" }));
+            var list = Ok(Run("dotween", new JObject { ["action"] = "list", ["target"] = "R6DOTweenTarget" }));
             Assert.That(list["count"]?.Value<int>(), Is.EqualTo(1), list.ToString());
             var animations = (JArray)list["animations"];
             Assert.That(animations.Count, Is.EqualTo(1));
@@ -89,14 +89,14 @@ namespace UnitySkills.Tests.OptionalPackages
         {
             CreateTarget("R6DOTweenSource");
             CreateTarget("R6DOTweenDest");
-            Ok(Run("dotween_pro_add_animation", new JObject
-            {
+            Ok(Run("dotween", new JObject
+            { ["action"] = "add",
                 ["target"] = "R6DOTweenSource", ["animationType"] = "Move", ["endValueV3"] = "5,6,7",
                 ["duration"] = 3.3, ["ease"] = "InOutQuad",
             }));
 
-            var result = Ok(Run("dotween_pro_copy_animation", new JObject
-            {
+            var result = Ok(Run("dotween", new JObject
+            { ["action"] = "copy",
                 ["sourceTarget"] = "R6DOTweenSource", ["destTarget"] = "R6DOTweenDest",
             }));
             Assert.That(result["success"]?.Value<bool>(), Is.True, result.ToString());

@@ -2,19 +2,194 @@
 using UnityEngine.AI;
 using UnityEditor;
 using UnityEditor.AI;
+using System.Collections.Generic;
 
 namespace UnitySkills
 {
     /// <summary>
-    /// NavMesh skills: baking and pathfinding.
+    /// Unified NavMesh skill (<c>navmesh</c>): bake/clear NavMesh data, calculate paths, sample positions,
+    /// add/configure NavMeshAgent and NavMeshObstacle components, set area costs, and inspect build settings.
     /// </summary>
     public static class NavMeshSkills
     {
-        [UnitySkill("navmesh_bake", "Bake the NavMesh (Synchronous). Warning: blocks the Editor, can be slow on large scenes.",
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Execute,
-            Tags = new[] { "navmesh", "bake", "pathfinding", "navigation" },
-            Outputs = new[] { "success", "message" },
-            LongRunning = true, MutatesScene = true)]
+        private static readonly string[] ValidActions =
+        {
+            "bake", "clear", "calculate_path", "sample_position", "agent", "obstacle", "area_cost", "get_settings"
+        };
+
+        private static readonly string[] ComponentModes = { "add", "set" };
+
+        [UnitySkill("navmesh",
+            "Manage NavMesh baking, pathfinding queries, agents, obstacles, area costs, and build settings via action (bake, clear, calculate_path, sample_position, agent, obstacle, area_cost, get_settings). Scene actions locate targets by name/entityId/instanceId/path.",
+            Category = SkillCategory.NavMesh,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
+            Tags = new[] { "navmesh", "navigation", "pathfinding", "bake", "agent", "obstacle", "area" },
+            Outputs = new[] { "success", "gameObject", "status", "found", "agentRadius" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            MutatesAssets = true,
+            RiskLevel = "medium")]
+        [SkillAction("bake",
+            "Bake the scene NavMesh synchronously (LongRunning: blocks the Editor main thread on large scenes).",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            LongRunning = true, MutatesScene = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new string[0],
+            Outputs = new[] { "success", "message" })]
+        [SkillAction("clear",
+            "Clear all baked NavMesh data in the scene (NeverInSemi; cannot be undone).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            MutatesScene = true, RiskLevel = "high",
+            Params = new string[0],
+            Outputs = new[] { "success", "warning" })]
+        [SkillAction("calculate_path",
+            "Calculate a NavMesh path between two world points. valid is true only for PathComplete; PathPartial still returns corners with valid=false.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "startX", "startY", "startZ", "endX", "endY", "endZ", "areaMask" },
+            RequiredParams = new[] { "startX", "startY", "startZ", "endX", "endY", "endZ" },
+            Outputs = new[] { "status", "valid", "distance", "cornerCount", "corners" })]
+        [SkillAction("sample_position",
+            "Find the nearest point on the NavMesh within maxDistance of (x, y, z).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "x", "y", "z", "maxDistance" },
+            RequiredParams = new[] { "x", "y", "z" },
+            Outputs = new[] { "success", "found", "point", "distance" })]
+        [SkillAction("agent",
+            "Add (mode='add') or configure (mode='set') a NavMeshAgent on a GameObject (auto-inferred: 'set' when any property is given, else 'add').",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "mode", "speed", "acceleration", "angularSpeed", "radius", "height", "stoppingDistance" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "gameObject", "speed", "radius" })]
+        [SkillAction("obstacle",
+            "Add (mode='add') or configure (mode='set') a NavMeshObstacle on a GameObject (auto-inferred: 'set' when shape/size/carving is given, else 'add').",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "mode", "carve", "shape", "sizeX", "sizeY", "sizeZ", "carving" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "success", "gameObject", "shape", "carving" })]
+        [SkillAction("area_cost",
+            "Set traversal cost (>= 0) for a NavMesh area index (0-31).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "areaIndex", "cost" },
+            RequiredParams = new[] { "areaIndex", "cost" },
+            Outputs = new[] { "success", "areaIndex", "cost" })]
+        [SkillAction("get_settings",
+            "Get default NavMesh build settings (agentRadius, agentHeight, agentSlope, agentClimb).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new string[0],
+            Outputs = new[] { "success", "agentRadius", "agentHeight", "agentSlope", "agentClimb" })]
+        public static object ManageNavMesh(
+            [SkillParam("Action: bake, clear, calculate_path, sample_position, agent, obstacle, area_cost, or get_settings.")]
+            string action,
+            // Shared target locators (agent / obstacle)
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            // mode (agent / obstacle)
+            [SkillParam("Sub-mode for agent/obstacle: 'add' or 'set' (auto-inferred when omitted).")]
+            string mode = null,
+            // calculate_path
+            float? startX = null, float? startY = null, float? startZ = null,
+            float? endX = null, float? endY = null, float? endZ = null,
+            int areaMask = UnityEngine.AI.NavMesh.AllAreas,
+            // sample_position
+            float? x = null, float? y = null, float? z = null,
+            float maxDistance = 10f,
+            // agent
+            float? speed = null, float? acceleration = null, float? angularSpeed = null,
+            float? radius = null, float? height = null, float? stoppingDistance = null,
+            // obstacle
+            bool carve = true,
+            [SkillParam("NavMeshObstacleShape enum name (Box or Capsule); an unknown value is rejected before any write.")]
+            string shape = null,
+            float? sizeX = null, float? sizeY = null, float? sizeZ = null,
+            bool? carving = null,
+            // area_cost
+            int? areaIndex = null,
+            float? cost = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "bake":
+                    return NavMeshBake();
+
+                case "clear":
+                    return NavMeshClear();
+
+                case "calculate_path":
+                    if (!startX.HasValue) return Validate.Required(null, "startX");
+                    if (!startY.HasValue) return Validate.Required(null, "startY");
+                    if (!startZ.HasValue) return Validate.Required(null, "startZ");
+                    if (!endX.HasValue) return Validate.Required(null, "endX");
+                    if (!endY.HasValue) return Validate.Required(null, "endY");
+                    if (!endZ.HasValue) return Validate.Required(null, "endZ");
+                    return NavMeshCalculatePath(startX.Value, startY.Value, startZ.Value, endX.Value, endY.Value, endZ.Value, areaMask);
+
+                case "sample_position":
+                    if (!x.HasValue) return Validate.Required(null, "x");
+                    if (!y.HasValue) return Validate.Required(null, "y");
+                    if (!z.HasValue) return Validate.Required(null, "z");
+                    return NavMeshSamplePosition(x.Value, y.Value, z.Value, maxDistance);
+
+                case "agent":
+                {
+                    bool hasSetProps = speed.HasValue || acceleration.HasValue || angularSpeed.HasValue ||
+                                       radius.HasValue || height.HasValue || stoppingDistance.HasValue;
+                    string resolvedMode = string.IsNullOrWhiteSpace(mode)
+                        ? (hasSetProps ? "set" : "add")
+                        : mode.Trim().ToLowerInvariant();
+                    switch (resolvedMode)
+                    {
+                        case "add":
+                            return NavMeshAddAgent(name, instanceId, path, entityId);
+                        case "set":
+                            return NavMeshSetAgent(name, instanceId, path, speed, acceleration, angularSpeed, radius, height, stoppingDistance, entityId);
+                        default:
+                            return SkillParamUtil.InvalidValueError(mode, "mode", ComponentModes);
+                    }
+                }
+
+                case "obstacle":
+                {
+                    bool hasSetProps = !string.IsNullOrEmpty(shape) || sizeX.HasValue || sizeY.HasValue || sizeZ.HasValue || carving.HasValue;
+                    string resolvedMode = string.IsNullOrWhiteSpace(mode)
+                        ? (hasSetProps ? "set" : "add")
+                        : mode.Trim().ToLowerInvariant();
+                    switch (resolvedMode)
+                    {
+                        case "add":
+                            return NavMeshAddObstacle(name, instanceId, path, carve, entityId);
+                        case "set":
+                            return NavMeshSetObstacle(name, instanceId, path, shape, sizeX, sizeY, sizeZ, carving, entityId);
+                        default:
+                            return SkillParamUtil.InvalidValueError(mode, "mode", ComponentModes);
+                    }
+                }
+
+                case "area_cost":
+                    if (!areaIndex.HasValue) return Validate.Required(null, "areaIndex");
+                    if (!cost.HasValue) return Validate.Required(null, "cost");
+                    return NavMeshSetAreaCost(areaIndex.Value, cost.Value);
+
+                case "get_settings":
+                    return NavMeshGetSettings();
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidActions);
+            }
+        }
+
+        // ============================================================
+        // Action implementations (non-skill C# helpers)
+        // ============================================================
+
         public static object NavMeshBake()
         {
             // CS0618 exemption: UnityEditor.AI.NavMeshBuilder is still the only entry point for a global editor
@@ -27,11 +202,6 @@ namespace UnitySkills
             return new { success = true, message = "NavMesh baked successfully" };
         }
 
-        [UnitySkill("navmesh_clear", "Clear the NavMesh data",
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Delete,
-            Tags = new[] { "navmesh", "clear", "navigation" },
-            Outputs = new[] { "success", "warning" },
-            MutatesScene = true, RiskLevel = "high")]
         public static object NavMeshClear()
         {
             // CS0618 exemption: same as NavMeshBake — the legacy API is the only equivalent entry point for a global clear.
@@ -41,36 +211,29 @@ namespace UnitySkills
             return new { success = true, warning = "NavMesh cleared. This operation cannot be undone." };
         }
 
-        [UnitySkill("navmesh_calculate_path", "Calculate a path between two points. Returns: {status, distance, cornerCount, corners}. valid is true only for PathComplete; a PathPartial result still returns corners with valid=false.",
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Query,
-            Tags = new[] { "navmesh", "path", "pathfinding", "navigation" },
-            Outputs = new[] { "status", "valid", "distance", "cornerCount", "corners" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object NavMeshCalculatePath(
             float startX, float startY, float startZ,
             float endX, float endY, float endZ,
-            int areaMask = NavMesh.AllAreas
-        )
+            int areaMask = UnityEngine.AI.NavMesh.AllAreas)
         {
             var startPos = new Vector3(startX, startY, startZ);
             var endPos = new Vector3(endX, endY, endZ);
-            
+
             NavMeshPath path = new NavMeshPath();
-            bool hasPath = NavMesh.CalculatePath(startPos, endPos, areaMask, path);
-            
+            bool hasPath = UnityEngine.AI.NavMesh.CalculatePath(startPos, endPos, areaMask, path);
+
             if (!hasPath)
                 return new { status = "NoPath", valid = false };
-            
+
             float distance = 0f;
             if (path.status == NavMeshPathStatus.PathComplete || path.status == NavMeshPathStatus.PathPartial)
             {
                 for (int i = 0; i < path.corners.Length - 1; i++)
                     distance += Vector3.Distance(path.corners[i], path.corners[i + 1]);
             }
-            
-            var corners = new System.Collections.Generic.List<object>();
-            foreach(var c in path.corners)
+
+            var corners = new List<object>();
+            foreach (var c in path.corners)
             {
                 corners.Add(new { x = c.x, y = c.y, z = c.z });
             }
@@ -85,26 +248,16 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("navmesh_add_agent", "Add NavMeshAgent component to an object", TracksWorkflow = true,
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Create,
-            Tags = new[] { "navmesh", "agent", "component", "navigation" },
-            Outputs = new[] { "success", "gameObject" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true)]
         public static object NavMeshAddAgent(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             var (go, err) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (err != null) return err;
             if (go.GetComponent<NavMeshAgent>() != null) return new { error = $"{go.name} already has NavMeshAgent" };
-            Undo.AddComponent<NavMeshAgent>(go);
+            var agent = Undo.AddComponent<NavMeshAgent>(go);
             WorkflowManager.SnapshotObject(go, SnapshotType.Created);
-            return new { success = true, gameObject = go.name };
+            return new { success = true, gameObject = go.name, speed = agent.speed, radius = agent.radius };
         }
 
-        [UnitySkill("navmesh_set_agent", "Set NavMeshAgent properties (speed, acceleration, radius, height, stoppingDistance)", TracksWorkflow = true,
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Modify,
-            Tags = new[] { "navmesh", "agent", "speed", "properties" },
-            Outputs = new[] { "success", "gameObject", "speed", "radius" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true)]
         public static object NavMeshSetAgent(string name = null, int instanceId = 0, string path = null,
             float? speed = null, float? acceleration = null, float? angularSpeed = null,
             float? radius = null, float? height = null, float? stoppingDistance = null, string entityId = null)
@@ -124,11 +277,6 @@ namespace UnitySkills
             return new { success = true, gameObject = go.name, speed = agent.speed, radius = agent.radius };
         }
 
-        [UnitySkill("navmesh_add_obstacle", "Add NavMeshObstacle component to an object", TracksWorkflow = true,
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Create,
-            Tags = new[] { "navmesh", "obstacle", "component", "carving" },
-            Outputs = new[] { "success", "gameObject", "carving" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true)]
         public static object NavMeshAddObstacle(string name = null, int instanceId = 0, string path = null, bool carve = true, string entityId = null)
         {
             var (go, err) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
@@ -137,14 +285,9 @@ namespace UnitySkills
             var obs = Undo.AddComponent<NavMeshObstacle>(go);
             obs.carving = carve;
             WorkflowManager.SnapshotObject(go, SnapshotType.Created);
-            return new { success = true, gameObject = go.name, carving = obs.carving };
+            return new { success = true, gameObject = go.name, shape = obs.shape.ToString(), carving = obs.carving };
         }
 
-        [UnitySkill("navmesh_set_obstacle", "Set NavMeshObstacle properties (shape, size, carving)", TracksWorkflow = true,
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Modify,
-            Tags = new[] { "navmesh", "obstacle", "shape", "carving" },
-            Outputs = new[] { "success", "gameObject", "shape", "carving" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true)]
         public static object NavMeshSetObstacle(string name = null, int instanceId = 0, string path = null,
             string shape = null, float? sizeX = null, float? sizeY = null, float? sizeZ = null, bool? carving = null, string entityId = null)
         {
@@ -170,45 +313,32 @@ namespace UnitySkills
             return new { success = true, gameObject = go.name, shape = obs.shape.ToString(), carving = obs.carving };
         }
 
-        [UnitySkill("navmesh_sample_position", "Find nearest point on NavMesh",
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Query,
-            Tags = new[] { "navmesh", "sample", "nearest", "position" },
-            Outputs = new[] { "success", "found", "point", "distance" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object NavMeshSamplePosition(float x, float y, float z, float maxDistance = 10f)
         {
             var sourcePos = new Vector3(x, y, z);
-            if (NavMesh.SamplePosition(sourcePos, out NavMeshHit hit, maxDistance, NavMesh.AllAreas))
+            if (UnityEngine.AI.NavMesh.SamplePosition(sourcePos, out NavMeshHit hit, maxDistance, UnityEngine.AI.NavMesh.AllAreas))
                 return new { success = true, found = true, point = new { x = hit.position.x, y = hit.position.y, z = hit.position.z }, distance = hit.distance };
             return new { success = true, found = false };
         }
 
-        [UnitySkill("navmesh_set_area_cost", "Set area traversal cost",
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Modify,
-            Tags = new[] { "navmesh", "area", "cost", "traversal" },
-            Outputs = new[] { "success", "areaIndex", "cost" })]
         public static object NavMeshSetAreaCost(int areaIndex, float cost)
         {
             if (Validate.InRange(areaIndex, 0, 31, "areaIndex") is object err1) return err1;
             if (cost < 0) return new { error = "cost must be >= 0" };
-            NavMesh.SetAreaCost(areaIndex, cost);
+            UnityEngine.AI.NavMesh.SetAreaCost(areaIndex, cost);
             return new { success = true, areaIndex, cost };
         }
 
-        [UnitySkill("navmesh_get_settings", "Get NavMesh build settings",
-            Category = SkillCategory.NavMesh, Operation = SkillOperation.Query,
-            Tags = new[] { "navmesh", "settings", "agent", "build" },
-            Outputs = new[] { "success", "agentRadius", "agentHeight", "agentSlope", "agentClimb" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object NavMeshGetSettings()
         {
-            var settings = NavMesh.GetSettingsByIndex(0);
+            var settings = UnityEngine.AI.NavMesh.GetSettingsByIndex(0);
             return new
             {
-                success = true, agentRadius = settings.agentRadius, agentHeight = settings.agentHeight,
-                agentSlope = settings.agentSlope, agentClimb = settings.agentClimb
+                success = true,
+                agentRadius = settings.agentRadius,
+                agentHeight = settings.agentHeight,
+                agentSlope = settings.agentSlope,
+                agentClimb = settings.agentClimb
             };
         }
     }

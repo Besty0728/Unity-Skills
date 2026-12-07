@@ -108,6 +108,7 @@ class CodeSkill:
     requires_input: list[str] = field(default_factory=list)
     shared_params: list[str] = field(default_factory=list)
     actions: list[CodeAction] = field(default_factory=list)
+    nested_return_fields: set[str] = field(default_factory=set)
 
     @property
     def has_actions(self) -> bool:
@@ -135,6 +136,7 @@ class DocEntry:
     param_defaults: list["DocDefault"] | None = None
     action: str | None = None
     from_h4: bool = False
+    nested_returns: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -410,6 +412,47 @@ def return_field_sets(nc_body: str, sk_body: str) -> set[str] | None:
     return fields
 
 
+def nested_return_field_sets(nc_body: str, sk_body: str) -> set[str]:
+    """Resolve nested anonymous-object keys in direct returns and returned local initializers.
+
+    The return-field comparison stays top-level. Outputs may also name fields inside a returned
+    array/object, so inspect only anonymous objects reachable from a direct return (including a
+    simple local used as a returned member). Unrelated local objects must not hide ghost outputs.
+    """
+    nested: set[str] = set()
+
+    def collect(nc_span: str, sk_span: str) -> None:
+        for match in re.finditer(r"\bnew\s*\{", sk_span):
+            end = match_close(sk_span, match.end() - 1, "{", "}")
+            if end < 0:
+                continue
+            for piece in split_top(sk_span[match.end():end], nc_span[match.end():end]):
+                field_match = re.match(r"\s*(\w+)\s*=(?!=)", piece) or re.search(r"(\w+)\s*$", piece)
+                if field_match:
+                    nested.add(field_match.group(1))
+
+    for match in re.finditer(r"\breturn\s+new\s*\{", sk_body):
+        end = match_close(sk_body, match.end() - 1, "{", "}")
+        if end < 0:
+            continue
+        members = split_top(sk_body[match.end():end], nc_body[match.end():end])
+        names = [re.match(r"\s*(\w+)\s*=", piece) for piece in members]
+        if any(m and m.group(1) == "error" for m in names):
+            continue
+        collect(nc_body[match.start():end + 1], sk_body[match.start():end + 1])
+        for piece in members:
+            value = re.fullmatch(r"\s*(?:\w+\s*=\s*)?(\w+)\s*", piece)
+            if not value:
+                continue
+            local = re.search(r"\bvar\s+" + re.escape(value.group(1)) + r"\s*=", sk_body)
+            if not local:
+                continue
+            statement_end = sk_body.find(";", local.end())
+            if statement_end >= 0:
+                collect(nc_body[local.end():statement_end], sk_body[local.end():statement_end])
+    return nested
+
+
 def parse_skill_actions(
     src: str, nc: str, sk: str, conds: list[list[str]], attr_spans: list[tuple[int, int]]
 ) -> list[CodeAction]:
@@ -545,6 +588,7 @@ def parse_skill_file(path: str, rel: str, all_classes: dict[str, dict[str, str]]
             actions=actions,
             method=method_m.group(1) if method_m else "", params=params, item_props=item_props,
             return_fields=return_field_sets(body_nc, body_sk) if body_sk else None,
+            nested_return_fields=nested_return_field_sets(body_nc, body_sk) if body_sk else set(),
             conditions=conds[line - 1][:] if line - 1 < len(conds) else [],
             has_description=description_expr is not None))
     return skills
@@ -692,6 +736,28 @@ def brace_fields(text: str) -> list[str] | None:
     return names
 
 
+def nested_brace_fields(text: str) -> list[str]:
+    """Field names inside the first documented object, including nested response objects."""
+    start = text.find("{")
+    if start < 0:
+        return []
+    end = match_close(text, start, "{", "}")
+    if end < 0:
+        return []
+    names = list(brace_fields(text[start:end + 1]) or [])
+    cursor = start + 1
+    while cursor < end:
+        child = text.find("{", cursor, end)
+        if child < 0:
+            break
+        child_end = match_close(text, child, "{", "}")
+        if child_end < 0 or child_end > end:
+            break
+        names.extend(nested_brace_fields(text[child:child_end + 1]))
+        cursor = child_end + 1
+    return list(dict.fromkeys(names))
+
+
 def clean_names(cell: str) -> list[str]:
     raw = re.findall(r"`([^`]+)`", cell) or [cell]
     names = []
@@ -709,8 +775,9 @@ H4_ACTION_RE = re.compile(r"####\s+`?(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)`?\
 
 def _parse_section_block(
     section: list[tuple[int, str, bool]]
-) -> tuple[list[tuple[str, str]] | None, list[str] | None, list[str] | None, list[DocDefault] | None]:
+) -> tuple[list[tuple[str, str]] | None, list[str] | None, list[str] | None, list[DocDefault] | None, list[str]]:
     params = item_props = returns = defaults = None
+    nested_returns: list[str] = []
     i = 0
     while i < len(section):
         _, line, fenced = section[i]
@@ -751,9 +818,12 @@ def _parse_section_block(
             while j < len(section) and section[j][1].strip():
                 block += " " + section[j][1]
                 j += 1
-            returns = brace_fields(block)
+            found = brace_fields(block)
+            if found is not None:
+                returns = list(dict.fromkeys((returns or []) + found))
+                nested_returns = list(dict.fromkeys(nested_returns + nested_brace_fields(block)))
         i += 1
-    return params, item_props, returns, defaults
+    return params, item_props, returns, defaults, nested_returns
 
 
 def parse_doc_entries(path: str, module: str, rel: str) -> list[DocEntry]:
@@ -768,15 +838,15 @@ def parse_doc_entries(path: str, module: str, rel: str) -> list[DocEntry]:
         raw_name = H3_SKILL_RE.match(lines[s][1]).group(1)
         if ":" in raw_name:
             name, action = raw_name.split(":", 1)
-            params, item_props, returns, defaults = _parse_section_block(section)
-            entries.append(DocEntry(name, module, rel, lines[s][0], params, item_props, returns, defaults, action=action))
+            params, item_props, returns, defaults, nested = _parse_section_block(section)
+            entries.append(DocEntry(name, module, rel, lines[s][0], params, item_props, returns, defaults, action=action, nested_returns=nested))
             continue
 
         name = raw_name
         h4_idx = [idx for idx, (_, line, fenced) in enumerate(section) if not fenced and re.match(r"####\s", line)]
         top_section = section[:h4_idx[0]] if h4_idx else section
-        params, item_props, returns, defaults = _parse_section_block(top_section)
-        entries.append(DocEntry(name, module, rel, lines[s][0], params, item_props, returns, defaults))
+        params, item_props, returns, defaults, nested = _parse_section_block(top_section)
+        entries.append(DocEntry(name, module, rel, lines[s][0], params, item_props, returns, defaults, nested_returns=nested))
 
         for pos, h_i in enumerate(h4_idx):
             h_line_no, h_line, _ = section[h_i]
@@ -786,10 +856,10 @@ def parse_doc_entries(path: str, module: str, rel: str) -> list[DocEntry]:
             prefix, act_name = hm.group(1), hm.group(2)
             target_skill = prefix or name
             sub_end = h4_idx[pos + 1] if pos + 1 < len(h4_idx) else len(section)
-            sub_params, sub_item_props, sub_returns, sub_defaults = _parse_section_block(section[h_i + 1:sub_end])
+            sub_params, sub_item_props, sub_returns, sub_defaults, sub_nested = _parse_section_block(section[h_i + 1:sub_end])
             entries.append(DocEntry(
                 target_skill, module, rel, h_line_no, sub_params, sub_item_props, sub_returns, sub_defaults,
-                action=act_name, from_h4=(prefix is None)))
+                action=act_name, from_h4=(prefix is None), nested_returns=sub_nested))
     return entries
 
 
@@ -1014,7 +1084,7 @@ class Audit:
                          "(Delete / MayEnterPlayMode / MayTriggerReload / RiskLevel=high)", where)
             if s.outputs and s.return_fields is not None:
                 declared = {o for o in s.outputs if not self.is_routed(o, s.outputs)}
-                returned = {f for f in s.return_fields if not self.is_routed(f, s.outputs)}
+                returned = {f for f in s.return_fields | s.nested_return_fields if not self.is_routed(f, s.outputs)}
                 missing = sorted(declared - returned - GENERIC_FIELDS)
                 if missing:
                     self.add("warning", "outputs-vs-return",
@@ -1343,19 +1413,20 @@ class Audit:
                 continue
             where = f"{e.file}:{e.line}"
             doc = {f for f in e.returns if f not in GENERIC_FIELDS and not f.lower().endswith("entityid")}
+            documented_outputs = doc | set(e.nested_returns)
             if e.action is not None:
                 act = skill.actions_by_name.get(e.action.lower())
                 if act and act.outputs:
                     declared = {o for o in act.outputs if not o.lower().endswith("entityid")} - GENERIC_FIELDS
-                    if declared - doc:
+                    if declared - documented_outputs:
                         self.add("warning", "returns-vs-outputs",
-                                 f"`{skill.name}:{act.action}` Outputs {sorted(declared - doc)} missing from documented Returns", where)
+                                 f"`{skill.name}:{act.action}` Outputs {sorted(declared - documented_outputs)} missing from documented Returns", where)
                 continue
             if skill.outputs:
                 declared = {o for o in skill.outputs if not o.lower().endswith("entityid")} - GENERIC_FIELDS
-                if declared - doc:
+                if declared - documented_outputs:
                     self.add("warning", "returns-vs-outputs",
-                             f"`{skill.name}` Outputs {sorted(declared - doc)} missing from documented Returns", where)
+                             f"`{skill.name}` Outputs {sorted(declared - documented_outputs)} missing from documented Returns", where)
             if skill.return_fields is not None:
                 code = {f for f in skill.return_fields if not f.lower().endswith("entityid")} - GENERIC_FIELDS
                 if doc - code or code - doc:
@@ -1681,14 +1752,14 @@ class Audit:
             return text, []
         end = text.find("</details>", start.end())
         section = text[start.end():end]
-        lookup = {c.lower(): c for c in self.by_category}
+        lookup = {c.lower(): c for c in self.categories if c != "Uncategorized"}
         drifts = []
 
         def fix(m: re.Match) -> str:
             cat = lookup.get(re.sub(r"\s+", "", m.group("name")).lower())
             if cat is None:
                 return m.group(0)
-            actual = len(self.by_category[cat])
+            actual = len(self.by_category.get(cat, ()))
             if int(m.group("n")) != actual:
                 drifts.append({"file": rel, "key": f"table:{cat}", "documented": int(m.group("n")), "actual": actual,
                                "line": text.count("\n", 0, start.end() + m.start()) + 1})

@@ -7,13 +7,23 @@ using UnitySkills.Internal;
 namespace UnitySkills
 {
     /// <summary>
-    /// Physics skills: raycasting, overlap detection, gravity settings.
+    /// Unified Physics skill (<c>physics</c>): raycast/raycast_all, spherecast, boxcast, sphere/box overlap,
+    /// global gravity, PhysicMaterial/PhysicsMaterial creation and collider assignment, and layer collision matrix.
     /// </summary>
     public static class PhysicsSkills
     {
         private const string LayerMaskNote = "Layer bit mask (bit n = layer n, e.g. 256 = layer 8 only), not a layer index; -1 = all layers.";
         private const string LayerIndexNote = "Layer index 0-31. Omit it and pass the layer name instead when addressing the layer by name.";
         private const string LayerNameNote = "Layer name from Tags & Layers, e.g. \"Enemy\". When given, it overrides the index of the same side.";
+
+        private static readonly string[] ValidActions =
+        {
+            "raycast", "spherecast", "boxcast", "overlap", "gravity", "material", "layer_collision"
+        };
+
+        private static readonly string[] OverlapShapes = { "sphere", "box" };
+        private static readonly string[] GetSetModes = { "get", "set" };
+        private static readonly string[] MaterialModes = { "create", "set" };
 
         private sealed class GravityValue { public float x; public float y; public float z; }
 
@@ -44,6 +54,211 @@ namespace UnitySkills
                 for (int b = a; b < 32; b++)
                     EnsureLayerCollisionRestorer(a, b);
         }
+
+        [UnitySkill("physics",
+            "Run editor-time physics queries and configure physics settings via action (raycast, spherecast, boxcast, overlap, gravity, material, layer_collision). Collider material assignment locates targets by name/entityId/instanceId/path.",
+            Category = SkillCategory.Physics,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify,
+            Tags = new[] { "physics", "raycast", "cast", "overlap", "gravity", "material", "collision", "layer" },
+            Outputs = new[] { "hit", "count", "success", "path", "collisionEnabled" },
+            SharedParams = new[] { "name", "entityId", "instanceId", "path" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            MutatesAssets = true,
+            RiskLevel = "low")]
+        [SkillAction("raycast",
+            "Cast a ray in world space and return the first hit (all=false) or all penetrating hits sorted by distance (all=true).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "originX", "originY", "originZ", "dirX", "dirY", "dirZ", "maxDistance", "layerMask", "all" },
+            RequiredParams = new[] { "originX", "originY", "originZ", "dirX", "dirY", "dirZ" },
+            Outputs = new[] { "hit", "collider", "objectName", "point", "normal", "distance", "count", "hits" })]
+        [SkillAction("spherecast",
+            "Sweep a sphere along a world direction and return the first hit.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "originX", "originY", "originZ", "dirX", "dirY", "dirZ", "radius", "maxDistance", "layerMask" },
+            RequiredParams = new[] { "originX", "originY", "originZ", "dirX", "dirY", "dirZ", "radius" },
+            Outputs = new[] { "hit", "objectName", "entityId", "instanceId", "point", "distance" })]
+        [SkillAction("boxcast",
+            "Sweep an axis-aligned box along a world direction and return the first hit.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "originX", "originY", "originZ", "dirX", "dirY", "dirZ", "halfExtentX", "halfExtentY", "halfExtentZ", "maxDistance", "layerMask" },
+            RequiredParams = new[] { "originX", "originY", "originZ", "dirX", "dirY", "dirZ" },
+            Outputs = new[] { "hit", "objectName", "entityId", "instanceId", "point", "distance" })]
+        [SkillAction("overlap",
+            "Check for colliders overlapping a sphere (shape='sphere', requires radius) or box volume (shape='box', halfExtentX/Y/Z).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "shape", "x", "y", "z", "radius", "halfExtentX", "halfExtentY", "halfExtentZ", "layerMask" },
+            RequiredParams = new[] { "x", "y", "z" },
+            Outputs = new[] { "count", "colliders" })]
+        [SkillAction("gravity",
+            "Get (mode='get') or set (mode='set') global Physics.gravity (auto-inferred: 'set' when x/y/z provided, else 'get').",
+            Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "mode", "x", "y", "z" },
+            Outputs = new[] { "x", "y", "z", "success", "gravity" })]
+        [SkillAction("material",
+            "Create a PhysicsMaterial/PhysicMaterial asset (mode='create') or assign one to a GameObject's Collider (mode='set', supports name/entityId/instanceId/path; auto-inferred from materialPath when mode omitted).",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "mode", "savePath", "dynamicFriction", "staticFriction", "bounciness", "materialPath" },
+            Outputs = new[] { "success", "path", "gameObject", "material", "collider" })]
+        [SkillAction("layer_collision",
+            "Get (mode='get') or set (mode='set') whether two layers collide in the Physics layer collision matrix (supports layer1/layer2 indices 0-31 or layer1Name/layer2Name; auto-inferred from enableCollision when mode omitted).",
+            Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "mode", "layer1", "layer2", "layer1Name", "layer2Name", "enableCollision" },
+            Outputs = new[] { "success", "layer1", "layer2", "collisionEnabled" })]
+        public static object ManagePhysics(
+            [SkillParam("Action: raycast, spherecast, boxcast, overlap, gravity, material, or layer_collision.")]
+            string action,
+            // Shared target / asset locators
+            [SkillParam("Material asset name (for material:create, default 'New PhysicMaterial') or target GameObject name (for material:set).")]
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            // Mode / shape
+            [SkillParam("Sub-mode: 'get'|'set' for gravity and layer_collision; 'create'|'set' for material (auto-inferred when omitted).")]
+            string mode = null,
+            [SkillParam("Overlap volume shape: 'sphere' (default, requires radius) or 'box' (uses halfExtentX/Y/Z).")]
+            string shape = "sphere",
+            // Cast params
+            float? originX = null, float? originY = null, float? originZ = null,
+            float? dirX = null, float? dirY = null, float? dirZ = null,
+            float maxDistance = 1000f,
+            [SkillParam(LayerMaskNote)] int layerMask = -1,
+            [SkillParam("When true on raycast, return all penetrating hits sorted by distance.")]
+            bool all = false,
+            float? radius = null,
+            float halfExtentX = 0.5f, float halfExtentY = 0.5f, float halfExtentZ = 0.5f,
+            // Overlap center / gravity vector
+            float? x = null, float? y = null, float? z = null,
+            // Material params
+            string savePath = "Assets",
+            float dynamicFriction = 0.6f, float staticFriction = 0.6f, float bounciness = 0f,
+            string materialPath = null,
+            // Layer collision params
+            [SkillParam(LayerIndexNote)] int layer1 = -1,
+            [SkillParam(LayerIndexNote)] int layer2 = -1,
+            [SkillParam(LayerNameNote)] string layer1Name = null,
+            [SkillParam(LayerNameNote)] string layer2Name = null,
+            bool? enableCollision = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "raycast":
+                    if (!originX.HasValue) return Validate.Required(null, "originX");
+                    if (!originY.HasValue) return Validate.Required(null, "originY");
+                    if (!originZ.HasValue) return Validate.Required(null, "originZ");
+                    if (!dirX.HasValue) return Validate.Required(null, "dirX");
+                    if (!dirY.HasValue) return Validate.Required(null, "dirY");
+                    if (!dirZ.HasValue) return Validate.Required(null, "dirZ");
+                    return all
+                        ? PhysicsRaycastAll(originX.Value, originY.Value, originZ.Value, dirX.Value, dirY.Value, dirZ.Value, maxDistance, layerMask)
+                        : PhysicsRaycast(originX.Value, originY.Value, originZ.Value, dirX.Value, dirY.Value, dirZ.Value, maxDistance, layerMask);
+
+                case "spherecast":
+                    if (!originX.HasValue) return Validate.Required(null, "originX");
+                    if (!originY.HasValue) return Validate.Required(null, "originY");
+                    if (!originZ.HasValue) return Validate.Required(null, "originZ");
+                    if (!dirX.HasValue) return Validate.Required(null, "dirX");
+                    if (!dirY.HasValue) return Validate.Required(null, "dirY");
+                    if (!dirZ.HasValue) return Validate.Required(null, "dirZ");
+                    if (!radius.HasValue) return Validate.Required(null, "radius");
+                    return PhysicsSphereCast(originX.Value, originY.Value, originZ.Value, dirX.Value, dirY.Value, dirZ.Value, radius.Value, maxDistance, layerMask);
+
+                case "boxcast":
+                    if (!originX.HasValue) return Validate.Required(null, "originX");
+                    if (!originY.HasValue) return Validate.Required(null, "originY");
+                    if (!originZ.HasValue) return Validate.Required(null, "originZ");
+                    if (!dirX.HasValue) return Validate.Required(null, "dirX");
+                    if (!dirY.HasValue) return Validate.Required(null, "dirY");
+                    if (!dirZ.HasValue) return Validate.Required(null, "dirZ");
+                    return PhysicsBoxCast(originX.Value, originY.Value, originZ.Value, dirX.Value, dirY.Value, dirZ.Value,
+                        halfExtentX, halfExtentY, halfExtentZ, maxDistance, layerMask);
+
+                case "overlap":
+                {
+                    if (!x.HasValue) return Validate.Required(null, "x");
+                    if (!y.HasValue) return Validate.Required(null, "y");
+                    if (!z.HasValue) return Validate.Required(null, "z");
+                    var resolvedShape = string.IsNullOrWhiteSpace(shape) ? "sphere" : shape.Trim().ToLowerInvariant();
+                    switch (resolvedShape)
+                    {
+                        case "sphere":
+                            if (!radius.HasValue) return Validate.Required(null, "radius");
+                            return PhysicsCheckOverlap(x.Value, y.Value, z.Value, radius.Value, layerMask);
+                        case "box":
+                            return PhysicsOverlapBox(x.Value, y.Value, z.Value, halfExtentX, halfExtentY, halfExtentZ, layerMask);
+                        default:
+                            return SkillParamUtil.InvalidValueError(shape, "shape", OverlapShapes);
+                    }
+                }
+
+                case "gravity":
+                {
+                    var resolvedMode = string.IsNullOrWhiteSpace(mode)
+                        ? (x.HasValue || y.HasValue || z.HasValue ? "set" : "get")
+                        : mode.Trim().ToLowerInvariant();
+                    switch (resolvedMode)
+                    {
+                        case "get":
+                            return PhysicsGetGravity();
+                        case "set":
+                            if (!x.HasValue) return Validate.Required(null, "x");
+                            if (!y.HasValue) return Validate.Required(null, "y");
+                            if (!z.HasValue) return Validate.Required(null, "z");
+                            return PhysicsSetGravity(x.Value, y.Value, z.Value);
+                        default:
+                            return SkillParamUtil.InvalidValueError(mode, "mode", GetSetModes);
+                    }
+                }
+
+                case "material":
+                {
+                    var resolvedMode = string.IsNullOrWhiteSpace(mode)
+                        ? (!string.IsNullOrEmpty(materialPath) ? "set" : "create")
+                        : mode.Trim().ToLowerInvariant();
+                    switch (resolvedMode)
+                    {
+                        case "create":
+                            return PhysicsCreateMaterial(name ?? "New PhysicMaterial", savePath ?? "Assets", dynamicFriction, staticFriction, bounciness);
+                        case "set":
+                            if (Validate.Required(materialPath, "materialPath") is object matErr) return matErr;
+                            return PhysicsSetMaterial(materialPath, name, instanceId, path, entityId);
+                        default:
+                            return SkillParamUtil.InvalidValueError(mode, "mode", MaterialModes);
+                    }
+                }
+
+                case "layer_collision":
+                {
+                    var resolvedMode = string.IsNullOrWhiteSpace(mode)
+                        ? (enableCollision.HasValue ? "set" : "get")
+                        : mode.Trim().ToLowerInvariant();
+                    switch (resolvedMode)
+                    {
+                        case "get":
+                            return PhysicsGetLayerCollision(layer1, layer2, layer1Name, layer2Name);
+                        case "set":
+                            return PhysicsSetLayerCollision(layer1, layer2, enableCollision ?? true, layer1Name, layer2Name);
+                        default:
+                            return SkillParamUtil.InvalidValueError(mode, "mode", GetSetModes);
+                    }
+                }
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidActions);
+            }
+        }
+
+        // ============================================================
+        // Helpers & action implementations (non-skill C# helpers)
+        // ============================================================
 
         /// <summary>A layer index outside 0-31 is not a real Unity layer; Physics.GetIgnoreLayerCollision
         /// and IgnoreLayerCollision accept any int without erroring — they silently operate on or
@@ -105,18 +320,11 @@ namespace UnitySkills
                 });
         }
 
-        [UnitySkill("physics_raycast", "Cast a ray and get hit info. Returns: {hit, collider, point, normal, distance}",
-            Category = SkillCategory.Physics, Operation = SkillOperation.Query,
-            Tags = new[] { "raycast", "collision", "detection", "line-of-sight" },
-            Outputs = new[] { "hit", "collider", "point", "normal", "distance" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PhysicsRaycast(
             float originX, float originY, float originZ,
             float dirX, float dirY, float dirZ,
             float maxDistance = 1000f,
-            [SkillParam(LayerMaskNote)] int layerMask = -1 // Default: all layers
-        )
+            int layerMask = -1)
         {
             var origin = new Vector3(originX, originY, originZ);
             var direction = new Vector3(dirX, dirY, dirZ);
@@ -141,26 +349,19 @@ namespace UnitySkills
                     distance = hit.distance
                 };
             }
-            
+
             return new { hit = false };
         }
 
-        [UnitySkill("physics_check_overlap", "Check for colliders in a sphere. Returns list of hit colliders.",
-            Category = SkillCategory.Physics, Operation = SkillOperation.Query,
-            Tags = new[] { "overlap", "sphere", "collision", "detection" },
-            Outputs = new[] { "count", "colliders" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PhysicsCheckOverlap(
             float x, float y, float z,
             float radius,
-            [SkillParam(LayerMaskNote)] int layerMask = -1
-        )
+            int layerMask = -1)
         {
             if (radius < 0f) return InvalidNonNegativeError(radius, "radius");
             var position = new Vector3(x, y, z);
             var colliders = Physics.OverlapSphere(position, radius, layerMask);
-            
+
             var results = colliders.Select(c => new
             {
                 collider = c.name,
@@ -176,22 +377,12 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("physics_get_gravity", "Get global gravity setting",
-            Category = SkillCategory.Physics, Operation = SkillOperation.Query,
-            Tags = new[] { "gravity", "global", "setting" },
-            Outputs = new[] { "x", "y", "z" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PhysicsGetGravity()
         {
             var g = Physics.gravity;
             return new { x = g.x, y = g.y, z = g.z };
         }
 
-        [UnitySkill("physics_set_gravity", "Set global gravity setting", TracksWorkflow = true,
-            Category = SkillCategory.Physics, Operation = SkillOperation.Modify,
-            Tags = new[] { "gravity", "global", "setting" },
-            Outputs = new[] { "success", "gravity" }, MutatesAssets = true)]
         public static object PhysicsSetGravity(float x, float y, float z)
         {
             if (WorkflowManager.IsRecording)
@@ -216,16 +407,10 @@ namespace UnitySkills
             return new { success = true, gravity = new { x, y, z } };
         }
 
-        [UnitySkill("physics_raycast_all", "Cast a ray and return ALL hits (penetrating)",
-            Category = SkillCategory.Physics, Operation = SkillOperation.Query,
-            Tags = new[] { "raycast", "penetrating", "collision", "detection" },
-            Outputs = new[] { "count", "hits" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PhysicsRaycastAll(
             float originX, float originY, float originZ,
             float dirX, float dirY, float dirZ,
-            float maxDistance = 1000f, [SkillParam(LayerMaskNote)] int layerMask = -1)
+            float maxDistance = 1000f, int layerMask = -1)
         {
             var origin = new Vector3(originX, originY, originZ);
             var direction = new Vector3(dirX, dirY, dirZ);
@@ -246,16 +431,10 @@ namespace UnitySkills
             return new { count = results.Length, hits = results };
         }
 
-        [UnitySkill("physics_spherecast", "Cast a sphere along a direction and get hit info",
-            Category = SkillCategory.Physics, Operation = SkillOperation.Query,
-            Tags = new[] { "spherecast", "collision", "detection", "sweep" },
-            Outputs = new[] { "hit", "objectName", "point", "distance" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PhysicsSphereCast(
             float originX, float originY, float originZ,
             float dirX, float dirY, float dirZ,
-            float radius, float maxDistance = 1000f, [SkillParam(LayerMaskNote)] int layerMask = -1)
+            float radius, float maxDistance = 1000f, int layerMask = -1)
         {
             if (radius < 0f) return InvalidNonNegativeError(radius, "radius");
             var origin = new Vector3(originX, originY, originZ);
@@ -278,17 +457,11 @@ namespace UnitySkills
             return new { hit = false };
         }
 
-        [UnitySkill("physics_boxcast", "Cast a box along a direction and get hit info",
-            Category = SkillCategory.Physics, Operation = SkillOperation.Query,
-            Tags = new[] { "boxcast", "collision", "detection", "sweep" },
-            Outputs = new[] { "hit", "objectName", "point", "distance" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PhysicsBoxCast(
             float originX, float originY, float originZ,
             float dirX, float dirY, float dirZ,
             float halfExtentX = 0.5f, float halfExtentY = 0.5f, float halfExtentZ = 0.5f,
-            float maxDistance = 1000f, [SkillParam(LayerMaskNote)] int layerMask = -1)
+            float maxDistance = 1000f, int layerMask = -1)
         {
             if (halfExtentX < 0f) return InvalidNonNegativeError(halfExtentX, "halfExtentX");
             if (halfExtentY < 0f) return InvalidNonNegativeError(halfExtentY, "halfExtentY");
@@ -314,16 +487,10 @@ namespace UnitySkills
             return new { hit = false };
         }
 
-        [UnitySkill("physics_overlap_box", "Check for colliders overlapping a box volume",
-            Category = SkillCategory.Physics, Operation = SkillOperation.Query,
-            Tags = new[] { "overlap", "box", "collision", "detection" },
-            Outputs = new[] { "count", "colliders" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PhysicsOverlapBox(
             float x, float y, float z,
             float halfExtentX = 0.5f, float halfExtentY = 0.5f, float halfExtentZ = 0.5f,
-            [SkillParam(LayerMaskNote)] int layerMask = -1)
+            int layerMask = -1)
         {
             if (halfExtentX < 0f) return InvalidNonNegativeError(halfExtentX, "halfExtentX");
             if (halfExtentY < 0f) return InvalidNonNegativeError(halfExtentY, "halfExtentY");
@@ -340,10 +507,6 @@ namespace UnitySkills
             return new { count = results.Length, colliders = results };
         }
 
-        [UnitySkill("physics_create_material", "Create a PhysicMaterial asset. Automatically uses `PhysicsMaterial` on Unity 6+, `PhysicMaterial` on earlier versions.", TracksWorkflow = true,
-            Category = SkillCategory.Physics, Operation = SkillOperation.Create,
-            Tags = new[] { "material", "friction", "bounciness", "asset" },
-            Outputs = new[] { "success", "path" }, MutatesAssets = true)]
         public static object PhysicsCreateMaterial(
             string name = "New PhysicMaterial", string savePath = "Assets",
             float dynamicFriction = 0.6f, float staticFriction = 0.6f, float bounciness = 0f) =>
@@ -395,7 +558,7 @@ namespace UnitySkills
             // AssetDatabase.CreateAsset throw a raw ArgumentException ("Invalid path").
             // EnsureAssetFolderExists instead creates folders level by level with
             // AssetDatabase.CreateFolder, registering each as it's created — the same approach
-            // material_create uses, for the same reason. It must run before GenerateUniqueAssetPath,
+            // material:create uses, for the same reason. It must run before GenerateUniqueAssetPath,
             // which returns "" for a path whose folder does not exist yet.
             RenderPipelineSkillsCommon.EnsureAssetFolderExists(path);
             path = AssetDatabase.GenerateUniqueAssetPath(path);
@@ -405,11 +568,6 @@ namespace UnitySkills
             return new { success = true, path };
         }
 
-        [UnitySkill("physics_set_material", "Set PhysicMaterial on a collider (supports name/entityId/instanceId/path). Automatically uses `PhysicsMaterial` on Unity 6+, `PhysicMaterial` on earlier versions.", TracksWorkflow = true,
-            Category = SkillCategory.Physics, Operation = SkillOperation.Modify,
-            Tags = new[] { "material", "collider", "friction", "bounciness" },
-            Outputs = new[] { "success", "gameObject", "material", "collider" },
-            RequiresInput = new[] { "gameObject", "materialPath" }, MutatesScene = true)]
         public static object PhysicsSetMaterial(
             string materialPath, string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
@@ -426,7 +584,8 @@ namespace UnitySkills
             WorkflowManager.SnapshotObject(collider);
             Undo.RecordObject(collider, "Set PhysicMaterial");
             collider.sharedMaterial = mat;
-            return new {
+            return new
+            {
                 success = true,
                 gameObject = go.name,
                 material = AssetDatabase.GetAssetPath(collider.sharedMaterial),
@@ -434,15 +593,9 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("physics_get_layer_collision", "Get whether two layers collide",
-            Category = SkillCategory.Physics, Operation = SkillOperation.Query,
-            Tags = new[] { "layer", "collision", "matrix" },
-            Outputs = new[] { "layer1", "layer2", "collisionEnabled" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object PhysicsGetLayerCollision(
-            [SkillParam(LayerIndexNote)] int layer1 = -1, [SkillParam(LayerIndexNote)] int layer2 = -1,
-            [SkillParam(LayerNameNote)] string layer1Name = null, [SkillParam(LayerNameNote)] string layer2Name = null)
+            int layer1 = -1, int layer2 = -1,
+            string layer1Name = null, string layer2Name = null)
         {
             if (ResolveLayer(layer1Name, layer1, "layer1", "layer1Name", out int resolved1) is object err1) return err1;
             if (ResolveLayer(layer2Name, layer2, "layer2", "layer2Name", out int resolved2) is object err2) return err2;
@@ -450,13 +603,9 @@ namespace UnitySkills
             return new { layer1 = resolved1, layer2 = resolved2, collisionEnabled = !ignored };
         }
 
-        [UnitySkill("physics_set_layer_collision", "Set whether two layers collide", TracksWorkflow = true,
-            Category = SkillCategory.Physics, Operation = SkillOperation.Modify,
-            Tags = new[] { "layer", "collision", "matrix" },
-            Outputs = new[] { "success", "layer1", "layer2", "collisionEnabled" }, MutatesAssets = true)]
         public static object PhysicsSetLayerCollision(
-            [SkillParam(LayerIndexNote)] int layer1 = -1, [SkillParam(LayerIndexNote)] int layer2 = -1, bool enableCollision = true,
-            [SkillParam(LayerNameNote)] string layer1Name = null, [SkillParam(LayerNameNote)] string layer2Name = null)
+            int layer1 = -1, int layer2 = -1, bool enableCollision = true,
+            string layer1Name = null, string layer2Name = null)
         {
             if (ResolveLayer(layer1Name, layer1, "layer1", "layer1Name", out int resolved1) is object err1) return err1;
             if (ResolveLayer(layer2Name, layer2, "layer2", "layer2Name", out int resolved2) is object err2) return err2;

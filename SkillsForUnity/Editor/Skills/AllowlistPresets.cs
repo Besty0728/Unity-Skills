@@ -19,11 +19,11 @@ namespace UnitySkills
         /// </summary>
         public static readonly string[] ScriptWrite =
         {
-            "script_create",
-            "script_append",
-            "script_replace",
-            "script_rename",
-            "script_move",
+            "script:create",
+            "script:append",
+            "script:replace",
+            "script:rename",
+            "script:move",
         };
 
         /// <summary>

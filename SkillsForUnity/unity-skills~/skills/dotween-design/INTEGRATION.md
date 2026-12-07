@@ -6,7 +6,7 @@ type: reference
 
 # DOTween Integration
 
-Sub-doc of [dotween-design](./MODULE.md). Covers how DOTween interoperates with UniTask, Coroutines, Addressables/YooAsset-loaded assets, and Netcode-driven deterministic replay.
+Sub-doc of [dotween-design](MODULE.md). Covers how DOTween interoperates with UniTask, Coroutines, Addressables/YooAsset-loaded assets, and Netcode-driven deterministic replay.
 
 ## UniTask bridge — the preferred async path
 
@@ -189,4 +189,4 @@ USS transitions and DOTween both animate VisualElement properties. Prefer one or
 - [ ] Animator + DOTween on same property avoided (last-writer-wins).
 - [ ] Coroutine-based legacy code uses `.WaitForCompletion()` yield — acceptable but not zero-alloc.
 
-See [PITFALLS.md](./PITFALLS.md) for integration bugs.
+See [PITFALLS.md](PITFALLS.md) for integration bugs.

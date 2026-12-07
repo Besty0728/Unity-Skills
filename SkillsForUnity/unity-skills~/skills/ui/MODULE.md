@@ -1,81 +1,53 @@
-# Unity UI Skills
+# Unity UI Skill
 
-Unity UGUI and Canvas workflows. This module is separate from UI Toolkit. Parameters come from the schema (`GET /skills/schema?names=<skill>&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md). Extended examples: [UI_REFERENCE.md](UI_REFERENCE.md).
+Build, arrange, style, inspect, find, and delete Unity UGUI (Canvas) hierarchies through the single unified `ui` skill. This module is separate from UI Toolkit (`uitoolkit` / `uitoolkit_document`). Per-action parameters come from `GET /skills/schema?names=ui&wire=v2` (or `&action=<act>` for one action). Execution, dryRun, and verification rules: root [SKILL.md](../../SKILL.md). Extended examples: [UI_REFERENCE.md](UI_REFERENCE.md).
 
 ## When to use
-- Building UGUI screens
-- Adding Canvas elements
-- Arranging UI layout
+- Creating a Canvas and UGUI controls (panels, buttons, text, images, sliders, toggles, dropdowns, input fields, scroll views, scrollbars)
+- Adding UGUI layout and visual helpers (`LayoutElement`, `CanvasGroup`, `Mask`/`RectMask2D`, `Outline`/`Shadow`, `LayoutGroup`)
+- Setting anchors, RectTransform geometry, child layout groups, text, Image fill/sprite, or Selectable transitions/colors
+- Aligning or distributing selected UI elements, or finding/inspecting/deleting UGUI nodes
 
 ## Rules
-- Prefer `ui_create_batch` when creating two or more UI elements. Its `items` parameter is a JSON string, not a raw array.
-- Most create skills take no `x` or `y`. Create the element, then place it with `ui_set_rect`, `ui_set_anchor` or `ui_layout_children`. `ui_create_batch` is for bulk creation, not precise placement.
-- `ui_create_canvas` defaults to `ScreenSpaceOverlay`. Create the Canvas once, then a panel, then the controls inside the panel.
-- Text creation detects TextMeshPro: `TextMeshProUGUI` when TMP is installed, the legacy `Text` otherwise. The response says which one was created.
-- `ui_create_*` skills and batch items take `parentEntityId`, which outranks `parent`. Unlike a parent name that does not match, it never falls back to the first Canvas.
-- `ui_align_selected`, `ui_distribute_selected` and the selection-based layout act on the UI elements selected in the Hierarchy. Select them first.
-- For world-space gameplay UI, build the Canvas here, then convert it for XR with `xr_setup_ui_canvas` if needed.
-- To delete a UI node, use the [gameobject](../gameobject/MODULE.md) module.
 
-## Pitfalls
-- `ui_add_canvas`, `ui_create_label`, `ui_create_checkbox` and `ui_set_color` do not exist. Use `ui_create_canvas`, `ui_create_text`, `ui_create_toggle`, and `component` (`action:"set"`) on `Image` or `Text` (or the dedicated UI property skills).
-- Do not confuse UGUI (`ui`) with UI Toolkit (`uitoolkit`). UXML, USS and UIDocument belong to `uitoolkit`.
+- **Identifiers**: single targets and batch items locate objects by `entityId > instanceId > path > name`. A stale `entityId` or `instanceId` returns `TARGET_NOT_FOUND` (never a fallback). On `create`, `parentEntityId`, `parentInstanceId`, and `parentPath` outrank `parent`/`parentName` and never fall back to another Canvas on miss; a plain `parent` name falls back to the first Canvas or creates one.
+- **TextMeshPro auto-detection**: creating or editing text uses `TextMeshProUGUI` (and `TMP_InputField`/`TMP_Dropdown`) when TMP is installed, otherwise legacy `UnityEngine.UI.Text`. Responses report `usingTMP`.
+- **Upfront validation**: `renderMode`, `type` (create element type or `Image.Type`), `movementType`, `direction`, `maskType`, `effectType`, `preset`, `layoutType`, `fillMethod`, `transition`, `navigationMode`, `spritePath`, and `texturePath` are validated before any object is created or modified; an invalid value writes nothing and returns `SEMANTIC_INVALID` or `TARGET_NOT_FOUND`.
+- **ColorBlock partial updates**: on `configure`, every Selectable color channel (`normalR/G/B/A`, `highlightedR/G/B/A`, `pressedR/G/B/A`, `disabledR/G/B/A`) is independent (0–1 floats); omitted channels keep their current value.
+- **Selection-driven alignment**: `align` operates on the UI elements currently selected in the Hierarchy (at least 2 for align, at least 3 for distribute).
+- **Batching** (`items` JSON array string): `create`, `add_layout`, `set_layout`, `configure`, and `delete` all support `items`. Prefer `create` with `items` when creating two or more controls.
+- **World-space XR UI**: build a Canvas here first, then convert it with XR skills if needed.
 
-## Skills Overview
+### ui
 
-| Skill | Purpose |
-|-------|---------|
-| [`ui_create_canvas`](reference/ui_create_canvas.md) | Create a Canvas |
-| [`ui_create_panel`](reference/ui_create_panel.md) | Create a panel container |
-| [`ui_create_button`](reference/ui_create_button.md) | Create a Button |
-| [`ui_create_text`](reference/ui_create_text.md) | Create a text label |
-| [`ui_create_image`](reference/ui_create_image.md) | Create an Image |
-| [`ui_create_inputfield`](reference/ui_create_inputfield.md) | Create an InputField |
-| [`ui_create_slider`](reference/ui_create_slider.md) | Create a Slider |
-| [`ui_create_toggle`](reference/ui_create_toggle.md) | Create a Toggle |
-| [`ui_create_dropdown`](reference/ui_create_dropdown.md) | Create a Dropdown |
-| [`ui_create_scrollview`](reference/ui_create_scrollview.md) | Create a ScrollRect hierarchy |
-| [`ui_create_rawimage`](reference/ui_create_rawimage.md) | Create a RawImage |
-| [`ui_create_scrollbar`](reference/ui_create_scrollbar.md) | Create a Scrollbar |
-| [`ui_create_batch`](reference/ui_create_batch.md) | Create several UI elements in one call |
-| [`ui_find_all`](reference/ui_find_all.md) | Find UI elements in the scene (read-only) |
-| [`ui_set_text`](reference/ui_set_text.md) | Update text content |
-| [`ui_set_rect`](reference/ui_set_rect.md) | Set RectTransform size, position and offsets |
-| [`ui_get_rect_transform`](reference/ui_get_rect_transform.md) | Read full RectTransform data |
-| [`ui_set_rect_transform`](reference/ui_set_rect_transform.md) | Set full RectTransform data |
-| [`ui_set_rect_transform_batch`](reference/ui_set_rect_transform_batch.md) | Set full RectTransform data for several elements |
-| [`ui_set_anchor`](reference/ui_set_anchor.md) | Apply an anchor preset |
-| [`ui_layout_children`](reference/ui_layout_children.md) | Lay out children vertically, horizontally or in a grid |
-| [`ui_align_selected`](reference/ui_align_selected.md) | Align the selected UI elements |
-| [`ui_distribute_selected`](reference/ui_distribute_selected.md) | Distribute the selected UI elements |
-| [`ui_set_image`](reference/ui_set_image.md) | Set Image type, fill and sprite |
-| [`ui_add_layout_element`](reference/ui_add_layout_element.md) | Add LayoutElement size constraints |
-| [`ui_add_canvas_group`](reference/ui_add_canvas_group.md) | Add a CanvasGroup |
-| [`ui_add_mask`](reference/ui_add_mask.md) | Add a Mask or RectMask2D |
-| [`ui_add_outline`](reference/ui_add_outline.md) | Add an Outline or Shadow effect |
-| [`ui_configure_selectable`](reference/ui_configure_selectable.md) | Configure transitions, navigation and colours |
+Unified UGUI management skill dispatched by required `action` (`create`, `add_layout`, `set_layout`, `configure`, `align`, `get_info`, `find`, `delete`). Shared target locators: `entityId`, `instanceId`, `path`, `name`. Batching via `items` JSON array is supported on `create`, `add_layout`, `set_layout`, `configure`, and `delete`. Query `GET /skills/schema?names=ui&action=<act>&wire=v2` for exact per-action fields.
 
-## Workflow
-1. Create a Canvas.
-2. Group related controls in panels.
-3. Create the controls with `ui_create_batch`.
-4. Set anchors and layout groups before hand-placing children.
+## Actions Overview
 
-## Example
+| Action | Mode | Batch `items` | Key Parameters & Notes |
+|--------|------|---------------|------------------------|
+| `create` | FullAuto | Yes | `type` (req: `canvas`, `panel`, `button`, `text`, `image`, `rawimage`, `inputfield`, `slider`, `toggle`, `dropdown`, `scrollview`, `scrollbar`), `name`, `parent*`, plus per-type params (`renderMode`, `text`, `label`, `fontSize`, `r/g/b/a`, `width/height`, `posX/Y`, `spritePath`, `texturePath`, `placeholder`, `contentType`, `minValue/maxValue/value/wholeNumbers`, `isOn`, `options`, `horizontal/vertical/movementType`, `direction/size/numberOfSteps`) |
+| `add_layout` | FullAuto | Yes (atomic) | `kind` or `component` (`layoutElement`, `canvasGroup`, `mask`, `rectMask2D`, `outline`, `shadow`, `vertical`, `horizontal`, `grid`); preserves all `LayoutElement`, `CanvasGroup`, `Mask`, `Outline`/`Shadow`, and `LayoutGroup` fields |
+| `set_layout` | FullAuto | Yes (atomic) | `layoutType` (`Vertical`/`Horizontal`/`Grid`, `spacing`, `padding*`, `gridColumns`, `cellSizeX/Y`, `childAlignment`, `controlChild*`, `childForceExpand*`), `preset` (12 presets, `setPivot`, `setPosition`), and/or rect (`x/y/posX/posY`, `width/height`, `left/right/top/bottom`) |
+| `configure` | FullAuto | Yes (atomic) | `text`; Image (`type`, `fillMethod`, `fillAmount`, `fillClockwise`, `fillOrigin`, `preserveAspect`, `spritePath`, `pixelsPerUnitMultiplier`); Selectable (`transition`, `interactable`, `navigationMode`, `normal/highlighted/pressed/disabled` `R/G/B/A`, `colorMultiplier`, `fadeDuration`); full `RectTransform` (`preset`, `anchorMin/Max*`, `pivot*`, `anchoredPos*`, `sizeDelta*`, `offsetMin/Max*`, `localPos/Rot/Scale*`, `width/height`) |
+| `align` | FullAuto | No | Selection-driven: `alignment` (`Left`/`Center`/`Right`/`Top`/`Middle`/`Bottom`, min 2) or distribute via `direction` (`Horizontal`/`Vertical`) / `mode:"distribute"` (min 3) |
+| `get_info` | SemiAuto (RO) | No | Returns full `RectTransform` geometry, `uiType`, and attached UI `components` summary (`canvas`, `text`, `image`, `rawImage`, `selectable`, `canvasGroup`, `layoutElement`, `layoutGroup`, `mask`) |
+| `find` | SemiAuto (RO) | No | `uiType` (optional filter, e.g. `Canvas`, `Button`, `Text`, `Image`), `limit` (default `50`) |
+| `delete` | NeverInSemi | Yes (atomic) | `Operation.Delete`; deletes UI GameObject(s) with Undo + Workflow snapshot (`items` accepts locator objects or name strings) |
 
-```
-curl -s "http://localhost:<port>/skill/ui_create_canvas?expectProject=<project>" -d '{"name":"MainMenu"}'
-curl -s "http://localhost:<port>/skill/ui_create_panel?expectProject=<project>" -d '{"name":"MenuPanel","parent":"MainMenu","a":0.65}'
-curl -s "http://localhost:<port>/skill/ui_set_anchor?expectProject=<project>" -d '{"name":"MenuPanel","preset":"MiddleCenter"}'
-curl -s "http://localhost:<port>/skill/ui_layout_children?expectProject=<project>" -d '{"name":"MenuPanel","layoutType":"Vertical","spacing":12}'
-```
+**DO NOT** (retired names and hallucinations):
+- Legacy `ui_create_*`, `ui_create_batch`, `ui_set_text`, `ui_set_image`, `ui_configure_selectable`, `ui_set_rect`, `ui_set_anchor`, `ui_set_rect_transform`, `ui_set_rect_transform_batch`, `ui_get_rect_transform`, `ui_layout_children`, `ui_align_selected`, `ui_distribute_selected`, `ui_add_layout_element`, `ui_add_canvas_group`, `ui_add_mask`, `ui_add_outline`, and `ui_find_all` are retired → use `ui` with `action` (and `items` for batching).
+- `ui_add_canvas` / `ui_create_label` / `ui_create_checkbox` → `ui` (`action:"create"`, `type:"canvas"` / `"text"` / `"toggle"`).
+- `ui_set_color` → `component` (`action:"set"`) on `Image`/`Text`, or `ui` (`action:"configure"`) for Selectable colors.
+- Do not confuse UGUI (`ui`) with UI Toolkit (`uitoolkit` / `uitoolkit_document`).
 
-## Errors
+## Common Errors
 
-Transport-level codes (COMPILING, RATE_LIMIT and others): [error codes](../../references/protocol-error-codes.md).
+| Error | Fix |
+|-------|-----|
+| `TARGET_NOT_FOUND` | Missing UI GameObject, parent, component (`RectTransform`/`Text`/`Image`/`Selectable`), or sprite/texture → locate via `ui` (`action:"find"`) or `gameobject` (`action:"find"`). |
+| `MISSING_PARAM` | Supply `action`, `type` on single `create`, target locator, or at least one layout/configure property; inspect via `?mode=dryRun`. |
+| `SEMANTIC_INVALID` | Pass a valid `action`, `type`, `kind`, `preset`, `layoutType`, `alignment`, `direction`, `maskType`, `effectType`, `transition`, or `navigationMode` from `validValues`. |
+| `SKILL_ERROR` | Selection-based `align` had fewer than 2 (align) or 3 (distribute) UI elements selected in the Hierarchy. |
 
-| Error | Trigger | Fix |
-|---|---|---|
-| `TARGET_NOT_FOUND` | The parent, UI element, RectTransform, text or image component, or sprite asset was not found. | Locate the element with `ui_find_all` or `gameobject` (`action:"find"`); check sprite paths with `asset_find`. |
-| `SEMANTIC_INVALID` | An unknown anchor preset, layout type or alignment, or a name with path separators. | Use a valid value from the error (for example `MiddleCenter`, `Vertical`, `TopLeft`) and retry. |
-| `SKILL_ERROR` | A selection-based operation had too few UI elements selected. | Select the required elements in the Hierarchy first. |
+Transport codes (`COMPILING`, `RATE_LIMIT`, ...) → [error codes](../../references/protocol-error-codes.md).

@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?style=for-the-badge&logo=unity" alt="Unity">
-  <img src="https://img.shields.io/badge/Skills-780-green?style=for-the-badge" alt="Skills">
+  <img src="https://img.shields.io/badge/Skills-66-green?style=for-the-badge" alt="Skills">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-orange?style=for-the-badge" alt="License"></a>
   <a href="README.md"><img src="https://img.shields.io/badge/README-English-blue?style=for-the-badge" alt="English"></a>
 </p>
@@ -84,7 +84,7 @@
 
 ## 🚀 核心特性
 
-- 🛠️ **780 REST Skills 全能库**：57 个源文件、55 个分类，另有 30 个 advisory 设计模块，支持 Batch 批处理。
+- 🛠️ **66 REST Skills 全能库**：57 个源文件、55 个分类，另有 39 个 advisory 设计模块，支持 Batch 批处理。
 - ⚡ **支持UnityCLI**：支持绑定UnityCLI，对应项目冷启动，不用开启UnityHub
 - 🔐 **三档权限模式**：Approval / Auto / Bypass + 双轨审批，对齐 Claude Code permission modes。
 - 🤖 **6 大 IDE 原生支持**：Claude Code / Antigravity / Codex / Cursor / OpenCode / Kimi Code，一键安装即用。
@@ -132,7 +132,7 @@ UnitySkills 引入真正的服务端权限系统，对齐 Claude Code permission
 
 老用户升级自动识别旧安装并保持 **Bypass**，行为与原 Full-Auto 完全一致，无需任何操作。双轨审批（Dialog / Panel）、审计日志（`Library/UnitySkillsAudit.jsonl`）、Allowlist 与卸载按钮等完整说明 → [操作模式与治理层](docs/OPERATING_MODES_CN.md)。
 
-> 30 个 advisory 设计模块（架构、性能、设计模式、可测试性、包级源码规则等）在所有模式下均可用，按需自动加载。
+> 39 个 advisory 设计模块（架构、性能、设计模式、可测试性、包级源码规则等）在所有模式下均可用，按需自动加载。
 
 ---
 
@@ -240,69 +240,69 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 ---
 
 <details>
-<summary><b>📦 Skills 分类概要 (780)</b></summary>
+<summary><b>📦 Skills 分类概要 (66)</b></summary>
 
 | 分类 | 数量 | 核心功能 |
 | :--- | :---: | :--- |
-| **YooAsset** | 40 | 热更新打包/Collector 完整 CRUD/BuildReport 资产与依赖分析/PlayMode 运行时验证/Reporter-Debugger-AssetArtScanner 工具 |
-| **Behavior** | 10 | Unity Behavior 行为图资产/Agent 组件/黑板变量（com.unity.behavior，反射实现） |
-| **HybridCLR** | 12 | HybridCLR 热更新设置/代码生成/DLL 编译与拷贝流水线（com.code-philosophy.hybridclr，反射实现） |
-| **Workflow** | 42 | 持久化历史/分级任务快照/内容寻址文件存储/自动清理/会话级撤销/回滚/清空历史/书签/批量查询预览执行作业 |
-| **Cinemachine** | 34 | 2.x/3.x双版本自动安装/混合相机/ClearShot/TargetGroup/Spline |
-| **Netcode** | 39 | Netcode for GameObjects 设置/预制体/生命周期/Host-Server-Client 工作流 /NGO 2.5+ 挂载与组件控制器 |
-| **UI** | 29 | Canvas/Button/Text/InputField/Dropdown/ScrollView/Layout/对齐/Image 与 Selectable 工具 |
-| **UI Toolkit** | 31 | UXML/USS文件管理/UIDocument/PanelSettings全属性读写/模板生成/结构检查/批量创建 /运行时数据绑定/UXML 升级/世界空间面板 |
-| **ShaderGraph** | 23 | Shader Graph 创建/检查/黑板编辑/受限节点编辑 |
-| **ProBuilder** | 22 | ProBuilder 形体创建/面边操作/UV工具/枢轴编辑/批量创建/网格合并 |
-| **XR** | 22 | XR rig 搭建/Interactor/Interactable/传送/连续移动/UI/触觉反馈/交互层配置 |
+| **YooAsset** | 3 | 热更新打包/Collector 完整 CRUD/BuildReport 资产与依赖分析/PlayMode 运行时验证/Reporter-Debugger-AssetArtScanner 工具 |
+| **Behavior** | 1 | Unity Behavior 行为图资产/Agent 组件/黑板变量（com.unity.behavior，反射实现） |
+| **HybridCLR** | 1 | HybridCLR 热更新设置/代码生成/DLL 编译与拷贝流水线（com.code-philosophy.hybridclr，反射实现） |
+| **Workflow** | 3 | 持久化历史/分级任务快照/内容寻址文件存储/自动清理/会话级撤销/回滚/清空历史/书签/批量查询预览执行作业 |
+| **Cinemachine** | 2 | 2.x/3.x双版本自动安装/混合相机/ClearShot/TargetGroup/Spline |
+| **Netcode** | 3 | Netcode for GameObjects 设置/预制体/生命周期/Host-Server-Client 工作流 /NGO 2.5+ 挂载与组件控制器 |
+| **UI** | 1 | Canvas/Button/Text/InputField/Dropdown/ScrollView/Layout/对齐/Image 与 Selectable 工具 |
+| **UI Toolkit** | 2 | UXML/USS文件管理/UIDocument/PanelSettings全属性读写/模板生成/结构检查/批量创建 /运行时数据绑定/UXML 升级/世界空间面板 |
+| **ShaderGraph** | 1 | Shader Graph 创建/检查/黑板编辑/受限节点编辑 |
+| **ProBuilder** | 2 | ProBuilder 形体创建/面边操作/UV工具/枢轴编辑/批量创建/网格合并 |
+| **XR** | 2 | XR rig 搭建/Interactor/Interactable/传送/连续移动/UI/触觉反馈/交互层配置 |
 | **Material** | 1 | 材质属性批量修改/HDR/PBR/Emission/关键字/渲染队列 |
-| **PostProcess** | 10 | SRP 后处理效果管理 |
+| **PostProcess** | 0 | SRP 后处理效果管理 |
 | **GameObject** | 1 | 创建/查找/变换同步/批量操作/层级管理/重命名/复制 |
-| **Perception** | 18 | 场景摘要/健康检查/栈检测/上下文导出/依赖分析/热点发现/差异对比/Tag-Layer统计/性能提示 |
-| **Volume** | 9 | VolumeProfile/Volume/VolumeComponent 创建与参数编辑 |
-| **Validation** | 16 | 项目验证/空文件夹清理/引用检测/网格碰撞/Shader错误 |
-| **URP** | 7 | URP 资产/Renderer/Renderer Feature 检查与编辑 |
-| **Decal** | 7 | URP Decal Projector 创建/检查/配置/删除工作流 |
-| **DOTween** | 21 | DOTweenAnimation 编辑器期配置与调参 |
-| **PrimeTween** | 5 | PrimeTween Free 检查、工厂方法发现与运行时补间/序列脚本生成 |
-| **Editor** | 17 | Play 模式运行捕获/逐帧步进/运行时状态查询/选择/撤销重做/上下文获取/变更日志/菜单执行 |
-| **Physics** | 12 | 射线检测/球形投射/盒形投射/物理材质/层碰撞矩阵 |
-| **Script** | 12 | C#脚本创建/读取/替换/列表/信息/重命名/移动/分析 |
-| **Timeline** | 12 | 轨道创建/删除/Clip管理/播放控制/绑定/时长设置 |
-| **Asset** | 12 | 资产导入/删除/移动/复制/搜索/文件夹/批量建文件夹/批量操作/刷新 |
-| **AssetImport** | 11 | 纹理/模型/音频/Sprite导入设置/标签管理/重导入 |
-| **Camera** | 12 | Scene View控制/Game Camera创建/属性/截图/正交切换/列表 |
-| **Graphics** | 11 | GraphicsSettings/QualitySettings/SRP 资产操作 |
-| **Package** | 11 | 包管理/安装/移除/搜索/版本/依赖/Cinemachine/Splines |
+| **Perception** | 1 | 场景摘要/健康检查/栈检测/上下文导出/依赖分析/热点发现/差异对比/Tag-Layer统计/性能提示 |
+| **Volume** | 1 | VolumeProfile/Volume/VolumeComponent 创建与参数编辑 |
+| **Validation** | 1 | 项目验证/空文件夹清理/引用检测/网格碰撞/Shader错误 |
+| **URP** | 0 | URP 资产/Renderer/Renderer Feature 检查与编辑 |
+| **Decal** | 1 | URP Decal Projector 创建/检查/配置/删除工作流 |
+| **DOTween** | 1 | DOTweenAnimation 编辑器期配置与调参 |
+| **PrimeTween** | 1 | PrimeTween Free 检查、工厂方法发现与运行时补间/序列脚本生成 |
+| **Editor** | 2 | Play 模式运行捕获/逐帧步进/运行时状态查询/选择/撤销重做/上下文获取/变更日志/菜单执行 |
+| **Physics** | 1 | 射线检测/球形投射/盒形投射/物理材质/层碰撞矩阵 |
+| **Script** | 1 | C#脚本创建/读取/替换/列表/信息/重命名/移动/分析 |
+| **Timeline** | 1 | 轨道创建/删除/Clip管理/播放控制/绑定/时长设置 |
+| **Asset** | 1 | 资产导入/删除/移动/复制/搜索/文件夹/批量建文件夹/批量操作/刷新 |
+| **AssetImport** | 1 | 纹理/模型/音频/Sprite导入设置/标签管理/重导入 |
+| **Camera** | 2 | Scene View控制/Game Camera创建/属性/截图/正交切换/列表 |
+| **Graphics** | 1 | GraphicsSettings/QualitySettings/SRP 资产操作 |
+| **Package** | 1 | 包管理/安装/移除/搜索/版本/依赖/Cinemachine/Splines |
 | **Prefab** | 2 | 创建/实例化/覆盖/变体/资产查询、组件与层级编辑、原子批处理 |
-| **Shader** | 11 | Shader创建/URP模板/编译检查/关键字/变体分析/全局关键字 |
-| **Test** | 13 | 测试运行/按名运行/分类/模板创建/汇总统计 |
-| **Animator** | 10 | 动画控制器/参数/状态机/过渡/分配/播放 |
-| **Audio** | 10 | 音频导入设置/AudioSource/AudioClip/AudioMixer/批量 |
-| **Cleaner** | 10 | 未使用资源/重复文件/空文件夹/丢失脚本修复/依赖树 |
+| **Shader** | 1 | Shader创建/URP模板/编译检查/关键字/变体分析/全局关键字 |
+| **Test** | 1 | 测试运行/按名运行/分类/模板创建/汇总统计 |
+| **Animator** | 1 | 动画控制器/参数/状态机/过渡/分配/播放 |
+| **Audio** | 1 | 音频导入设置/AudioSource/AudioClip/AudioMixer/批量 |
+| **Cleaner** | 0 | 未使用资源/重复文件/空文件夹/丢失脚本修复/依赖树 |
 | **Component** | 1 | 添加/移除/属性配置/批量操作/复制/启用禁用 |
-| **Console** | 10 | 日志捕获/清理/导出/统计/暂停控制/折叠/播放清除 |
-| **Debug** | 11 | 错误日志/编译检查/堆栈/程序集/定义符号/内存信息/编辑器健康诊断 |
-| **Event** | 11 | UnityEvent监听器管理/批量添加/复制/状态控制/列举 |
-| **Light** | 11 | 灯光创建/类型配置/强度颜色/批量开关/探针组/反射探针/光照贴图 |
-| **Particle** | 31 | 内置粒子系统（Shuriken）创建/查询/配置：模块类型化补丁、渲染器、爆发、子发射器、静态诊断、播放控制（播放/暂停/停止/模拟/发射）、原子批处理、dryRun 和分片模拟任务（不含 VFX Graph） |
-| **Model** | 10 | 模型导入设置/Mesh信息/材质映射/动画/骨骼/批量 |
-| **NavMesh** | 10 | 烘焙/路径计算/Agent/Obstacle/采样/区域代价 |
-| **Optimization** | 10 | 纹理压缩/网格压缩/音频压缩/场景分析/静态标记/LOD/重复材质/过度绘制 |
-| **Profiler** | 10 | FPS/内存/纹理/网格/材质/音频/渲染统计/对象计数/AssetBundle |
-| **Scene** | 10 | 多场景加载/卸载/激活/截图/上下文/依赖分析/报告导出 |
-| **ScriptableObject** | 13 | 创建/读写/序列化属性路径写入(嵌套/数组/引用)/批量设置/删除/查找/JSON导入导出 |
-| **Smart** | 10 | 场景SQL查询/空间查询/自动布局/对齐地面/网格吸附/随机化/替换 |
-| **Terrain** | 10 | 地形创建/高度图/Perlin噪声/平滑/平坦化/纹理绘制 |
-| **Texture** | 10 | 纹理导入设置/平台设置/Sprite/类型/尺寸查找/批量 |
-| **Project** | 11 | Player 出包/渲染管线/构建设置/包管理/Layer/Tag/PlayerSettings/质量 |
-| **Addressables** | 8 | Addressable 资产组/Profiles/Labels/构建路径/构建/条目增删（com.unity.addressables，反射实现） |
-| **QFramework** | 20 | QFramework 架构层代码生成/ViewController 与 UIKit 面板代码生成/UIKit 设置/ResKit AssetBundle 标记-构建-清理/架构扫描/API 文档查询（无 UPM 包，反射实现） |
-| **Sample** | 8 | 基础示例：创建/删除/变换/场景信息 |
+| **Console** | 1 | 日志捕获/清理/导出/统计/暂停控制/折叠/播放清除 |
+| **Debug** | 1 | 错误日志/编译检查/堆栈/程序集/定义符号/内存信息/编辑器健康诊断 |
+| **Event** | 1 | UnityEvent监听器管理/批量添加/复制/状态控制/列举 |
+| **Light** | 2 | 灯光创建/类型配置/强度颜色/批量开关/探针组/反射探针/光照贴图 |
+| **Particle** | 2 | 内置粒子系统（Shuriken）创建/查询/配置：模块类型化补丁、渲染器、爆发、子发射器、静态诊断、播放控制（播放/暂停/停止/模拟/发射）、原子批处理、dryRun 和分片模拟任务（不含 VFX Graph） |
+| **Model** | 0 | 模型导入设置/Mesh信息/材质映射/动画/骨骼/批量 |
+| **NavMesh** | 1 | 烘焙/路径计算/Agent/Obstacle/采样/区域代价 |
+| **Optimization** | 1 | 纹理压缩/网格压缩/音频压缩/场景分析/静态标记/LOD/重复材质/过度绘制 |
+| **Profiler** | 1 | FPS/内存/纹理/网格/材质/音频/渲染统计/对象计数/AssetBundle |
+| **Scene** | 1 | 多场景加载/卸载/激活/截图/上下文/依赖分析/报告导出 |
+| **ScriptableObject** | 1 | 创建/读写/序列化属性路径写入(嵌套/数组/引用)/批量设置/删除/查找/JSON导入导出 |
+| **Smart** | 1 | 场景SQL查询/空间查询/自动布局/对齐地面/网格吸附/随机化/替换 |
+| **Terrain** | 1 | 地形创建/高度图/Perlin噪声/平滑/平坦化/纹理绘制 |
+| **Texture** | 0 | 纹理导入设置/平台设置/Sprite/类型/尺寸查找/批量 |
+| **Project** | 1 | Player 出包/渲染管线/构建设置/包管理/Layer/Tag/PlayerSettings/质量 |
+| **Addressables** | 1 | Addressable 资产组/Profiles/Labels/构建路径/构建/条目增删（com.unity.addressables，反射实现） |
+| **QFramework** | 2 | QFramework 架构层代码生成/ViewController 与 UIKit 面板代码生成/UIKit 设置/ResKit AssetBundle 标记-构建-清理/架构扫描/API 文档查询（无 UPM 包，反射实现） |
+| **Sample** | 1 | 基础示例：创建/删除/变换/场景信息 |
 
 > ⚠️ 大部分模块支持 `*_batch` 批量操作，操作多个物体时应优先使用批量 Skills 以提升性能。
 >
-> 🧠 `unity-skills/skills/` 目录下额外提供 **30 个 advisory 设计模块**，用于在脚本编写前辅助 AI 进行架构、性能、可维护性、Inspector 设计与包级源码规则决策。
+> 🧠 `unity-skills/skills/` 目录下额外提供 **39 个 advisory 设计模块**，用于在脚本编写前辅助 AI 进行架构、性能、可维护性、Inspector 设计与包级源码规则决策。
 
 </details>
 
@@ -338,14 +338,14 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 │   │   ├── SKILL.md                # 主 Skill 定义 (AI 读取)
 │   │   ├── scripts/
 │   │   │   └── unity_skills.py     # Python 客户端库
-│   │   ├── skills/                 # 85 个模块文档（55 个 REST/模块文档 + 30 个 advisory 文档）
+│   │   ├── skills/                 # 92 个模块文档（53 个 REST/模块文档 + 39 个 advisory 文档）
 │   │   └── references/             # Unity 开发参考文档
 │   ├── unity-skills-eval~/         # /unity-skills-eval 评测技能，装在 unity-skills 旁边
 │   │   └── SKILL.md
 │   ├── Evaluation~/                # 评测集：run_eval.py 运行器、usk_eval/、pack/（manifest + 41 题）
 │   └── Editor/
 │       ├── Locales/                # 独立多语言 JSON 资产 (en.json, zh-CN.json, ru.json)
-│       ├── Skills/                 # 核心 Skill 逻辑 (57 个 *Skills.cs → 55 个 SkillCategory 分类，共 780 Skills)
+│       ├── Skills/                 # 核心 Skill 逻辑 (57 个 *Skills.cs → 55 个 SkillCategory 分类，共 66 Skills)
 │       │   ├── SkillsHttpServer.cs # HTTP 服务器核心 (Producer-Consumer)
 │       │   ├── SkillRouter.cs      # 请求路由 & 反射发现 Skills
 │       │   ├── WorkflowManager.cs  # 持久化工作流 (Task/Session/Snapshot)
@@ -353,7 +353,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 │       │   ├── GameObjectFinder.cs # 统一 GO 查找器 (name/entityId/instanceId/path)
 │       │   ├── BatchExecutor.cs    # 泛型批处理框架
 │       │   ├── Localization.cs     # 多语言本地化管理引擎
-│       │   └── ...                 # 780 Skills 源码
+│       │   └── ...                 # 66 Skills 源码
 │       └── UI/                     # UI Toolkit 窗口与控制器
 │           ├── UnitySkillsWindow.{cs,uxml,uss} # 主控制面板窗口
 │           ├── UnityCliWindow.{cs,uxml,uss}    # Unity CLI 配置面板

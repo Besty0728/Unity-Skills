@@ -6,7 +6,7 @@ type: reference
 
 # DOTween Tween Lifecycle
 
-Sub-doc of [dotween-design](./MODULE.md). Covers the `Tween` base class, its state machine, and callbacks. Source: `DOTween/Tween.cs`, `DOTween/TweenExtensions.cs`.
+Sub-doc of [dotween-design](MODULE.md). Covers the `Tween` base class, its state machine, and callbacks. Source: `DOTween/Tween.cs`, `DOTween/TweenExtensions.cs`.
 
 ## Class hierarchy
 
@@ -175,4 +175,4 @@ Useful when you construct many tweens upfront and want to pay the init cost duri
 - [ ] `SetUpdate(UpdateType.Manual)` tweens have a clear driver calling `ManualUpdate` each frame/step.
 - [ ] `ForceInit` used only when needed — it evaluates getters NOW, which may be wrong before object is positioned.
 
-See [PITFALLS.md](./PITFALLS.md) for tween-lifecycle bugs.
+See [PITFALLS.md](PITFALLS.md) for tween-lifecycle bugs.

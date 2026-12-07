@@ -28,12 +28,329 @@ namespace UnitySkills
 #if !CINEMACHINE_2 && !CINEMACHINE_3
         private static object NoCinemachine() => new { error = "Cinemachine is not installed. Install Cinemachine 2.x or 3.x via Package Manager." };
 #endif
-        [UnitySkill("cinemachine_create_vcam", "Create a new Virtual Camera. Also adds a CinemachineBrain to the Main Camera when it has none.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create,
-            Tags = new[] { "camera", "virtual", "cinemachine", "vcam" },
-            Outputs = new[] { "gameObjectName", "instanceId" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true,
-            RequiresInput = new[] { "name" })]
+        [UnitySkill("cinemachine", "Create and configure a Cinemachine virtual camera, its lens, targets, body and aim.",
+            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create | SkillOperation.Query | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "cinemachine", "camera", "lens", "follow", "aim" })]
+        [SkillAction("create", "Create a new Virtual Camera. Also adds a CinemachineBrain to the Main Camera when it has none.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "name", "folder" }, RequiredParams = new[] { "name" },
+            Outputs = new[] { "gameObjectName", "instanceId" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("get_info", "Deeply inspect a VCam, returning fields and tooltips.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "vcamName", "instanceId", "path", "entityId" }, RequiresInput = new[] { "vcam" },
+            Outputs = new[] { "name", "priority", "follow", "lookAt", "lens", "components" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("configure", "Set any property on VCam or its pipeline components.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "componentType", "propertyName", "value", "fov", "nearClip", "farClip", "orthoSize", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("set_targets", "Set Follow and LookAt targets.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "followName", "lookAtName", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("add_component", "Add a Cinemachine component (e.g., OrbitalFollow).",
+            Operation = SkillOperation.Create | SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true,
+            MutatesScene = true, Params = new[] { "vcamName", "instanceId", "path", "componentType", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("set_lens", "Quickly configure Lens settings (FOV, Near, Far, OrthoSize) and the projection ModeOverride. 'mode' accepts None / Orthographic / Perspective / Physical (case-insensitive); an invalid value rejects the whole call without writing anything.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "fov", "nearClip", "farClip", "orthoSize", "mode", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("list_components", "List all available Cinemachine component names.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "count", "components" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("set_component", "Switch VCam pipeline component (Body/Aim/Noise). Supports Cinemachine 2.x and 3.x. Removes the stage's current component before adding the requested one; componentType 'None' only removes it, and requesting the type already present is a no-op.",
+            Operation = SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Create, TracksWorkflow = true,
+            SkipAutoPresnapshot = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "vcamName", "instanceId", "path", "stage", "componentType", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("set_active", "Force activation of a VCam (SOLO) by setting highest priority.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "entityId" }, RequiresInput = new[] { "vcam" },
+            Outputs = new[] { "success", "message" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("set_noise", "Configure Noise settings (Basic Multi Channel Perlin).",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "amplitudeGain", "frequencyGain", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("set_priority", "Set explicit priority value for a Virtual Camera.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "priority", "entityId" }, RequiresInput = new[] { "vcam" },
+            Outputs = new[] { "success", "priority" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("body", "Configure Body stage component (Follow, OrbitalFollow, ThirdPersonFollow, PositionComposer, etc.) in one call.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "offsetX", "offsetY", "offsetZ", "bindingMode", "dampingX", "dampingY", "dampingZ", "orbitStyle", "radius", "topHeight", "topRadius", "midHeight", "midRadius", "bottomHeight", "bottomRadius", "shoulderX", "shoulderY", "shoulderZ", "verticalArmLength", "cameraSide", "cameraDistance", "screenX", "screenY", "deadZoneWidth", "deadZoneHeight", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "componentType", "changes", "warnings" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("aim", "Configure Aim stage component (RotationComposer, PanTilt, Composer, POV, etc.) in one call.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "screenX", "screenY", "deadZoneWidth", "deadZoneHeight", "softZoneWidth", "softZoneHeight", "horizontalDamping", "verticalDamping", "lookaheadTime", "lookaheadSmoothing", "centerOnActivate", "referenceFrame", "panValue", "tiltValue", "targetOffsetX", "targetOffsetY", "targetOffsetZ", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "componentType", "changes", "warnings" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        public static object ManageCameras(string action,
+            string name = null, string folder = "Assets/Settings", string vcamName = null, int instanceId = 0,
+            string path = null, string entityId = null, string componentType = null, string propertyName = null,
+            object value = null, float? fov = null, float? nearClip = null, float? farClip = null,
+            float? orthoSize = null, string followName = null, string lookAtName = null, string mode = null,
+            string stage = null, float amplitudeGain = 1f, float frequencyGain = 1f, int priority = 10,
+            float? offsetX = null, float? offsetY = null, float? offsetZ = null, string bindingMode = null,
+            float? dampingX = null, float? dampingY = null, float? dampingZ = null, string orbitStyle = null,
+            float? radius = null, float? topHeight = null, float? topRadius = null, float? midHeight = null,
+            float? midRadius = null, float? bottomHeight = null, float? bottomRadius = null, float? shoulderX = null,
+            float? shoulderY = null, float? shoulderZ = null, float? verticalArmLength = null,
+            float? cameraSide = null, float? cameraDistance = null, float? screenX = null, float? screenY = null,
+            float? deadZoneWidth = null, float? deadZoneHeight = null, float? softZoneWidth = null,
+            float? softZoneHeight = null, float? horizontalDamping = null, float? verticalDamping = null,
+            float? lookaheadTime = null, float? lookaheadSmoothing = null, bool? centerOnActivate = null,
+            string referenceFrame = null, float? panValue = null, float? tiltValue = null, float? targetOffsetX = null,
+            float? targetOffsetY = null, float? targetOffsetZ = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return CinemachineCreateVCam(name, folder);
+                case "get_info":
+                    return CinemachineInspectVCam(vcamName, instanceId, path, entityId);
+                case "configure":
+                    return CinemachineSetVCamProperty(
+                        vcamName, instanceId, path, componentType, propertyName, value, fov, nearClip, farClip,
+                        orthoSize, entityId);
+                case "set_targets":
+                    return CinemachineSetTargets(vcamName, instanceId, path, followName, lookAtName, entityId);
+                case "add_component":
+                    return CinemachineAddComponent(vcamName, instanceId, path, componentType, entityId);
+                case "set_lens":
+                    return CinemachineSetLens(
+                        vcamName, instanceId, path, fov, nearClip, farClip, orthoSize, mode, entityId);
+                case "list_components":
+                    return CinemachineListComponents();
+                case "set_component":
+                    return CinemachineSetComponent(vcamName, instanceId, path, stage, componentType, entityId);
+                case "set_active":
+                    return CinemachineSetActive(vcamName, instanceId, path, entityId);
+                case "set_noise":
+                    return CinemachineSetNoise(vcamName, instanceId, path, amplitudeGain, frequencyGain, entityId);
+                case "set_priority":
+                    return CinemachineSetPriority(vcamName, instanceId, path, priority, entityId);
+                case "body":
+                    return CinemachineConfigureBody(
+                        vcamName, instanceId, path, offsetX, offsetY, offsetZ, bindingMode, dampingX, dampingY,
+                        dampingZ, orbitStyle, radius, topHeight, topRadius, midHeight, midRadius, bottomHeight,
+                        bottomRadius, shoulderX, shoulderY, shoulderZ, verticalArmLength, cameraSide, cameraDistance,
+                        screenX, screenY, deadZoneWidth, deadZoneHeight, entityId);
+                case "aim":
+                    return CinemachineConfigureAim(
+                        vcamName, instanceId, path, screenX, screenY, deadZoneWidth, deadZoneHeight, softZoneWidth,
+                        softZoneHeight, horizontalDamping, verticalDamping, lookaheadTime, lookaheadSmoothing,
+                        centerOnActivate, referenceFrame, panValue, tiltValue, targetOffsetX, targetOffsetY,
+                        targetOffsetZ, entityId);
+                default:
+                    return new { error = $"Unknown cinemachine action: {action}." };
+            }
+        }
+
+        [UnitySkill("cinemachine_rig", "Configure the Brain, camera groups, blend, splines, extensions and impulse sources.",
+            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Execute | SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "cinemachine", "rig", "brain", "blend", "impulse" })]
+        [SkillAction("impulse_generate", "Trigger an Impulse. Params: {velocity: {x,y,z}} or empty.",
+            Operation = SkillOperation.Execute, Params = new[] { "sourceParams" },
+            Outputs = new[] { "success", "message", "warning" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("brain", "Get info about the Active Camera and Blend.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "activeCamera", "isBlending", "activeBlend", "updateMethod" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("target_group", "Create a CinemachineTargetGroup. Returns name.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "name" }, RequiredParams = new[] { "name" }, Outputs = new[] { "success", "name" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("target_group_add", "Add/Update member in TargetGroup. Inputs: groupName, targetName, weight, radius.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "groupName", "groupInstanceId", "groupPath", "targetName", "targetInstanceId", "targetPath", "weight", "radius", "groupEntityId", "targetEntityId" },
+            RequiresInput = new[] { "groupName|groupInstanceId|groupPath|groupEntityId", "targetName|targetInstanceId|targetPath|targetEntityId" },
+            Outputs = new[] { "success", "message" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("target_group_remove", "Remove member from TargetGroup. Inputs: groupName, targetName.",
+            Operation = SkillOperation.Modify | SkillOperation.Delete, TracksWorkflow = true, SkipAutoPresnapshot = true,
+            MutatesScene = true, RiskLevel = "medium",
+            Params = new[] { "groupName", "groupInstanceId", "groupPath", "targetName", "targetInstanceId", "targetPath", "groupEntityId", "targetEntityId" },
+            RequiresInput = new[] { "groupName|groupInstanceId|groupPath|groupEntityId", "targetName|targetInstanceId|targetPath|targetEntityId" },
+            Outputs = new[] { "success", "message" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("spline", "Set Spline for VCam Body. CM3 + Splines only. Inputs: vcamName, splineName.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "vcamInstanceId", "vcamPath", "splineName", "splineInstanceId", "splinePath", "vcamEntityId", "splineEntityId" },
+            RequiresInput = new[] { "vcamName|vcamInstanceId|vcamPath|vcamEntityId", "splineContainer" },
+            Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine", "com.unity.splines" })]
+        [SkillAction("add_extension", "Add a CinemachineExtension. Inputs: vcamName, extensionName (e.g. CinemachineStoryboard).",
+            Operation = SkillOperation.Create | SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true,
+            MutatesScene = true, Params = new[] { "vcamName", "instanceId", "path", "extensionName", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("remove_extension", "Remove a CinemachineExtension. Inputs: vcamName, extensionName.",
+            Operation = SkillOperation.Delete, TracksWorkflow = true, SkipAutoPresnapshot = true, RiskLevel = "medium",
+            Params = new[] { "vcamName", "instanceId", "path", "extensionName", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("mixing", "Create a Cinemachine Mixing Camera.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "name" }, RequiredParams = new[] { "name" }, Outputs = new[] { "success", "name" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("mixing_weight", "Set weight of a child camera in a Mixing Camera. Inputs: mixerName, childName, weight.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "mixerName", "mixerInstanceId", "mixerPath", "mixerEntityId", "childName", "childInstanceId", "childPath", "childEntityId", "weight" },
+            RequiresInput = new[] { "mixerName|mixerInstanceId|mixerPath|mixerEntityId", "childName|childInstanceId|childPath|childEntityId" },
+            Outputs = new[] { "success", "message" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("clearshot", "Create a Cinemachine Clear Shot Camera.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "name" }, RequiredParams = new[] { "name" }, Outputs = new[] { "success", "name" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("state_driven", "Create a Cinemachine State Driven Camera. Optional: targetAnimatorName.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "name", "targetAnimatorName" }, RequiredParams = new[] { "name" },
+            Outputs = new[] { "success", "name" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("state_instruction", "Add instruction to State Driven Camera. Inputs: cameraName, stateName, childCameraName, minDuration, activateAfter.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "cameraName", "cameraInstanceId", "cameraPath", "cameraEntityId", "stateName", "childCameraName", "childInstanceId", "childPath", "childEntityId", "minDuration", "activateAfter" },
+            RequiredParams = new[] { "stateName" },
+            RequiresInput = new[] { "cameraName|cameraInstanceId|cameraPath|cameraEntityId", "childCameraName|childInstanceId|childPath|childEntityId" },
+            Outputs = new[] { "success", "message" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("configure_brain", "Configure CinemachineBrain: update method, default blend, debug display.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "updateMethod", "blendUpdateMethod", "defaultBlendStyle", "defaultBlendTime", "showDebugText", "showCameraFrustum", "ignoreTimeScale" },
+            Outputs = new[] { "success", "settings" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("blend", "Set default blend or per-camera-pair blend. Leave fromCamera/toCamera empty for default.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "style", "time", "fromCamera", "toCamera" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("sequencer", "Create a Sequencer camera (CM3) or BlendList camera (CM2) that plays child cameras in sequence.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "name", "loop" }, RequiredParams = new[] { "name" },
+            Outputs = new[] { "gameObjectName", "instanceId" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("sequencer_instruction", "Add a child camera instruction to a Sequencer/BlendList camera.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "sequencerName", "sequencerInstanceId", "sequencerPath", "sequencerEntityId", "childCameraName", "childInstanceId", "childPath", "childEntityId", "hold", "blendStyle", "blendTime" },
+            RequiresInput = new[] { "sequencer", "childCameraName|childInstanceId|childPath|childEntityId" },
+            Outputs = new[] { "success", "message" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("freelook", "Create a FreeLook camera. CM2: CinemachineFreeLook. CM3: CinemachineCamera + OrbitalFollow(ThreeRing) + RotationComposer.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "name", "followName", "lookAtName" }, RequiredParams = new[] { "name" },
+            Outputs = new[] { "gameObjectName", "instanceId" }, RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("configure_manager", "Configure ClearShot/StateDriven/Sequencer camera properties.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "cameraName", "cameraInstanceId", "cameraPath", "activateAfter", "minDuration", "randomizeChoice", "animatorName", "layerIndex", "defaultBlendStyle", "defaultBlendTime", "loop", "cameraEntityId" },
+            RequiresInput = new[] { "camera" }, Outputs = new[] { "success", "message" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("configure_extension", "Configure Cinemachine extension properties (Confiner, Deoccluder, FollowZoom, GroupFraming, etc.).",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "vcamName", "instanceId", "path", "extensionName", "boundingShapeName", "damping", "slowingDistance", "cameraRadius", "strategy", "maximumEffort", "smoothingTime", "width", "fovMin", "fovMax", "framingMode", "framingSize", "sizeAdjustment", "entityId" },
+            RequiresInput = new[] { "vcam" }, Outputs = new[] { "success", "extensionType", "changes", "warnings" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        [SkillAction("configure_impulse", "Configure CinemachineImpulseSource definition (shape, duration, gains).",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true,
+            Params = new[] { "sourceName", "sourceInstanceId", "sourcePath", "amplitudeGain", "frequencyGain", "impactRadius", "duration", "dissipationRate", "sourceEntityId" },
+            RequiresInput = new[] { "source" }, Outputs = new[] { "success", "changes", "warnings" },
+            RequiresPackages = new[] { "com.unity.cinemachine" })]
+        public static object ManageCinemachineRig(string action,
+            string sourceParams = null, string name = null, string groupName = null, int groupInstanceId = 0,
+            string groupPath = null, string targetName = null, int targetInstanceId = 0, string targetPath = null,
+            float weight = 1f, float radius = 1f, string groupEntityId = null, string targetEntityId = null,
+            string vcamName = null, int vcamInstanceId = 0, string vcamPath = null, string splineName = null,
+            int splineInstanceId = 0, string splinePath = null, string vcamEntityId = null,
+            string splineEntityId = null, int instanceId = 0, string path = null, string extensionName = null,
+            string entityId = null, string mixerName = null, int mixerInstanceId = 0, string mixerPath = null,
+            string mixerEntityId = null, string childName = null, int childInstanceId = 0, string childPath = null,
+            string childEntityId = null, string targetAnimatorName = null, string cameraName = null,
+            int cameraInstanceId = 0, string cameraPath = null, string cameraEntityId = null, string stateName = null,
+            string childCameraName = null, float? minDuration = null, float? activateAfter = null,
+            string updateMethod = null, string blendUpdateMethod = null, string defaultBlendStyle = null,
+            float? defaultBlendTime = null, bool? showDebugText = null, bool? showCameraFrustum = null,
+            bool? ignoreTimeScale = null, string style = "EaseInOut", float time = 2f, string fromCamera = null,
+            string toCamera = null, bool? loop = null, string sequencerName = null, int sequencerInstanceId = 0,
+            string sequencerPath = null, string sequencerEntityId = null, float hold = 2f,
+            string blendStyle = "EaseInOut", float blendTime = 2f, string followName = null, string lookAtName = null,
+            bool? randomizeChoice = null, string animatorName = null, int? layerIndex = null,
+            string boundingShapeName = null, float? damping = null, float? slowingDistance = null,
+            float? cameraRadius = null, string strategy = null, int? maximumEffort = null, float? smoothingTime = null,
+            float? width = null, float? fovMin = null, float? fovMax = null, string framingMode = null,
+            float? framingSize = null, string sizeAdjustment = null, string sourceName = null,
+            int sourceInstanceId = 0, string sourcePath = null, float? amplitudeGain = null,
+            float? frequencyGain = null, float? impactRadius = null, float? duration = null,
+            float? dissipationRate = null, string sourceEntityId = null)
+        {
+            switch (action?.Trim().ToLowerInvariant())
+            {
+                case "impulse_generate":
+                    return CinemachineImpulseGenerate(sourceParams);
+                case "brain":
+                    return CinemachineGetBrainInfo();
+                case "target_group":
+                    return CinemachineCreateTargetGroup(name);
+                case "target_group_add":
+                    return CinemachineTargetGroupAddMember(
+                        groupName, groupInstanceId, groupPath, targetName, targetInstanceId, targetPath, weight,
+                        radius, groupEntityId, targetEntityId);
+                case "target_group_remove":
+                    return CinemachineTargetGroupRemoveMember(
+                        groupName, groupInstanceId, groupPath, targetName, targetInstanceId, targetPath,
+                        groupEntityId, targetEntityId);
+                case "spline":
+                    return CinemachineSetSpline(
+                        vcamName, vcamInstanceId, vcamPath, splineName, splineInstanceId, splinePath, vcamEntityId,
+                        splineEntityId);
+                case "add_extension":
+                    return CinemachineAddExtension(vcamName, instanceId, path, extensionName, entityId);
+                case "remove_extension":
+                    return CinemachineRemoveExtension(vcamName, instanceId, path, extensionName, entityId);
+                case "mixing":
+                    return CinemachineCreateMixingCamera(name);
+                case "mixing_weight":
+                    return CinemachineMixingCameraSetWeight(
+                        mixerName, mixerInstanceId, mixerPath, mixerEntityId, childName, childInstanceId, childPath,
+                        childEntityId, weight);
+                case "clearshot":
+                    return CinemachineCreateClearShot(name);
+                case "state_driven":
+                    return CinemachineCreateStateDrivenCamera(name, targetAnimatorName);
+                case "state_instruction":
+                    return CinemachineStateDrivenCameraAddInstruction(
+                        cameraName, cameraInstanceId, cameraPath, cameraEntityId, stateName, childCameraName,
+                        childInstanceId, childPath, childEntityId, minDuration ?? 0, activateAfter ?? 0);
+                case "configure_brain":
+                    return CinemachineSetBrain(
+                        updateMethod, blendUpdateMethod, defaultBlendStyle, defaultBlendTime, showDebugText,
+                        showCameraFrustum, ignoreTimeScale);
+                case "blend":
+                    return CinemachineSetBlend(style, time, fromCamera, toCamera);
+                case "sequencer":
+                    return CinemachineCreateSequencer(name, loop ?? false);
+                case "sequencer_instruction":
+                    return CinemachineSequencerAddInstruction(
+                        sequencerName, sequencerInstanceId, sequencerPath, sequencerEntityId, childCameraName,
+                        childInstanceId, childPath, childEntityId, hold, blendStyle, blendTime);
+                case "freelook":
+                    return CinemachineCreateFreeLook(name, followName, lookAtName);
+                case "configure_manager":
+                    return CinemachineConfigureCameraManager(
+                        cameraName, cameraInstanceId, cameraPath, activateAfter, minDuration, randomizeChoice,
+                        animatorName, layerIndex, defaultBlendStyle, defaultBlendTime, loop, cameraEntityId);
+                case "configure_extension":
+                    return CinemachineConfigureExtension(
+                        vcamName, instanceId, path, extensionName, boundingShapeName, damping, slowingDistance,
+                        cameraRadius, strategy, maximumEffort, smoothingTime, width, fovMin, fovMax, framingMode,
+                        framingSize, sizeAdjustment, entityId);
+                case "configure_impulse":
+                    return CinemachineConfigureImpulseSource(
+                        sourceName, sourceInstanceId, sourcePath, amplitudeGain, frequencyGain, impactRadius,
+                        duration, dissipationRate, sourceEntityId);
+                default:
+                    return new { error = $"Unknown cinemachine_rig action: {action}." };
+            }
+        }
+
         public static object CinemachineCreateVCam(string name, string folder = "Assets/Settings")
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -62,14 +379,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_inspect_vcam", "Deeply inspect a VCam, returning fields and tooltips.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Query,
-            Tags = new[] { "camera", "inspect", "vcam", "cinemachine" },
-            Outputs = new[] { "name", "priority", "follow", "lookAt", "lens", "components" },
-            RequiresPackages = new[] { "com.unity.cinemachine" },
-            RequiresInput = new[] { "vcam" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object CinemachineInspectVCam(string vcamName = null, int instanceId = 0, string path = null, string entityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -249,12 +558,6 @@ namespace UnitySkills
         }
 #endif
 
-        [UnitySkill("cinemachine_set_vcam_property", "Set any property on VCam or its pipeline components.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "property", "vcam", "pipeline", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSetVCamProperty(
             string vcamName = null,
             int instanceId = 0,
@@ -346,12 +649,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_set_targets", "Set Follow and LookAt targets.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "follow", "lookAt", "target", "cinemachine" },
-            Outputs = new[] { "success" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSetTargets(string vcamName = null, int instanceId = 0, string path = null, string followName = null, string lookAtName = null, string entityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -396,12 +693,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_add_component", "Add a Cinemachine component (e.g., OrbitalFollow).",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "camera", "component", "add", "pipeline", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineAddComponent(string vcamName = null, int instanceId = 0, string path = null, string componentType = null, string entityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -449,12 +740,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_set_lens", "Quickly configure Lens settings (FOV, Near, Far, OrthoSize) and the projection ModeOverride. 'mode' accepts None / Orthographic / Perspective / Physical (case-insensitive); an invalid value rejects the whole call without writing anything.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "lens", "fov", "clip", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSetLens(string vcamName = null, int instanceId = 0, string path = null, float? fov = null, float? nearClip = null, float? farClip = null, float? orthoSize = null, string mode = null, string entityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -496,13 +781,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_list_components", "List all available Cinemachine component names.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Query,
-            Tags = new[] { "cinemachine", "component", "list", "pipeline" },
-            Outputs = new[] { "count", "components" },
-            RequiresPackages = new[] { "com.unity.cinemachine" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object CinemachineListComponents()
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -524,13 +802,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_set_component", "Switch VCam pipeline component (Body/Aim/Noise). Supports Cinemachine 2.x and 3.x. Removes the stage's current component before adding the requested one; componentType 'None' only removes it, and requesting the type already present is a no-op.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Create,
-            Tags = new[] { "camera", "pipeline", "body", "aim", "noise" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" },
-            RiskLevel = "medium", MutatesScene = true)]
         public static object CinemachineSetComponent(string vcamName = null, int instanceId = 0, string path = null, string stage = null, string componentType = null, string entityId = null)
         {
 #if CINEMACHINE_2 || CINEMACHINE_3
@@ -582,11 +853,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_impulse_generate", "Trigger an Impulse. Params: {velocity: {x,y,z}} or empty.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Execute,
-            Tags = new[] { "camera", "impulse", "shake", "cinemachine" },
-            Outputs = new[] { "success", "message", "warning" },
-            RequiresPackages = new[] { "com.unity.cinemachine" })]
         public static object CinemachineImpulseGenerate(string sourceParams = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -622,13 +888,6 @@ namespace UnitySkills
 #endif
         }
         
-        [UnitySkill("cinemachine_get_brain_info", "Get info about the Active Camera and Blend.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Query,
-            Tags = new[] { "camera", "brain", "blend", "active", "cinemachine" },
-            Outputs = new[] { "activeCamera", "isBlending", "activeBlend", "updateMethod" },
-            RequiresPackages = new[] { "com.unity.cinemachine" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object CinemachineGetBrainInfo()
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -651,12 +910,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_set_active", "Force activation of a VCam (SOLO) by setting highest priority.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "active", "priority", "solo", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSetActive(string vcamName = null, int instanceId = 0, string path = null, string entityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -677,12 +930,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_set_noise", "Configure Noise settings (Basic Multi Channel Perlin).",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "noise", "perlin", "shake", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSetNoise(string vcamName = null, int instanceId = 0, string path = null, float amplitudeGain = 1f, float frequencyGain = 1f, string entityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -840,12 +1087,6 @@ namespace UnitySkills
             return CinemachineAdapter.FindCinemachineType(name);
         }
 #endif
-        [UnitySkill("cinemachine_create_target_group", "Create a CinemachineTargetGroup. Returns name.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create,
-            Tags = new[] { "camera", "targetGroup", "group", "cinemachine" },
-            Outputs = new[] { "success", "name" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true,
-            RequiresInput = new[] { "name" })]
         public static object CinemachineCreateTargetGroup(string name)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -860,15 +1101,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_target_group_add_member", "Add/Update member in TargetGroup. Inputs: groupName, targetName, weight, radius.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "targetGroup", "member", "add", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            // Real names: groupName/groupInstanceId/groupPath (the group) and targetName/targetInstanceId/targetPath
-            // (the member) - neither matches the generic "gameObject" group's {name,path,instanceId,entityId}
-            // candidates, which is why the old "targetGroup"/"gameObject" tokens enforced nothing.
-            RequiresInput = new[] { "groupName|groupInstanceId|groupPath|groupEntityId", "targetName|targetInstanceId|targetPath|targetEntityId" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineTargetGroupAddMember(string groupName = null, int groupInstanceId = 0, string groupPath = null, string targetName = null, int targetInstanceId = 0, string targetPath = null, float weight = 1f, float radius = 1f, string groupEntityId = null, string targetEntityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -891,13 +1123,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_target_group_remove_member", "Remove member from TargetGroup. Inputs: groupName, targetName.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify | SkillOperation.Delete,
-            Tags = new[] { "camera", "targetGroup", "member", "remove", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "groupName|groupInstanceId|groupPath|groupEntityId", "targetName|targetInstanceId|targetPath|targetEntityId" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" },
-            RiskLevel = "medium", MutatesScene = true)]
         public static object CinemachineTargetGroupRemoveMember(string groupName = null, int groupInstanceId = 0, string groupPath = null, string targetName = null, int targetInstanceId = 0, string targetPath = null, string groupEntityId = null, string targetEntityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -919,22 +1144,14 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_set_spline", "Set Spline for VCam Body. CM3 + Splines only. Inputs: vcamName, splineName.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "spline", "dolly", "path", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            // This skill's vcam half uses vcamName/vcamInstanceId/vcamPath (not the generic vcamName/instanceId/path
-            // shape most other Cinemachine skills share), so it needs its own compound rather than the shared "vcam" group.
-            RequiresInput = new[] { "vcamName|vcamInstanceId|vcamPath|vcamEntityId", "splineContainer" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine", "com.unity.splines" }, MutatesScene = true)]
         public static object CinemachineSetSpline(string vcamName = null, int vcamInstanceId = 0, string vcamPath = null, string splineName = null, int splineInstanceId = 0, string splinePath = null, string vcamEntityId = null, string splineEntityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
             return NoCinemachine();
 #elif CINEMACHINE_2
-            return new { error = "cinemachine_set_spline requires Cinemachine 3.x together with the Splines package." };
+            return new { error = "cinemachine_rig:spline requires Cinemachine 3.x together with the Splines package." };
 #elif !SPLINES_2
-            return new { error = "cinemachine_set_spline requires com.unity.splines 2.x ([2.0,3.0)). No compatible version is installed in this project — it is either missing, or 1.x / 3.x is installed instead. Install the 2.x Splines package via Package Manager." };
+            return new { error = "cinemachine_rig:spline requires com.unity.splines 2.x ([2.0,3.0)). No compatible version is installed in this project — it is either missing, or 1.x / 3.x is installed instead. Install the 2.x Splines package via Package Manager." };
 #else
             var (vcamGo, vcamErr) = GameObjectFinder.FindOrError(vcamName, vcamInstanceId, vcamPath, entityId: vcamEntityId);
             if (vcamErr != null) return vcamErr;
@@ -944,7 +1161,7 @@ namespace UnitySkills
             var dolly = vcam.GetCinemachineComponent(CinemachineCore.Stage.Body) as CinemachineSplineDolly;
             if (dolly == null)
             {
-                return new { error = "VCam does not have a CinemachineSplineDolly component on Body stage. Use cinemachine_set_component first." };
+                return new { error = "VCam does not have a CinemachineSplineDolly component on Body stage. Use cinemachine:set_component first." };
             }
 
             var (splineGo, splineErr) = GameObjectFinder.FindOrError(splineName, splineInstanceId, splinePath, entityId: splineEntityId);
@@ -959,12 +1176,6 @@ namespace UnitySkills
             return new { success = true, message = $"Assigned Spline {splineGo.name} to VCam {vcamGo.name}" };
 #endif
         }
-        [UnitySkill("cinemachine_add_extension", "Add a CinemachineExtension. Inputs: vcamName, extensionName (e.g. CinemachineStoryboard).",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "camera", "extension", "add", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineAddExtension(string vcamName = null, int instanceId = 0, string path = null, string extensionName = null, string entityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -989,13 +1200,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_remove_extension", "Remove a CinemachineExtension. Inputs: vcamName, extensionName.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Delete,
-            Tags = new[] { "camera", "extension", "remove", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" },
-            RiskLevel = "medium")]
         public static object CinemachineRemoveExtension(string vcamName = null, int instanceId = 0, string path = null, string extensionName = null, string entityId = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -1016,12 +1220,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_create_mixing_camera", "Create a Cinemachine Mixing Camera.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create,
-            Tags = new[] { "camera", "mixing", "blend", "cinemachine" },
-            Outputs = new[] { "success", "name" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true,
-            RequiresInput = new[] { "name" })]
         public static object CinemachineCreateMixingCamera(string name)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -1036,15 +1234,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_mixing_camera_set_weight", "Set weight of a child camera in a Mixing Camera. Inputs: mixerName, childName, weight.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "mixing", "weight", "blend", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            // "mixingCamera" targets mixerName/mixerInstanceId/mixerPath/mixerEntityId; "vcam" here actually means
-            // the CHILD camera, which uses an entirely different set of names (childName/...) - neither shape
-            // matches the generic "vcam" or "gameObject" groups, so each needs its own compound key.
-            RequiresInput = new[] { "mixerName|mixerInstanceId|mixerPath|mixerEntityId", "childName|childInstanceId|childPath|childEntityId" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineMixingCameraSetWeight(string mixerName = null, int mixerInstanceId = 0, string mixerPath = null, string mixerEntityId = null,
             string childName = null, int childInstanceId = 0, string childPath = null, string childEntityId = null, float weight = 1f)
         {
@@ -1077,12 +1266,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_create_clear_shot", "Create a Cinemachine Clear Shot Camera.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create,
-            Tags = new[] { "camera", "clearShot", "auto", "cinemachine" },
-            Outputs = new[] { "success", "name" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true,
-            RequiresInput = new[] { "name" })]
         public static object CinemachineCreateClearShot(string name)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -1097,12 +1280,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_create_state_driven_camera", "Create a Cinemachine State Driven Camera. Optional: targetAnimatorName.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create,
-            Tags = new[] { "camera", "stateDriven", "animator", "cinemachine" },
-            Outputs = new[] { "success", "name" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true,
-            RequiresInput = new[] { "name" })]
         public static object CinemachineCreateStateDrivenCamera(string name, string targetAnimatorName = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -1136,15 +1313,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_state_driven_camera_add_instruction", "Add instruction to State Driven Camera. Inputs: cameraName, stateName, childCameraName, minDuration, activateAfter.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "stateDriven", "instruction", "state", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            // "stateDrivenCamera" locates the parent (cameraName/...); "vcam" here means the CHILD camera being
-            // added, a different name shape (childCameraName/...) - each needs its own compound. stateName has a
-            // CLR default (null) but the skill can't do anything without it, so it's added directly (real, literal name).
-            RequiresInput = new[] { "cameraName|cameraInstanceId|cameraPath|cameraEntityId", "childCameraName|childInstanceId|childPath|childEntityId", "stateName" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineStateDrivenCameraAddInstruction(string cameraName = null, int cameraInstanceId = 0, string cameraPath = null, string cameraEntityId = null,
             string stateName = null, string childCameraName = null, int childInstanceId = 0, string childPath = null, string childEntityId = null,
             float minDuration = 0, float activateAfter = 0)
@@ -1176,11 +1344,6 @@ namespace UnitySkills
 
         // ===================== Brain / Priority / Blend =====================
 
-        [UnitySkill("cinemachine_set_brain", "Configure CinemachineBrain: update method, default blend, debug display.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "brain", "blend", "cinemachine", "update" },
-            Outputs = new[] { "success", "settings" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSetBrain(
             string updateMethod = null,
             string blendUpdateMethod = null,
@@ -1206,7 +1369,7 @@ namespace UnitySkills
             if (CinemachineAdapter.InvalidBlendStyle(defaultBlendStyle, "defaultBlendStyle") is object styleErr) return styleErr;
 
             var brain = CinemachineAdapter.FindBrain();
-            if (brain == null) return new { error = "No CinemachineBrain found. cinemachine_create_vcam adds one to the Main Camera; there is no separate add-brain skill." };
+            if (brain == null) return new { error = "No CinemachineBrain found. cinemachine:create adds one to the Main Camera; there is no separate add-brain skill." };
 
             WorkflowManager.SnapshotObject(brain);
             Undo.RecordObject(brain, "Set Brain");
@@ -1244,12 +1407,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_set_priority", "Set explicit priority value for a Virtual Camera.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "priority", "cinemachine" },
-            Outputs = new[] { "success", "priority" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSetPriority(
             string vcamName = null, int instanceId = 0, string path = null,
             int priority = 10, string entityId = null)
@@ -1272,11 +1429,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_set_blend", "Set default blend or per-camera-pair blend. Leave fromCamera/toCamera empty for default.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "blend", "transition", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSetBlend(
             string style = "EaseInOut",
             float time = 2f,
@@ -1314,12 +1466,6 @@ namespace UnitySkills
 
         // ===================== Sequencer camera =====================
 
-        [UnitySkill("cinemachine_create_sequencer", "Create a Sequencer camera (CM3) or BlendList camera (CM2) that plays child cameras in sequence.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create,
-            Tags = new[] { "camera", "sequencer", "blendlist", "sequence", "cinemachine" },
-            Outputs = new[] { "gameObjectName", "instanceId" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true,
-            RequiresInput = new[] { "name" })]
         public static object CinemachineCreateSequencer(string name, bool loop = false)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -1347,15 +1493,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_sequencer_add_instruction", "Add a child camera instruction to a Sequencer/BlendList camera.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "sequencer", "instruction", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            // "sequencer" locates the parent sequencer camera; the child camera being added has no locator token
-            // at all today (a sibling gap to cinemachine_state_driven_camera_add_instruction's "vcam" bug), so one
-            // is added here too, reusing that skill's identically-shaped child-locator group.
-            RequiresInput = new[] { "sequencer", "childCameraName|childInstanceId|childPath|childEntityId" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineSequencerAddInstruction(
             string sequencerName = null, int sequencerInstanceId = 0, string sequencerPath = null, string sequencerEntityId = null,
             string childCameraName = null, int childInstanceId = 0, string childPath = null, string childEntityId = null,
@@ -1393,12 +1530,6 @@ namespace UnitySkills
 
         // ===================== FreeLook camera =====================
 
-        [UnitySkill("cinemachine_create_freelook", "Create a FreeLook camera. CM2: CinemachineFreeLook. CM3: CinemachineCamera + OrbitalFollow(ThreeRing) + RotationComposer.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Create,
-            Tags = new[] { "camera", "freelook", "orbit", "third-person", "cinemachine" },
-            Outputs = new[] { "gameObjectName", "instanceId" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true,
-            RequiresInput = new[] { "name" })]
         public static object CinemachineCreateFreeLook(string name, string followName = null, string lookAtName = null)
         {
 #if !CINEMACHINE_2 && !CINEMACHINE_3
@@ -1455,12 +1586,6 @@ namespace UnitySkills
 
         // ===================== Camera manager configuration =====================
 
-        [UnitySkill("cinemachine_configure_camera_manager", "Configure ClearShot/StateDriven/Sequencer camera properties.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "clearshot", "statedriven", "sequencer", "configure", "cinemachine" },
-            Outputs = new[] { "success", "message" },
-            RequiresInput = new[] { "camera" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineConfigureCameraManager(
             string cameraName = null, int cameraInstanceId = 0, string cameraPath = null,
             // ClearShot
@@ -1605,12 +1730,6 @@ namespace UnitySkills
 
         // ===================== Body / Aim stage configuration =====================
 
-        [UnitySkill("cinemachine_configure_body", "Configure Body stage component (Follow, OrbitalFollow, ThirdPersonFollow, PositionComposer, etc.) in one call.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "body", "follow", "orbital", "thirdperson", "cinemachine" },
-            Outputs = new[] { "success", "componentType", "changes", "warnings" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineConfigureBody(
             string vcamName = null, int instanceId = 0, string path = null,
             // Follow / Transposer offset
@@ -1807,12 +1926,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_configure_aim", "Configure Aim stage component (RotationComposer, PanTilt, Composer, POV, etc.) in one call.",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "aim", "composer", "pantilt", "cinemachine" },
-            Outputs = new[] { "success", "componentType", "changes", "warnings" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineConfigureAim(
             string vcamName = null, int instanceId = 0, string path = null,
             // Composer / RotationComposer
@@ -1943,12 +2056,6 @@ namespace UnitySkills
 
         // ===================== Extensions / Impulse configuration =====================
 
-        [UnitySkill("cinemachine_configure_extension", "Configure Cinemachine extension properties (Confiner, Deoccluder, FollowZoom, GroupFraming, etc.).",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "extension", "confiner", "deoccluder", "cinemachine" },
-            Outputs = new[] { "success", "extensionType", "changes", "warnings" },
-            RequiresInput = new[] { "vcam" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineConfigureExtension(
             string vcamName = null, int instanceId = 0, string path = null,
             string extensionName = null,
@@ -1999,7 +2106,7 @@ namespace UnitySkills
                 var exts = go.GetComponents<CinemachineExtension>();
                 ext = exts.Length > 0 ? exts[0] : null;
             }
-            if (ext == null) return new { error = "No Cinemachine extension found. Add one first with cinemachine_add_extension." };
+            if (ext == null) return new { error = "No Cinemachine extension found. Add one first with cinemachine_rig:add_extension." };
 
             Collider2D shape2D = null;
             Collider shape3D = null;
@@ -2110,12 +2217,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("cinemachine_configure_impulse_source", "Configure CinemachineImpulseSource definition (shape, duration, gains).",
-            Category = SkillCategory.Cinemachine, Operation = SkillOperation.Modify,
-            Tags = new[] { "camera", "impulse", "shake", "configure", "cinemachine" },
-            Outputs = new[] { "success", "changes", "warnings" },
-            RequiresInput = new[] { "source" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true, RequiresPackages = new[] { "com.unity.cinemachine" }, MutatesScene = true)]
         public static object CinemachineConfigureImpulseSource(
             string sourceName = null, int sourceInstanceId = 0, string sourcePath = null,
             float? amplitudeGain = null,

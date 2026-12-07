@@ -1,43 +1,54 @@
 # Unity Asset Skills
 
-AssetDatabase operations: import, move, duplicate, delete, folders, find, refresh, reimport and labels. Parameters come from the schema (`GET /skills/schema?names=<skill>&wire=v2`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+AssetDatabase operations: find, inspect, import, move, copy, rename, delete, create folders, refresh, labels, and dependencies via the unified `asset` skill. Fetch full action schemas with `GET /skills/schema?names=asset&wire=v2` (or narrow to one action with `&action=move`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
-- Organizing project assets, folders and labels
-- Importing or relocating files
-- Querying asset metadata
-- Refreshing or reimporting assets after external file changes
+- Organizing project assets, folders, and labels
+- Importing external files or relocating, renaming, copying, or deleting project assets
+- Querying asset metadata, dimensions/clip summaries, or recursive dependencies
+- Refreshing the AssetDatabase after external file edits (and waiting for compilation if scripts changed)
 
 ## Rules
-- Use the `*_batch` skill when operating on 2 or more assets. `asset_import_batch`, `asset_delete_batch`, `asset_move_batch` and `asset_create_folder_batch` take `items` as a JSON string, not a native array.
-- Batch folder creation needs each parent to exist: list nested folders outermost first within one call.
-- Paths are project-relative under `Assets/` or `Packages/`.
-- After writing a `.cs` file yourself, call `asset_refresh` and wait on its `waitUrl`; the reply documents the wait loop.
-- Import settings belong to the [importer](../importer/MODULE.md) module, materials to [material](../material/MODULE.md), scripts to [script](../script/MODULE.md).
+- **Batch via `items`**: All write actions (`import`, `move`, `copy`, `rename`, `delete`, `create_folder`, `labels`) accept an `items` JSON array string when operating on 2 or more assets.
+- **Nested folder ordering**: `create_folder` requires each parent folder to exist; when creating nested folders in one `items` batch, list outermost folders first.
+- **Paths**: Project asset paths are project-relative under `Assets/` (or `Packages/` for read-only inspection). For `import`, `sourcePath` is a real filesystem path (absolute or project-relative) and `destinationPath` must be under `Assets/`.
+- **Refresh after external script edits**: After modifying `.cs` files outside Unity, call `asset(action="refresh")`. If Unity starts compiling, it returns `compileTriggered: true`, `jobId`, and `waitUrl`; poll `waitUrl` until compilation settles.
+- **Related modules**: Import settings (Texture/Sprite/Model/Audio) and reimport belong to [importer](../importer/MODULE.md), materials to [material](../material/MODULE.md), C# scripts to [script](../script/MODULE.md), and ScriptableObjects to [scriptableobject](../scriptableobject/MODULE.md).
+- **Operating mode**: `find`, `get_info`, and `dependencies` are read-only (`SemiAuto`). `copy`, `create_folder`, `labels`, `move`, `rename`, `refresh` are `FullAuto`. `import` is high-risk (`FullAuto`) and `delete` carries `Operation.Delete` / `high` risk (`NeverInSemi`).
 
 ## Pitfalls
-- `asset_create`, `asset_search` and `asset_copy` do not exist: use `asset_create_folder` (folders), `material` (`action:"create"`) (materials), `script_create` (scripts), `asset_find` with a search filter such as `t:Texture2D player`, and `asset_duplicate`.
-- `asset_rename` does not exist: `asset_move` to the new path.
-- `asset_find` filters: `t:Type`, `l:Label`, a name fragment, or a combination such as `t:Material player`.
-- `TARGET_NOT_FOUND`: check the path with `asset_find` or `asset_get_info`. `SEMANTIC_INVALID`: the path contains `..`, does not start with `Assets/` or `Packages/`, or the folder already exists. `SKILL_ERROR`: an AssetDatabase or filesystem operation failed (for example a locked file); fix the cause and retry.
+- Creating materials, scripts, or ScriptableObject assets is not done here: use `material` (`action="create"`), `script` (`action="create"`), or `scriptable_object` (`action="create"`). Use `asset(action="create_folder")` for folders.
+- `find` supports Unity `AssetDatabase.FindAssets` filters (`t:Type`, `l:Label`, name fragments, or combinations such as `t:Material player`), plus optional `assetType` (`Texture2D`, `Model`, `AudioClip`, etc.), `folder`, and pixel bounds `minSize`/`maxSize` for textures.
+- `rename` changes only the filename within its current folder (preserving extension when omitted); use `move` to relocate across folders.
+- `labels` reads labels when `labels` is omitted and overwrites labels when a comma-separated string is supplied (pass `""` to clear all labels).
 
-## Skills Overview
+### asset
 
-| Skill | Purpose |
+Unified AssetDatabase management skill (`action` selects the operation).
+
+## Actions Overview
+
+| Action | Mode | Batch `items` | Purpose |
+|---|---|---|---|
+| `find` | SemiAuto (RO) | No | Search project assets (`searchFilter?`, `assetType?`, `folder?`, `minSize?`, `maxSize?`, `limit?`) |
+| `get_info` | SemiAuto (RO) | No | Read asset metadata, GUID, labels, plus texture/audio details (`assetPath`) |
+| `import` | FullAuto (High) | Yes | Import external file(s) into `Assets/` (`sourcePath`, `destinationPath`) |
+| `move` | FullAuto | Yes | Move or rename asset(s) (`sourcePath`, `destinationPath`) |
+| `copy` | FullAuto | Yes | Duplicate/copy asset(s) (`assetPath`, `destinationPath?`) |
+| `rename` | FullAuto | Yes | Rename asset(s) in place (`assetPath`, `newName`) |
+| `delete` | NeverInSemi | Yes | Delete asset(s) to trash with workflow rollback (`assetPath\|path`) |
+| `create_folder` | FullAuto | Yes | Create folder(s) under `Assets/` (`folderPath`) |
+| `refresh` | FullAuto | No | Refresh `AssetDatabase`; returns `jobId` + `waitUrl` if script compilation triggers |
+| `labels` | FullAuto | Yes | Read (omit `labels`) or overwrite comma-separated labels (`assetPath`, `labels?`) |
+| `dependencies` | SemiAuto (RO) | No | List asset dependencies (`assetPath`, `recursive?`, `limit?`) |
+
+## Common Errors
+
+| Error | Trigger and fix |
 |---|---|
-| [`asset_import`](reference/asset_import.md) | Import one external file into the project |
-| [`asset_import_batch`](reference/asset_import_batch.md) | Import several external files |
-| [`asset_delete`](reference/asset_delete.md) | Delete one asset |
-| [`asset_delete_batch`](reference/asset_delete_batch.md) | Delete several assets |
-| [`asset_move`](reference/asset_move.md) | Move or rename one asset |
-| [`asset_move_batch`](reference/asset_move_batch.md) | Move several assets |
-| [`asset_duplicate`](reference/asset_duplicate.md) | Duplicate one asset |
-| [`asset_find`](reference/asset_find.md) | Find assets by search filter |
-| [`asset_create_folder`](reference/asset_create_folder.md) | Create one folder |
-| [`asset_create_folder_batch`](reference/asset_create_folder_batch.md) | Create several folders |
-| [`asset_refresh`](reference/asset_refresh.md) | Refresh the AssetDatabase after external changes |
-| [`asset_get_info`](reference/asset_get_info.md) | Read one asset's information |
-| [`asset_reimport`](reference/asset_reimport.md) | Force reimport of one asset |
-| [`asset_reimport_batch`](reference/asset_reimport_batch.md) | Reimport assets matching a filter |
-| [`asset_set_labels`](reference/asset_set_labels.md) | Overwrite an asset's labels |
-| [`asset_get_labels`](reference/asset_get_labels.md) | Read an asset's labels |
+| `TARGET_NOT_FOUND` | Missing source asset or file. Verify the path with `asset(action="find")` or `asset(action="get_info")`. |
+| `MISSING_PARAM` | Missing `action` or action-required fields. Query `GET /skills/schema?names=asset&action=<act>&wire=v2`. |
+| `SEMANTIC_INVALID` | Path traversal (`..`), path outside `Assets/`/`Packages/`, existing destination folder, or invalid `newName`. |
+| `SKILL_ERROR` | Filesystem or AssetDatabase operation failed (for example a locked file); resolve the cause and retry. |
+
+Transport codes -> [error codes](../../references/protocol-error-codes.md).

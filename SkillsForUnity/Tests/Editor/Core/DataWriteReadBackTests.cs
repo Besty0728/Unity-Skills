@@ -126,7 +126,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(copy["status"]?.ToString(), Is.EqualTo("success"), copy.ToString(Formatting.None));
             Assert.That(target.GetComponent<AudioSource>(), Is.Not.Null);
 
-            var undo = JObject.Parse(SkillRouter.Execute("editor_undo", "{}"));
+            var undo = JObject.Parse(SkillRouter.Execute("editor", "{\"action\":\"undo\"}"));
             Assert.That(undo["status"]?.ToString(), Is.EqualTo("success"), undo.ToString(Formatting.None));
             Assert.That(target.GetComponent<AudioSource>(), Is.Null, "editor_undo must remove the pasted copy.");
         }
@@ -292,15 +292,15 @@ namespace UnitySkills.Tests.Core
         {
             var a = CreateLight("DR_LightA");
             var b = CreateLight("DR_LightB");
-            var body = new JObject { ["items"] = "[{\"name\":\"DR_LightA\",\"enabled\":false},{\"name\":\"DR_LightB\"}]" }.ToString(Formatting.None);
+            var body = new JObject { ["action"] = "toggle", ["items"] = "[{\"name\":\"DR_LightA\",\"enabled\":false},{\"name\":\"DR_LightB\"}]" }.ToString(Formatting.None);
 
-            var dry = JObject.Parse(SkillRouter.DryRun("light_set_enabled_batch", body));
+            var dry = JObject.Parse(SkillRouter.DryRun("light", body));
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             // Listed once, although a dryRun runs the planners twice on the same validation.
             Assert.That(dry["validation"]?["missingParams"]?.Values<string>().ToArray(), Is.EqualTo(new[] { "items[1].enabled" }),
                 dry.ToString(Formatting.None));
 
-            var executed = JObject.Parse(SkillRouter.Execute("light_set_enabled_batch", body));
+            var executed = JObject.Parse(SkillRouter.Execute("light", body));
             Assert.That(executed["errorCode"]?.ToString(), Is.EqualTo("MISSING_PARAM"), executed.ToString(Formatting.None));
             Assert.That(a.enabled && b.enabled, Is.True, "No light may be switched while an item is missing enabled.");
         }
@@ -309,9 +309,9 @@ namespace UnitySkills.Tests.Core
         public void LightEnabledBatch_ExplicitValues_AreValidInDryRun()
         {
             CreateLight("DR_LightC");
-            var body = new JObject { ["items"] = "[{\"name\":\"DR_LightC\",\"enabled\":false}]" }.ToString(Formatting.None);
+            var body = new JObject { ["action"] = "toggle", ["items"] = "[{\"name\":\"DR_LightC\",\"enabled\":false}]" }.ToString(Formatting.None);
 
-            var dry = JObject.Parse(SkillRouter.DryRun("light_set_enabled_batch", body));
+            var dry = JObject.Parse(SkillRouter.DryRun("light", body));
 
             Assert.That(dry["valid"]?.Value<bool>(), Is.True, dry.ToString(Formatting.None));
         }

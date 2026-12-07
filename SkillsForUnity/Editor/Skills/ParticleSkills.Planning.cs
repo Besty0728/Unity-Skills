@@ -94,33 +94,47 @@ namespace UnitySkills
             return duplicates;
         }
 
-        /// <summary>The write skills with a semantic planner (reads keep the generic dryRun and answer precisely themselves).</summary>
+        /// <summary>The write and playback actions with a semantic planner (reads keep the generic dryRun and answer precisely themselves).</summary>
         internal static bool HasPlanner(string skill)
         {
-            if (IsPlaybackSkill(skill))
+            if (string.IsNullOrWhiteSpace(skill))
+                return false;
+            var key = skill.Trim();
+            if (IsPlaybackSkill(key))
                 return true;
-            switch (skill)
+            switch (key.ToLowerInvariant())
             {
-                case "particle_create":
-                case "particle_create_batch":
-                case "particle_add_system":
-                case "particle_add_system_batch":
-                case "particle_configure":
-                case "particle_configure_batch":
-                case "particle_set_renderer":
-                case "particle_set_renderer_batch":
-                case "particle_set_bursts":
-                case "particle_set_bursts_batch":
-                case "particle_set_sub_emitters":
-                case "particle_set_sub_emitters_batch":
+                case "particle:create":
+                case "particle:add_system":
+                case "particle:configure":
+                case "particle:set_renderer":
+                case "particle:set_bursts":
+                case "particle:set_sub_emitters":
                     return true;
                 default:
                     return false;
             }
         }
 
+        /// <summary>Overload accepting <paramref name="skill"/> and <paramref name="action"/> separately.</summary>
+        internal static bool HasPlanner(string skill, string action) =>
+            string.IsNullOrWhiteSpace(action) ? HasPlanner(skill) : HasPlanner($"{skill}:{action}");
+
+        /// <summary>True when <paramref name="args"/> supplies a non-null, non-empty <c>items</c> batch argument.</summary>
+        internal static bool HasBatchItems(JObject args)
+        {
+            if (args == null || !args.TryGetValue("items", StringComparison.OrdinalIgnoreCase, out var token) ||
+                token == null || token.Type == JTokenType.Null)
+                return false;
+            if (token.Type == JTokenType.String)
+                return !string.IsNullOrWhiteSpace(token.Value<string>());
+            return true;
+        }
+
         /// <summary>
-        /// Plans one particle write. <paramref name="resolve"/> resolves the locator keys of <c>args</c> with the given prefix
+        /// Plans one particle write or playback call. <paramref name="skill"/> accepts a permission key
+        /// (<c>"particle:configure"</c>, <c>"particle_control:simulate"</c>) or a skill name whose action lives in <c>args["action"]</c>.
+        /// <paramref name="resolve"/> resolves the locator keys of <c>args</c> with the given prefix
         /// ("" for name/instanceId/path/entityId, "parent" for parentName/..., as SkillPlanningService reads them).
         /// </summary>
         internal static PlanOutcome Plan(string skill, JObject args, Func<JObject, string, PlanTarget> resolve)
@@ -137,17 +151,36 @@ namespace UnitySkills
             return outcome;
         }
 
+        /// <summary>Overload accepting <paramref name="skill"/> and <paramref name="action"/> separately.</summary>
+        internal static PlanOutcome Plan(string skill, string action, JObject args, Func<JObject, string, PlanTarget> resolve) =>
+            Plan(string.IsNullOrWhiteSpace(action) ? skill : $"{skill}:{action}", args, resolve);
+
 #if COM_UNITY_MODULES_PARTICLESYSTEM
+        private static (string skillName, string actionName) SplitPlanKey(string skillOrKey, JObject args)
+        {
+            if (string.IsNullOrWhiteSpace(skillOrKey))
+                return (string.Empty, string.Empty);
+            var trimmed = skillOrKey.Trim();
+            int colon = trimmed.IndexOf(':');
+            if (colon >= 0)
+                return (trimmed.Substring(0, colon).Trim().ToLowerInvariant(), trimmed.Substring(colon + 1).Trim().ToLowerInvariant());
+            return (trimmed.ToLowerInvariant(), ReadString(args, "action")?.Trim().ToLowerInvariant() ?? string.Empty);
+        }
+
         private static void PlanAvailable(string skill, JObject args, Func<JObject, string, PlanTarget> resolve, PlanOutcome outcome)
         {
-            if (IsPlaybackSkill(skill))
+            var (skillName, actionName) = SplitPlanKey(skill, args);
+            if (string.Equals(skillName, "particle_control", StringComparison.OrdinalIgnoreCase))
             {
-                PlanPlayback(skill, args, resolve, outcome);
+                PlanPlayback(actionName, args, resolve, outcome);
                 return;
             }
+            if (!string.Equals(skillName, "particle", StringComparison.OrdinalIgnoreCase))
+                return;
+
             outcome.Semantic = true;
-            bool batch = skill.EndsWith("_batch", StringComparison.Ordinal);
-            var single = batch ? skill.Substring(0, skill.Length - "_batch".Length) : skill;
+            bool batch = HasBatchItems(args);
+            var single = actionName;
             if (!batch)
             {
                 var itemPlan = PlanItem(single, args, "", resolve, outcome);
@@ -176,9 +209,9 @@ namespace UnitySkills
                 return;
             }
 
-            var itemKeys = single == "particle_create" ? BatchItemKeys.Create
-                : single == "particle_set_bursts" ? BatchItemKeys.TargetBursts
-                : single == "particle_set_sub_emitters" ? SubEmitterKeys.BatchItem
+            var itemKeys = single == "create" ? BatchItemKeys.Create
+                : single == "set_bursts" ? BatchItemKeys.TargetBursts
+                : single == "set_sub_emitters" ? SubEmitterKeys.BatchItem
                 : BatchItemKeys.TargetConfig;
             var previews = new List<object>();
             var subEmitterItems = new List<(int index, SubEmitterPlan plan, Dictionary<string, object> preview)>();
@@ -259,28 +292,28 @@ namespace UnitySkills
             public SubEmitterPlan SubEmitters;
         }
 
-        private static string StepAction(string skill)
+        private static string StepAction(string action)
         {
-            switch (skill)
+            switch (action)
             {
-                case "particle_create": return "Create GameObject with ParticleSystem and ParticleSystemRenderer";
-                case "particle_add_system": return "Add ParticleSystem (Unity adds its ParticleSystemRenderer)";
-                case "particle_configure": return "Configure ParticleSystem modules";
-                case "particle_set_renderer": return "Configure ParticleSystemRenderer";
-                case "particle_set_sub_emitters": return "Replace ParticleSystem sub emitters";
+                case "create": return "Create GameObject with ParticleSystem and ParticleSystemRenderer";
+                case "add_system": return "Add ParticleSystem (Unity adds its ParticleSystemRenderer)";
+                case "configure": return "Configure ParticleSystem modules";
+                case "set_renderer": return "Configure ParticleSystemRenderer";
+                case "set_sub_emitters": return "Replace ParticleSystem sub emitters";
                 default: return "Replace ParticleSystem bursts";
             }
         }
 
         /// <summary>Plans one call or batch item through the shared Prepare entries, recording problems under their JSON paths.</summary>
-        private static ItemPlan PlanItem(string skill, JObject args, string prefix, Func<JObject, string, PlanTarget> resolve, PlanOutcome outcome)
+        private static ItemPlan PlanItem(string action, JObject args, string prefix, Func<JObject, string, PlanTarget> resolve, PlanOutcome outcome)
         {
             var plan = new ItemPlan { Target = string.IsNullOrEmpty(prefix) ? "(target)" : prefix };
             var problems = new Problems();
             var warnings = new List<string>();
             string Field(string name) => string.IsNullOrEmpty(prefix) ? name : prefix + "." + name;
 
-            if (skill == "particle_create")
+            if (action == "create")
             {
                 GameObject parent = null;
                 var parentTarget = resolve(args, "parent");
@@ -342,7 +375,7 @@ namespace UnitySkills
             {
                 plan.Target = GameObjectFinder.GetPath(go);
                 plan.TargetKey = UnityObjectIdUtility.GetEntityId(go);
-                if (skill != "particle_add_system")
+                if (action != "add_system")
                 {
                     var bindError = BindExisting(go, out binding);
                     if (bindError != null)
@@ -353,9 +386,9 @@ namespace UnitySkills
                 }
             }
 
-            switch (skill)
+            switch (action)
             {
-                case "particle_add_system":
+                case "add_system":
                 {
                     var patch = PrepareAdd(go, args["configJson"], prefix, problems, warnings);
                     Report(problems, warnings, outcome);
@@ -367,7 +400,7 @@ namespace UnitySkills
                     }
                     break;
                 }
-                case "particle_configure":
+                case "configure":
                 {
                     var patch = PrepareConfigure(binding, args["configJson"], prefix, problems, warnings);
                     Report(problems, warnings, outcome);
@@ -375,7 +408,7 @@ namespace UnitySkills
                         outcome.Modify.AddRange(PreviewModify(patch, binding, plan.Target));
                     break;
                 }
-                case "particle_set_renderer":
+                case "set_renderer":
                 {
                     var patch = PrepareRenderer(binding, args["configJson"], prefix, problems, warnings);
                     Report(problems, warnings, outcome);
@@ -383,7 +416,7 @@ namespace UnitySkills
                         outcome.Modify.AddRange(PreviewModify(patch, binding, plan.Target));
                     break;
                 }
-                case "particle_set_sub_emitters":
+                case "set_sub_emitters":
                 {
                     // Nested system locators resolve like the target does, pending objects of a /skills/batch dry run included.
                     var subPlan = PrepareSubEmitterList(binding, args["subEmittersJson"], prefix, locator => resolve(locator, ""), problems, warnings);

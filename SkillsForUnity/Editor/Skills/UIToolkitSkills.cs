@@ -10,20 +10,655 @@ using UnitySkills.Internal;
 namespace UnitySkills
 {
     /// <summary>
-    /// UI Toolkit skills — create/edit USS and UXML files, and configure UIDocument in the scene.
+    /// Unified UI Toolkit skills (<c>uitoolkit</c> and <c>uitoolkit_document</c>) — create/edit USS and UXML files,
+    /// templates, C# UI scripts, runtime bindings, UXML upgrades, world-space panels, UIDocuments, and PanelSettings.
     /// Requires Unity 2022.3+ (the minimum version this package supports).
     /// </summary>
     public static class UIToolkitSkills
     {
-        // ============================ File operations ============================
+        private static readonly string[] ValidUitoolkitActions =
+        {
+            "file_read", "file_write", "file_delete", "file_find",
+            "template", "generate_script",
+            "inspect_uxml", "element_references",
+            "add_element", "clone_element", "modify_element", "remove_element",
+            "uss_rule", "remove_uss_rule", "list_uss_variables",
+            "upgrade_uxml",
+            "data_binding", "list_bindings",
+            "world_panel", "get_world_panel"
+        };
 
-        [UnitySkill("uitk_create_uss", "Create a USS stylesheet file for UI Toolkit. USS is a CSS subset: display:grid, box-shadow, calc(), @media, ::before, z-index and gradients are not supported.",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "uss", "stylesheet", "ui-toolkit", "style" },
-            Outputs = new[] { "path", "lines" },
+        private static readonly string[] ValidDocumentActions =
+        {
+            "create", "get_info", "configure", "panel_settings", "get_panel_settings"
+        };
+
+        private static readonly string[] ValidScriptKinds = { "editor_window", "runtime_ui" };
+        private static readonly string[] ValidUssRuleModes = { "add", "list" };
+        private static readonly string[] ValidBindingModesAction = { "add", "list" };
+        private static readonly string[] ValidWorldPanelModes = { "create", "get" };
+        private static readonly string[] ValidPanelSettingsModes = { "create", "get", "set" };
+
+        [UnitySkill("uitoolkit",
+            "Manage UI Toolkit assets, UXML/USS authoring, templates, C# UI script generation, runtime data bindings, UXML upgrades, and world-space panels via action. Query /skills/schema?names=uitoolkit&action=<act>&wire=v2 for per-action parameters.",
+            Category = SkillCategory.UIToolkit,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "uitoolkit", "uxml", "uss", "stylesheet", "visual-tree", "binding", "world-space" },
+            Outputs = new[] { "path" },
             TracksWorkflow = true,
-            RequiresInput = new[] { "savePath" },
-            MutatesAssets = true)]
+            MutatesAssets = true,
+            MutatesScene = true,
+            RiskLevel = "medium")]
+        [SkillAction("file_read",
+            "Read USS or UXML file content.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "filePath" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "path", "type", "lines", "content" })]
+        [SkillAction("file_write",
+            "Create or overwrite a USS or UXML file (or batch-create multiple via items JSON array). Path must end in .uss or .uxml; any other extension is rejected before any directory is created.",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "low",
+            Params = new[] { "filePath", "savePath", "type", "content", "ussPath", "overwrite", "items" },
+            Outputs = new[] { "path", "lines" })]
+        [SkillAction("file_delete",
+            "Delete a USS or UXML file to trash with Workflow snapshot (NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "high",
+            Params = new[] { "filePath" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "deleted" })]
+        [SkillAction("file_find",
+            "Search for USS and/or UXML files in the project (type: uss/uxml/all).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "type", "folder", "filter", "limit" },
+            Outputs = new[] { "count", "files" })]
+        [SkillAction("template",
+            "Create a starter UXML+USS file pair from a template (menu/hud/dialog/settings/inventory/list/tab-view/toolbar/card/notification).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "template", "savePath", "name" },
+            RequiredParams = new[] { "template", "savePath" },
+            RequiresInput = new[] { "template", "savePath" },
+            Outputs = new[] { "template", "ussPath", "uxmlPath", "name" })]
+        [SkillAction("generate_script",
+            "Generate an EditorWindow (scriptKind='editor_window') or runtime MonoBehaviour (scriptKind='runtime_ui') C# script for UI Toolkit (NeverInSemi; triggers domain reload).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, RiskLevel = "medium",
+            Params = new[] { "scriptKind", "savePath", "className", "windowTitle", "uxmlPath", "ussPath", "menuPath", "elementQueries" },
+            RequiredParams = new[] { "savePath", "className" },
+            RequiresInput = new[] { "savePath", "className" },
+            Outputs = new[] { "path", "className" })]
+        [SkillAction("inspect_uxml",
+            "Parse and display UXML element hierarchy (depth controls max traversal; set includeAuthoringIds=true to also resolve nested authoring-id paths).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "filePath", "depth", "includeAuthoringIds", "maxTemplateDepth" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "path", "hierarchy" })]
+        [SkillAction("element_references",
+            "List authoring-id values in a UXML file and resolve nested authoring-id paths through <Instance> templates (VisualElementReference input on Unity 6000.5+).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "filePath", "maxTemplateDepth" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "path", "count", "references", "unresolvedTemplates" })]
+        [SkillAction("add_element",
+            "Add an element to a UXML file (Label/Button/Toggle/Slider/TextField/VisualElement/etc.), or clone an existing element when cloneFrom is given.",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "filePath", "elementType", "parentName", "elementName", "text", "classes", "style", "bindingPath", "cloneFrom", "newName" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "path" })]
+        [SkillAction("clone_element",
+            "Clone (duplicate) an element in a UXML file by name.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "filePath", "elementName", "newName" },
+            RequiredParams = new[] { "filePath", "elementName" },
+            RequiresInput = new[] { "filePath", "elementName" },
+            Outputs = new[] { "path", "clonedFrom", "newName" })]
+        [SkillAction("modify_element",
+            "Modify attributes of a UXML element by name.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "filePath", "elementName", "text", "classes", "style", "newName", "bindingPath", "setAttribute", "setAttributeValue" },
+            RequiredParams = new[] { "filePath", "elementName" },
+            RequiresInput = new[] { "filePath", "elementName" },
+            Outputs = new[] { "path", "element" })]
+        [SkillAction("remove_element",
+            "Remove an element from a UXML file by name (NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "filePath", "elementName" },
+            RequiredParams = new[] { "filePath", "elementName" },
+            RequiresInput = new[] { "filePath", "elementName" },
+            Outputs = new[] { "path", "removedElement" })]
+        [SkillAction("uss_rule",
+            "Add or update a USS rule by selector (mode='add' default; mode='list' lists CSS variables). Use remove_uss_rule to delete a selector.",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "filePath", "mode", "selector", "properties" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "path" })]
+        [SkillAction("remove_uss_rule",
+            "Remove a USS rule by selector from a stylesheet file (NeverInSemi).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "filePath", "selector" },
+            RequiredParams = new[] { "filePath", "selector" },
+            RequiresInput = new[] { "filePath", "selector" },
+            Outputs = new[] { "path", "removedSelector" })]
+        [SkillAction("list_uss_variables",
+            "Extract all CSS custom properties (--var-name) and var() references from a USS file.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "filePath" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "path", "definedCount", "variables", "referencedVariables" })]
+        [SkillAction("upgrade_uxml",
+            "Run registered UXML upgraders over .uxml assets (filePath or folder; listOnly=true inspects upgraders without writing). Requires an editor shipping UxmlUpgradeService (Unity 6000.3+).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "filePath", "folder", "upgraderNames", "listOnly", "limit" },
+            Outputs = new[] { "upgraders", "assets", "changedCount", "listOnly" })]
+        [SkillAction("data_binding",
+            "Add/update (mode='add', requires Unity 6000.0+) or list (mode='list') runtime data bindings (<Bindings>/<DataBinding> and data-source attributes) in a UXML file.",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "medium",
+            Params = new[] { "filePath", "mode", "elementName", "property", "bindingMode", "dataSource", "dataSourcePath", "extraAttributes" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "path" })]
+        [SkillAction("list_bindings",
+            "List runtime data bindings declared in a UXML file (<Bindings> blocks plus data-source / data-source-path attributes).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "filePath" },
+            RequiredParams = new[] { "filePath" },
+            RequiresInput = new[] { "filePath" },
+            Outputs = new[] { "path", "count", "elements" })]
+        [SkillAction("world_panel",
+            "Create (mode='create', default) or inspect (mode='get') a world-space UI Toolkit panel GameObject (PanelRenderer on Unity 6000.5+, world-space UIDocument on 6000.2-6000.4). Requires Unity 6000.2+.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "medium",
+            Params = new[]
+            {
+                "mode", "name", "entityId", "instanceId", "path",
+                "uxmlPath", "panelSettingsPath", "sizeMode", "worldSpaceSizeX", "worldSpaceSizeY",
+                "pivot", "pivotReferenceSize", "setPanelRenderMode",
+                "parentName", "parentInstanceId", "parentPath", "parentEntityId"
+            },
+            Outputs = new[] { "component", "worldSpaceSizeMode", "worldSpaceSize" })]
+        [SkillAction("get_world_panel",
+            "Read the world-space UI panel settings on a scene GameObject (PanelRenderer on Unity 6000.5+, UIDocument on 6000.2-6000.4). Requires Unity 6000.2+.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "entityId", "instanceId", "component", "worldSpaceSizeMode", "worldSpaceSize", "panelSettings" })]
+        public static object Uitoolkit(
+            [SkillParam("Action: file_read, file_write, file_delete, file_find, template, generate_script, inspect_uxml, element_references, add_element, clone_element, modify_element, remove_element, uss_rule, remove_uss_rule, list_uss_variables, upgrade_uxml, data_binding, list_bindings, world_panel, or get_world_panel.")]
+            string action,
+            // File & search params
+            [SkillParam("Asset path to a .uss or .uxml file (on file_write, any other extension is rejected with SEMANTIC_INVALID).")]
+            string filePath = null,
+            string savePath = null,
+            [SkillParam("On file_write: 'uss' or 'uxml' (inferred from extension if omitted). On file_find: 'all' (default), 'uss', or 'uxml'.")]
+            string type = null,
+            string content = null,
+            string ussPath = null,
+            [SkillParam("On file_write: true overwrites an existing file; false errors if it already exists. Defaults to true when filePath is given and false when savePath is given.")]
+            bool? overwrite = null,
+            string folder = null,
+            string filter = null,
+            int limit = 200,
+            // Template & codegen params
+            [SkillParam("Starter template: menu, hud, dialog, settings, inventory, list, tab-view, toolbar, card, or notification.")]
+            string template = null,
+            [SkillParam("On generate_script: 'editor_window' (default) or 'runtime_ui' (auto-selected when elementQueries is provided).")]
+            string scriptKind = null,
+            string className = null,
+            string windowTitle = null,
+            string uxmlPath = null,
+            string menuPath = null,
+            [SkillParam("On generate_script (runtime_ui): comma-separated \"Type:elementName\" pairs, e.g. \"Button:my-button,Label:score-label\".")]
+            string elementQueries = null,
+            // UXML inspection & editing params
+            int depth = 5,
+            bool includeAuthoringIds = false,
+            int maxTemplateDepth = 3,
+            string elementType = null,
+            string parentName = null,
+            string elementName = null,
+            string cloneFrom = null,
+            string text = null,
+            string classes = null,
+            string style = null,
+            string newName = null,
+            [SkillParam("binding-path is the old SerializedObject editor binding, not runtime data binding; use uitoolkit (action='data_binding') for runtime data.")]
+            string bindingPath = null,
+            string setAttribute = null,
+            string setAttributeValue = null,
+            // USS rule & multi-mode params
+            [SkillParam("Sub-mode for uss_rule ('add'/'remove'/'list'), data_binding ('add'/'list'), or world_panel ('create'/'get').")]
+            string mode = null,
+            string selector = null,
+            string properties = null,
+            // UXML upgrade params
+            string upgraderNames = null,
+            bool listOnly = false,
+            // Runtime data binding params (Unity 6000.0+)
+            string property = null,
+            [SkillParam("TwoWay, ToSource, ToTarget, or ToTargetOnce (case-insensitive).")]
+            string bindingMode = null,
+            string dataSource = null,
+            string dataSourcePath = null,
+            [SkillParam("JSON object of extra XML attributes written verbatim onto <DataBinding>, e.g. {\"update-trigger\":\"OnSourceChanged\"}.")]
+            string extraAttributes = null,
+            // World-space panel & scene locator params
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            string panelSettingsPath = null,
+            string sizeMode = null,
+            float? worldSpaceSizeX = null,
+            float? worldSpaceSizeY = null,
+            string pivot = null,
+            string pivotReferenceSize = null,
+            bool setPanelRenderMode = true,
+            int parentInstanceId = 0,
+            string parentPath = null,
+            string parentEntityId = null,
+            // Batch payload
+            [SkillParam("On file_write: JSON array of {type, savePath|filePath, content?, ussPath?, overwrite?} objects for batch USS/UXML authoring.")]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            bool hasItems = !string.IsNullOrEmpty(items);
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "file_read":
+                    return UitkReadFile(filePath);
+
+                case "file_write":
+                    if (hasItems) return UitkCreateBatch(items);
+                    return UitkFileWrite(filePath, savePath, type, content, ussPath, overwrite);
+
+                case "file_delete":
+                    return UitkDeleteFile(filePath);
+
+                case "file_find":
+                    return UitkFindFiles(type ?? "all", folder, filter, limit);
+
+                case "template":
+                    return UitkCreateFromTemplate(template, savePath, name);
+
+                case "generate_script":
+                {
+                    var kind = string.IsNullOrWhiteSpace(scriptKind)
+                        ? (!string.IsNullOrEmpty(elementQueries) ? "runtime_ui" : "editor_window")
+                        : scriptKind.Trim().ToLowerInvariant();
+                    if (kind == "editor_window")
+                        return UitkCreateEditorWindow(savePath, className, windowTitle, uxmlPath, ussPath, menuPath);
+                    if (kind == "runtime_ui")
+                        return UitkCreateRuntimeUi(savePath, className, elementQueries);
+                    return SkillParamUtil.InvalidValueError(scriptKind, "scriptKind", ValidScriptKinds);
+                }
+
+                case "inspect_uxml":
+                    return UitkInspectUxml(filePath, depth, includeAuthoringIds, maxTemplateDepth);
+
+                case "element_references":
+                    return UitkElementReferenceGet(filePath, maxTemplateDepth);
+
+                case "add_element":
+                    if (!string.IsNullOrEmpty(cloneFrom))
+                        return UitkCloneElement(filePath, cloneFrom, newName ?? elementName);
+                    return UitkAddElement(filePath, elementType, parentName, elementName, text, classes, style, bindingPath);
+
+                case "clone_element":
+                    return UitkCloneElement(filePath, elementName, newName);
+
+                case "modify_element":
+                    return UitkModifyElement(filePath, elementName, text, classes, style, newName, bindingPath, setAttribute, setAttributeValue);
+
+                case "remove_element":
+                    return UitkRemoveElement(filePath, elementName);
+
+                case "uss_rule":
+                {
+                    var ruleMode = string.IsNullOrWhiteSpace(mode) ? "add" : mode.Trim().ToLowerInvariant();
+                    if (ruleMode == "add")
+                        return UitkAddUssRule(filePath, selector, properties);
+                    if (ruleMode == "remove")
+                        return Newtonsoft.Json.Linq.JObject.Parse(SkillErrorResponse.Build(
+                            SkillErrorCode.SemanticInvalid, "Use uitoolkit action 'remove_uss_rule' to remove a selector.",
+                            skill: "uitoolkit", suggestedFixes: new[]
+                            {
+                                new SuggestedFix { action = "retry", skill = "uitoolkit", args = new { action = "remove_uss_rule" }, reason = "Rule removal requires the delete action's permission gate." }
+                            }, retryStrategy: SkillErrorResponse.RetryFixAndRetry));
+                    if (ruleMode == "list")
+                        return UitkListUssVariables(filePath);
+                    return SkillParamUtil.InvalidValueError(mode, "mode", ValidUssRuleModes);
+                }
+
+                case "remove_uss_rule":
+                    return UitkRemoveUssRule(filePath, selector);
+
+                case "list_uss_variables":
+                    return UitkListUssVariables(filePath);
+
+                case "upgrade_uxml":
+                    return UitkUxmlUpgrade(filePath, folder, upgraderNames, listOnly, limit);
+
+                case "data_binding":
+                {
+                    var bMode = string.IsNullOrWhiteSpace(mode) ? "add" : mode.Trim().ToLowerInvariant();
+                    if (bMode == "add")
+                        return UitkRuntimeBindingAdd(filePath, elementName, property, bindingMode, dataSource, dataSourcePath, extraAttributes);
+                    if (bMode == "list")
+                        return UitkRuntimeBindingList(filePath);
+                    return SkillParamUtil.InvalidValueError(mode, "mode", ValidBindingModesAction);
+                }
+
+                case "list_bindings":
+                    return UitkRuntimeBindingList(filePath);
+
+                case "world_panel":
+                {
+                    var wpMode = string.IsNullOrWhiteSpace(mode) ? "create" : mode.Trim().ToLowerInvariant();
+                    if (wpMode == "create")
+                        return UitkWorldspacePanelCreate(name ?? "WorldSpaceUI", uxmlPath, panelSettingsPath,
+                            sizeMode, worldSpaceSizeX, worldSpaceSizeY, pivot, pivotReferenceSize, setPanelRenderMode,
+                            parentName, parentInstanceId, parentPath, parentEntityId);
+                    if (wpMode == "get")
+                        return UitkWorldspacePanelGet(name, instanceId, path, entityId);
+                    return SkillParamUtil.InvalidValueError(mode, "mode", ValidWorldPanelModes);
+                }
+
+                case "get_world_panel":
+                    return UitkWorldspacePanelGet(name, instanceId, path, entityId);
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidUitoolkitActions);
+            }
+        }
+
+        [UnitySkill("uitoolkit_document",
+            "Manage scene UIDocument components and PanelSettings assets via action (create, get_info, configure, panel_settings, get_panel_settings). Locates scene targets by entityId > instanceId > path > name.",
+            Category = SkillCategory.UIToolkit,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify,
+            Tags = new[] { "uitoolkit", "ui-document", "panel-settings", "scene", "scaling" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path" },
+            TracksWorkflow = true,
+            MutatesScene = true,
+            MutatesAssets = true,
+            RiskLevel = "low")]
+        [SkillAction("create",
+            "Create a GameObject with a UIDocument component in the active scene.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "uxmlPath", "panelSettingsPath", "sortOrder", "parentName", "parentInstanceId", "parentPath", "parentEntityId" },
+            Outputs = new[] { "name", "entityId", "instanceId", "hasUxml", "hasPanelSettings", "sortOrder" })]
+        [SkillAction("get_info",
+            "Inspect the live VisualElement hierarchy of a specific UIDocument (when name/entityId/instanceId/path is supplied) or list all UIDocuments in the active scene (when omitted or list=true).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path", "depth", "list" },
+            Outputs = new[] { "count", "documents", "gameObject", "hierarchy" })]
+        [SkillAction("configure",
+            "Set UIDocument properties (uxmlPath, panelSettingsPath, sortOrder) on an existing scene GameObject.",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, RiskLevel = "low",
+            Params = new[] { "name", "entityId", "instanceId", "path", "uxmlPath", "panelSettingsPath", "sortOrder" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "name", "entityId", "instanceId", "visualTreeAsset", "panelSettings", "sortingOrder" })]
+        [SkillAction("panel_settings",
+            "Create (mode='create'), read (mode='get'), or modify (mode='set') a PanelSettings asset. Every value is validated before writing; Unity 6+ parameters are rejected by name on older editors.",
+            Operation = SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
+            Params = new[]
+            {
+                "mode", "savePath", "assetPath",
+                "scaleMode", "referenceResolutionX", "referenceResolutionY", "screenMatchMode",
+                "themeStyleSheetPath", "textSettingsPath", "targetTexturePath",
+                "targetDisplay", "sortOrder", "scale", "match", "referenceDpi", "fallbackDpi",
+                "referenceSpritePixelsPerUnit",
+                "dynamicAtlasMinSize", "dynamicAtlasMaxSize", "dynamicAtlasMaxSubTextureSize", "dynamicAtlasFilters",
+                "clearColor", "colorClearR", "colorClearG", "colorClearB", "colorClearA", "clearDepthStencil",
+                "renderMode", "forceGammaRendering", "bindingLogLevel",
+                "colliderUpdateMode", "colliderIsTrigger", "vertexBudget", "textureSlotCount"
+            },
+            Outputs = new[] { "path", "scaleMode", "referenceResolution", "screenMatchMode" })]
+        [SkillAction("get_panel_settings",
+            "Read all properties of a PanelSettings asset (read-only SemiAuto).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            Params = new[] { "assetPath" },
+            RequiredParams = new[] { "assetPath" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "path", "scaleMode", "referenceResolution", "screenMatchMode", "dynamicAtlasSettings" })]
+        public static object UitoolkitDocument(
+            [SkillParam("Action: create, get_info, configure, panel_settings, or get_panel_settings.")]
+            string action,
+            // Scene UIDocument locators & params
+            string name = null,
+            int instanceId = 0,
+            string path = null,
+            [SkillParam("Exact Unity entityId string (preferred when known; the only id on Unity 6000.4+).")]
+            string entityId = null,
+            string uxmlPath = null,
+            string panelSettingsPath = null,
+            [SkillParam("Sorting order (int on UIDocument create/configure, float on PanelSettings create/set).")]
+            float? sortOrder = null,
+            string parentName = null,
+            int parentInstanceId = 0,
+            string parentPath = null,
+            string parentEntityId = null,
+            int depth = 5,
+            bool list = false,
+            // PanelSettings params
+            [SkillParam("On panel_settings: 'create', 'get', or 'set' (auto-inferred from savePath/assetPath if omitted).")]
+            string mode = null,
+            string savePath = null,
+            string assetPath = null,
+            string scaleMode = null,
+            int? referenceResolutionX = null,
+            int? referenceResolutionY = null,
+            string screenMatchMode = null,
+            string themeStyleSheetPath = null,
+            string textSettingsPath = null,
+            string targetTexturePath = null,
+            int? targetDisplay = null,
+            float? scale = null,
+            float? match = null,
+            float? referenceDpi = null,
+            float? fallbackDpi = null,
+            float? referenceSpritePixelsPerUnit = null,
+            int? dynamicAtlasMinSize = null,
+            int? dynamicAtlasMaxSize = null,
+            int? dynamicAtlasMaxSubTextureSize = null,
+            string dynamicAtlasFilters = null,
+            bool? clearColor = null,
+            float? colorClearR = null,
+            float? colorClearG = null,
+            float? colorClearB = null,
+            float? colorClearA = null,
+            bool? clearDepthStencil = null,
+            string renderMode = null,
+            bool? forceGammaRendering = null,
+            string bindingLogLevel = null,
+            string colliderUpdateMode = null,
+            bool? colliderIsTrigger = null,
+            int? vertexBudget = null,
+            int? textureSlotCount = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr)
+                return actionErr;
+
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return UitkCreateDocument(
+                        name ?? "UIDocument", uxmlPath, panelSettingsPath,
+                        sortOrder.HasValue ? (int)System.Math.Round(sortOrder.Value) : 0,
+                        parentName, parentInstanceId, parentPath, parentEntityId);
+
+                case "get_info":
+                {
+                    bool hasTarget = !string.IsNullOrEmpty(name) || instanceId != 0 ||
+                                     !string.IsNullOrEmpty(path) || UnityObjectIdUtility.IsGivenEntityId(entityId);
+                    if (list || !hasTarget)
+                        return UitkListDocuments();
+                    return UitkInspectDocument(name, instanceId, path, depth, entityId);
+                }
+
+                case "configure":
+                    return UitkSetDocument(
+                        name, instanceId, path, uxmlPath, panelSettingsPath,
+                        sortOrder.HasValue ? (int?)System.Math.Round(sortOrder.Value) : null,
+                        entityId);
+
+                case "get_panel_settings":
+                    return UitkGetPanelSettings(assetPath ?? savePath);
+
+                case "panel_settings":
+                {
+                    string psMode = mode;
+                    if (string.IsNullOrWhiteSpace(psMode))
+                    {
+                        if (!string.IsNullOrEmpty(savePath) && string.IsNullOrEmpty(assetPath))
+                        {
+                            psMode = "create";
+                        }
+                        else if (!string.IsNullOrEmpty(assetPath))
+                        {
+                            bool hasWriteParam = !string.IsNullOrEmpty(scaleMode) || referenceResolutionX.HasValue || referenceResolutionY.HasValue ||
+                                !string.IsNullOrEmpty(screenMatchMode) || !string.IsNullOrEmpty(themeStyleSheetPath) ||
+                                !string.IsNullOrEmpty(textSettingsPath) || !string.IsNullOrEmpty(targetTexturePath) ||
+                                targetDisplay.HasValue || sortOrder.HasValue || scale.HasValue || match.HasValue ||
+                                referenceDpi.HasValue || fallbackDpi.HasValue || referenceSpritePixelsPerUnit.HasValue ||
+                                dynamicAtlasMinSize.HasValue || dynamicAtlasMaxSize.HasValue || dynamicAtlasMaxSubTextureSize.HasValue ||
+                                !string.IsNullOrEmpty(dynamicAtlasFilters) || clearColor.HasValue ||
+                                colorClearR.HasValue || colorClearG.HasValue || colorClearB.HasValue || colorClearA.HasValue ||
+                                clearDepthStencil.HasValue || !string.IsNullOrEmpty(renderMode) || forceGammaRendering.HasValue ||
+                                !string.IsNullOrEmpty(bindingLogLevel) || !string.IsNullOrEmpty(colliderUpdateMode) ||
+                                colliderIsTrigger.HasValue || vertexBudget.HasValue || textureSlotCount.HasValue;
+                            psMode = hasWriteParam ? "set" : "get";
+                        }
+                        else
+                        {
+                            psMode = "create";
+                        }
+                    }
+
+                    switch (psMode.Trim().ToLowerInvariant())
+                    {
+                        case "create":
+                            return UitkCreatePanelSettings(
+                                savePath ?? assetPath,
+                                scaleMode ?? "ScaleWithScreenSize",
+                                referenceResolutionX ?? 1920,
+                                referenceResolutionY ?? 1080,
+                                screenMatchMode ?? "MatchWidthOrHeight",
+                                themeStyleSheetPath, textSettingsPath, targetTexturePath,
+                                targetDisplay, sortOrder, scale, match, referenceDpi, fallbackDpi,
+                                referenceSpritePixelsPerUnit, dynamicAtlasMinSize, dynamicAtlasMaxSize,
+                                dynamicAtlasMaxSubTextureSize, dynamicAtlasFilters, clearColor,
+                                colorClearR, colorClearG, colorClearB, colorClearA, clearDepthStencil,
+                                renderMode, forceGammaRendering, bindingLogLevel, colliderUpdateMode,
+                                colliderIsTrigger, vertexBudget, textureSlotCount);
+                        case "get":
+                            return UitkGetPanelSettings(assetPath ?? savePath);
+                        case "set":
+                            return UitkSetPanelSettings(
+                                assetPath ?? savePath,
+                                scaleMode, referenceResolutionX, referenceResolutionY, screenMatchMode,
+                                themeStyleSheetPath, textSettingsPath, targetTexturePath,
+                                targetDisplay, sortOrder, scale, match, referenceDpi, fallbackDpi,
+                                referenceSpritePixelsPerUnit, dynamicAtlasMinSize, dynamicAtlasMaxSize,
+                                dynamicAtlasMaxSubTextureSize, dynamicAtlasFilters, clearColor,
+                                colorClearR, colorClearG, colorClearB, colorClearA, clearDepthStencil,
+                                renderMode, forceGammaRendering, bindingLogLevel, colliderUpdateMode,
+                                colliderIsTrigger, vertexBudget, textureSlotCount);
+                        default:
+                            return SkillParamUtil.InvalidValueError(mode, "mode", ValidPanelSettingsModes);
+                    }
+                }
+
+                default:
+                    return SkillParamUtil.InvalidValueError(action, "action", ValidDocumentActions);
+            }
+        }
+
+        // ============================ File operations (internal / non-skill helpers) ============================
+
+        private static object UitkFileWrite(string filePath, string savePath, string type, string content, string ussPath, bool? overwrite)
+        {
+            var targetPath = !string.IsNullOrEmpty(filePath) ? filePath : savePath;
+            if (Validate.SafePath(targetPath, !string.IsNullOrEmpty(filePath) ? "filePath" : "savePath") is object pathErr)
+                return pathErr;
+
+            // Enforce .uss/.uxml extension BEFORE any directory is created so file_write can never write a .cs file.
+            var extension = Path.GetExtension(targetPath);
+            if (!string.Equals(extension, ".uss", System.StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(extension, ".uxml", System.StringComparison.OrdinalIgnoreCase))
+            {
+                return new
+                {
+                    error = $"Invalid value '{targetPath}' for parameter '{(!string.IsNullOrEmpty(filePath) ? "filePath" : "savePath")}': this action writes UI Toolkit " +
+                            $"markup, so the extension must be .uss or .uxml (got " +
+                            $"'{(string.IsNullOrEmpty(extension) ? "no extension" : extension)}'). " +
+                            "Use script (action='create') or uitoolkit (action='generate_script') for C# files.",
+                    errorCode = SkillParamUtil.SemanticInvalidCode,
+                    parameter = !string.IsNullOrEmpty(filePath) ? "filePath" : "savePath",
+                    validValues = new[] { ".uss", ".uxml" },
+                    relatedSkills = new[] { "script" },
+                };
+            }
+
+            bool allowOverwrite = overwrite ?? (!string.IsNullOrEmpty(filePath) && string.IsNullOrEmpty(savePath));
+            var inferredType = !string.IsNullOrWhiteSpace(type)
+                ? type.Trim().ToLowerInvariant()
+                : extension.TrimStart('.').ToLowerInvariant();
+
+            if (inferredType != "uss" && inferredType != "uxml")
+                return SkillParamUtil.InvalidValueError(type, "type", new[] { "uss", "uxml" });
+
+            if (!allowOverwrite)
+            {
+                return inferredType == "uss"
+                    ? UitkCreateUss(targetPath, content)
+                    : UitkCreateUxml(targetPath, content, ussPath);
+            }
+
+            if (content == null)
+            {
+                if (inferredType == "uss")
+                {
+                    content = DefaultUss(Path.GetFileNameWithoutExtension(targetPath));
+                }
+                else
+                {
+                    string relUss = null;
+                    if (!string.IsNullOrEmpty(ussPath))
+                    {
+                        var uxmlDir = Path.GetDirectoryName(targetPath)?.Replace('\\', '/') ?? "";
+                        var ussDir = Path.GetDirectoryName(ussPath)?.Replace('\\', '/') ?? "";
+                        relUss = (uxmlDir == ussDir) ? Path.GetFileName(ussPath) : ussPath;
+                    }
+                    content = relUss != null ? DefaultUxml(relUss) : DefaultUxml();
+                }
+            }
+
+            return UitkWriteFile(targetPath, content);
+        }
+
         public static object UitkCreateUss(string savePath, string content = null)
         {
             if (Validate.SafePath(savePath, "savePath") is object pathErr) return pathErr;
@@ -44,13 +679,6 @@ namespace UnitySkills
             return new { success = true, path = savePath, lines = fileContent.Split('\n').Length };
         }
 
-        [UnitySkill("uitk_create_uxml", "Create a UXML layout file for UI Toolkit",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "uxml", "layout", "ui-toolkit", "visual-tree" },
-            Outputs = new[] { "path", "lines" },
-            TracksWorkflow = true,
-            RequiresInput = new[] { "savePath" },
-            MutatesAssets = true)]
         public static object UitkCreateUxml(string savePath, string content = null, string ussPath = null)
         {
             if (Validate.SafePath(savePath, "savePath") is object pathErr) return pathErr;
@@ -78,13 +706,6 @@ namespace UnitySkills
             return new { success = true, path = savePath, lines = fileContent.Split('\n').Length };
         }
 
-        [UnitySkill("uitk_read_file", "Read USS or UXML file content",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "read", "uss", "uxml", "file" },
-            Outputs = new[] { "path", "type", "lines", "content" },
-            RequiresInput = new[] { "filePath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkReadFile(string filePath)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
@@ -101,24 +722,12 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("uitk_write_file", "Write or overwrite a USS or UXML file. filePath must end in .uss or .uxml; any other extension is rejected (use script_create for C# files)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "write", "uss", "uxml", "file" },
-            Outputs = new[] { "path", "lines" },
-            TracksWorkflow = true,
-            RequiresInput = new[] { "filePath", "content" },
-            MutatesAssets = true)]
         public static object UitkWriteFile(string filePath, string content)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
             if (Validate.Required(content, "content") is object contentErr) return contentErr;
 
-            // The extension is a contract, not a formality. This skill claims to write only "USS or UXML",
-            // but nothing enforced that, so it moonlighted as an unrestricted file writer: pass a .cs path
-            // and it would write out a script and trigger a domain reload, without ever declaring
-            // MayTriggerReload — the one flag transactional preflight and the SemiAuto gate use to judge
-            // whether a call is safe.
-            // The rejection happens before the directory is created, so it leaves nothing behind.
+            // The extension is a contract, not a formality. Reject any non-.uss/.uxml path before creating any directory.
             var extension = Path.GetExtension(filePath);
             if (!string.Equals(extension, ".uss", System.StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(extension, ".uxml", System.StringComparison.OrdinalIgnoreCase))
@@ -128,11 +737,11 @@ namespace UnitySkills
                     error = $"Invalid value '{filePath}' for parameter 'filePath': this skill writes UI Toolkit " +
                             $"markup, so the extension must be .uss or .uxml (got " +
                             $"'{(string.IsNullOrEmpty(extension) ? "no extension" : extension)}'). " +
-                            "Use script_create for C# files.",
+                            "Use script (action='create') for C# files.",
                     errorCode = SkillParamUtil.SemanticInvalidCode,
                     parameter = "filePath",
                     validValues = new[] { ".uss", ".uxml" },
-                    relatedSkills = new[] { "script_create" },
+                    relatedSkills = new[] { "script" },
                 };
             }
 
@@ -160,13 +769,6 @@ namespace UnitySkills
             return new { success = true, path = filePath, lines = content.Split('\n').Length };
         }
 
-        [UnitySkill("uitk_delete_file", "Delete a USS or UXML file",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Delete,
-            Tags = new[] { "delete", "uss", "uxml", "file" },
-            Outputs = new[] { "deleted" },
-            RequiresInput = new[] { "filePath" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            RiskLevel = "medium")]
         public static object UitkDeleteFile(string filePath)
         {
             if (Validate.SafePath(filePath, "filePath", isDelete: true) is object pathErr) return pathErr;
@@ -178,12 +780,6 @@ namespace UnitySkills
             return new { success = true, deleted = filePath };
         }
 
-        [UnitySkill("uitk_find_files", "Search for USS and/or UXML files in the project (type: uss/uxml/all)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "find", "search", "uss", "uxml" },
-            Outputs = new[] { "count", "files" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkFindFiles(string type = "all", string folder = null, string filter = null, int limit = 200)
         {
             var searchFolder = string.IsNullOrEmpty(folder) ? "Assets" : folder;
@@ -220,11 +816,6 @@ namespace UnitySkills
 
         // ============================ Scene operations ============================
 
-        [UnitySkill("uitk_create_document", "Create a GameObject with UIDocument component in the scene",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "ui-document", "scene", "ui-toolkit", "visual-tree" },
-            Outputs = new[] { "name", "instanceId", "hasUxml", "hasPanelSettings", "sortOrder" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object UitkCreateDocument(
             string name = "UIDocument",
             string uxmlPath = null,
@@ -297,12 +888,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("uitk_set_document", "Set UIDocument properties on an existing scene GameObject",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Modify,
-            Tags = new[] { "ui-document", "configure", "uxml", "panel-settings" },
-            Outputs = new[] { "name", "instanceId", "visualTreeAsset", "panelSettings", "sortingOrder" },
-            RequiresInput = new[] { "gameObject" },
-            TracksWorkflow = true, MutatesScene = true)]
         public static object UitkSetDocument(
             string name = null,
             int instanceId = 0,
@@ -351,13 +936,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("uitk_create_panel_settings", "Create a PanelSettings asset for UI Toolkit. renderMode/forceGammaRendering/bindingLogLevel/colliderUpdateMode/colliderIsTrigger/vertexBudget need Unity 6 and textureSlotCount needs Unity 6000.3; on an older editor they are rejected by name rather than silently ignored.",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "panel-settings", "asset", "scaling", "resolution" },
-            Outputs = new[] { "path", "scaleMode", "referenceResolution", "screenMatchMode" },
-            TracksWorkflow = true,
-            RequiresInput = new[] { "savePath" },
-            MutatesAssets = true)]
         public static object UitkCreatePanelSettings(
             string savePath,
             string scaleMode = "ScaleWithScreenSize",
@@ -468,13 +1046,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("uitk_get_panel_settings", "Read all properties of a PanelSettings asset",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "panel-settings", "inspect", "read", "properties" },
-            Outputs = new[] { "path", "scaleMode", "referenceResolution", "screenMatchMode", "dynamicAtlasSettings" },
-            RequiresInput = new[] { "assetPath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkGetPanelSettings(string assetPath)
         {
             if (Validate.SafePath(assetPath, "assetPath") is object pathErr) return pathErr;
@@ -567,12 +1138,6 @@ namespace UnitySkills
 #endif
         }
 
-        [UnitySkill("uitk_set_panel_settings", "Modify properties on an existing PanelSettings asset. Every value is validated before the first write, so a rejected call leaves the asset untouched. renderMode/forceGammaRendering/bindingLogLevel/colliderUpdateMode/colliderIsTrigger/vertexBudget need Unity 6 and textureSlotCount needs Unity 6000.3; on an older editor they are rejected by name rather than silently ignored.",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Modify,
-            Tags = new[] { "panel-settings", "configure", "scaling", "resolution" },
-            Outputs = new[] { "path", "scaleMode", "referenceResolution", "screenMatchMode" },
-            RequiresInput = new[] { "assetPath" },
-            TracksWorkflow = true, MutatesAssets = true)]
         public static object UitkSetPanelSettings(
             string assetPath,
             string scaleMode = null,
@@ -679,12 +1244,6 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("uitk_list_documents", "List all UIDocument components in the active scene",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "list", "ui-document", "scene", "inspect" },
-            Outputs = new[] { "count", "documents" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkListDocuments()
         {
             var docs = FindHelper.FindAll<UIDocument>();
@@ -704,14 +1263,7 @@ namespace UnitySkills
 
         // ============================ Inspection ============================
 
-        [UnitySkill("uitk_inspect_uxml", "Parse and display UXML element hierarchy (depth controls max traversal depth)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "inspect", "uxml", "hierarchy", "parse" },
-            Outputs = new[] { "path", "hierarchy" },
-            RequiresInput = new[] { "filePath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
-        public static object UitkInspectUxml(string filePath, int depth = 5)
+        public static object UitkInspectUxml(string filePath, int depth = 5, bool includeAuthoringIds = false, int maxTemplateDepth = 3)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
             if (!File.Exists(filePath))
@@ -722,7 +1274,24 @@ namespace UnitySkills
                 var content = File.ReadAllText(filePath, System.Text.Encoding.UTF8);
                 var xdoc = XDocument.Parse(content);
                 var hierarchy = ParseXmlNode(xdoc.Root, 0, depth);
-                return new { path = filePath, hierarchy };
+                if (!includeAuthoringIds)
+                    return new { path = filePath, hierarchy };
+
+                var references = new System.Collections.Generic.List<object>();
+                var unresolved = new System.Collections.Generic.List<string>();
+                var visiting = new System.Collections.Generic.HashSet<string>();
+                var collectErr = CollectAuthoringIds(filePath, new System.Collections.Generic.List<string>(),
+                    0, maxTemplateDepth, references, unresolved, visiting);
+                if (collectErr != null) return new { error = collectErr };
+
+                return new
+                {
+                    path = filePath,
+                    hierarchy,
+                    authoringIdCount = references.Count,
+                    references,
+                    unresolvedTemplates = unresolved.Distinct().OrderBy(u => u).ToArray()
+                };
             }
             catch (System.Exception ex)
             {
@@ -732,13 +1301,6 @@ namespace UnitySkills
 
         // ============================ Templates ============================
 
-        [UnitySkill("uitk_create_from_template", "Create a UXML+USS file pair from a template (menu/hud/dialog/settings/inventory/list/tab-view/toolbar/card/notification)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "template", "uxml", "uss", "scaffold" },
-            Outputs = new[] { "template", "ussPath", "uxmlPath", "name" },
-            TracksWorkflow = true,
-            RequiresInput = new[] { "template", "savePath" },
-            MutatesAssets = true)]
         public static object UitkCreateFromTemplate(string template, string savePath, string name = null)
         {
             if (Validate.Required(template, "template") is object tErr) return tErr;
@@ -777,30 +1339,25 @@ namespace UnitySkills
 
         // ============================ Batch ============================
 
-        [UnitySkill("uitk_create_batch", "Batch create USS/UXML files. items: JSON array of {type,savePath,content?,ussPath?}",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "batch", "uss", "uxml", "bulk" },
-            Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
-            RequiresInput = new[] { "items" },
-            TracksWorkflow = true, MutatesAssets = true)]
         public static object UitkCreateBatch(string items)
         {
             return BatchExecutor.Execute<UitkFileItem>(
                 items,
                 item =>
                 {
-                    if (string.IsNullOrEmpty(item.type))
+                    var targetPath = !string.IsNullOrEmpty(item.filePath) ? item.filePath : item.savePath;
+                    if (string.IsNullOrEmpty(targetPath))
+                        return new { error = "savePath or filePath is required" };
+                    var ext = Path.GetExtension(targetPath);
+                    var resolvedType = !string.IsNullOrWhiteSpace(item.type)
+                        ? item.type.Trim().ToLowerInvariant()
+                        : ext.TrimStart('.').ToLowerInvariant();
+                    if (string.IsNullOrEmpty(resolvedType))
                         return new { error = "type is required ('uss' or 'uxml')" };
-                    if (string.IsNullOrEmpty(item.savePath))
-                        return new { error = "savePath is required" };
 
-                    return item.type.ToLowerInvariant() == "uss"
-                        ? UitkCreateUss(item.savePath, item.content)
-                        : item.type.ToLowerInvariant() == "uxml"
-                            ? UitkCreateUxml(item.savePath, item.content, item.ussPath)
-                            : (object)new { error = $"Unknown type '{item.type}', expected 'uss' or 'uxml'" };
+                    return UitkFileWrite(item.filePath, item.savePath, resolvedType, item.content, item.ussPath, item.overwrite);
                 },
-                item => item.savePath,
+                item => item.filePath ?? item.savePath,
                 AssetDatabase.StartAssetEditing,
                 AssetDatabase.StopAssetEditing
             );
@@ -1099,9 +1656,11 @@ namespace UnitySkills
         private class UitkFileItem
         {
             public string type { get; set; }
+            public string filePath { get; set; }
             public string savePath { get; set; }
             public string content { get; set; }
             public string ussPath { get; set; }
+            public bool? overwrite { get; set; }
         }
 
         private static object ParseXmlNode(XElement element, int currentDepth, int maxDepth)
@@ -1469,19 +2028,11 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
 
         private static readonly XNamespace EngineNs = "UnityEngine.UIElements";
 
-        [UnitySkill("uitk_add_element", "Add an element to a UXML file (Label/Button/Toggle/Slider/TextField/VisualElement/etc.)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Modify,
-            Tags = new[] { "add", "uxml", "element", "visual-element" },
-            Outputs = new[] { "path", "elementType", "elementName", "parentName" },
-            RequiredParams = new[] { "elementType" },
-            RequiresInput = new[] { "filePath" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
         public static object UitkAddElement(
             string filePath, string elementType, string parentName = null,
             string elementName = null, string text = null,
             string classes = null, string style = null,
-            [SkillParam("binding-path is the old SerializedObject editor binding, not runtime data binding; use uitk_runtime_binding_add for runtime data.")] string bindingPath = null)
+            string bindingPath = null)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
             if (Validate.Required(elementType, "elementType") is object typeErr) return typeErr;
@@ -1520,14 +2071,6 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
             return new { success = true, path = filePath, elementType, elementName, parentName = parentName ?? "(root)" };
         }
 
-        [UnitySkill("uitk_remove_element", "Remove an element from a UXML file by name",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Delete,
-            Tags = new[] { "remove", "uxml", "element", "delete" },
-            Outputs = new[] { "path", "removedElement" },
-            RequiresInput = new[] { "filePath", "elementName" },
-            TracksWorkflow = true,
-            RiskLevel = "medium",
-            MutatesAssets = true)]
         public static object UitkRemoveElement(string filePath, string elementName)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
@@ -1552,13 +2095,6 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
             return new { success = true, path = filePath, removedElement = elementName };
         }
 
-        [UnitySkill("uitk_modify_element", "Modify attributes of a UXML element by name",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Modify,
-            Tags = new[] { "modify", "uxml", "element", "attribute" },
-            Outputs = new[] { "path", "element" },
-            RequiresInput = new[] { "filePath", "elementName" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
         public static object UitkModifyElement(
             string filePath, string elementName,
             string text = null, string classes = null, string style = null,
@@ -1594,13 +2130,6 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
             return new { success = true, path = filePath, element = newName ?? elementName };
         }
 
-        [UnitySkill("uitk_clone_element", "Clone (duplicate) an element in a UXML file by name",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "clone", "uxml", "duplicate", "element" },
-            Outputs = new[] { "path", "clonedFrom", "newName" },
-            RequiresInput = new[] { "filePath", "elementName" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
         public static object UitkCloneElement(string filePath, string elementName, string newName = null)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
@@ -1631,14 +2160,6 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
 
         // ============================ USS operations ============================
 
-        [UnitySkill("uitk_add_uss_rule", "Add or update a USS rule in a stylesheet file. USS is a CSS subset: display:grid, box-shadow, calc(), @media, ::before, z-index and gradients are not supported.",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "uss", "rule", "selector", "style" },
-            Outputs = new[] { "path", "selector", "action" },
-            RequiredParams = new[] { "selector", "properties" },
-            RequiresInput = new[] { "filePath" },
-            TracksWorkflow = true,
-            MutatesAssets = true)]
         public static object UitkAddUssRule(string filePath, string selector, string properties)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
@@ -1675,14 +2196,6 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
             return new { success = true, path = filePath, selector = normalizedSelector, action = existed ? "updated" : "added" };
         }
 
-        [UnitySkill("uitk_remove_uss_rule", "Remove a USS rule by selector from a stylesheet file",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Delete,
-            Tags = new[] { "uss", "rule", "remove", "selector" },
-            Outputs = new[] { "path", "removedSelector" },
-            RequiresInput = new[] { "filePath", "selector" },
-            TracksWorkflow = true,
-            RiskLevel = "medium",
-            MutatesAssets = true)]
         public static object UitkRemoveUssRule(string filePath, string selector)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
@@ -1709,13 +2222,6 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
             return new { success = true, path = filePath, removedSelector = normalizedSelector };
         }
 
-        [UnitySkill("uitk_list_uss_variables", "Extract all CSS custom properties (--var-name) from a USS file",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "uss", "variables", "custom-properties", "css" },
-            Outputs = new[] { "path", "definedCount", "variables", "referencedVariables" },
-            RequiresInput = new[] { "filePath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkListUssVariables(string filePath)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
@@ -1758,14 +2264,6 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
 
         // ============================ Code generation ============================
 
-        [UnitySkill("uitk_create_editor_window", "Generate an EditorWindow C# script with UI Toolkit (CreateGUI + UXML/USS binding)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "editor-window", "codegen", "script", "ui-toolkit" },
-            Outputs = new[] { "path", "className", "windowTitle", "menuPath" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            MayTriggerReload = true,
-            RequiresInput = new[] { "savePath", "className" })]
         public static object UitkCreateEditorWindow(
             string savePath, string className, string windowTitle = null,
             string uxmlPath = null, string ussPath = null,
@@ -1827,14 +2325,6 @@ public class {className} : EditorWindow
             return new { success = true, path = savePath, className, windowTitle = title, menuPath = menu };
         }
 
-        [UnitySkill("uitk_create_runtime_ui", "Generate a runtime MonoBehaviour script for UI Toolkit (UIDocument query & binding). elementQueries: comma-separated \"Type:elementName\" pairs, e.g. \"Button:my-button,Label:score-label\" - the type comes first, since it becomes the generated field's C# type",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "runtime", "codegen", "monobehaviour", "ui-document" },
-            Outputs = new[] { "path", "className" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            MayTriggerReload = true,
-            RequiresInput = new[] { "savePath", "className" })]
         public static object UitkCreateRuntimeUi(
             string savePath, string className,
             string elementQueries = null)
@@ -1944,13 +2434,6 @@ public class {className} : MonoBehaviour
 
         // ============================ Scene inspection ============================
 
-        [UnitySkill("uitk_inspect_document", "Inspect the live VisualElement hierarchy of a UIDocument in the scene",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "inspect", "ui-document", "hierarchy", "visual-element" },
-            Outputs = new[] { "gameObject", "instanceId", "hierarchy" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkInspectDocument(
             string name = null, int instanceId = 0, string path = null,
             int depth = 5, string entityId = null)
@@ -1979,14 +2462,6 @@ public class {className} : MonoBehaviour
 
         // ============================ Runtime data binding (Unity 6000.0+) ============================
 
-        [UnitySkill("uitk_runtime_binding_add", "Add or update a runtime data binding on a UXML element (property + bindingMode; optional dataSource/dataSourcePath). Requires Unity 6000.0+",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create | SkillOperation.Modify,
-            Tags = new[] { "binding", "data-binding", "uxml", "runtime", "unity6" },
-            Outputs = new[] { "path", "elementName", "property", "bindingMode", "action" },
-            RequiresInput = new[] { "filePath", "elementName", "property" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RiskLevel = "medium")]
         public static object UitkRuntimeBindingAdd(
             string filePath,
             string elementName,
@@ -1998,7 +2473,7 @@ public class {className} : MonoBehaviour
         {
 #if !UNITY_6000_0_OR_NEWER
             return RequiresUnity("6000.0", "UI Toolkit runtime data binding (<Bindings> in UXML)",
-                new[] { "uitk_modify_element" });
+                new[] { "uitoolkit" });
 #else
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
             if (Validate.Required(elementName, "elementName") is object nameErr) return nameErr;
@@ -2082,13 +2557,6 @@ public class {className} : MonoBehaviour
 #endif
         }
 
-        [UnitySkill("uitk_runtime_binding_list", "List runtime data bindings declared in a UXML file (<Bindings> blocks plus data-source / data-source-path attributes)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "binding", "data-binding", "uxml", "inspect" },
-            Outputs = new[] { "path", "count", "elements" },
-            RequiresInput = new[] { "filePath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkRuntimeBindingList(string filePath)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
@@ -2146,13 +2614,6 @@ public class {className} : MonoBehaviour
 
         // ============================ UXML upgrade (Unity 6000.3+) ============================
 
-        [UnitySkill("uitk_uxml_upgrade", "Run registered UXML upgraders over .uxml assets (filePath or folder; listOnly reports available upgraders without writing). Needs an editor that ships UxmlUpgradeService (Unity 6000.3+)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Modify,
-            Tags = new[] { "uxml", "upgrade", "migration", "unity6" },
-            Outputs = new[] { "upgraders", "assets", "changedCount", "listOnly" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RiskLevel = "medium")]
         public static object UitkUxmlUpgrade(
             string filePath = null,
             string folder = null,
@@ -2318,13 +2779,6 @@ public class {className} : MonoBehaviour
 
         // ============================ World-space panels (Unity 6000.2+) ============================
 
-        [UnitySkill("uitk_worldspace_panel_create", "Create a world-space UI Toolkit panel GameObject (PanelRenderer on Unity 6000.5+, world-space UIDocument on 6000.2-6000.4). Requires Unity 6000.2+",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
-            Tags = new[] { "world-space", "panel-renderer", "ui-document", "3d", "unity6" },
-            Outputs = new[] { "name", "instanceId", "component", "worldSpaceSizeMode", "worldSpaceSize" },
-            TracksWorkflow = true,
-            MutatesScene = true,
-            RiskLevel = "medium")]
         public static object UitkWorldspacePanelCreate(
             string name = "WorldSpaceUI",
             string uxmlPath = null,
@@ -2340,7 +2794,7 @@ public class {className} : MonoBehaviour
             string parentPath = null, string parentEntityId = null)
         {
 #if !UNITY_6000_2_OR_NEWER
-            return RequiresUnity("6000.2", "world-space UI Toolkit panels", new[] { "uitk_create_document" });
+            return RequiresUnity("6000.2", "world-space UI Toolkit panels", new[] { "uitoolkit_document" });
 #else
             VisualTreeAsset vta = null;
             if (!string.IsNullOrEmpty(uxmlPath))
@@ -2436,17 +2890,10 @@ public class {className} : MonoBehaviour
 #endif
         }
 
-        [UnitySkill("uitk_worldspace_panel_get", "Read the world-space UI panel settings on a scene GameObject (PanelRenderer on Unity 6000.5+, UIDocument on 6000.2-6000.4)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "world-space", "panel-renderer", "ui-document", "inspect" },
-            Outputs = new[] { "gameObject", "component", "worldSpaceSizeMode", "worldSpaceSize", "panelSettings" },
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkWorldspacePanelGet(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
 #if !UNITY_6000_2_OR_NEWER
-            return RequiresUnity("6000.2", "world-space UI Toolkit panels", new[] { "uitk_list_documents" });
+            return RequiresUnity("6000.2", "world-space UI Toolkit panels", new[] { "uitoolkit_document" });
 #else
             var go = GameObjectFinder.Find(name, instanceId, path, entityId: entityId);
             if (go == null)
@@ -2498,13 +2945,6 @@ public class {className} : MonoBehaviour
 
         // ============================ authoring-id (VisualElementReference input) ============================
 
-        [UnitySkill("uitk_element_reference_get", "List authoring-id values in a UXML file and resolve nested authoring-id paths through <Instance> templates (the path input for VisualElementReference on Unity 6000.5+)",
-            Category = SkillCategory.UIToolkit, Operation = SkillOperation.Query,
-            Tags = new[] { "authoring-id", "visual-element-reference", "uxml", "inspect" },
-            Outputs = new[] { "path", "count", "references", "unresolvedTemplates" },
-            RequiresInput = new[] { "filePath" },
-            ReadOnly = true,
-            Mode = SkillMode.SemiAuto)]
         public static object UitkElementReferenceGet(string filePath, int maxTemplateDepth = 3)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
@@ -2647,10 +3087,10 @@ public class {className} : MonoBehaviour
                 new SuggestedFix
                 {
                     action = "abort",
-                    reason = "Edit the UXML directly with uitk_read_file / uitk_write_file, or run the upgrade in an editor whose UI Toolkit module ships UxmlUpgradeService."
+                    reason = "Edit the UXML directly with uitoolkit (action='file_read' / 'file_write'), or run the upgrade in an editor whose UI Toolkit module ships UxmlUpgradeService."
                 }
             },
-            relatedSkills = new[] { "uitk_read_file", "uitk_write_file" },
+            relatedSkills = new[] { "uitoolkit" },
             requiredUnityVersion = "6000.3",
             currentUnityVersion = Application.unityVersion
         };

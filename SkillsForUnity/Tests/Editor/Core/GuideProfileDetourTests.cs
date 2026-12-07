@@ -16,11 +16,11 @@ namespace UnitySkills.Tests.Core
     /// is decided by the payload, not by their own metadata, so the metadata rules (the four covered by <see cref="SkillsSurfaceProfileTests"/>) are blind to them.
     ///
     /// <list type="bullet">
-    /// <item><c>batch_execute</c> / <c>batch_retry_failed</c> execute the operation recorded in
+    /// <item><c>batch_job:execute</c> / <c>batch_job:retry_failed</c> execute the operation recorded in
     /// confirmToken / report, while the token-minting <c>batch_preview_*</c> are all ReadOnly — rule 1
     /// keeps them visible (rightly so, since preview is exactly what AI explanation needs under the guide
     /// profile), so under the guide profile the chain "preview for a token → execute" can actually rename, write component properties, swap materials, or delete objects.</item>
-    /// <item><c>workflow_undo_task</c> / <c>redo</c> / <c>revert</c> / <c>session_undo</c> replay the
+    /// <item><c>workflow:undo_task</c> / <c>redo</c> / <c>revert</c> / <c>session_undo</c> replay the
     /// write operation recorded in the task snapshot.</item>
     /// </list>
     ///
@@ -99,10 +99,10 @@ namespace UnitySkills.Tests.Core
             CreateProbe();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
-            var preview = SuccessPayload("batch_preview_rename", RenameArgs());
+            var preview = SuccessPayload("batch_job:preview_rename", RenameArgs());
             var token = MintedToken(preview);
 
-            var response = Envelope("batch_execute", ExecuteArgs(token));
+            var response = Envelope("batch_job:execute", ExecuteArgs(token));
             AssertCarriedWriteRefusal(response, SkillCategory.GameObject, "rename");
 
             Assert.That(GameObject.Find(ProbeName), Is.Not.Null,
@@ -119,14 +119,14 @@ namespace UnitySkills.Tests.Core
             CreateProbe();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
-            var preview = SuccessPayload("batch_preview_rename", RenameArgs());
+            var preview = SuccessPayload("batch_job:preview_rename", RenameArgs());
             MintedToken(preview);
 
             var notice = preview["surfaceExclusion"];
             Assert.That(notice, Is.Not.Null,
                 "guide 档下的预览没有任何拒绝预告: " + preview.ToString(Formatting.None));
             Assert.That(notice["blockedBy"]?.ToString(), Is.EqualTo("SURFACE_EXCLUDED"));
-            Assert.That(notice["blockedSkill"]?.ToString(), Is.EqualTo("batch_execute"),
+            Assert.That(notice["blockedSkill"]?.ToString(), Is.EqualTo("batch_job:execute"),
                 "预告必须点名会拒的那个技能，否则 agent 不知道该停在哪一步。");
             Assert.That(notice["surfaceProfile"]?.ToString(), Is.EqualTo(SkillsSurfaceProfile.WireGuide));
             Assert.That(notice["category"]?.ToString(), Is.EqualTo(nameof(SkillCategory.GameObject)));
@@ -147,12 +147,12 @@ namespace UnitySkills.Tests.Core
             CreateProbe();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
 
-            var preview = SuccessPayload("batch_preview_rename", RenameArgs());
+            var preview = SuccessPayload("batch_job:preview_rename", RenameArgs());
             Assert.That(preview.Property("surfaceExclusion"), Is.Null,
                 "full 档的预览载荷多了一个键，破坏了「full 档零变化」: " + preview.ToString(Formatting.None));
 
             var token = MintedToken(preview);
-            var response = Envelope("batch_execute", ExecuteArgs(token));
+            var response = Envelope("batch_job:execute", ExecuteArgs(token));
             Assert.That(response["errorCode"], Is.Null,
                 "full 档下执行失败了: " + response.ToString(Formatting.None));
             Assert.That(GameObject.Find("Ren_" + ProbeName), Is.Not.Null,
@@ -169,12 +169,12 @@ namespace UnitySkills.Tests.Core
             CreateProbe();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
-            var token = MintedToken(SuccessPayload("batch_preview_rename", RenameArgs()));
-            AssertCarriedWriteRefusal(Envelope("batch_execute", ExecuteArgs(token)),
+            var token = MintedToken(SuccessPayload("batch_job:preview_rename", RenameArgs()));
+            AssertCarriedWriteRefusal(Envelope("batch_job:execute", ExecuteArgs(token)),
                 SkillCategory.GameObject, "rename");
 
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
-            var response = Envelope("batch_execute", ExecuteArgs(token));
+            var response = Envelope("batch_job:execute", ExecuteArgs(token));
 
             Assert.That(response["errorCode"], Is.Null,
                 "被拒的令牌在档位放开后失效了 —— 说明拒绝路径把它消费掉了: " +
@@ -200,21 +200,21 @@ namespace UnitySkills.Tests.Core
                 ["value"] = "1,2,3",
             }.ToString(Formatting.None);
 
-            var preview = SuccessPayload("batch_preview_set_property", args);
+            var preview = SuccessPayload("batch_job:preview_set_property", args);
             var token = MintedToken(preview);
 
             Assert.That(preview["surfaceExclusion"]?["category"]?.ToString(),
                 Is.EqualTo(nameof(SkillCategory.Component)),
                 "写组件属性应按 Component 分类（manual-component 才是能教这一步的手册）。");
 
-            var response = Envelope("batch_execute", ExecuteArgs(token));
+            var response = Envelope("batch_job:execute", ExecuteArgs(token));
             AssertCarriedWriteRefusal(response, SkillCategory.Component, "set_property");
             Assert.That(GameObject.Find(ProbeName).transform.localPosition, Is.EqualTo(Vector3.zero),
                 "属性被写进去了。");
         }
 
         /// <summary>
-        /// The second batch entry point: <c>batch_retry_failed</c> goes through the same batch executor, just via a reportId instead of a token,
+        /// The second batch entry point: <c>batch_job:retry_failed</c> goes through the same batch executor, just via a reportId instead of a token,
         /// so the same question must be asked of the kind recorded in the report.
         /// </summary>
         [Test]
@@ -223,19 +223,19 @@ namespace UnitySkills.Tests.Core
             var reportId = SeedFailedRenameReport();
 
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
-            var refused = Envelope("batch_retry_failed",
-                new JObject { ["reportId"] = reportId, ["runAsync"] = false }.ToString(Formatting.None));
+            var refused = Envelope("batch_job",
+                new JObject { ["action"] = "retry_failed", ["reportId"] = reportId, ["runAsync"] = false }.ToString(Formatting.None));
             AssertCarriedWriteRefusal(refused, SkillCategory.GameObject, "rename");
 
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
-            var allowed = Envelope("batch_retry_failed",
-                new JObject { ["reportId"] = reportId, ["runAsync"] = false }.ToString(Formatting.None));
+            var allowed = Envelope("batch_job",
+                new JObject { ["action"] = "retry_failed", ["reportId"] = reportId, ["runAsync"] = false }.ToString(Formatting.None));
             Assert.That(allowed["errorCode"]?.ToString(), Is.Not.EqualTo("SURFACE_EXCLUDED"),
                 "full 档不该拦任何东西: " + allowed.ToString(Formatting.None));
         }
 
         /// <summary>
-        /// The existing shutoff for noSceneAuthoring must not regress: that profile hides <c>batch_execute</c> entirely via rule 4,
+        /// The existing shutoff for noSceneAuthoring must not regress: that profile hides <c>batch_job:execute</c> entirely via rule 4,
         /// so it should not even appear in the directory, and the refusal should come from the routing gate (payload nested under details) rather than the execution-time check.
         /// </summary>
         [Test]
@@ -243,10 +243,11 @@ namespace UnitySkills.Tests.Core
         {
             SkillsSurfaceProfile.Current = SurfaceProfileKind.NoSceneAuthoring;
 
-            Assert.That(BriefSkillNames(), Does.Not.Contain("batch_execute"),
-                "nsa 档的目录里仍然列着 batch_execute —— 规则 4 的既有关闭退化了。");
+            var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=batch_job&wire=v2"));
+            Assert.That(schema["skills"]?[0]?["actions"]?["execute"], Is.Null,
+                "nsa 档的目录里仍然列着 batch_job:execute —— 规则 4 的既有关闭退化了。");
 
-            var response = Envelope("batch_execute", ExecuteArgs("no_such_token_at_all"));
+            var response = Envelope("batch_job:execute", ExecuteArgs("no_such_token_at_all"));
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SURFACE_EXCLUDED"));
             Assert.That(response["details"]?["surfaceProfile"]?.ToString(),
                 Is.EqualTo(SkillsSurfaceProfile.WireNoSceneAuthoring),
@@ -258,7 +259,7 @@ namespace UnitySkills.Tests.Core
 
         /// <summary>
         /// All four replay entry points must refuse a task containing a scene object snapshot. Name each one individually rather than testing just one:
-        /// <c>workflow_revert_task</c> is a forwarding alias, and if it were allowed to reuse the forwarding target's name for the refusal, the agent would read it as
+        /// <c>workflow:revert_task</c> is a forwarding alias, and if it were allowed to reuse the forwarding target's name for the refusal, the agent would read it as
         /// "the alias is fine, the target is the problem" — which invites a retry.
         /// </summary>
         [Test]
@@ -278,19 +279,19 @@ namespace UnitySkills.Tests.Core
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
             AssertCarriedWriteRefusal(
-                Envelope("workflow_undo_task", new JObject { ["taskId"] = undoTaskId }.ToString(Formatting.None)),
+                Envelope("workflow", new JObject { ["action"] = "undo_task", ["taskId"] = undoTaskId }.ToString(Formatting.None)),
                 SkillCategory.GameObject, "scene_object_snapshot");
             AssertCarriedWriteRefusal(
-                Envelope("workflow_revert_task", new JObject { ["taskId"] = revertTaskId }.ToString(Formatting.None)),
+                Envelope("workflow", new JObject { ["action"] = "revert_task", ["taskId"] = revertTaskId }.ToString(Formatting.None)),
                 SkillCategory.GameObject, "scene_object_snapshot");
             AssertCarriedWriteRefusal(
-                Envelope("workflow_session_undo", new JObject { ["sessionId"] = sessionId }.ToString(Formatting.None)),
+                Envelope("workflow", new JObject { ["action"] = "session_undo", ["sessionId"] = sessionId }.ToString(Formatting.None)),
                 SkillCategory.GameObject, "scene_object_snapshot");
             AssertCarriedWriteRefusal(
-                Envelope("workflow_redo_task", new JObject { ["taskId"] = redoTaskId }.ToString(Formatting.None)),
+                Envelope("workflow", new JObject { ["action"] = "redo_task", ["taskId"] = redoTaskId }.ToString(Formatting.None)),
                 SkillCategory.GameObject, "scene_object_snapshot");
             AssertCarriedWriteRefusal(
-                Envelope("workflow_restore", new JObject { ["to"] = "s" + restoreStep.seq, ["agents"] = "all" }.ToString(Formatting.None)),
+                Envelope("workflow", new JObject { ["action"] = "restore", ["to"] = "s" + restoreStep.seq, ["agents"] = "all" }.ToString(Formatting.None)),
                 SkillCategory.GameObject, "scene_object_snapshot");
 
             Assert.That(WorkflowManager.History.tasks.Any(t => t.id == undoTaskId), Is.True,
@@ -308,8 +309,8 @@ namespace UnitySkills.Tests.Core
             var taskId = SeedTask(AssetSnapshot("Assets/__guide_detour_absent__/Probe.asset"));
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
-            var response = Envelope("workflow_undo_task",
-                new JObject { ["taskId"] = taskId }.ToString(Formatting.None));
+            var response = Envelope("workflow",
+                new JObject { ["action"] = "undo_task", ["taskId"] = taskId }.ToString(Formatting.None));
 
             // The snapshot points at a nonexistent asset, so the undo itself will fail; the only thing this test cares about is that it wasn't blocked by the profile.
             Assert.That(response["errorCode"]?.ToString(), Is.Not.EqualTo("SURFACE_EXCLUDED"),
@@ -327,7 +328,7 @@ namespace UnitySkills.Tests.Core
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
             AssertCarriedWriteRefusal(
-                Envelope("workflow_undo_task", new JObject { ["taskId"] = taskId }.ToString(Formatting.None)),
+                Envelope("workflow", new JObject { ["action"] = "undo_task", ["taskId"] = taskId }.ToString(Formatting.None)),
                 SkillCategory.Material, "material_asset_snapshot");
         }
 
@@ -348,8 +349,8 @@ namespace UnitySkills.Tests.Core
             });
 
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
-            var response = Envelope("workflow_undo_task",
-                new JObject { ["taskId"] = taskId }.ToString(Formatting.None));
+            var response = Envelope("workflow",
+                new JObject { ["action"] = "undo_task", ["taskId"] = taskId }.ToString(Formatting.None));
 
             Assert.That(response["errorCode"]?.ToString(), Is.Not.EqualTo("SURFACE_EXCLUDED"),
                 "设置快照被当成场景对象拦下了 —— 判据要先排除 Setting 类型。");
@@ -364,8 +365,8 @@ namespace UnitySkills.Tests.Core
         {
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
-            var response = Envelope("workflow_undo_task",
-                new JObject { ["taskId"] = "no_such_task_id" }.ToString(Formatting.None));
+            var response = Envelope("workflow",
+                new JObject { ["action"] = "undo_task", ["taskId"] = "no_such_task_id" }.ToString(Formatting.None));
 
             Assert.That(response["errorCode"]?.ToString(), Is.Not.EqualTo("SURFACE_EXCLUDED"),
                 "不存在的任务不该报成被档位收回。");
@@ -386,8 +387,8 @@ namespace UnitySkills.Tests.Core
             CreateProbe();
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
 
-            var token = MintedToken(SuccessPayload("batch_preview_rename", RenameArgs()));
-            var response = Envelope("batch_execute", ExecuteArgs(token));
+            var token = MintedToken(SuccessPayload("batch_job:preview_rename", RenameArgs()));
+            var response = Envelope("batch_job:execute", ExecuteArgs(token));
 
             var message = response["error"]?.ToString();
             Assert.That(message, Is.Not.Null.And.Not.Empty);
@@ -429,7 +430,7 @@ namespace UnitySkills.Tests.Core
         }.ToString(Formatting.None);
 
         private static JObject Envelope(string skill, string args) =>
-            JObject.Parse(SkillRouter.Execute(skill, args));
+            JObject.Parse(SkillActionTestCall.Execute(skill, args));
 
         /// <summary>A skill's own payload sits under result in the success envelope, not at the top level.</summary>
         private static JObject SuccessPayload(string skill, string args)
@@ -451,7 +452,7 @@ namespace UnitySkills.Tests.Core
             Assert.That(token, Is.Not.Null.And.Not.Empty,
                 "预览没有铸出 confirmToken: " + preview.ToString(Formatting.None));
             Assert.That(preview["executableCount"]?.Value<int>() ?? 0, Is.GreaterThan(0),
-                "前置条件：预览必须匹配到可执行项，否则 batch_execute 会因空预览而拒，测的就不是档位了。");
+                "前置条件：预览必须匹配到可执行项，否则 batch_job:execute 会因空预览而拒，测的就不是档位了。");
 
             _mintedTokens.Add(token);
             return token;
@@ -530,8 +531,8 @@ namespace UnitySkills.Tests.Core
         }
 
         /// <summary>
-        /// Seeds a restore, as workflow_undo_task leaves it: its task holds the snapshots that workflow_redo_task re-applies. Returns
-        /// the restore's s&lt;seq&gt; id, which names it to workflow_redo_task.
+        /// Seeds a restore, as workflow:undo_task leaves it: its task holds the snapshots that workflow:redo_task re-applies. Returns
+        /// the restore's s&lt;seq&gt; id, which names it to workflow:redo_task.
         /// </summary>
         private static string SeedRestore(params ObjectSnapshot[] snapshots)
         {
@@ -562,7 +563,7 @@ namespace UnitySkills.Tests.Core
         };
 
         /// <summary>
-        /// A rename report containing only a failed item, for batch_retry_failed to use. operation is non-empty,
+        /// A rename report containing only a failed item, for batch_job:retry_failed to use. operation is non-empty,
         /// so CanRetryFromReport lets it through to execution time, where the profile check is the first gate on that chain.
         /// </summary>
         private string SeedFailedRenameReport()

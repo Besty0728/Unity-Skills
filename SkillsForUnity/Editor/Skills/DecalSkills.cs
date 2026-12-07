@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -10,109 +11,156 @@ using UnityEngine.Rendering.Universal;
 namespace UnitySkills
 {
     /// <summary>
-    /// URP Decal Projector skills.
+    /// Consolidated URP Decal Projector skill (<c>decal</c>, v3.5.0): create, get_info, configure
+    /// (properties, batch items, or ensure DecalRendererFeature), and delete (with <c>items</c> batch).
+    /// Compiles cleanly with <see cref="RenderPipelineSkillsCommon.NoURP"/> stubs when URP is absent.
     /// </summary>
     public static class DecalSkills
     {
-#if !URP
-        [UnitySkill("decal_create", "Create a URP Decal Projector",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Create,
-            Tags = new[] { "decal", "projector", "create", "urp" },
-            Outputs = new[] { "name", "instanceId", "material", "size" },
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
+        private static readonly string[] ValidActions =
+        {
+            "create", "get_info", "configure", "delete"
+        };
+
+        #region Consolidated Skill Entry Point
+
+        [UnitySkill("decal",
+            "Manage URP Decal Projectors via action (create, get_info, configure, delete). Locates scene DecalProjectors by name/entityId/instanceId/path and supports items batching on create, configure, and delete.",
+            Category = SkillCategory.Decal,
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete,
+            Tags = new[] { "decal", "projector", "urp", "renderer feature" },
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "material", "size", "count", "decals", "deleted", "renderer", "feature" },
             TracksWorkflow = true,
             MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object DecalCreate(string name = "Decal Projector", string materialPath = null, float x = 0, float y = 0, float z = 0) => RenderPipelineSkillsCommon.NoURP();
-
-        [UnitySkill("decal_get_info", "Get information about a Decal Projector",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Query,
-            Tags = new[] { "decal", "projector", "info" },
-            Outputs = new[] { "name", "material", "size" },
-            // Must stay byte-for-byte identical to the declaration in the URP-installed branch
-            // below: the two variants are the same endpoint, and only one of them compiles in.
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
+            MutatesAssets = true,
             RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object DecalGetInfo(string name = null, int instanceId = 0, string path = null, string entityId = null) => RenderPipelineSkillsCommon.NoURP();
-
-        [UnitySkill("decal_set_properties", "Modify Decal Projector properties",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Modify,
-            Tags = new[] { "decal", "projector", "modify" },
-            Outputs = new[] { "name", "material", "size" },
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        // The parameter list must stay byte-for-byte identical to the real URP-branch implementation:
-        // in a no-URP CI project, the doc-consistency test can only see this stub, and one missing parameter would get the docs flagged as "has extra parameters".
-        public static object DecalSetProperties(
+            RiskLevel = "medium")]
+        [SkillAction("create",
+            "Create one or more URP Decal Projector GameObjects (supports items batch).",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
+            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
+            Params = new[] { "name", "materialPath", "x", "y", "z", "items" },
+            Outputs = new[] { "name", "entityId", "instanceId", "material", "size" })]
+        [SkillAction("get_info",
+            "Inspect one Decal Projector (name/entityId/instanceId/path) or find all Decal Projectors in the scene (omit locator or set findAll=true).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
+            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
+            Params = new[] { "name", "entityId", "instanceId", "path", "findAll", "limit" },
+            Outputs = new[] { "success" })]
+        [SkillAction("configure",
+            "Modify Decal Projector properties (single or items batch) and/or ensure the active URP renderer has a DecalRendererFeature (ensureRendererFeature=true).",
+            Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true, MutatesAssets = true, SupportsBatchItems = true, RiskLevel = "low",
+            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
+            Params = new[]
+            {
+                "name", "entityId", "instanceId", "path",
+                "materialPath", "drawDistance", "fadeScale", "fadeFactor",
+                "startAngleFade", "endAngleFade", "uvScale", "uvBias", "size", "pivot",
+                "renderingLayerMask", "scaleMode",
+                "ensureRendererFeature", "assetPath", "rendererIndex", "rendererDataPath",
+                "items"
+            },
+            Outputs = new[] { "success" })]
+        [SkillAction("delete",
+            "Delete one or more Decal Projector GameObjects (NeverInSemi; supports items batch).",
+            Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "high",
+            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
+            Params = new[] { "name", "entityId", "instanceId", "path", "items" },
+            RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "deleted" })]
+        public static object ManageDecal(
+            [SkillParam("Action to perform: create, get_info, configure, or delete.")]
+            string action,
+            [SkillParam("Target Decal Projector GameObject name (defaults to 'Decal Projector' on create).")]
             string name = null,
+            [SkillParam("Exact entityId of target Decal Projector GameObject (preferred when known).")]
+            string entityId = null,
             int instanceId = 0,
+            [SkillParam("Scene hierarchy path of target Decal Projector GameObject.")]
             string path = null,
+            [SkillParam("Decal material asset path under Assets/.")]
             string materialPath = null,
+            float x = 0f, float y = 0f, float z = 0f,
             float? drawDistance = null,
             float? fadeScale = null,
             float? fadeFactor = null,
             float? startAngleFade = null,
             float? endAngleFade = null,
+            [SkillParam("UV scale as 'x,y'.")]
             string uvScale = null,
+            [SkillParam("UV bias as 'x,y'.")]
             string uvBias = null,
+            [SkillParam("Projector volume size as 'x,y,z'.")]
             string size = null,
+            [SkillParam("Projector pivot offset as 'x,y,z'.")]
             string pivot = null,
             uint? renderingLayerMask = null,
-            string scaleMode = null, string entityId = null) => RenderPipelineSkillsCommon.NoURP();
+            [SkillParam("DecalScaleMode enum name (ScaleInvariant, InheritFromHierarchy).")]
+            string scaleMode = null,
+            [SkillParam("Set true on action='get_info' (or omit target locator) to list all DecalProjectors in the scene.")]
+            bool findAll = false,
+            [SkillParam("Max DecalProjectors returned by get_info when listing all (default 50).")]
+            int limit = 50,
+            [SkillParam("Set true on action='configure' to ensure the URP renderer has a DecalRendererFeature.")]
+            bool ensureRendererFeature = false,
+            [SkillParam("Optional URP asset path for ensureRendererFeature.")]
+            string assetPath = null,
+            [SkillParam("URP renderer index (-1 = default renderer) for ensureRendererFeature.")]
+            int rendererIndex = -1,
+            [SkillParam("Takes precedence over rendererIndex; must be a UniversalRendererData asset that belongs to the resolved URP asset.")]
+            string rendererDataPath = null,
+            [SkillParam("JSON array of per-item objects for batch execution on create, configure, or delete.")]
+            string items = null)
+        {
+            if (Validate.Required(action, "action") is object actionErr) return actionErr;
 
-        [UnitySkill("decal_find_all", "Find all Decal Projectors in the scene",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Query,
-            Tags = new[] { "decal", "projector", "list" },
-            Outputs = new[] { "count", "decals" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object DecalFindAll(int limit = 50) => RenderPipelineSkillsCommon.NoURP();
-
-        [UnitySkill("decal_delete", "Delete a Decal Projector GameObject",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Delete,
-            Tags = new[] { "decal", "projector", "delete" },
-            Outputs = new[] { "deleted" },
-            RiskLevel = "medium",
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
-            TracksWorkflow = true,
-            MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object DecalDelete(string name = null, int instanceId = 0, string path = null, string entityId = null) => RenderPipelineSkillsCommon.NoURP();
-
-        [UnitySkill("decal_set_properties_batch", "Modify multiple Decal Projectors in one request. items: JSON array of {name, instanceId, path, entityId, materialPath, drawDistance, fadeScale, fadeFactor, startAngleFade, endAngleFade, uvScale, uvBias, size, pivot, renderingLayerMask, scaleMode}",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Modify,
-            Tags = new[] { "decal", "projector", "batch" },
-            Outputs = new[] { "successCount", "failCount", "results" },
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
-            TracksWorkflow = true,
-            MutatesScene = true,
-            RequiresInput = new[] { "items" },
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object DecalSetPropertiesBatch(string items) => RenderPipelineSkillsCommon.NoURP();
-
-        [UnitySkill("decal_ensure_renderer_feature", "Ensure the current URP renderer has a DecalRendererFeature",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Create | SkillOperation.Query,
-            Tags = new[] { "decal", "renderer feature", "urp" },
-            Outputs = new[] { "renderer", "feature" },
-            // Mirrors the real (URP) branch so metadata stays identical when the package is absent.
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object DecalEnsureRendererFeature(string assetPath = null, int rendererIndex = -1, [SkillParam("Takes precedence over rendererIndex; must be a UniversalRendererData asset that belongs to the resolved URP asset.")] string rendererDataPath = null) => RenderPipelineSkillsCommon.NoURP();
+#if !URP
+            return RenderPipelineSkillsCommon.NoURP();
 #else
-        [UnitySkill("decal_create", "Create a URP Decal Projector",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Create,
-            Tags = new[] { "decal", "projector", "create", "urp" },
-            Outputs = new[] { "name", "instanceId", "material", "size" },
-            TracksWorkflow = true,
-            MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object DecalCreate(string name = "Decal Projector", string materialPath = null, float x = 0, float y = 0, float z = 0)
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "create":
+                    return !string.IsNullOrEmpty(items)
+                        ? CreateBatch(items)
+                        : CreateSingle(string.IsNullOrWhiteSpace(name) ? "Decal Projector" : name, materialPath, x, y, z);
+                case "get_info":
+                {
+                    bool hasTarget = !string.IsNullOrWhiteSpace(name) || instanceId != 0 ||
+                                     !string.IsNullOrWhiteSpace(path) || UnityObjectIdUtility.IsGivenEntityId(entityId);
+                    if (findAll || !hasTarget)
+                        return FindAllDecals(limit);
+                    return GetInfoSingle(name, instanceId, path, entityId);
+                }
+                case "configure":
+                    return ConfigureDecals(name, instanceId, path, entityId, materialPath, drawDistance, fadeScale, fadeFactor,
+                        startAngleFade, endAngleFade, uvScale, uvBias, size, pivot, renderingLayerMask, scaleMode,
+                        ensureRendererFeature, assetPath, rendererIndex, rendererDataPath, items);
+                case "delete":
+                    return !string.IsNullOrEmpty(items)
+                        ? DeleteBatch(items)
+                        : DeleteSingle(name, instanceId, path, entityId);
+                default:
+                    return new
+                    {
+                        error = $"Unknown decal action '{action}'. Valid actions: {string.Join(", ", ValidActions)}.",
+                        errorCode = SkillParamUtil.SemanticInvalidCode,
+                        retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                        parameter = "action",
+                        validValues = ValidActions
+                    };
+            }
+#endif
+        }
+
+        #endregion
+
+#if URP
+        #region URP Implementation
+
+        private static object CreateSingle(string name, string materialPath, float x, float y, float z)
         {
             Material material = null;
             if (!string.IsNullOrWhiteSpace(materialPath))
@@ -120,7 +168,7 @@ namespace UnitySkills
                 if (Validate.SafePath(materialPath, "materialPath") is object pathErr) return pathErr;
                 material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
                 if (material == null)
-                    return new { error = $"Material not found: {materialPath}" };
+                    return new { error = $"Material not found: {materialPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
             }
 
             var go = new GameObject(name);
@@ -133,59 +181,81 @@ namespace UnitySkills
             return DescribeProjector(projector);
         }
 
-        [UnitySkill("decal_get_info", "Get information about a Decal Projector",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Query,
-            Tags = new[] { "decal", "projector", "info" },
-            Outputs = new[] { "name", "material", "size" },
-            // Each of the three locator parameters looks optional on its own; without declaring this group
-            // token, an empty request body would run all the way to GameObjectFinder reporting "not found" -- a lookup failure for a target the caller never specified in the first place.
-            // The group token lets the entry point say clearly up front "you didn't specify a target."
-            RequiresInput = new[] { "gameObject" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object DecalGetInfo(string name = null, int instanceId = 0, string path = null, string entityId = null)
+        private static object CreateBatch(string items)
+        {
+            return BatchExecutor.Execute<DecalCreateBatchItem>(items, item =>
+            {
+                var res = CreateSingle(string.IsNullOrWhiteSpace(item.name) ? "Decal Projector" : item.name, item.materialPath, item.x, item.y, item.z);
+                if (SkillResultHelper.TryGetError(res, out var errText))
+                    throw new ArgumentException(errText);
+                return res;
+            }, item => item.name ?? "Decal Projector");
+        }
+
+        private static object GetInfoSingle(string name, int instanceId, string path, string entityId)
         {
             var projectorResult = GetProjector(name, instanceId, path, entityId);
             if (projectorResult.error != null) return projectorResult.error;
             return DescribeProjector(projectorResult.projector);
         }
 
-        [UnitySkill("decal_set_properties", "Modify Decal Projector properties",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Modify,
-            Tags = new[] { "decal", "projector", "modify" },
-            Outputs = new[] { "name", "material", "size" },
-            TracksWorkflow = true, SkipAutoPresnapshot = true,
-            MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object DecalSetProperties(
-            string name = null,
-            int instanceId = 0,
-            string path = null,
-            string materialPath = null,
-            float? drawDistance = null,
-            float? fadeScale = null,
-            float? fadeFactor = null,
-            float? startAngleFade = null,
-            float? endAngleFade = null,
-            string uvScale = null,
-            string uvBias = null,
-            string size = null,
-            string pivot = null,
-            uint? renderingLayerMask = null,
-            string scaleMode = null, string entityId = null)
+        private static object FindAllDecals(int limit)
+        {
+            var decals = FindHelper.FindAll<DecalProjector>()
+                .Take(Math.Max(1, limit))
+                .Select(DescribeProjector)
+                .ToArray();
+
+            return new { success = true, count = decals.Length, decals };
+        }
+
+        private static object ConfigureDecals(
+            string name, int instanceId, string path, string entityId,
+            string materialPath, float? drawDistance, float? fadeScale, float? fadeFactor,
+            float? startAngleFade, float? endAngleFade, string uvScale, string uvBias,
+            string size, string pivot, uint? renderingLayerMask, string scaleMode,
+            bool ensureRendererFeature, string assetPath, int rendererIndex, string rendererDataPath,
+            string items)
+        {
+            object featureResult = null;
+            if (ensureRendererFeature)
+            {
+                featureResult = URPSkills.EnsureRendererFeature("DecalRendererFeature", assetPath, rendererIndex, rendererDataPath);
+                if (SkillResultHelper.TryGetError(featureResult, out _))
+                    return featureResult;
+            }
+
+            bool hasBatch = !string.IsNullOrEmpty(items);
+            bool hasTarget = !string.IsNullOrWhiteSpace(name) || instanceId != 0 ||
+                             !string.IsNullOrWhiteSpace(path) || UnityObjectIdUtility.IsGivenEntityId(entityId);
+
+            if (ensureRendererFeature && !hasBatch && !hasTarget)
+                return featureResult;
+
+            if (hasBatch)
+                return ConfigureBatch(items);
+
+            return ConfigureSingle(name, instanceId, path, entityId, materialPath, drawDistance, fadeScale, fadeFactor,
+                startAngleFade, endAngleFade, uvScale, uvBias, size, pivot, renderingLayerMask, scaleMode);
+        }
+
+        private static object ConfigureSingle(
+            string name, int instanceId, string path, string entityId,
+            string materialPath, float? drawDistance, float? fadeScale, float? fadeFactor,
+            float? startAngleFade, float? endAngleFade, string uvScale, string uvBias,
+            string size, string pivot, uint? renderingLayerMask, string scaleMode)
         {
             var projectorResult = GetProjector(name, instanceId, path, entityId);
             if (projectorResult.error != null) return projectorResult.error;
 
-            // Resolve and parse everything before the first write, so a rejected call leaves the projector untouched.
+            // Validate and parse everything before any write so rejected calls leave the projector untouched.
             Material material = null;
             if (!string.IsNullOrWhiteSpace(materialPath))
             {
                 if (Validate.SafePath(materialPath, "materialPath") is object pathErr) return pathErr;
                 material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
                 if (material == null)
-                    return new { error = $"Material not found: {materialPath}" };
+                    return new { error = $"Material not found: {materialPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
             }
 
             Vector2 parsedUvScale = default, parsedUvBias = default;
@@ -198,7 +268,6 @@ namespace UnitySkills
                 return new { error = $"Invalid size '{size}'. Use 'x,y,z'." };
             if (!string.IsNullOrWhiteSpace(pivot) && !TryParseVector3(pivot, out parsedPivot))
                 return new { error = $"Invalid pivot '{pivot}'. Use 'x,y,z'." };
-            // Enum.TryParse also accepts integers with no declared member ("99").
             if (!SkillParamUtil.TryParseEnumParam<DecalScaleMode>(scaleMode, "scaleMode", out var parsedScaleMode, out var scaleModeError))
                 return scaleModeError;
 
@@ -216,8 +285,7 @@ namespace UnitySkills
             if (!string.IsNullOrWhiteSpace(uvBias)) projector.uvBias = parsedUvBias;
             if (!string.IsNullOrWhiteSpace(size)) projector.size = parsedSize;
             if (!string.IsNullOrWhiteSpace(pivot)) projector.pivot = parsedPivot;
-            // Through the public property: URP 14 serializes the mask as m_DecalLayerMask, so the old
-            // SerializedObject write to m_RenderingLayerMask did nothing on 2022.3 while reporting success.
+            // Through the public property (URP 14 vs 17 compatibility).
             if (renderingLayerMask.HasValue) projector.renderingLayerMask = renderingLayerMask.Value;
             if (!string.IsNullOrWhiteSpace(scaleMode)) projector.scaleMode = parsedScaleMode;
 
@@ -225,83 +293,17 @@ namespace UnitySkills
             return DescribeProjector(projector);
         }
 
-        [UnitySkill("decal_find_all", "Find all Decal Projectors in the scene",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Query,
-            Tags = new[] { "decal", "projector", "list" },
-            Outputs = new[] { "count", "decals" },
-            ReadOnly = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            Mode = SkillMode.SemiAuto)]
-        public static object DecalFindAll(int limit = 50)
-        {
-            var decals = FindHelper.FindAll<DecalProjector>()
-                .Take(limit)
-                .Select(DescribeProjector)
-                .ToArray();
-
-            return new
-            {
-                success = true,
-                count = decals.Length,
-                decals
-            };
-        }
-
-        [UnitySkill("decal_delete", "Delete a Decal Projector GameObject",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Delete,
-            Tags = new[] { "decal", "projector", "delete" },
-            Outputs = new[] { "deleted" },
-            TracksWorkflow = true,
-            MutatesScene = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
-            RiskLevel = "medium")]
-        public static object DecalDelete(string name = null, int instanceId = 0, string path = null, string entityId = null)
-        {
-            var projectorResult = GetProjector(name, instanceId, path, entityId);
-            if (projectorResult.error != null) return projectorResult.error;
-
-            var go = projectorResult.projector.gameObject;
-            var deletedName = go.name;
-            if (!WorkflowManager.DeleteSceneObject(go))
-                return new { error = $"Failed to capture and delete decal: {deletedName}" };
-            return new
-            {
-                success = true,
-                deleted = deletedName
-            };
-        }
-
-        [UnitySkill("decal_set_properties_batch", "Modify multiple Decal Projectors in one request. items: JSON array of {name, instanceId, path, entityId, materialPath, drawDistance, fadeScale, fadeFactor, startAngleFade, endAngleFade, uvScale, uvBias, size, pivot, renderingLayerMask, scaleMode}",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Modify,
-            Tags = new[] { "decal", "projector", "batch" },
-            Outputs = new[] { "successCount", "failCount", "results" },
-            TracksWorkflow = true,
-            MutatesScene = true,
-            RequiresInput = new[] { "items" },
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object DecalSetPropertiesBatch(string items)
+        private static object ConfigureBatch(string items)
         {
             if (Validate.RequiredJsonArray(items, "items") is object err) return err;
 
             return BatchExecutor.Execute<DecalBatchItem>(items, item =>
             {
-                var result = DecalSetProperties(
-                    name: item.name,
-                    instanceId: item.instanceId,
-                    path: item.path,
-                    materialPath: item.materialPath,
-                    drawDistance: item.drawDistance,
-                    fadeScale: item.fadeScale,
-                    fadeFactor: item.fadeFactor,
-                    startAngleFade: item.startAngleFade,
-                    endAngleFade: item.endAngleFade,
-                    uvScale: item.uvScale,
-                    uvBias: item.uvBias,
-                    size: item.size,
-                    pivot: item.pivot,
-                    renderingLayerMask: item.renderingLayerMask,
-                    scaleMode: item.scaleMode,
-                    entityId: item.entityId);
+                var result = ConfigureSingle(
+                    item.name, item.instanceId, item.path, item.entityId,
+                    item.materialPath, item.drawDistance, item.fadeScale, item.fadeFactor,
+                    item.startAngleFade, item.endAngleFade, item.uvScale, item.uvBias,
+                    item.size, item.pivot, item.renderingLayerMask, item.scaleMode);
 
                 if (SkillResultHelper.TryGetError(result, out var errorText))
                     throw new ArgumentException(errorText);
@@ -310,36 +312,28 @@ namespace UnitySkills
             }, item => item.name ?? item.path ?? item.entityId);
         }
 
-        [UnitySkill("decal_ensure_renderer_feature", "Ensure the current URP renderer has a DecalRendererFeature",
-            Category = SkillCategory.Decal, Operation = SkillOperation.Create | SkillOperation.Query,
-            Tags = new[] { "decal", "renderer feature", "urp" },
-            Outputs = new[] { "renderer", "feature" },
-            TracksWorkflow = true,
-            MutatesAssets = true,
-            RequiresPackages = new[] { "com.unity.render-pipelines.universal" })]
-        public static object DecalEnsureRendererFeature(string assetPath = null, int rendererIndex = -1, [SkillParam("Takes precedence over rendererIndex; must be a UniversalRendererData asset that belongs to the resolved URP asset.")] string rendererDataPath = null)
+        private static object DeleteSingle(string name, int instanceId, string path, string entityId)
         {
-            var asset = URPSkills.LoadAssetOrError(assetPath, out var error);
-            if (error != null) return error;
+            var projectorResult = GetProjector(name, instanceId, path, entityId);
+            if (projectorResult.error != null) return projectorResult.error;
 
-            if (!URPRendererFeatureHelper.TryGetRendererData(asset, rendererIndex, rendererDataPath, out var rendererData, out var resolvedIndex, out var resolveError))
-                return new { error = resolveError };
+            var go = projectorResult.projector.gameObject;
+            var deletedName = go.name;
+            if (!WorkflowManager.DeleteSceneObject(go))
+                return new { error = $"Failed to capture and delete decal: {deletedName}" };
 
-            var existing = rendererData.rendererFeatures.FirstOrDefault(x =>
-                x != null && string.Equals(x.GetType().Name, "DecalRendererFeature", StringComparison.Ordinal));
-            if (existing != null)
+            return new { success = true, deleted = deletedName };
+        }
+
+        private static object DeleteBatch(string items)
+        {
+            return BatchExecutor.Execute<DecalLocatorBatchItem>(items, item =>
             {
-                return new
-                {
-                    success = true,
-                    alreadyExists = true,
-                    rendererIndex = resolvedIndex,
-                    renderer = rendererData.name,
-                    feature = existing.name
-                };
-            }
-
-            return URPSkills.URPAddRendererFeature("DecalRendererFeature", assetPath, rendererIndex, rendererDataPath);
+                var result = DeleteSingle(item.name, item.instanceId, item.path, item.entityId);
+                if (SkillResultHelper.TryGetError(result, out var errorText))
+                    throw new ArgumentException(errorText);
+                return result;
+            }, item => item.name ?? item.path ?? item.entityId);
         }
 
         private static (DecalProjector projector, object error) GetProjector(string name, int instanceId, string path, string entityId)
@@ -349,7 +343,7 @@ namespace UnitySkills
 
             var projector = go.GetComponent<DecalProjector>();
             if (projector == null)
-                return (null, new { error = $"No DecalProjector on {go.name}" });
+                return (null, new { error = $"No DecalProjector on {go.name}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() });
 
             return (projector, null);
         }
@@ -398,6 +392,23 @@ namespace UnitySkills
             return true;
         }
 
+        private sealed class DecalCreateBatchItem
+        {
+            public string name { get; set; }
+            public string materialPath { get; set; }
+            public float x { get; set; }
+            public float y { get; set; }
+            public float z { get; set; }
+        }
+
+        private sealed class DecalLocatorBatchItem
+        {
+            public string name { get; set; }
+            public string entityId { get; set; }
+            public int instanceId { get; set; }
+            public string path { get; set; }
+        }
+
         private sealed class DecalBatchItem
         {
             public string name { get; set; }
@@ -417,6 +428,8 @@ namespace UnitySkills
             public uint? renderingLayerMask { get; set; }
             public string scaleMode { get; set; }
         }
+
+        #endregion
 #endif
     }
 }

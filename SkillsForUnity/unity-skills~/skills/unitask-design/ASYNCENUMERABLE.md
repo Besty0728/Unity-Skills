@@ -6,7 +6,7 @@ type: reference
 
 # UniTask AsyncEnumerable & Reactive
 
-Sub-doc of [unitask-design](./MODULE.md). Covers UniTask's answer to IObservable / IAsyncEnumerable — the `IUniTaskAsyncEnumerable<T>` interface and the `UniTaskAsyncEnumerable` static factory.
+Sub-doc of [unitask-design](MODULE.md). Covers UniTask's answer to IObservable / IAsyncEnumerable — the `IUniTaskAsyncEnumerable<T>` interface and the `UniTaskAsyncEnumerable` static factory.
 
 ## `IUniTaskAsyncEnumerable<T>`
 
@@ -277,4 +277,4 @@ UniTaskAsyncEnumerable.EveryUpdate()
 - [ ] `AsyncReactiveProperty<T>` instances are disposed in `OnDestroy` / `Dispose`.
 - [ ] `Channel<T>.Writer.TryComplete()` is called when production ends so consumers finish.
 
-See [PITFALLS.md](./PITFALLS.md) for concrete leak and cancellation examples.
+See [PITFALLS.md](PITFALLS.md) for concrete leak and cancellation examples.

@@ -60,10 +60,10 @@ namespace UnitySkills.Tests.Core
             {
                 string lightId = CreateLight("WmLight");
                 original = GameObject.Find("WmLight").GetComponent<Light>().color;
-                var coloured = Call("light_set_properties", Args(("entityId", lightId), ("r", 0.2f), ("g", 0.4f), ("b", 0.6f)));
+                var coloured = Call("light", Args(("action", "configure"), ("entityId", lightId), ("r", 0.2f), ("g", 0.4f), ("b", 0.6f)));
                 Assert.That(coloured.Value<string>("error"), Is.Null, coloured.ToString());
                 string colourStep = LastStepId();
-                Call("light_set_properties", Args(("entityId", lightId), ("intensity", 3f)));
+                Call("light", Args(("action", "configure"), ("entityId", lightId), ("intensity", 3f)));
 
                 var undone = UndoOk(colourStep);
 
@@ -83,8 +83,8 @@ namespace UnitySkills.Tests.Core
             {
                 string lightId = CreateLight("WmOther");
                 original = GameObject.Find("WmOther").GetComponent<Light>().color;
-                Call("workflow_checkpoint", Args(("label", "wmOther")));
-                Call("light_set_properties", Args(("entityId", lightId), ("r", 0.2f), ("g", 0.4f), ("b", 0.6f)));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wmOther")));
+                Call("light", Args(("action", "configure"), ("entityId", lightId), ("r", 0.2f), ("g", 0.4f), ("b", 0.6f)));
             }
             UserEditLight("WmOther", intensity: 5f);
 
@@ -154,7 +154,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WmMove"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wmMove")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wmMove")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WmMove"), ("posX", 5f)));
             }
             UserEditPosition("WmMove", 9f);
@@ -177,7 +177,7 @@ namespace UnitySkills.Tests.Core
             {
                 Call("material", Args(("action", "create"), ("name", "WmMat"), ("savePath", matPath)));
                 original = MaterialColour(matPath);
-                Call("workflow_checkpoint", Args(("label", "wmMat")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wmMat")));
                 Call("material", Args(("action", "patch"), ("path", matPath), ("color", new JArray(0.2f, 0.2f, 0.2f, 1f))));
             }
             // Unity re-saves the material outside any REST call, which changes the file's fingerprint but not its state.
@@ -202,7 +202,7 @@ namespace UnitySkills.Tests.Core
 
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
-                Call("workflow_checkpoint", Args(("label", "wmNote")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wmNote")));
                 WorkflowManager.BeginTask("wm-note", "merge test");
                 WorkflowManager.SnapshotObject(AssetDatabase.LoadAssetAtPath<TextAsset>(textPath));
                 WorkflowManager.EndTask();
@@ -227,7 +227,7 @@ namespace UnitySkills.Tests.Core
             using (SkillsAuditLog.BeginRequestContext(-1, AgentA, true))
             {
                 Call("gameobject", Args(("action", "create"), ("name", "WmOld"), ("x", 0f)));
-                Call("workflow_checkpoint", Args(("label", "wmOld")));
+                Call("workflow", Args(("action", "checkpoint"), ("label", "wmOld")));
                 Call("gameobject", Args(("action", "set_transform"), ("name", "WmOld"), ("posX", 5f)));
                 // A step recorded before after-states existed.
                 foreach (var snapshot in WorkflowManager.History.tasks.Last().snapshots)
@@ -257,7 +257,7 @@ namespace UnitySkills.Tests.Core
                 UserEditLightColourR("WmPreview", 0.6f);
                 refusedId = RestoreRaw("wmPreview").Value<JArray>("conflicts")[0].Value<string>("id");
 
-                var dry = DryRunJson("workflow_restore", Args(("to", "wmPreview")));
+                var dry = DryRunJson("workflow", Args(("action", "restore"), ("to", "wmPreview")));
 
                 Assert.That(dry.Value<bool>("valid"), Is.True, dry.ToString());
                 Assert.That(dry["changes"]["plan"].Value<int>("merge"), Is.EqualTo(1), dry.ToString());
@@ -274,7 +274,7 @@ namespace UnitySkills.Tests.Core
         // Returns the entity id the light is addressed by afterwards (a fresh light is not always found by its name).
         private static string CreateLight(string name)
         {
-            var created = Call("light_create", Args(("name", name), ("lightType", "Point")));
+            var created = Call("light", Args(("action", "create"), ("name", name), ("lightType", "Point")));
             Assert.That(created.Value<string>("error"), Is.Null, created.ToString());
             WorkflowManager.EndTask();
             return created.Value<JObject>("result").Value<string>("entityId");
@@ -285,8 +285,8 @@ namespace UnitySkills.Tests.Core
         {
             string lightId = CreateLight(name);
             float originalR = GameObject.Find(name).GetComponent<Light>().color.r;
-            Call("workflow_checkpoint", Args(("label", label)));
-            var coloured = Call("light_set_properties", Args(("entityId", lightId), ("r", 0.2f)));
+            Call("workflow", Args(("action", "checkpoint"), ("label", label)));
+            var coloured = Call("light", Args(("action", "configure"), ("entityId", lightId), ("r", 0.2f)));
             Assert.That(coloured.Value<string>("error"), Is.Null, coloured.ToString());
             return originalR;
         }
@@ -343,7 +343,7 @@ namespace UnitySkills.Tests.Core
 
         // The whole response, refusals included.
         private static JObject RestoreRaw(string to, string conflicts = null) =>
-            Call("workflow_restore", Args(("to", to), ("conflicts", conflicts)));
+            Call("workflow", Args(("action", "restore"), ("to", to), ("conflicts", conflicts)));
 
         // The success result of a restore, failing the test when the call was refused.
         private static JObject RestoreOk(string to, string conflicts = null)
@@ -356,7 +356,7 @@ namespace UnitySkills.Tests.Core
         // The success result of undoing one step, failing the test when the call was refused.
         private static JObject UndoOk(string taskId)
         {
-            var response = Call("workflow_undo_task", Args(("taskId", taskId)));
+            var response = Call("workflow", Args(("action", "undo_task"), ("taskId", taskId)));
             Assert.That(response.Value<string>("error"), Is.Null, response.ToString());
             return response.Value<JObject>("result");
         }

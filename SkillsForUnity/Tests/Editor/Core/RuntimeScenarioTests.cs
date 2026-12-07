@@ -55,7 +55,7 @@ namespace UnitySkills.Tests.Core
             string id = response.Value<string>("jobId"); _jobs.Add(id);
             return AsyncJobService.Get(id);
         }
-        private const string Assertion = "{\"kind\":\"assert\",\"skill\":\"editor_get_state\",\"select\":\"value\",\"expected\":12}";
+        private const string Assertion = "{\"kind\":\"assert\",\"skill\":\"editor\",\"args\":{\"action\":\"get_state\"},\"select\":\"value\",\"expected\":12}";
 
         private BatchJobRecord StartPlay(int timeoutSeconds)
         {
@@ -83,7 +83,8 @@ namespace UnitySkills.Tests.Core
         public void RealRouterReadEnvelopeIsUnwrappedByScenario()
         {
             RuntimeScenarioService.ExecuteForTests = null;
-            var steps = new JArray(new JObject { ["kind"] = "assert", ["skill"] = "editor_get_state",
+            var steps = new JArray(new JObject { ["kind"] = "assert", ["skill"] = "editor",
+                ["args"] = new JObject { ["action"] = "get_state" },
                 ["select"] = "isPlaying", ["expected"] = UnityEditor.EditorApplication.isPlaying });
             var job = Start(steps.ToString());
             RuntimeScenarioService.Process(job);
@@ -96,8 +97,8 @@ namespace UnitySkills.Tests.Core
         public void RealRouterDryRunDoesNotDispatchOrCreateJobs()
         {
             int before = BatchPersistence.ListJobs(100).Length;
-            var args = new JObject { ["steps"] = "[" + Assertion + "]", ["executionMode"] = "edit" };
-            var preview = JObject.Parse(SkillRouter.DryRun("editor_run_scenario", args.ToString()));
+            var args = new JObject { ["action"] = "run", ["steps"] = "[" + Assertion + "]", ["executionMode"] = "edit" };
+            var preview = JObject.Parse(SkillRouter.DryRun("play_scenario", args.ToString()));
             Assert.That(preview.Value<string>("status"), Is.EqualTo("dryRun"), preview.ToString());
             Assert.That(preview.Value<bool>("valid"), Is.True, preview.ToString());
             Assert.That(_dispatches, Is.Zero);
@@ -114,8 +115,8 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void MutableReadAndLifecycleInvocationAreRejectedWithoutExecution()
         {
-            Assert.Throws<ArgumentException>(() => RuntimeScenarioService.ValidateSteps(JArray.Parse("[{\"kind\":\"assert\",\"skill\":\"editor_play\",\"expected\":true}]")));
-            Assert.Throws<ArgumentException>(() => RuntimeScenarioService.ValidateSteps(JArray.Parse("[{\"kind\":\"invoke\",\"skill\":\"editor_play\"}," + Assertion + "]")));
+            Assert.Throws<ArgumentException>(() => RuntimeScenarioService.ValidateSteps(JArray.Parse("[{\"kind\":\"assert\",\"skill\":\"editor\",\"args\":{\"action\":\"play\"},\"expected\":true}]")));
+            Assert.Throws<ArgumentException>(() => RuntimeScenarioService.ValidateSteps(JArray.Parse("[{\"kind\":\"invoke\",\"skill\":\"editor\",\"args\":{\"action\":\"play\"}}," + Assertion + "]")));
             Assert.That(_dispatches, Is.Zero);
             Assert.That(_playing, Is.False);
         }
@@ -270,7 +271,7 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ConditionPollingKeepsActualForTimeoutEvidence()
         {
-            var job = Start("[{\"kind\":\"wait_condition\",\"skill\":\"editor_get_state\",\"select\":\"value\",\"expected\":99}]");
+            var job = Start("[{\"kind\":\"wait_condition\",\"skill\":\"editor\",\"args\":{\"action\":\"get_state\"},\"select\":\"value\",\"expected\":99}]");
             RuntimeScenarioService.Process(job);
             Assert.That(_dispatches, Is.EqualTo(1));
             Assert.That(((JToken)job.resultData["lastConditionActual"]).Value<int>(), Is.EqualTo(12));
@@ -406,7 +407,7 @@ namespace UnitySkills.Tests.Core
         public void RuntimeOperationsAreExcludedFromTransactionalBatchesByPureSeam()
         {
             Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill("component", "invoke"), Is.True);
-            Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill("editor_run_scenario"), Is.True);
+            Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill("play_scenario", "run"), Is.True);
             Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill("component", "get_methods"), Is.False);
         }
     }
