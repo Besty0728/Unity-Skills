@@ -2,6 +2,30 @@
 
 All notable changes to **UnitySkills** will be documented in this file.
 
+## [3.5.0] - 2026-12-07
+
+> **重整 REST API，加入视觉验证、真实运行时交互和性能诊断** — 71 个 REST Skills 提供 717 个动作，编辑器可按项目实际安装的依赖推荐设计文档。评测题包 2.0.0 覆盖 49 道题。
+
+### Added
+
+- **视觉取样与对比** — 为场景和 Game View 截图标注对象，合成多视角图集，对比 PNG，并记录 Play Mode 连续帧。
+- **真实运行时验证** — 检查 uGUI 与 UI Toolkit 控件、定位射线遮挡，执行点击、输入和滚动。Play Mode 场景可模拟 Input System 设备事件，并在事件后读取状态。
+- **性能诊断** — 采集 CPU 帧时间和 GC 分配，在 Frame Debugger 中检查绘制事件及其材质、Shader 和批处理相关信息。
+- **资源和构建** — 新增 2D 精灵、图集和 Tilemap 操作，支持编辑 Input Actions 和 Localization 数据。Unity 6 可查询、切换并使用 Build Profile 构建，Unity 2022.3 继续通过 Build Settings 构建。
+- **八道专项评测题** — 覆盖视觉修复、真实点击和键盘输入、Profiler 与 Frame Debugger 诊断，以及 HybridCLR、YooAsset 3.x、Input System 的设计文档路由与编译验证。
+
+### Changed
+
+- **REST 调用统一为 `skill` 和 `action`** — 旧端点名返回新动作的迁移提示，调用方需更新端点和参数。`wire=v2` 提供按动作选择的 Schema、权限、批处理和返回契约。
+- **设计文档按项目依赖发现** — `/health` 返回 `activeDesignDocs`，`/skills/recommend` 按意图返回适用的文档。相关指南增加版本边界和源码索引。
+- **保留 41 道原题的题意和验收** — 评测夹具和脚本解法在新 Schema 上执行。题包 2.0.0 要求 UnitySkills 3.5.0 或更新版本。
+- **版本号更新** — `SkillsLogger.Version`、`package.json`、Python helper `__version__` 与 `AGENTS.md` 同步提升到 `3.5.0`。受支持版本表（`.github/SECURITY.md`）同步到 `3.5.x`。
+
+### Fixed
+
+- **文件导出应用写权限** — 场景依赖分析与报告导出使用不同动作，写报告时应用对应的权限校验。
+- **批量创建父子目录** — 预检可识别同一批次中先创建的父目录，允许按依赖顺序继续创建子目录。
+
 ## [3.0.4] - 2026-11-27
 
 > **非 UPM 安装统一按正式 Release Tag（`vX.Y.Z`）检测与更新，修复手动检查失败误报并收紧本地安装包识别边界** —— 本地官方 Git 克隆在 `main` 分支及游离正式发布标签上改为严格依据 GitHub `releases/latest` 的 `vX.Y.Z` 标签检测与升级（不再跟踪 `main` 日常文档或 Star History 机器人提交），`beta` 分支克隆保留按提交快进同步；当 `main` 因官方同步或 Star History 图表产生无用户本地提交的分叉时安全对齐到目标标签并保留 3-way 合并与回滚保护，有用户自建提交时仍拒绝并提示 `Diverged`。同时修复手动检查更新在网络/限流失败时误报「已是最新版本」的问题，并将 `.tgz`/`.tar.gz`、非 HTTP Git URL 与版本号依赖归类为 `Unsupported`。873 个技能不变。

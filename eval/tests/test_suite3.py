@@ -4,6 +4,7 @@ the fake editor of eval/tests/runner/runner_support.py, the test pack of eval/te
 """
 import argparse
 import datetime
+import errno
 import json
 import os
 import shlex
@@ -92,6 +93,26 @@ class PlanTests(unittest.TestCase):
         self.assertFalse([t for t in codex if t.startswith("model_reasoning_effort=")])
         self.assertEqual(codex[-1], "PROMPT")
         self.assertIn('model_reasoning_effort="high"', command("codex", "sol", "high"))
+
+
+class FreezeDocsTests(unittest.TestCase):
+    def test_a_concurrent_copy_can_win_the_rename(self):
+        with tempfile.TemporaryDirectory() as package, tempfile.TemporaryDirectory() as store_root:
+            source = os.path.join(package, "unity-skills~")
+            os.mkdir(source)
+            with open(os.path.join(source, "SKILL.md"), "w", encoding="utf-8") as handle:
+                handle.write("frozen copy\n")
+
+            def publish_first(_staging, dest):
+                shutil.copytree(source, dest)
+                raise OSError(errno.ENOTEMPTY, "target already published")
+
+            with mock.patch.object(suite3.runner_paths, "resolve_package_root", return_value={"root": package}), \
+                 mock.patch.object(suite3.os, "rename", side_effect=publish_first):
+                dest, digest = suite3.freeze_docs("/project", store_root)
+
+            self.assertEqual(suite3.E1.tree_hash(dest)[0], digest)
+            self.assertEqual(os.listdir(os.path.dirname(dest)), ["docs"])
 
 
 class UsageTests(unittest.TestCase):

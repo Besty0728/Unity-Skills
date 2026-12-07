@@ -1,0 +1,4 @@
+<!-- usk-eval prompt; task DA2; lang en -->
+R1. Use one UnitySkills health check to find the active design guide for YooAsset. Open the route selected by the editor and use it to check the installed API before writing code.
+R2. Create only `{script}`, declaring type `EvalYooSimulation`. Implement a public static `Begin(ResourcePackage package, string root)` that returns the package's initialization operation. Use the installed major version's editor-simulation options with an editor file system rooted at `root`. The caller owns package creation. Do not initialize any package during editing or add compatibility defines.
+R3. Check that the new script compiles in this Unity project. Report its asset path, the module-relative document path from the active guide and its installed package version.

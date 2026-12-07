@@ -889,8 +889,9 @@ def _verify(rt, session, state, overrides):
         try:
             card = submodule("verifylib").Scorecard(module.ASSERTIONS)
             module.verify(ctx, card)
-            if state["track"] == "dev" and getattr(module, "SCENARIO", None) is not None:
-                scenario, infra = _run_scenario(rt, client, state, module.SCENARIO, ctx)
+            definition = getattr(module, "SCENARIO", None)
+            if definition is not None:
+                scenario, infra = _run_scenario(rt, client, state, definition, ctx)
                 if infra is None:
                     ctx.scenario = scenario
                     module.verify_runtime(ctx, card)

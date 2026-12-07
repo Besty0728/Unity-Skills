@@ -74,6 +74,28 @@ class EvaluationCompatibilityTests(unittest.TestCase):
         self.assertEqual(body["items"], [dict(item, serialized=True) for item in items])
         self.assertEqual(items, before)
 
+    def test_grouped_physics_reads_remain_read_only(self):
+        client = RecordedClient([entry("physics", actions={
+            "get_gravity": {"flags": ["readOnly"]}, "layer_collision": {"flags": ["mutatesAssets"]},
+            "get_layer_collision": {"flags": ["readOnly"]}})])
+        client.read("physics_get_gravity")
+        client.read("physics_get_layer_collision", layer1=3, layer2=4)
+        client.write("physics_set_layer_collision", layer1=3, layer2=4, enableCollision=False)
+        self.assertEqual([c[2] for c in client.calls if c[0] == "POST"], [
+            {"action": "get_gravity"}, {"action": "get_layer_collision", "layer1": 3, "layer2": 4},
+            {"action": "layer_collision", "mode": "set", "layer1": 3, "layer2": 4, "enableCollision": False}])
+
+    def test_grouped_steps_keep_the_original_lookup_mode_and_subtype(self):
+        client = RecordedClient([entry("scriptable_object", actions={"find": {"flags": ["readOnly"]}}),
+                                 entry("ui", actions={"create": {"flags": ["mutatesScene"]}})])
+        translated = client.prepare_eval_steps([
+            {"skill": "scriptableobject_list_types", "args": {"filter": "Loot"}},
+            {"skill": "ui_create_button", "args": {"name": "Play", "parentEntityId": {"$ref": "$0.entityId"}}}])
+        self.assertEqual(translated, [
+            {"skill": "scriptable_object", "args": {"action": "find", "listTypes": True, "filter": "Loot"}},
+            {"skill": "ui", "args": {"action": "create", "type": "button", "name": "Play",
+                                     "parentEntityId": {"$ref": "$0.entityId"}}}])
+
     def test_batch_preserves_refs_and_request_order(self):
         client = RecordedClient([
             entry("gameobject", actions={"create": {"flags": ["mutatesScene"]}}),

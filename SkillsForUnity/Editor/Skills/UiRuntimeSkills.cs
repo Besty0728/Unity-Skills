@@ -79,15 +79,16 @@ namespace UnitySkills
             return new { controls, count = controls.Length, totalFound = elements.Length, hasEventSystem = EventSystem.current != null };
         }
 
-        internal static IEnumerable<(GameObject target, string name, Rect bounds, string blocker)> CaptureRects()
+        internal static IEnumerable<(GameObject target, string name, Rect viewportBounds, string blocker)> CaptureRects()
         {
             var hits = new List<RaycastResult>();
             foreach (var control in CanvasControls().Concat(ToolkitControls()).OrderBy(node => node.Path, StringComparer.Ordinal))
             {
-                if (control.Rect.width <= 0 || control.Rect.height <= 0 ||
+                var bounds = control.ViewportRect;
+                if (bounds.width <= 0 || bounds.height <= 0 ||
                     (control.Element != null && control.Element.resolvedStyle.visibility != Visibility.Visible))
                     continue;
-                yield return (control.Target, control.Name, control.Rect,
+                yield return (control.Target, control.Name, bounds,
                     control.Visible ? FindBlocker(control, hits, out _) : null);
             }
         }
@@ -382,13 +383,19 @@ namespace UnitySkills
             internal readonly UIDocument Document;
             internal readonly VisualElement Element;
             internal readonly Rect Rect;
+            private readonly Rect screenViewport;
+            private readonly Vector2 screenSize;
             internal Vector2 PanelCenter => Element.worldBound.center;
-            internal Vector2 ScreenCenter => new Vector2(Rect.center.x, Screen.height - Rect.center.y);
+            internal Vector2 ScreenCenter => new Vector2(Rect.center.x, screenSize.y - Rect.center.y);
+            internal Rect ViewportRect => screenSize.x > 0 && screenSize.y > 0
+                ? new Rect(Rect.x / screenSize.x, 1 - Rect.yMax / screenSize.y,
+                    Rect.width / screenSize.x, Rect.height / screenSize.y)
+                : default;
             internal string Name => Element == null ? Target.name : string.IsNullOrEmpty(Element.name) ? Kind : Element.name;
             internal string Path => GameObjectFinder.GetPath(Target) + (Element == null ? "" : "/" + ToolkitPath(Element));
             internal string Kind => (Element?.GetType() ?? Component.GetType()).Name;
             internal bool Visible => Rect.width > 0 && Rect.height > 0 && Finite(Rect.center.x) && Finite(Rect.center.y) &&
-                new Rect(0, 0, Screen.width, Screen.height).Contains(Rect.center) &&
+                screenViewport.Contains(ScreenCenter) &&
                 (Element == null || Element.resolvedStyle.visibility == Visibility.Visible);
             internal bool Interactable => Element != null ? Element.enabledInHierarchy :
                 Component is Selectable selectable ? selectable.IsActive() && selectable.IsInteractable() :
@@ -400,7 +407,7 @@ namespace UnitySkills
             {
                 Target = target;
                 Component = component;
-                Rect = CanvasRect(target.transform as RectTransform);
+                Rect = CanvasRect(target.transform as RectTransform, out screenViewport, out screenSize);
             }
             internal Node(UIDocument document, VisualElement element)
             {
@@ -408,17 +415,30 @@ namespace UnitySkills
                 Document = document;
                 Element = element;
                 Rect = ToolkitRect(document, element);
+                screenSize = new Vector2(Screen.width, Screen.height);
+                screenViewport = new Rect(Vector2.zero, screenSize);
             }
         }
 
-        private static Rect CanvasRect(RectTransform transform)
+        private static Rect CanvasRect(RectTransform transform, out Rect screenViewport, out Vector2 screenSize)
         {
+            screenSize = new Vector2(Screen.width, Screen.height);
+            screenViewport = new Rect(Vector2.zero, screenSize);
             if (transform == null) return default;
             var canvas = transform.GetComponentInParent<Canvas>()?.rootCanvas;
             if (canvas == null || !canvas.isActiveAndEnabled || canvas.targetDisplay != 0) return default;
             var camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera ?? VisualCaptureService.GameViewCamera();
             if (canvas.renderMode == RenderMode.WorldSpace && camera == null) return default;
-            if (camera != null && camera.WorldToScreenPoint(transform.position).z <= 0) return default;
+            if (camera != null)
+            {
+                var viewport = camera.rect;
+                if (camera.targetTexture != null || camera.targetDisplay != 0 || viewport.width <= 0 || viewport.height <= 0 ||
+                    camera.WorldToScreenPoint(transform.position).z <= 0) return default;
+
+                // Camera projection uses render pixels, which may differ from Screen dimensions in the Editor.
+                screenViewport = camera.pixelRect;
+                screenSize = new Vector2(screenViewport.width / viewport.width, screenViewport.height / viewport.height);
+            }
             var corners = new Vector3[4];
             transform.GetWorldCorners(corners);
             var min = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
@@ -426,7 +446,7 @@ namespace UnitySkills
             foreach (var corner in corners)
             {
                 var screen = RectTransformUtility.WorldToScreenPoint(camera, corner);
-                screen.y = Screen.height - screen.y;
+                screen.y = screenSize.y - screen.y;
                 min = Vector2.Min(min, screen);
                 max = Vector2.Max(max, screen);
             }

@@ -95,6 +95,10 @@ namespace UnitySkills
             Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, RiskLevel = "low",
             Params = new string[0],
             Outputs = new[] { "message", "compileTriggered", "jobId", "waitUrl" })]
+        [SkillAction("get_labels", "Read the current labels on the given Unity asset.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetPath" }, RequiredParams = new[] { "assetPath" },
+            RequiresInput = new[] { "assetPath" }, Outputs = new[] { "assetPath", "labels" })]
         [SkillAction("labels",
             "Read or set Unity asset labels. Omit labels to read current labels; pass comma-separated labels (or empty string to clear) to update. Supports items batch of {assetPath, labels}.",
             Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -111,7 +115,7 @@ namespace UnitySkills
             RequiresInput = new[] { "assetPath" },
             Outputs = new[] { "assetPath", "totalCount", "count", "dependencies" })]
         public static object ManageAsset(
-            [SkillParam("Action to perform: find, get_info, import, move, copy, rename, delete, create_folder, refresh, labels, or dependencies.")]
+            [SkillParam("Action to perform: find, get_info, import, move, copy, rename, delete, create_folder, refresh, get_labels, labels, or dependencies.")]
             string action,
             [SkillParam("Project asset path under Assets/ (e.g. Assets/Materials/Red.mat).")]
             string assetPath = null,
@@ -178,6 +182,8 @@ namespace UnitySkills
                         : CreateFolderSingle(folderPath);
                 case "refresh":
                     return RefreshDatabase();
+                case "get_labels":
+                    return LabelsSingle(assetPath, null);
                 case "labels":
                     return !string.IsNullOrEmpty(items)
                         ? LabelsBatch(items)

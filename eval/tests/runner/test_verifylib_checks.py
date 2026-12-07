@@ -306,7 +306,8 @@ class PublicSurfaceTests(unittest.TestCase):
              "parse_ref", "REF_RE", "go_state", "material_state", "material_color", "close_tuple", "same",
              "new_children", "local_trs", "identity_rotation", "answer", "as_int", "norm_path", "world_from_local",
              "uyaml", "canonical_digest", "structure", "hierarchy_signature", "asset_listing", "asset_inventory",
-             "component_values", "fingerprint",
+             "component_values", "fingerprint", "check_scope", "png_size", "read_result", "read_step",
+             "reported_job", "same_file",
              "scope_violations", "adopted_paths", "under", "object_id", "same_id", "address",
              "installed_packages", "has_text_mesh_pro", "active_input_handler"]
 
@@ -332,7 +333,7 @@ class PublicSurfaceTests(unittest.TestCase):
 
     def test_sources_only_use_the_standard_library_and_the_runner_core(self):
         import re
-        allowed = {"json", "math", "os", "re", "usk_eval"}
+        allowed = {"json", "math", "os", "pathlib", "re", "struct", "usk_eval"}
         for path in sorted(support.VERIFYLIB_SOURCES.glob("*.py")):
             text = path.read_text(encoding="utf-8-sig")
             for match in re.finditer(r"^(?:from|import)\s+([A-Za-z_][\w.]*|\.+[\w.]*)", text, re.M):

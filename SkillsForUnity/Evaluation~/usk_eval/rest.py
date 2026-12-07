@@ -314,6 +314,9 @@ class ReadOnlyView(object):
     def health(self):
         return self._client.health()
 
+    def job(self, job_id):
+        return self._client.job(job_id, wait=0)
+
 
 def _unwrap(skill, payload):
     status = payload.get("status")

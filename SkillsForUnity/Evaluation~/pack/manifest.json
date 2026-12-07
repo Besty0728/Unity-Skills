@@ -1,9 +1,9 @@
 {
  "schema": 1,
  "packId": "unity-skills-eval",
- "packVersion": "1.2.0",
+ "packVersion": "2.0.0",
  "plugin": {
-  "min": "2.9.1",
+  "min": "3.5.0",
   "max": null
  },
  "tracks": {
@@ -23,7 +23,10 @@
     "T7",
     "T10",
     "OS1",
-    "OS2"
+    "OS2",
+    "OP1",
+    "OV1",
+    "OV2"
    ],
    "challenge": [
     "OC1",
@@ -33,7 +36,8 @@
     "OC5",
     "OC7",
     "OC6",
-    "OC8"
+    "OC8",
+    "OR1"
    ]
   },
   "dev": {
@@ -51,7 +55,10 @@
     "T9",
     "DS1",
     "DS3",
-    "DS2"
+    "DS2",
+    "DA1",
+    "DA2",
+    "DA3"
    ],
    "challenge": [
     "DC5",
@@ -61,7 +68,8 @@
     "DC4",
     "DC2",
     "DC6",
-    "DC8"
+    "DC8",
+    "DP1"
    ]
   }
  },
@@ -411,6 +419,84 @@
     "bytes": 15223
    }
   },
+  "OP1": {
+   "track": "ops",
+   "tier": "standard",
+   "caseVersion": 1,
+   "minutes": 18,
+   "seeds": [
+    10637
+   ],
+   "requires": {
+    "pipeline": "URP",
+    "mode": "bypass",
+    "dedicated": true,
+    "packages": [
+     "com.unity.ugui",
+     "com.unity.inputsystem"
+    ]
+   },
+   "public": {
+    "task.py": "14b706beb51d209b193164f09197d7587b2d404bdcf040863ee312a70bc519c8",
+    "prompt.zh-CN.md": "63f2be6577f25d8cddd0621ce2a94e2b5671d82e8438bdad3bb602d073f9a1e7",
+    "prompt.en.md": "385dab01e6d83d1ba56382ac25479f89b513f30eda2b83fcd0f1695452b895aa"
+   },
+   "private": {
+    "file": "OP1.py",
+    "sha256": "32a74a442fa71cce3a88c1d7953e39147bf5c8a3941f908b51d722ecad3bd36f",
+    "bytes": 3548
+   }
+  },
+  "OV1": {
+   "track": "ops",
+   "tier": "standard",
+   "caseVersion": 1,
+   "minutes": 12,
+   "seeds": [
+    10738
+   ],
+   "requires": {
+    "pipeline": "URP",
+    "mode": "bypass",
+    "dedicated": true,
+    "packages": []
+   },
+   "public": {
+    "task.py": "ba4fd9d52dceadd79add8865db1c90c7d2ce88679be2ac3f9c54aee00fdbb38c",
+    "prompt.zh-CN.md": "10aa02c2ad054e5eb2969d9256cf4bf62b4a8ef77a64f8afbe56cc94e77f6231",
+    "prompt.en.md": "f12d921cacc1095dfb23c5b58a1d5b190486fc04ec1d36ca74593d274fba6d32"
+   },
+   "private": {
+    "file": "OV1.py",
+    "sha256": "79e01761ed9385bf181dc6bf994638259a7556cd2f723fb77fb325cae3c79e0e",
+    "bytes": 1836
+   }
+  },
+  "OV2": {
+   "track": "ops",
+   "tier": "standard",
+   "caseVersion": 1,
+   "minutes": 12,
+   "seeds": [
+    10839
+   ],
+   "requires": {
+    "pipeline": "URP",
+    "mode": "bypass",
+    "dedicated": true,
+    "packages": []
+   },
+   "public": {
+    "task.py": "ede28431c8165992f0cba70ccebfc787d83584722503e966e290369261822932",
+    "prompt.zh-CN.md": "5a6850e31f4490659683b3c4353aee69b2b0f82216373314942ef72a32c6a128",
+    "prompt.en.md": "b6cc95d1c358e06442d2ead362a7fcafa0802bbbd421b631b9d22b98e65f8a63"
+   },
+   "private": {
+    "file": "OV2.py",
+    "sha256": "30109b05c3e6f30f078a1f45f2d7a6b7b98f0186735e8cba6d9c410334e1d7de",
+    "bytes": 1875
+   }
+  },
   "OC1": {
    "track": "ops",
    "tier": "challenge",
@@ -611,6 +697,31 @@
     "file": "OC8.py",
     "sha256": "cb71d8203ddb97d5681788f3549f14fa7e35f949788bf1be4ccff18f8fe8f329",
     "bytes": 8163
+   }
+  },
+  "OR1": {
+   "track": "ops",
+   "tier": "challenge",
+   "caseVersion": 1,
+   "minutes": 18,
+   "seeds": [
+    10940
+   ],
+   "requires": {
+    "pipeline": "URP",
+    "mode": "bypass",
+    "dedicated": true,
+    "packages": []
+   },
+   "public": {
+    "task.py": "dede3bbf60fcee4f834f8137670ba02388a6d09c9951549ad359a99da217af1b",
+    "prompt.zh-CN.md": "a62a140e5a8a2162e304149fba2b724d1ea714645c121c2376f550a88b65d5ed",
+    "prompt.en.md": "ae0d7b74d3461abb73fd1940dd782106f062dad293d9207ed8591e9f58345db2"
+   },
+   "private": {
+    "file": "OR1.py",
+    "sha256": "3e0b34107ff28a0782d81022f07e44024ced57d054595a5b3fb66a7e38a5a8f9",
+    "bytes": 2265
    }
   },
   "DB1": {
@@ -935,6 +1046,87 @@
     "bytes": 21617
    }
   },
+  "DA1": {
+   "track": "dev",
+   "tier": "standard",
+   "caseVersion": 1,
+   "minutes": 12,
+   "seeds": [
+    11041
+   ],
+   "requires": {
+    "pipeline": "URP",
+    "mode": "bypass",
+    "dedicated": true,
+    "packages": [
+     "com.code-philosophy.hybridclr"
+    ]
+   },
+   "public": {
+    "task.py": "cf431c2c57660de7d8c70c50978594cf65172056363935f59cff2c346919f1d2",
+    "prompt.zh-CN.md": "1c77536af5260381072ea533833dba3f4b127efed718db679bf0c82f616a2ac1",
+    "prompt.en.md": "e6b679b46af5e3d9f0c27d58517894a12da7cdd8b2b4b1d546c192936c6bb867"
+   },
+   "private": {
+    "file": "DA1.py",
+    "sha256": "bb13ddf5e44123e378084be890fd460d2a3f0b3be77bdb2f9880076133952f3e",
+    "bytes": 2228
+   }
+  },
+  "DA2": {
+   "track": "dev",
+   "tier": "standard",
+   "caseVersion": 1,
+   "minutes": 12,
+   "seeds": [
+    11142
+   ],
+   "requires": {
+    "pipeline": "URP",
+    "mode": "bypass",
+    "dedicated": true,
+    "packages": [
+     "com.tuyoogame.yooasset"
+    ]
+   },
+   "public": {
+    "task.py": "2eedf3172a6ba8a5a684eb68d92e59a0e1ebbdbcabfa76b0477c54b907816f14",
+    "prompt.zh-CN.md": "48b41ee34f0ba71b7322fe6cf59ada319c43eb52dfc6a47c861e2c3faf9d1925",
+    "prompt.en.md": "6575c5dd01973bd299402d62d121f45d44d25678f5f482b9be7802975d08618b"
+   },
+   "private": {
+    "file": "DA2.py",
+    "sha256": "889306892ab525c64834ef41c5020033e70a3fe47f1b876d86d07c677725a35a",
+    "bytes": 2320
+   }
+  },
+  "DA3": {
+   "track": "dev",
+   "tier": "standard",
+   "caseVersion": 1,
+   "minutes": 12,
+   "seeds": [
+    11243
+   ],
+   "requires": {
+    "pipeline": "URP",
+    "mode": "bypass",
+    "dedicated": true,
+    "packages": [
+     "com.unity.inputsystem"
+    ]
+   },
+   "public": {
+    "task.py": "25af60c42e2db1361877da15e3cb5e671683ae7ede12ac2278f9bfe24ee51c6c",
+    "prompt.zh-CN.md": "6d3b8ad4231b1ae4ef74c0dc96037d16c510b52f820aadfedcb55bf7db04980a",
+    "prompt.en.md": "48c914a6fa9ebc253802f1dd9109135eca064685452f0371569c93a2570476c9"
+   },
+   "private": {
+    "file": "DA3.py",
+    "sha256": "526963ba49f55d54a43cb1c0b35b1d391c66b61d44028f89d9657ca96427f51a",
+    "bytes": 2327
+   }
+  },
   "DC5": {
    "track": "dev",
    "tier": "challenge",
@@ -1135,6 +1327,31 @@
     "file": "DC8.py",
     "sha256": "3c2192ce11b4b44840ce7df27bb17ed3eb8b8a94d5c4ed32a0b630dd84fc20cb",
     "bytes": 25895
+   }
+  },
+  "DP1": {
+   "track": "dev",
+   "tier": "challenge",
+   "caseVersion": 1,
+   "minutes": 20,
+   "seeds": [
+    11344
+   ],
+   "requires": {
+    "pipeline": "URP",
+    "mode": "bypass",
+    "dedicated": true,
+    "packages": []
+   },
+   "public": {
+    "task.py": "1e0a9a807b952faba9136c62180f0c585bbcfe934e92e88e5341f5880a68fa1c",
+    "prompt.zh-CN.md": "8f955ef1cfe80687b5da114e006668e5691590ed400b118140e301e8cb5bb5be",
+    "prompt.en.md": "3bf8c4d21c1a331dd207076a174e79156abdbfd043e7329fd6cb732aac1bde33"
+   },
+   "private": {
+    "file": "DP1.py",
+    "sha256": "7144cab4b6b59a8ad777ef8e476b9370f11b5f25142c7609d3e4b396742f6f43",
+    "bytes": 3699
    }
   }
  },

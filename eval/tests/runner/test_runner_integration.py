@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import unittest
+from unittest import mock
 
 from .runner_support import Bench, store
 
@@ -57,10 +58,21 @@ def verify_runtime(ctx, card):
     pass
 '''
 
+RUNTIME_PY = '''
+ASSERTIONS = [("A1", 4.0, False, ["R1"], "Crate under Props"),
+              ("A2", 4.0, True, ["R2", "G1"], "no side effects"),
+              ("A3", 2.0, False, ["R1"], "scenario ran")]
+SCENARIO = {"steps": [{"kind": "assert", "skill": "editor_get_state", "select": "isPlaying", "expected": True}]}
+
+
+def verify_runtime(ctx, card):
+    card.check("A3", ctx.scenario.get("passed") is True)
+'''
+
 PROMPT = "<!-- usk-eval prompt; task S97; lang %s -->\nR1. Create `Crate` under `{props}`.\nR2. Change nothing else.\n"
 
 
-def write_pack(root, explode=False):
+def write_pack(root, explode=False, scenario=False):
     task_dir = os.path.join(root, "tasks", "S97")
     os.makedirs(task_dir)
     os.makedirs(os.path.join(root, "private"))
@@ -71,7 +83,10 @@ def write_pack(root, explode=False):
         with open(os.path.join(task_dir, name), "wb") as handle:
             handle.write(data)
         public[name] = store.sha256_bytes(data)
-    private = (PRIVATE_PY % ("True" if explode else "False")).encode("utf-8")
+    private = PRIVATE_PY % ("True" if explode else "False")
+    if scenario:
+        private += RUNTIME_PY
+    private = private.encode("utf-8")
     with open(os.path.join(root, "private", "S97.py"), "wb") as handle:
         handle.write(private)
     manifest = {"schema": 1, "packId": "test-pack", "packVersion": "1.0.0", "plugin": {"min": None, "max": None},
@@ -90,8 +105,8 @@ class RealModulesTests(unittest.TestCase):
         self.b = Bench(self, stand_ins=False)
         self.pack_dir = os.path.join(self.b.tmp, "packdir")
 
-    def session(self, explode=False):
-        write_pack(self.pack_dir, explode)
+    def session(self, explode=False, scenario=False):
+        write_pack(self.pack_dir, explode, scenario)
         code, env = self.b.run("start", "--lang", "en", "--pack-dir", self.pack_dir)
         self.assertEqual(code, 0, env)
         self.assertFalse(env["data"]["official"])
@@ -127,6 +142,21 @@ class RealModulesTests(unittest.TestCase):
         shutil.rmtree(self.pack_dir)
         sid2, again = self.session()
         self.assertEqual(state["fingerprint"], self.b.state(sid2, again["attemptId"])["fingerprint"])
+
+    def test_ops_task_with_an_explicit_scenario(self):
+        sid, data = self.session(scenario=True)
+        self.b.solve(data)
+        job_id = "ops-scenario"
+        self.b.unity.jobs[job_id] = {"status": "completed", "resultData": {"passed": True}}
+        with mock.patch.object(self.b.unity, "_skill_editor_run_scenario", create=True,
+                               return_value={"jobId": job_id}) as scenario:
+            code, env = self.b.run("submit", "--session", sid, "--attempt", data["attemptId"], "--answer",
+                                   data["answerFile"])
+        self.assertEqual(code, 0, env)
+        scenario.assert_called_once()
+        result = self.b.result(sid, data["attemptId"])
+        self.assertEqual(result["status"], "pass", result["score"])
+        self.assertTrue(result["evidence"]["scenario"]["passed"])
 
     def test_same_seed_gives_the_same_fingerprint(self):
         sid, first = self.session()

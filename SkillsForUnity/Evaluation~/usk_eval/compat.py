@@ -1,8 +1,8 @@
-﻿"""Runner-only bridge for the four Phase 1 pilot modules.
+﻿"""Adapt evaluation fixtures and scripted solvers to the editor's grouped action schema.
 
-Pack fixtures and private verifiers were authored against the 3.0.4 schema. Resolve each
-request against the editor's actual v2 schema; use the old skill if it is still registered,
-otherwise use the grouped action. This module is never used by the subject's REST transport.
+The original cases use the 3.0.4 calls as a stable fixture vocabulary. Resolve each request
+against the editor's schema so both sides of a paired run can use those same cases. Only the
+runner and scripted solvers use this adapter. The subject sees the real editor interface.
 Ambiguous or unrepresentable conversions fail before a write rather than silently changing
 the fixture. The editor remains the source of truth for permission and parameter validation.
 """
@@ -45,6 +45,68 @@ _MAP.update(_entries("prefab", {
     "create_variant": "create_variant", "get_overrides": "get_overrides", "find_instances": "find_instances",
     "get_info": "get_info", "get_hierarchy": "get_hierarchy", "list_components": "list_components",
     "get_serialized_properties": "get_serialized"}))
+_MAP.update(_entries("asset", {
+    "create_folder": "create_folder", "create_folder_batch": "create_folder", "delete": "delete",
+    "duplicate": "copy", "find": "find", "get_info": "get_info", "get_labels": "get_labels",
+    "move": "move", "move_batch": "move", "refresh": "refresh", "set_labels": "labels"}))
+_MAP.update(_entries("editor", {
+    "get_changes": "change_journal", "get_layers": "layers", "get_state": "get_state",
+    "get_tags": "tags", "stop": "stop"}))
+_MAP.update(_entries("light", {
+    "create": "create", "get_info": "get_info", "set_enabled": "toggle", "set_enabled_batch": "toggle",
+    "set_properties": "configure", "set_properties_batch": "configure"}))
+_MAP.update(_entries("physics", {
+    "create_material": "material", "get_gravity": "get_gravity", "get_layer_collision": "get_layer_collision",
+    "set_gravity": "gravity", "set_layer_collision": "layer_collision", "set_material": "material"}))
+_MAP.update(_entries("project", {
+    "add_layer": "add_layer", "add_tag": "add_tag", "get_layers": "layers", "get_render_pipeline": "render_pipeline"}))
+_MAP.update(_entries("scene", {
+    "create": "create", "get_info": "get_info", "get_loaded": "list", "load": "load", "save": "save",
+    "set_active": "set_active"}))
+_MAP.update(_entries("script", {
+    "create": "create", "create_batch": "create", "delete": "delete", "get_compile_feedback": "analyze",
+    "list": "list", "move": "move", "read": "read", "rename": "rename", "replace": "replace"}))
+_MAP.update(_entries("ui", {
+    "add_layout_element": "add_layout", "create_batch": "create", "create_button": "create",
+    "create_canvas": "create", "create_image": "create", "create_panel": "create", "create_text": "create",
+    "layout_children": "set_layout", "set_rect_transform": "configure", "set_rect_transform_batch": "configure",
+    "set_text": "configure"}))
+_MAP.update({
+    "batch_query_assets": ("batch_job", "query_assets"),
+    "batch_query_gameobjects": ("batch_job", "query_objects"),
+    "cleaner_get_dependency_tree": ("project_validate", "dependency_tree"),
+    "debug_check_compilation": ("debug", "compile_check"),
+    "editor_run_scenario": ("play_scenario", "run"),
+    "event_add_listener": ("unity_event", "add"),
+    "event_get_listeners": ("unity_event", "list"),
+    "model_get_mesh_info": ("asset_import", "mesh_info"),
+    "scene_materials": ("scene_query", "materials"),
+    "script_analyze": ("scene_query", "script_analyze"),
+    "scriptableobject_create": ("scriptable_object", "create"),
+    "scriptableobject_get_serialized_properties": ("scriptable_object", "get"),
+    "scriptableobject_list_types": ("scriptable_object", "find"),
+    "scriptableobject_set": ("scriptable_object", "set"),
+    "scriptableobject_set_batch": ("scriptable_object", "set"),
+    "scriptableobject_set_serialized_property": ("scriptable_object", "set_serialized"),
+})
+
+_ACTION_ARGS = {
+    "component_copy_exact": {"exact": True},
+    "component_get_serialized_properties": {"serialized": True},
+    "component_set_serialized_property": {"serialized": True},
+    "physics_create_material": {"mode": "create"},
+    "physics_set_gravity": {"mode": "set"},
+    "physics_set_layer_collision": {"mode": "set"},
+    "physics_set_material": {"mode": "set"},
+    "scriptableobject_get_serialized_properties": {"serialized": True},
+    "scriptableobject_list_types": {"listTypes": True},
+    "ui_add_layout_element": {"kind": "layout_element"},
+    "ui_create_button": {"type": "button"},
+    "ui_create_canvas": {"type": "canvas"},
+    "ui_create_image": {"type": "image"},
+    "ui_create_panel": {"type": "panel"},
+    "ui_create_text": {"type": "text"},
+}
 
 _PREFAB_OPS = {
     "prefab_add_component": "add_component", "prefab_remove_component": "remove_component",
@@ -109,14 +171,16 @@ def _prefab_op(name, args):
 def _prefab_args(name, args):
     if name == "prefab_set_property":
         _only(args, {"prefabPath", "componentType", "propertyName", "value", "assetReferencePath", "gameObjectName"}, name)
-        # LegacySetProperty resolves bare descendant names and assignable component types differently.
-        # The T5 reference targets the root's concrete Rigidbody; no general equivalence is assumed.
-        if args.get("gameObjectName") or args.get("componentType") not in ("Rigidbody", "UnityEngine.Rigidbody") \
-                or args.get("propertyName") != "mass" or args.get("assetReferencePath"):
-            raise CompatibilityError("prefab_set_property is only translated for root Rigidbody.mass; "
-                                     "legacy child/type resolution is not equivalent")
-        op = {"op": "set_serialized_property", "componentType": args["componentType"],
-              "propertyPath": "mass", "value": args.get("value")}
+        # The two original cases address a concrete component on the root. Legacy
+        # descendant-name search and assignable-type resolution have different semantics.
+        component, member = args.get("componentType"), args.get("propertyName")
+        asset = args.get("assetReferencePath")
+        rigidbody_mass = component in ("Rigidbody", "UnityEngine.Rigidbody") and member == "mass" and not asset
+        loot_table = component == "Loot" and member == "table" and bool(asset)
+        if args.get("gameObjectName") or not (rigidbody_mass or loot_table):
+            raise CompatibilityError("prefab_set_property child/type resolution has no equivalent for this fixture")
+        op = {"op": "set_serialized_property", "componentType": component, "propertyPath": member}
+        op.update({"assetPath": asset} if loot_table else {"value": args.get("value")})
         return {"prefabPath": args.get("prefabPath"), "ops": [op]}, "legacy_property"
     if name == "prefab_edit_batch":
         _only(args, {"prefabPath", "steps"}, name)
@@ -184,29 +248,25 @@ def _candidate_args(name, args, action):
     if name.startswith("prefab_") and name in _MAP and _MAP[name][0] == "prefab_edit":
         return _prefab_args(name, args)
     body = _material_args(name, args) if name.startswith("material_set_") else copy.deepcopy(args)
-    if name in ("component_get_serialized_properties", "component_set_serialized_property"):
-        body["serialized"] = True
-    elif name == "component_set_serialized_property_batch":
+    body.update(_ACTION_ARGS.get(name, {}))
+    if name == "component_set_serialized_property_batch":
         items = _array(body.get("items"), "items")
         for item in items:
             item["serialized"] = True
         body["items"] = items
-    elif name == "component_copy_exact":
-        body["exact"] = True
     if "action" in body:
         raise CompatibilityError("legacy request unexpectedly already contains action")
     body["action"] = action
     return body, None
 
 
-def _load_group(client, group):
+def _load_group(client, target):
     loaded = getattr(client, "_compat_groups", None)
     if loaded is None:
         loaded = client._compat_groups = set()
-    if group in loaded:
+    if target in loaded:
         return
-    names = sorted(name for name in _MAP if name.startswith(group + "_"))
-    names += [group] + (["prefab_edit"] if group == "prefab" else [])
+    names = [target] + sorted(name for name, (group, _action) in _MAP.items() if group == target)
     payload = client.get("/skills/schema", {"names": ",".join(names), "wire": "v2"})
     result = payload.get("result", payload)
     entries = result.get("skills") or []
@@ -214,19 +274,18 @@ def _load_group(client, group):
         if isinstance(entry, dict) and isinstance(entry.get("name"), str):
             client._schema[entry["name"]] = entry
     if not any(name in client._schema for name in names):
-        raise CompatibilityError("schema probe returned no %s pilot skills" % group)
-    loaded.add(group)
+        raise CompatibilityError("schema probe returned no %s skills" % target)
+    loaded.add(target)
 
 
 def prepare(client, skill, args):
     """Return (skill, args, result_kind) for runner-owned requests only."""
     if skill not in _MAP:
         return skill, copy.deepcopy(args), None
-    group = skill.split("_", 1)[0]
-    _load_group(client, group)
+    target, action = _MAP[skill]
+    _load_group(client, target)
     if skill in client._schema:
         return skill, copy.deepcopy(args), None
-    target, action = _MAP[skill]
     meta = client._schema.get(target)
     if not isinstance(meta, dict):
         raise CompatibilityError("neither %s nor %s is present in the editor schema" % (skill, target))
@@ -270,7 +329,7 @@ def restore_result(kind, result):
         row["skill"] = "prefab_" + row.pop("op", "")
         if kind == "legacy_property":
             legacy = {"success": row.get("success"), "prefabPath": row.get("prefabPath"),
-                      "gameObject": row.get("gameObject"), "component": "Rigidbody",
+                      "gameObject": row.get("gameObject"), "component": (row.get("componentType") or "").rsplit(".", 1)[-1],
                       "property": row.get("propertyPath"), "valueSet": row.get("valueSet")}
             for key in ("valueRequested", "warnings"):
                 if key in row:

@@ -18,7 +18,7 @@ namespace UnitySkills
 
         private static readonly string[] ValidActions =
         {
-            "raycast", "spherecast", "boxcast", "overlap", "gravity", "material", "layer_collision"
+            "raycast", "spherecast", "boxcast", "overlap", "get_gravity", "gravity", "material", "get_layer_collision", "layer_collision"
         };
 
         private static readonly string[] OverlapShapes = { "sphere", "box" };
@@ -56,7 +56,7 @@ namespace UnitySkills
         }
 
         [UnitySkill("physics",
-            "Run editor-time physics queries and configure physics settings via action (raycast, spherecast, boxcast, overlap, gravity, material, layer_collision). Collider material assignment locates targets by name/entityId/instanceId/path.",
+            "Run editor-time physics queries and configure gravity, collision layers, and physics materials. Collider material assignment locates targets by name/entityId/instanceId/path.",
             Category = SkillCategory.Physics,
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify,
             Tags = new[] { "physics", "raycast", "cast", "overlap", "gravity", "material", "collision", "layer" },
@@ -90,6 +90,9 @@ namespace UnitySkills
             Params = new[] { "shape", "x", "y", "z", "radius", "halfExtentX", "halfExtentY", "halfExtentZ", "layerMask" },
             RequiredParams = new[] { "x", "y", "z" },
             Outputs = new[] { "count", "colliders" })]
+        [SkillAction("get_gravity", "Read the global Physics.gravity vector.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new string[0], Outputs = new[] { "x", "y", "z" })]
         [SkillAction("gravity",
             "Get (mode='get') or set (mode='set') global Physics.gravity (auto-inferred: 'set' when x/y/z provided, else 'get').",
             Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -102,6 +105,10 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true, MutatesAssets = true, RiskLevel = "low",
             Params = new[] { "mode", "savePath", "dynamicFriction", "staticFriction", "bounciness", "materialPath" },
             Outputs = new[] { "success", "path", "gameObject", "material", "collider" })]
+        [SkillAction("get_layer_collision", "Read whether two physics layers collide. Address each by index 0-31 or name.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "layer1", "layer2", "layer1Name", "layer2Name" },
+            Outputs = new[] { "layer1", "layer2", "collisionEnabled" })]
         [SkillAction("layer_collision",
             "Get (mode='get') or set (mode='set') whether two layers collide in the Physics layer collision matrix (supports layer1/layer2 indices 0-31 or layer1Name/layer2Name; auto-inferred from enableCollision when mode omitted).",
             Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -109,7 +116,7 @@ namespace UnitySkills
             Params = new[] { "mode", "layer1", "layer2", "layer1Name", "layer2Name", "enableCollision" },
             Outputs = new[] { "success", "layer1", "layer2", "collisionEnabled" })]
         public static object ManagePhysics(
-            [SkillParam("Action: raycast, spherecast, boxcast, overlap, gravity, material, or layer_collision.")]
+            [SkillParam("Action: raycast, spherecast, boxcast, overlap, get_gravity, gravity, material, get_layer_collision, or layer_collision.")]
             string action,
             // Shared target / asset locators
             [SkillParam("Material asset name (for material:create, default 'New PhysicMaterial') or target GameObject name (for material:set).")]
@@ -199,6 +206,9 @@ namespace UnitySkills
                     }
                 }
 
+                case "get_gravity":
+                    return PhysicsGetGravity();
+
                 case "gravity":
                 {
                     var resolvedMode = string.IsNullOrWhiteSpace(mode)
@@ -234,6 +244,9 @@ namespace UnitySkills
                             return SkillParamUtil.InvalidValueError(mode, "mode", MaterialModes);
                     }
                 }
+
+                case "get_layer_collision":
+                    return PhysicsGetLayerCollision(layer1, layer2, layer1Name, layer2Name);
 
                 case "layer_collision":
                 {

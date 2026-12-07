@@ -91,11 +91,8 @@ namespace UnitySkills
 
         private static bool DrawUi(CapturePixels pixels, RectInt panel, List<CaptureMark> marks, int limit)
         {
-            float width = Screen.width, height = Screen.height;
-            if (width <= 0 || height <= 0) return false;
-            foreach (var (target, name, bounds, blocker) in UiRuntimeSkills.CaptureRects())
+            foreach (var (target, name, viewport, blocker) in UiRuntimeSkills.CaptureRects())
             {
-                var viewport = new Rect(bounds.x / width, 1 - bounds.yMax / height, bounds.width / width, bounds.height / height);
                 if (!TryPixelRect(viewport, panel, out var rect, out bool clipped)) continue;
                 if (marks.Count == limit) return true;
                 var mark = new CaptureMark

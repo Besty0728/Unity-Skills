@@ -39,6 +39,7 @@ Unified AssetDatabase management skill (`action` selects the operation).
 | `delete` | NeverInSemi | Yes | Delete asset(s) to trash with workflow rollback (`assetPath\|path`) |
 | `create_folder` | FullAuto | Yes | Create folder(s) under `Assets/` (`folderPath`) |
 | `refresh` | FullAuto | No | Refresh `AssetDatabase`; returns `jobId` + `waitUrl` if script compilation triggers |
+| `get_labels` | SemiAuto (RO) | No | Read the labels on an asset (`assetPath`) |
 | `labels` | FullAuto | Yes | Read (omit `labels`) or overwrite comma-separated labels (`assetPath`, `labels?`) |
 | `dependencies` | SemiAuto (RO) | No | List asset dependencies (`assetPath`, `recursive?`, `limit?`) |
 

@@ -407,21 +407,25 @@ namespace UnitySkills
             ctx.EmitPlan("Rename Assets (batch)", modify: modifies);
         }
 
-        private static void AnalyzeAssetCreateFolder(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
+        private static void AnalyzeAssetCreateFolder(SkillRouter.ParameterValidationResult validation,
+            IDictionary<string, object> plan, HashSet<string> earlierFolders = null)
         {
             var folderPath = GetStringArg(validation.Args, "folderPath");
             AddErrorFromValidation(validation, Validate.Required(folderPath, "folderPath"), "folderPath");
             if (!string.IsNullOrEmpty(folderPath))
             {
+                var normalized = folderPath.Replace('\\', '/');
                 if (Validate.SafePath(folderPath, "folderPath") is object pathErr)
                     AddSemanticError(validation, "folderPath", ExtractError(pathErr));
-                else if (Directory.Exists(folderPath))
+                else if (Directory.Exists(folderPath) || earlierFolders?.Contains(normalized) == true)
                     AddSemanticError(validation, "folderPath", $"Folder already exists: {folderPath}");
                 else
                 {
-                    var parent = Path.GetDirectoryName(folderPath)?.Replace("\\", "/");
-                    if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
+                    var parent = Path.GetDirectoryName(normalized)?.Replace('\\', '/');
+                    if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent) && earlierFolders?.Contains(parent) != true)
                         AddSemanticError(validation, "folderPath", $"Parent folder does not exist: {parent}");
+                    else
+                        earlierFolders?.Add(normalized);
                 }
             }
 
@@ -440,11 +444,12 @@ namespace UnitySkills
             if (ctx == null) return;
 
             var creates = new List<object>();
+            var earlierFolders = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < ctx.Items.Count; i++)
             {
                 var item = ctx.GetItem(i);
                 var iv = new SkillRouter.ParameterValidationResult { Args = item };
-                AnalyzeAssetCreateFolder(iv, null);
+                AnalyzeAssetCreateFolder(iv, null, earlierFolders);
                 ctx.ReportDelegatedErrors(i, iv);
                 var folderPath = GetStringArg(item, "folderPath");
                 ctx.AddItemPlan(i, folderPath, iv.SemanticErrors.Count == 0, iv.SemanticErrors.Select(ExtractSemanticMessage).ToArray());

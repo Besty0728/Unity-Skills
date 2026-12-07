@@ -25,6 +25,7 @@ Exit codes: 0 every slot ran or was already done, 2 the environment needs attent
 import collections
 import contextlib
 import datetime
+import errno
 import hashlib
 import json
 import os
@@ -465,11 +466,18 @@ def freeze_docs(project, store_root):
     digest, _count = E1.tree_hash(source)
     dest = os.path.join(store_root, digest[:16], "docs")
     if not os.path.isdir(dest):
-        staging = dest + ".tmp-%d" % os.getpid()
-        shutil.rmtree(staging, ignore_errors=True)
-        shutil.copytree(source, staging, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        os.rename(staging, dest)
+        parent = os.path.dirname(dest)
+        os.makedirs(parent, exist_ok=True)
+        staging = tempfile.mkdtemp(prefix="docs-", dir=parent)
+        try:
+            shutil.copytree(source, staging, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            try:
+                os.rename(staging, dest)
+            except OSError as exc:
+                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not os.path.isdir(dest):
+                    raise
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
     if E1.tree_hash(dest)[0] != digest:
         raise SuiteError("frozen docs %s differ from the installed copy" % dest)
     return dest, digest

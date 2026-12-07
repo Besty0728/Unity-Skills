@@ -19,8 +19,10 @@ Use `GET /skills/schema?names=physics&wire=v2` for the exact action parameters a
 | `spherecast` | SemiAuto (read-only) | Sweep a sphere along a world direction and return the first hit. |
 | `boxcast` | SemiAuto (read-only) | Sweep an axis-aligned box along a world direction and return the first hit. |
 | `overlap` | SemiAuto (read-only) | Check for colliders overlapping a sphere (shape='sphere', requires radius) or box volume (shape='box', halfExtentX/Y/Z). |
+| `get_gravity` | SemiAuto (read-only) | Read the global gravity vector. |
 | `gravity` | FullAuto | Get (mode='get') or set (mode='set') global Physics.gravity (auto-inferred: 'set' when x/y/z provided, else 'get'). |
 | `material` | FullAuto | Create a PhysicsMaterial/PhysicMaterial asset (mode='create') or assign one to a GameObject's Collider (mode='set', supports name/entityId/instanceId/path; auto-inferred from materialPath when mode omitted). |
+| `get_layer_collision` | SemiAuto (read-only) | Read whether two named or indexed physics layers collide. |
 | `layer_collision` | FullAuto | Get (mode='get') or set (mode='set') whether two layers collide in the Physics layer collision matrix (supports layer1/layer2 indices 0-31 or layer1Name/layer2Name; auto-inferred from enableCollision when mode omitted). |
 
 Retired per-operation names are not REST endpoints. Use this skill with an `action`; a `SKILL_NOT_FOUND` response suggests the replacement.

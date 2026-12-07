@@ -459,7 +459,7 @@ pid_alive(pid):
 6. S6 按 §7.1 从磁盘读 (cursor0, cursorEnd]，证明 seq 连续，写 `attempts/<aid>/journal.jsonl`。等到 `now ≥ t1 + 1 s` 后读 telemetry：`Library/UnitySkillsTelemetry.jsonl` 与 `UnitySkillsTelemetry.1.jsonl`…`.3.jsonl`（`SkillTelemetryService.cs:35-37,527-531`；v1 只读主文件，`metrics.py:386-388`），按"主文件 → .1 → .2 → .3"顺序读、跨文件按整行去重，保留 `t0 < ts <= t1` 且 `agent != "UnitySkillsEval"` 的记录，写 `attempts/<aid>/telemetry.jsonl`。冻结的 journal 中有路径在 `Packages/com.besty.unity-skills/` 下（或等于该目录）的 `imported` 记录时，再求一次插件包树，记 `packageTree.atSubmit = {root, hash, newestMtimeNs, unchanged, absent}`：`unchanged` 要求 root、hash、newestMtimeNs 三者都与出题时相同，`absent` 是这些导入路径中当前已不在树里的那些；没有这类记录时为 null，不重新求 hash。冻结的 journal 中有 `source == "editor"`（或 agent 为 runner 自己，如 S3 的 `asset_refresh`）、路径（去掉 `.meta`）在 A 下的 `imported` 记录时，只对这些路径再求一次 hash，记 `assetTree.atSubmit = {checked, unchanged, changed}`：`unchanged` 是出题时已在 `atIssue` 里、文件与其 `.meta` 的字节都与出题时相同的路径（出题时没有 `.meta` 的，现在也必须没有），`changed` 是其余路径（最多列 200 条）；没有这类记录或 `atIssue` 为 null 时为 null。记 `env.atSubmit` 与 `evalTreeHash.atSubmit`。phase → `verifying`。
 7. S7 获取私有 verify（§5.9）；失败 → `pending_verification` 并返回。
 8. S8 构造 `VerifyContext` 与 `Scorecard(ASSERTIONS)`；调 `verify(ctx, card)`（只读 Probe，沿用 v1 `rest.py:121-126` 的只读守卫）。
-9. S9 dev 题且定义了 `SCENARIO`：确认未编译、不在 Play；调 `editor_run_scenario`（`EditorSkills.cs:21-28`）→ 用 `GET /jobs/{id}?wait=30` 轮询至终态（上限 `timeoutSeconds + 120 s`）→ 填 `ctx.scenario`；调 `verify_runtime(ctx, card)`。`cursorEnd` 之后的 journal 一律不读。
+9. S9 题目定义了 `SCENARIO`（ops 或 dev）：确认未编译、不在 Play；启动场景演练 → 用 `GET /jobs/{id}?wait=30` 轮询至终态（上限 `timeoutSeconds + 120 s`）→ 填 `ctx.scenario`；调 `verify_runtime(ctx, card)`。`cursorEnd` 之后的 journal 一律不读。
 10. S10 `card.finish()`；为未通过的断言取 `HINTS[id][lang]`；在 `finally` 中删除私有文件（§5.9）；分类（§2.9）；写 `result.json`；phase → `scored`。
 11. S11 teardown：`task.teardown(ctx)` → 恢复层碰撞 → 恢复 resting 场景（第一个场景 `scene_load(additive=false)`，其余按原顺序 `scene_load(additive=true)`，再 `scene_set_active(sceneName=<原活动场景路径去掉 .unity>)`；`SceneSkills.cs:48-62,338-352`）→ `asset_delete` run 目录（路径必须先通过归属校验）→ 确认已删除 → `wait_idle`。失败时等 5 s、`wait_idle` 后重试一次（同 v1 `runner.py:232-250`）。phase → `torn_down`。
 12. S12 计算 usage（§8）；追加 ledger；更新 session；若会话完成：写报告、对全部尝试重算 usage（§11 #23）、删除 IO 目录与空的 `Assets/__UnitySkillsEval`。
@@ -935,7 +935,7 @@ def allowed_change(ctx, rec):   # optional; lets scope and non-REST checks accep
     return False
 
 
-SCENARIO = None                 # optional (dev): dict, or callable(ctx) -> dict
+SCENARIO = None                 # optional: dict, or callable(ctx) -> dict
 HINTS = {"A1": {"zh-CN": "…", "en": "…"}}   # optional; only shown in the final report
 ```
 
@@ -1422,7 +1422,7 @@ private static void RegisterLifecycleFlush()
 17. 期望 instanceId 用 registry 条目自身的 `path`（Unity 视角）计算，先用 realpath 比对工程 —— v1 用本地 realpath 计算，经符号链接打开的工程会误报不匹配。
 18. surfaceProfile 必须是 full（阻断），dryRunPolicy、tokenLevel 不是参考值时只给 notice —— guide 等档位会隐藏写技能，题目无法完成；后两者只影响可比性。
 19. 新增维护者参数 `--private-dir DIR`；zip 条目放在根目录、以 manifest 的 `file` 命名 —— selftest 可以直接用仓库里的 `eval/pack/private`，不必拼 pack-dir。
-20. 静态 `verify` 在前，dev 的 SCENARIO 与 `verify_runtime` 在后；SCENARIO 可以是 dict 或 callable —— 遵循草案的冻结顺序；步骤常常要引用 handles 里的 instanceId。
+20. 静态 `verify` 在前，题目声明的 `SCENARIO` 与 `verify_runtime` 在后；`SCENARIO` 可以是 dict 或 callable；步骤可以引用 handles 里的对象标识。
 21. `answer_schema` 用 JSON Schema 子集加双语 `desc`，runner 自动加必填的 `declaredComplete`，`{schema}` 渲染用英文类型词 —— 两种语言共用一份结构，并能做非阻断校验。
 22. caseVersion 用 int（v1 是字符串 `"1"`） —— 便于比较和校验递增。
 23. usage 在 submit 时算一次，会话结束时对全部尝试重算，以 ledger 中最新的 `usage` 行为准；但重算结果 `tokens` 为 null 时不覆盖此前 `tokens` 非 null 的记录（Codex 旧 rollout 会被压缩成 `.jsonl.zst`，见 §8.6），只在该记录的 `errors` 里追加重算失败原因 —— 宿主日志可能滞后写入，也可能事后变得不可读。

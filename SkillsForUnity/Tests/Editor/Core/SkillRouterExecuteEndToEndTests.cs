@@ -234,6 +234,31 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void Execute_AssetCreateFolderBatch_CreatesParentBeforeChild()
+        {
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
+            var parent = "Assets/UnitySkillsFolderProbe_" + System.Guid.NewGuid().ToString("N");
+            var child = parent + "/Child";
+            try
+            {
+                var args = new JObject
+                {
+                    ["action"] = "create_folder",
+                    ["items"] = new JArray(
+                        new JObject { ["folderPath"] = parent },
+                        new JObject { ["folderPath"] = child })
+                };
+                var result = JObject.Parse(SkillRouter.Execute("asset", args.ToString()));
+                Assert.That(result["status"]?.ToString(), Is.EqualTo("success"), result.ToString());
+                Assert.That(AssetDatabase.IsValidFolder(child), Is.True);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(parent);
+            }
+        }
+
+        [Test]
         public void Execute_AssetCreateFolderBatchForExistingFolder_ReturnsStructuredRootError()
         {
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;

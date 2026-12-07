@@ -7,12 +7,13 @@ Objects: from Unity 6000.4 on every instanceId is 0. Keep verifylib.object_id(re
 instanceId, else the entityId text), name objects with address(id) / address(id, "parent"), compare them with
 verifylib.same_id(a, b); ctx.root is the canonical id of the object root R.
 """
+import json
 import random
 from types import MappingProxyType
 
 from . import submodule
 from .fixture import Scope, address  # noqa: F401  (address is re-exported for task modules)
-from .rest import RUNNER_AGENT, ReadOnlyView
+from .rest import RUNNER_AGENT, ReadOnlyView, SkillError
 
 
 class PublicTask(object):
@@ -219,5 +220,47 @@ def solver_context(client, session, state, task, project_path, private=None, log
     """SolverContext for an issued attempt (selftest driver / E2E agent, contract 5.6)."""
     return SolverContext(client, *context_args(session, state, task, project_path), handles=state.get("handles"),
                          log=log, private=private)
+
+def make_object(ctx, name, parent=None, **args):
+    target = ctx.root if parent is None else parent
+    return submodule("verifylib").object_id(ctx.c.write("gameobject", action="create", name=name, **address(target, "parent"), **args))
+
+
+def make_camera(ctx, name, **pose):
+    ref = make_object(ctx, name, **pose)
+    locator = address(ref)
+    ctx.c.write("component", action="add", componentType="Camera", **locator)
+    ctx.c.write("camera", action="configure", orthographic=True, orthographicSize=3, clearFlags="SolidColor",
+                bgR=0.13, bgG=0.17, bgB=0.22, **locator)
+    return ref
+
+
+def write_script(ctx, path, source, *, original=None):
+    if original is not None:
+        result = ctx.c.write("script", action="replace", scriptPath=path, find=original, replace=source)
+    else:
+        folder, name = path.rsplit("/", 1)
+        result = ctx.c.write("script", action="create", folder=folder, scriptName=name[:-3], content=source)
+    if result.get("jobId"):
+        ctx.wait_job(result["jobId"])
+    ctx.wait_idle()
+
+
+def run_scenario(ctx, steps):
+    request = ctx.c.write("play_scenario", action="run", steps=json.dumps(steps))
+    return job_result(ctx, request)
+
+
+def job_result(ctx, request):
+    job = ctx.wait_job(request["jobId"])
+    if job.get("status") != "completed":
+        raise SkillError("job %s: %s" % (request["jobId"], job.get("error")), payload=job)
+    return job.get("resultData") or {}
+
+
+def answer_fields(**fields):
+    return {"type": "object", "required": list(fields),
+            "properties": {key: {"type": kind} for key, kind in fields.items()}}
+
 
 # Producer:Betsy
