@@ -30,7 +30,7 @@ Observe and control the Unity Editor without parsing scene YAML: play mode, sele
 | Group | Skills |
 |---|---|
 | Play mode | `editor:play`, `play_scenario:play_capture`, `editor:stop`, `editor:pause`, `editor:step`, `editor:inspect_playmode` |
-| Verification | `play_scenario:run` (invoke, read, assert and wait steps as one async job; repair loop: [runtime verification](../../references/protocol-runtime-verification.md)) |
+| Verification | `play_scenario:run` (reads, assertions, waits, UI, input, and frame evidence) and `play_scenario:input_simulate` (virtual devices). Repair loop in [runtime verification](../../references/protocol-runtime-verification.md). |
 | Selection and undo | `editor:select`, `editor:selection`, `editor:undo`, `editor:redo` |
 | State and changes | `editor:context`, `editor:change_journal`, `editor:get_state`, `editor:tags`, `editor:layers` |
 | Menu | `editor:execute_menu` |

@@ -281,6 +281,7 @@
   "test": "Поиск и запуск тестов Unity",
   "timeline": "Создание и правка ресурсов Timeline",
   "ui": "Создание и размещение элементов uGUI",
+  "ui_runtime": "Проверка и управление UI во время игры",
   "uitoolkit": "Создание и правка файлов UXML и USS",
   "uitoolkit_document": "Настройка и проверка документов UI Toolkit",
   "unity_event": "Просмотр и привязка обработчиков UnityEvent",

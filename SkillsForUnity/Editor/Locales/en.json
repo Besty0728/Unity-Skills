@@ -281,6 +281,7 @@
   "test": "Discover and run Unity tests",
   "timeline": "Create and edit Timeline assets",
   "ui": "Create and arrange uGUI elements",
+  "ui_runtime": "Inspect and interact with live UI",
   "uitoolkit": "Create and edit UXML and USS files",
   "uitoolkit_document": "Configure and inspect UI Toolkit documents",
   "unity_event": "Inspect and wire UnityEvent listeners",

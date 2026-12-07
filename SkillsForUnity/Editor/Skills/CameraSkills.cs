@@ -371,7 +371,7 @@ namespace UnitySkills
             "Capture a screenshot from a Game Camera (source='camera', or whenever name/entityId/instanceId/path is supplied) or the composited Game View (source='game_view', default when no camera locator is supplied). Set returnImage=true for base64 PNG output.",
             Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
             MutatesAssets = true, RiskLevel = "low",
-            Params = new[] { "source", "name", "entityId", "instanceId", "path", "savePath", "filename", "width", "height", "returnImage", "maxDimension", "annotate" },
+            Params = new[] { "source", "name", "entityId", "instanceId", "path", "savePath", "filename", "width", "height", "returnImage", "maxDimension", "annotate", "synchronous" },
             Outputs = new[] { "path", "width", "height", "isPlaying", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes", "marks", "marksTruncated" })]
         [SkillAction("sceneview_screenshot",
             "Capture the Editor Scene View (with grid/gizmos/selection overlays when includeOverlays=true, auto-falling back to a clean offscreen render). Saved under Assets/Screenshots/. Set returnImage=true for base64 PNG output.",
@@ -394,7 +394,7 @@ namespace UnitySkills
             "Sample four to eight rendered Game View frames in Play Mode and save a labeled filmstrip PNG. Poll the returned jobId.",
             Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, MutatesAssets = true, LongRunning = true,
             Params = new[] { "frameCount", "frameInterval", "timePoints", "filename", "savePath", "maxDimension" },
-            Outputs = new[] { "status", "jobId", "kind" })]
+            Outputs = new[] { "status", "jobId", "kind", "waitUrl" })]
         public static object VisualCapture(
             [SkillParam("Action: screenshot, sceneview_screenshot, contact_sheet, diff, or filmstrip.")]
             string action,
@@ -430,7 +430,9 @@ namespace UnitySkills
             [SkillParam("Number of rendered frames between filmstrip samples when timePoints is omitted.")]
             int frameInterval = 10,
             [SkillParam("Four to eight increasing elapsed times in seconds, overriding frameCount and frameInterval.")]
-            float[] timePoints = null)
+            float[] timePoints = null,
+            [SkillParam("Capture the Game View PNG synchronously from the current composited frame.")]
+            bool synchronous = false)
         {
             if (Validate.Required(action, "action") is object actionErr)
                 return actionErr;
@@ -476,9 +478,9 @@ namespace UnitySkills
                     var targetFilename = !string.IsNullOrWhiteSpace(filename)
                         ? filename
                         : (!string.IsNullOrWhiteSpace(savePath) ? System.IO.Path.GetFileName(savePath) : "screenshot.png");
-                    return annotation == CaptureAnnotation.None
+                    return annotation == CaptureAnnotation.None && !synchronous
                         ? SceneSkills.SceneScreenshot(targetFilename, width, height, returnImage, maxDimension)
-                        : VisualCaptureService.GameViewImage(targetFilename, annotation, returnImage, maxDimension);
+                        : VisualCaptureService.GameViewImage(savePath, targetFilename, annotation, returnImage, maxDimension);
                 }
 
                 case "sceneview_screenshot":

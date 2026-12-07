@@ -39,12 +39,13 @@ namespace UnitySkills
         private static bool Terminal(BatchJobRecord job) => job == null || job.status == "completed" || job.status == "failed" || job.status == "cancelled";
         private static JObject Error(string message) => (JObject)ComponentInvocationService.Error(message);
 
-        internal static object Preview(string steps, string executionMode, int timeoutSeconds)
+        internal static object Preview(string steps, string executionMode, int timeoutSeconds, string filmstripPath = null)
         {
             try
             {
                 var parsed = JArray.Parse(steps ?? "");
                 ValidateSteps(parsed);
+                ValidateCaptureOptions(parsed, executionMode, filmstripPath);
                 if (executionMode != "play" && executionMode != "edit") return Error("executionMode must be play or edit.");
                 if (timeoutSeconds < 1 || timeoutSeconds > 600) return Error("timeoutSeconds must be between 1 and 600.");
                 if (executionMode == "edit" && Playing) return Error("An edit scenario requires Edit Mode.");
@@ -54,10 +55,15 @@ namespace UnitySkills
             catch (Exception ex) { return Error(ex.Message); }
         }
 
-        internal static object Start(string steps, string executionMode, int timeoutSeconds)
+        internal static object Start(string steps, string executionMode, int timeoutSeconds, string filmstripPath = null)
         {
             JArray parsed;
-            try { parsed = JArray.Parse(steps ?? ""); ValidateSteps(parsed); }
+            try
+            {
+                parsed = JArray.Parse(steps ?? "");
+                ValidateSteps(parsed);
+                ValidateCaptureOptions(parsed, executionMode, filmstripPath);
+            }
             catch (Exception ex) { return Error(ex.Message); }
             if (executionMode != "play" && executionMode != "edit") return Error("executionMode must be play or edit.");
             if (timeoutSeconds < 1 || timeoutSeconds > 600) return Error("timeoutSeconds must be between 1 and 600.");
@@ -74,6 +80,7 @@ namespace UnitySkills
                     ["startedPlayMode"] = startedPlay, ["originalRunInBackground"] = Background,
                     ["timeoutSeconds"] = timeoutSeconds, ["deadlineTicks"] = DateTime.UtcNow.AddSeconds(startedPlay ? PlayEntryTimeoutSeconds : timeoutSeconds).Ticks,
                     ["scenarioStage"] = startedPlay ? "entering_play_mode" : "running", ["stepIndex"] = 0,
+                    ["filmstripPath"] = filmstripPath,
                     ["startedUtcTicks"] = DateTime.UtcNow.Ticks, ["startLogSeq"] = LogSeqForTests?.Invoke() ?? ConsoleLogHistoryService.GetCurrentSeq(),
                     ["callerActive"] = caller.Active, ["callerRemotePort"] = caller.RemotePort,
                     ["callerAgentId"] = caller.FallbackAgentId, ["callerExplicit"] = caller.AgentIdIsExplicit
@@ -97,7 +104,8 @@ namespace UnitySkills
             {
                 if (!(token is JObject step)) throw new ArgumentException("Each step must be an object.");
                 string kind = step.Value<string>("kind");
-                if (!new[] { "invoke", "read", "assert", "wait_frames", "wait_seconds", "wait_condition" }.Contains(kind)) throw new ArgumentException("Unknown scenario step kind: " + kind);
+                if (!new[] { "invoke", "read", "assert", "wait_frames", "wait_seconds", "wait_condition" }.Contains(kind) &&
+                    !IsRuntimeAction(kind)) throw new ArgumentException("Unknown scenario step kind: " + kind);
                 if (kind == "wait_frames" && ((step.Value<int?>("frames") ?? -1) < 0 || step.Value<int>("frames") > 100000)) throw new ArgumentException("frames must be between 0 and 100000.");
                 if (kind == "wait_seconds" && ((step.Value<double?>("seconds") ?? -1) < 0 || step.Value<double>("seconds") > 600 || double.IsNaN(step.Value<double>("seconds")))) throw new ArgumentException("seconds must be between 0 and 600.");
                 if (kind == "assert" || kind == "wait_condition")
@@ -106,14 +114,16 @@ namespace UnitySkills
                     double tolerance = step.Value<double?>("tolerance") ?? 0;
                     if (tolerance < 0 || double.IsNaN(tolerance) || double.IsInfinity(tolerance)) throw new ArgumentException("tolerance must be finite and nonnegative.");
                 }
-                if (kind == "invoke" || kind == "read" || kind == "wait_condition" || (kind == "assert" && step["skill"] != null))
+                if (IsRuntimeAction(kind) && step["skill"] != null)
+                    throw new ArgumentException("Use args for " + kind + "; the destination skill is fixed.");
+                if (Writes(kind) || kind == "read" || kind == "wait_condition" || (kind == "assert" && step["skill"] != null))
                 {
-                    var skillName = step.Value<string>("skill");
+                    var skillName = StepSkill(step);
                     if (string.IsNullOrWhiteSpace(skillName)) throw new ArgumentException("This step requires skill.");
                     if (!SkillRouter.TryGetSkill(skillName, out var info)) throw new ArgumentException("Unknown step skill: " + skillName);
                     if (step["args"] != null && !(step["args"] is JObject)) throw new ArgumentException("Step args must be an object.");
 
-                    var stepArgs = step["args"] as JObject;
+                    var stepArgs = StepArgs(step);
                     var stepAction = stepArgs?.GetValue("action", StringComparison.OrdinalIgnoreCase)?.ToString();
                     EffectiveSkillPolicy policy;
                     if (info.HasActions)
@@ -132,9 +142,58 @@ namespace UnitySkills
                          string.Equals(stepAction, "invoke", StringComparison.OrdinalIgnoreCase));
                     if (kind == "invoke" && !isComponentInvoke)
                         throw new ArgumentException("invoke steps currently require component (action='invoke'); lifecycle-changing skills are not scenario steps.");
-                    if (kind != "invoke" && !policy.ReadOnly) throw new ArgumentException("Read, assert and wait_condition require a ReadOnly skill.");
+                    if (!Writes(kind) && !policy.ReadOnly) throw new ArgumentException("Read, assert and wait_condition require a ReadOnly skill.");
                 }
             }
+        }
+
+        private static void ValidateCaptureOptions(JArray steps, string executionMode, string filmstripPath)
+        {
+            if (executionMode == "edit" && steps.OfType<JObject>().Any(step => IsRuntimeAction(step.Value<string>("kind"))))
+                throw new ArgumentException("ui_interact, input and capture_frame require executionMode=play.");
+            if (filmstripPath == null) return;
+            int captures = steps.OfType<JObject>().Count(step => step.Value<string>("kind") == "capture_frame");
+            if (captures < 4 || captures > 8)
+                throw new ArgumentException("filmstripPath requires four to eight capture_frame steps.");
+            if (string.IsNullOrWhiteSpace(filmstripPath) ||
+                VisualCaptureService.GetOutputPath(filmstripPath, null, "filmstrip", out _) != null)
+                throw new ArgumentException("filmstripPath must be a PNG path under Assets/.");
+        }
+
+        private static bool IsRuntimeAction(string kind) => kind == "ui_interact" || kind == "input" || kind == "capture_frame";
+        private static bool Writes(string kind) => kind == "invoke" || IsRuntimeAction(kind);
+
+        private static string StepSkill(JObject step)
+        {
+            switch (step.Value<string>("kind"))
+            {
+                case "ui_interact": return "ui_runtime";
+                case "input": return "play_scenario";
+                case "capture_frame": return "visual_capture";
+                default: return step.Value<string>("skill");
+            }
+        }
+
+        private static JObject StepArgs(JObject step, BatchJobRecord job = null)
+        {
+            var args = (JObject)step["args"]?.DeepClone() ?? new JObject();
+            switch (step.Value<string>("kind"))
+            {
+                case "ui_interact":
+                    args["action"] = "interact";
+                    break;
+                case "input":
+                    args["action"] = "input_simulate";
+                    break;
+                case "capture_frame":
+                    args["action"] = "screenshot";
+                    args["synchronous"] = true;
+                    args["returnImage"] = false;
+                    if (job != null && args["filename"] == null && args["savePath"] == null)
+                        args["filename"] = $"scenario-{job.jobId}-{Number(job, "stepIndex")}.png";
+                    break;
+            }
+            return args;
         }
 
         internal static void Process(BatchJobRecord job)
@@ -181,7 +240,24 @@ namespace UnitySkills
             if (Flag(job, "stepExecuting")) { Finish(job, false, "Step interrupted by domain reload; it is not replayed.", "interrupted"); return; }
             var steps = JArray.Parse(Convert.ToString(job.metadata["steps"]));
             int index = (int)Number(job, "stepIndex");
-            if (index >= steps.Count) { Finish(job, true, null); return; }
+            if (index >= steps.Count)
+            {
+                if (job.metadata.TryGetValue("filmstripPath", out var path) && path is string output)
+                {
+                    var images = JArray.FromObject(job.resultData["steps"]).OfType<JObject>()
+                        .Where(stepResult => stepResult.Value<string>("kind") == "capture_frame")
+                        .Select(stepResult => (JObject)stepResult["actual"]).ToArray();
+                    var strip = JObject.FromObject(FilmstripService.Compose(output, images), JsonSerializer.Create(SkillsCommon.JsonSettings));
+                    if (strip.Value<string>("error") is string filmstripError)
+                    {
+                        Finish(job, false, filmstripError);
+                        return;
+                    }
+                    job.resultData["filmstrip"] = strip;
+                }
+                Finish(job, true, null);
+                return;
+            }
             var step = (JObject)steps[index];
             string kind = step.Value<string>("kind");
             if (kind == "wait_frames" || kind == "wait_seconds")
@@ -215,12 +291,13 @@ namespace UnitySkills
                 actual = job.resultData.TryGetValue("lastActual", out var previous) ? JToken.FromObject(previous, JsonSerializer.Create(SkillsCommon.JsonSettings)) : JValue.CreateNull();
             else
             {
-                string skillName = step.Value<string>("skill");
+                string skillName = StepSkill(step);
                 if (!SkillRouter.TryGetSkill(skillName, out var info))
                 {
                     Finish(job, false, "Step skill metadata changed; re-submit after inspection."); return;
                 }
-                var action = (step["args"] as JObject)?.GetValue("action", StringComparison.OrdinalIgnoreCase)?.ToString();
+                var args = StepArgs(step, job);
+                var action = args.GetValue("action", StringComparison.OrdinalIgnoreCase)?.ToString();
                 EffectiveSkillPolicy policy;
                 if (info.HasActions)
                 {
@@ -231,19 +308,25 @@ namespace UnitySkills
                     policy = info.ResolvePolicy(actionInfo);
                 }
                 else policy = info.ResolvePolicy();
-                if (kind != "invoke" && !policy.ReadOnly)
+                if (!Writes(kind) && !policy.ReadOnly)
                 {
                     Finish(job, false, "Step skill metadata changed; re-submit after inspection."); return;
                 }
                 // Persist before dispatch so a reload inside arbitrary skill code cannot replay this step. ReadOnly skills cannot reload.
-                if (kind == "invoke") { job.metadata["stepExecuting"] = true; Save(job); }
+                if (Writes(kind)) { job.metadata["stepExecuting"] = true; Save(job); }
                 using (SkillsAuditLog.BeginRequestContext((int)Number(job, "callerRemotePort"),
                     job.metadata.TryGetValue("callerAgentId", out var callerId) ? Convert.ToString(callerId) : null, Flag(job, "callerExplicit")))
-                    actual = JToken.Parse(Execute(skillName, (step["args"] ?? new JObject()).ToString(Formatting.None)));
+                    actual = JToken.Parse(Execute(skillName, args.ToString(Formatting.None)));
                 job.metadata["stepExecuting"] = false;
                 if (actual["error"] != null || actual.Value<string>("status") == "error")
                 { Record(job, step, actual, false); Finish(job, false, "Step refused or failed; inspect its actual response."); return; }
                 actual = actual["result"] ?? actual["data"] ?? actual;
+                if (kind == "capture_frame" && actual is JObject image)
+                {
+                    image["frame"] = Frame;
+                    image["elapsedSeconds"] = (DateTime.UtcNow.Ticks - Number(job, "startedUtcTicks")) /
+                        (double)TimeSpan.TicksPerSecond;
+                }
                 string acceptedJob = (actual as JObject)?.Value<string>("jobId");
                 if (!string.IsNullOrEmpty(acceptedJob)) { job.metadata["childJobId"] = acceptedJob; Save(job); return; }
             }
@@ -285,7 +368,7 @@ namespace UnitySkills
         private static void Record(BatchJobRecord job, JObject step, JToken actual, bool passed)
         {
             var records = job.resultData["steps"] as JArray ?? JArray.FromObject(job.resultData["steps"]);
-            records.Add(new JObject { ["index"] = Number(job, "stepIndex"), ["kind"] = step["kind"], ["skill"] = step["skill"],
+            records.Add(new JObject { ["index"] = Number(job, "stepIndex"), ["kind"] = step["kind"], ["skill"] = StepSkill(step),
                 ["expected"] = step["expected"], ["actual"] = actual ?? JValue.CreateNull(), ["tolerance"] = step["tolerance"] ?? 0, ["passed"] = passed });
             job.resultData["steps"] = records;
         }
@@ -296,7 +379,7 @@ namespace UnitySkills
             job.metadata["stepIndex"] = Number(job, "stepIndex") + 1;
             job.metadata.Remove("childJobId"); job.metadata.Remove("waiting");
             job.status = "running"; job.currentStage = "step_" + Number(job, "stepIndex");
-            if (step.Value<string>("kind") == "invoke") Save(job); else Track(job);
+            if (Writes(step.Value<string>("kind"))) Save(job); else Track(job);
         }
         private static void Finish(BatchJobRecord job, bool passed, string error, string failureStage = "failed")
         {

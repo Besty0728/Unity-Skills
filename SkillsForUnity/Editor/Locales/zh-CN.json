@@ -281,6 +281,7 @@
   "test": "查找和运行 Unity 测试",
   "timeline": "创建和编辑 Timeline 资源",
   "ui": "创建和排列 uGUI 元素",
+  "ui_runtime": "检查和操作运行时 UI",
   "uitoolkit": "创建和编辑 UXML 与 USS 文件",
   "uitoolkit_document": "配置和检查 UI Toolkit 文档",
   "unity_event": "检查和配置 UnityEvent 监听",

@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnitySkills.Internal;
@@ -40,7 +42,29 @@ namespace UnitySkills
 
             var session = new Session(path, frameCount, frameInterval, seconds, maxDimension);
             var job = AsyncJobService.StartTransientJob(JobKind, "Capturing a Game View filmstrip.", session.Tick);
-            return new { success = true, status = "accepted", jobId = job.jobId, kind = job.kind };
+            return new { success = true, status = "accepted", jobId = job.jobId, kind = job.kind, waitUrl = AsyncJobService.BuildWaitUrl(job.jobId) };
+        }
+
+        internal static object Compose(string path, JObject[] frames)
+        {
+            if (frames.Length < 4 || frames.Length > 8)
+                return VisualCaptureService.Invalid("filmstripPath", "A filmstrip needs four to eight captures.");
+            if (VisualCaptureService.GetOutputPath(path, null, "filmstrip", out var destination) is object outputError)
+                return outputError;
+
+            var sheet = new Sheet(frames.Length, 1280);
+            foreach (var frame in frames)
+            {
+                if (VisualCaptureService.ResolveInput(frame?.Value<string>("path"), "capture_frame", out var file) is object sourceError)
+                    return sourceError;
+                if (Path.GetFullPath(destination) == Path.GetFullPath(file))
+                    return VisualCaptureService.Invalid("filmstripPath", "Use a separate PNG for the filmstrip.");
+                if (VisualCaptureService.LoadPng(file, "capture_frame", out var texture) is object imageError)
+                    return imageError;
+                try { sheet.Append(texture, frame.Value<int>("frame"), frame.Value<double>("elapsedSeconds")); }
+                finally { Object.DestroyImmediate(texture); }
+            }
+            return sheet.Write(destination);
         }
 
         private sealed class Session
@@ -49,12 +73,9 @@ namespace UnitySkills
             private readonly int _count;
             private readonly int _interval;
             private readonly float[] _seconds;
-            private readonly int _maxDimension;
             private readonly double _start = EditorApplication.timeSinceStartup;
             private readonly int _firstFrame = Time.frameCount;
-            private readonly List<object> _frames = new List<object>();
-            private CapturePixels _sheet;
-            private Vector2Int _tile;
+            private readonly Sheet _sheet;
             private int _lastFrame = -1;
 
             internal Session(string path, int count, int interval, float[] seconds, int maxDimension)
@@ -63,7 +84,7 @@ namespace UnitySkills
                 _count = count;
                 _interval = interval;
                 _seconds = seconds;
-                _maxDimension = maxDimension;
+                _sheet = new Sheet(count, maxDimension);
             }
 
             internal void Tick(BatchJobRecord job)
@@ -81,8 +102,8 @@ namespace UnitySkills
                 }
                 int currentFrame = Time.frameCount;
                 if (EditorApplication.isPaused || currentFrame <= _lastFrame ||
-                    (_seconds != null ? elapsed < _seconds[_frames.Count] :
-                        currentFrame - Math.Max(_lastFrame, _firstFrame) < (_frames.Count == 0 ? 1 : _interval)))
+                    (_seconds != null ? elapsed < _seconds[_sheet.Count] :
+                        currentFrame - Math.Max(_lastFrame, _firstFrame) < (_sheet.Count == 0 ? 1 : _interval)))
                     return;
 
                 var image = ScreenCapture.CaptureScreenshotAsTexture();
@@ -93,17 +114,17 @@ namespace UnitySkills
                 }
                 try
                 {
-                    Append(image, currentFrame, elapsed);
+                    _sheet.Append(image, currentFrame, elapsed);
+                    _lastFrame = currentFrame;
                 }
                 finally
                 {
                     Object.DestroyImmediate(image);
                 }
 
-                if (_frames.Count == _count)
+                if (_sheet.Count == _count)
                 {
-                    var result = (Dictionary<string, object>)VisualCaptureService.WritePixels(_sheet, _path,
-                        false, _maxDimension, new Dictionary<string, object> { ["frames"] = _frames, ["frameCount"] = _count });
+                    var result = (Dictionary<string, object>)_sheet.Write(_path);
                     AsyncJobService.CompleteJob(job.jobId, "Filmstrip saved.", result);
                 }
                 else
@@ -111,32 +132,50 @@ namespace UnitySkills
                     job.status = "running";
                     job.currentStage = "capturing";
                     job.progressStage = "capturing";
-                    job.progress = _frames.Count * 100 / _count;
+                    job.progress = _sheet.Count * 100 / _count;
                     job.updatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                     BatchPersistence.UpsertJob(job);
                 }
             }
+        }
 
-            private void Append(Texture2D image, int frame, double seconds)
+        private sealed class Sheet
+        {
+            private readonly int _count, _maxDimension;
+            private readonly List<object> _frames = new List<object>();
+            private CapturePixels _pixels;
+            private Vector2Int _tile;
+
+            internal Sheet(int count, int maxDimension)
             {
-                if (_sheet == null)
+                _count = count;
+                _maxDimension = maxDimension;
+            }
+
+            internal int Count => _frames.Count;
+
+            internal void Append(Texture2D image, int frame, double seconds)
+            {
+                if (_pixels == null)
                 {
                     int rows = (_count + Columns - 1) / Columns;
                     _tile = VisualCaptureService.PanelSize(image.width, image.height, Columns, rows, _maxDimension);
-                    _sheet = new CapturePixels(_tile.x * Columns, _tile.y * rows);
+                    _pixels = new CapturePixels(_tile.x * Columns, _tile.y * rows);
                 }
 
                 var rect = VisualCaptureService.TileRect(_frames.Count, Columns, _tile);
-                _sheet.Blit(CapturePixels.FromTexture(image).Letterbox(_tile.x, _tile.y), rect);
-                _sheet.Label(seconds.ToString("0.00", CultureInfo.InvariantCulture) + "s", rect.x + 4, rect.y + 4, rect);
+                _pixels.Blit(CapturePixels.FromTexture(image).Letterbox(_tile.x, _tile.y), rect);
+                _pixels.Label(seconds.ToString("0.00", CultureInfo.InvariantCulture) + "s", rect.x + 4, rect.y + 4, rect);
                 _frames.Add(new
                 {
                     frame,
                     elapsedSeconds = Math.Round(seconds, 3),
                     rect = new[] { rect.x, rect.y, rect.width, rect.height }
                 });
-                _lastFrame = frame;
             }
+
+            internal object Write(string path) => VisualCaptureService.WritePixels(_pixels, path,
+                false, _maxDimension, new Dictionary<string, object> { ["frames"] = _frames, ["frameCount"] = _frames.Count });
         }
     }
 }

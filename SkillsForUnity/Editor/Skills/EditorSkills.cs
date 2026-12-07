@@ -124,26 +124,37 @@ namespace UnitySkills
         [UnitySkill("play_scenario", "Run a runtime scenario with assertions or capture a fixed Play Mode observation window as an async job.",
             Category = SkillCategory.Editor, Operation = SkillOperation.Execute | SkillOperation.Analyze,
             Tags = new[] { "play", "runtime", "assert", "capture", "job" })]
-        [SkillAction("run", "Run persisted invoke/read/assert/wait_frames/wait_seconds/wait_condition steps through SkillRouter; executionMode defaults to play. Return an async job with actual/expected evidence and restore owned Play Mode/background settings.",
+        [SkillAction("run", "Run persisted assertions, waits, reads, invocations, UI interactions, inputs and frame captures. Optional filmstripPath composes capture_frame steps into one PNG.",
             Operation = SkillOperation.Execute | SkillOperation.Analyze, MutatesScene = true, MutatesAssets = true,
             MayTriggerReload = true, MayEnterPlayMode = true, RiskLevel = "high",
-            Params = new[] { "steps", "executionMode", "timeoutSeconds" }, RequiredParams = new[] { "steps" },
+            Params = new[] { "steps", "executionMode", "timeoutSeconds", "filmstripPath" }, RequiredParams = new[] { "steps" },
             Outputs = new[] { "jobId", "kind", "waitUrl" })]
         [SkillAction("play_capture", "Enter Play Mode, observe runtime errors for a fixed duration, optionally capture the Game View, then exit and return a job report.",
             Operation = SkillOperation.Execute | SkillOperation.Analyze, MayEnterPlayMode = true, SupportsDryRun = false,
             RiskLevel = "medium",
             Params = new[] { "durationSeconds", "captureScreenshot", "screenshotFilename", "maxErrors" },
             Outputs = new[] { "jobId", "kind", "durationSeconds", "captureScreenshot" })]
+        [SkillAction("input_simulate", "In Play Mode, queue input on a virtual Keyboard, Mouse or Gamepad and remove the device after releasing it. Requires the Input System.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, MutatesScene = true, LongRunning = true,
+            Params = new[] { "device", "control", "value", "x", "y", "holdFrames", "holdMs" },
+            RequiredParams = new[] { "device", "control" }, Outputs = new[] { "jobId", "kind", "waitUrl", "status" })]
         public static object ManagePlayScenario(string action,
             string steps = null, string executionMode = "play", int timeoutSeconds = 60, int durationSeconds = 10,
-            bool captureScreenshot = false, string screenshotFilename = null, int maxErrors = 50)
+            bool captureScreenshot = false, string screenshotFilename = null, int maxErrors = 50,
+            string filmstripPath = null, string device = null,
+            [SkillParam("Input control on the device, such as space, leftButton, scroll, leftStick or leftTrigger.")]
+            string control = null,
+            [SkillParam("Scalar input value, default 1 (pressed). Use x and y for a Vector2 input.")]
+            float? value = null, float? x = null, float? y = null, int? holdFrames = null, int? holdMs = null)
         {
             switch (action?.Trim().ToLowerInvariant())
             {
                 case "run":
-                    return EditorRunScenario(steps, executionMode, timeoutSeconds);
+                    return RuntimeScenarioService.Start(steps, executionMode, timeoutSeconds, filmstripPath);
                 case "play_capture":
                     return EditorPlayCapture(durationSeconds, captureScreenshot, screenshotFilename, maxErrors);
+                case "input_simulate":
+                    return InputSimulationService.Start(device, control, value, x, y, holdFrames, holdMs);
                 default:
                     return new { error = $"Unknown play_scenario action: {action}." };
             }

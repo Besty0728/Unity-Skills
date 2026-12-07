@@ -19,7 +19,10 @@ namespace UnitySkills
                 var args = validation.Args;
                 object preview;
                 if (name == "play_scenario:run")
-                    preview = RuntimeScenarioService.Preview(args.Value<string>("steps"), args.Value<string>("executionMode") ?? "play", args.Value<int?>("timeoutSeconds") ?? 60);
+                    preview = RuntimeScenarioService.Preview(
+                        args["steps"] is JArray steps ? steps.ToString(Newtonsoft.Json.Formatting.None) : args.Value<string>("steps"),
+                        args.Value<string>("executionMode") ?? "play",
+                        args.Value<int?>("timeoutSeconds") ?? 60, args.Value<string>("filmstripPath"));
                 else if (name.EndsWith("_batch", StringComparison.Ordinal))
                 {
                     var items = JArray.Parse(args.Value<string>("items") ?? "");

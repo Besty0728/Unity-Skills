@@ -107,6 +107,39 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void RuntimeStepsUseTheirFixedSkillsAndFrameCaptureIsSynchronous()
+        {
+            var steps = new JArray(
+                new JObject { ["kind"] = "ui_interact", ["args"] = new JObject { ["operation"] = "click" } },
+                new JObject { ["kind"] = "input", ["args"] = new JObject { ["device"] = "Keyboard", ["control"] = "space" } },
+                new JObject { ["kind"] = "capture_frame" },
+                new JObject { ["kind"] = "assert", ["select"] = "success", ["expected"] = true });
+            var targets = new List<string>();
+            RuntimeScenarioService.ExecuteForTests = (skill, arguments) =>
+            {
+                var args = JObject.Parse(arguments);
+                targets.Add(skill + ":" + args.Value<string>("action"));
+                if (skill == "visual_capture")
+                {
+                    Assert.That(args.Value<bool>("synchronous"), Is.True);
+                    Assert.That(args.Value<bool>("returnImage"), Is.False);
+                    Assert.That(args.Value<string>("filename"), Does.EndWith("-2.png"));
+                }
+                return "{\"status\":\"success\",\"result\":{\"success\":true}}";
+            };
+            _playing = true;
+            var response = JObject.FromObject(RuntimeScenarioService.Start(steps.ToString(), "play", 30));
+            var id = response.Value<string>("jobId");
+            Assert.That(id, Is.Not.Null, response.ToString());
+            _jobs.Add(id);
+            var job = AsyncJobService.Get(id);
+            for (int i = 0; i <= steps.Count; i++)
+                RuntimeScenarioService.Process(job);
+            Assert.That(job.status, Is.EqualTo("completed"), job.error);
+            Assert.That(targets, Is.EqualTo(new[] { "ui_runtime:interact", "play_scenario:input_simulate", "visual_capture:screenshot" }));
+        }
+
+        [Test]
         public void InvocationOnlyCannotClaimValidationPassed()
         {
             Assert.Throws<ArgumentException>(() => RuntimeScenarioService.ValidateSteps(JArray.Parse("[{\"kind\":\"wait_seconds\",\"seconds\":0}]")));

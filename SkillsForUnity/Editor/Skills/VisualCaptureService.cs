@@ -226,13 +226,13 @@ namespace UnitySkills
             }
         }
 
-        internal static object GameViewImage(string filename, CaptureAnnotation annotation, bool returnImage, int maxDimension)
+        internal static object GameViewImage(string savePath, string filename, CaptureAnnotation annotation, bool returnImage, int maxDimension)
         {
-            if (GetOutputPath(null, filename, "screenshot", out string output) is object error)
+            if (GetOutputPath(savePath, filename, "screenshot", out string output) is object error)
                 return error;
             if (!HasGraphics) return GraphicsUnavailable();
             var camera = GameViewCamera();
-            if (camera == null && annotation != CaptureAnnotation.UiRects)
+            if (camera == null && annotation != CaptureAnnotation.UiRects && annotation != CaptureAnnotation.None)
                 return Invalid("annotate", "Game View annotations for scene geometry require a camera rendering to the main display.");
             Texture2D image = ScreenCapture.CaptureScreenshotAsTexture();
             try
@@ -240,6 +240,8 @@ namespace UnitySkills
                 if (image == null || image.width <= 0 || image.height <= 0)
                     return Invalid("source", "Game View has no pixels available. Open the Game View and capture a rendered frame.");
                 var fields = new Dictionary<string, object> { ["isPlaying"] = EditorApplication.isPlaying };
+                if (annotation == CaptureAnnotation.None)
+                    return WriteImage(image, output, returnImage, maxDimension, fields);
                 return WritePixels(Annotate(image, camera, true, annotation, fields),
                     output, returnImage, maxDimension, fields);
             }
@@ -397,7 +399,7 @@ namespace UnitySkills
             return Validate.SafePath(output, "filename");
         }
 
-        private static object ResolveInput(string input, string parameter, out string resolved)
+        internal static object ResolveInput(string input, string parameter, out string resolved)
         {
             resolved = input?.Replace('\\', '/');
             string projectRoot = Path.GetDirectoryName(Application.dataPath).Replace('\\', '/') + "/";

@@ -13,9 +13,18 @@ Step forms:
 - `{"kind":"assert","expected":42,"select":"returnValue","tolerance":0.01}`: compare the previous result; alternatively supply a ReadOnly `skill` and `args` to read immediately. `select` is an optional JSONPath relative to response data. Missing paths fail even when expected is null. Numeric tolerance applies recursively to matching arrays/objects.
 - `{"kind":"wait_frames","frames":2}` or `{"kind":"wait_seconds","seconds":0.5}`: wait without blocking the Editor. Frames use the actual Play frame counter; seconds use wall-clock time. A paused Play Mode cannot advance a frame wait, and Edit Mode frame waits should be zero.
 - `{"kind":"wait_condition","skill":"component","args":{"action":"get",...},"select":"...","expected":true}`: repeat a ReadOnly observation until it matches or the scenario deadline expires.
+- `{"kind":"ui_interact","args":{"operation":"click","name":"PlayButton"}}`: dispatch a live UI interaction. Pass `uiDocument` and `elementName` for UI Toolkit.
+- `{"kind":"input","args":{"device":"Keyboard","control":"space","holdFrames":2}}`: queue virtual hardware input and wait for release and device cleanup.
+- `{"kind":"capture_frame","args":{}}`: save the current Game View PNG synchronously. Camera screenshot arguments and `annotate` also apply. Pass `filmstripPath="Assets/…/evidence.png"` on the scenario with four to eight capture steps to compose the saved frames at the end. The job returns `resultData.filmstrip`.
 
 A scenario started from Edit Mode enters Play Mode and exits afterward. A scenario started in Play Mode preserves that mode. It temporarily enables `Application.runInBackground`, restoring its original value on success, failure or cancellation. Domain reload during Play entry/exit resumes lifecycle cleanup; an already-dispatched invocation is interrupted without replay. Arbitrary calls are high risk and have no Undo or atomicity promise.
 
 Poll the job until terminal. `resultData.passed` is true only after assertion success, no runtime Error/Exception/Assert logs and complete log coverage. `steps` includes `actual`, `expected`, `tolerance` and `passed`; `logWindow` and `compilation` retain evidence (`stackTrace` only on Error/Exception/Assert entries). Error/Exception/Assert rows are searched across the whole window, so the number of ordinary logs does not matter; `failureLogWindow` holds those rows. Runtime errors, missing log coverage, pending compilation, exceptions, missing targets and timeouts fail verification. Cancellation or timeout does not guarantee arbitrary user code has stopped. Fix source outside the scenario, wait for compile+reload, then explicitly submit a new verification job; never silently replay a failed invocation.
 
 For the AI client's finite compile → scenario → repair → rerun loop, use [Runtime verification and bounded repair](../../../references/protocol-runtime-verification.md). The shipped helper accepts a caller-supplied repair callback and enforces at most three repairs and a thirty-minute budget.
+
+## play_scenario:input_simulate
+
+Queue input while Play Mode is running with the Input System active. Set `device` to `Keyboard`, `Mouse` or `Gamepad`, and provide the control path such as `space`, `leftButton`, `position`, `scroll`, `leftStick` or `leftTrigger`. Buttons and axes use `value` (defaults to 1). Vector2 controls use `x` and `y`. A mouse button can also take `x` and `y` in bottom-left screen pixels.
+
+Choose `holdFrames` (default 1) or `holdMs`. Poll the returned `waitUrl` until the virtual device has been removed. Bindings must listen to the virtual device, for example by using an unpaired InputAction. If the project uses only Legacy Input Manager, use `ui_runtime:interact` for UI or `component:invoke` for a gameplay method.

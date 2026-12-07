@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.AI;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using UnitySkills.Internal;
 
@@ -43,49 +42,31 @@ namespace UnitySkills
             if (mode == CaptureAnnotation.None || (!gameView && camera == null))
                 return false;
             const int perPanelLimit = 64;
-            var hits = new List<RaycastResult>();
-            var screenRect = new RectInt(0, 0, Screen.width, Screen.height);
+            if (gameView && mode == CaptureAnnotation.UiRects)
+                return DrawUi(pixels, panel, marks, perPanelLimit);
             var corners = new Vector3[8];
             int initialCount = marks.Count;
 
             foreach (var candidate in Candidates(mode).OrderBy(item =>
                          item.target == null ? item.name : GameObjectFinder.GetPath(item.target), StringComparer.Ordinal))
             {
-                Rect normalized;
-                bool depthClipped = false;
-                string occludedBy;
-                if (candidate.ui != null && gameView)
+                if (camera == null || (candidate.target != null && (camera.cullingMask & (1 << candidate.target.layer)) == 0))
+                    continue;
+                int cornerCount;
+                if (candidate.ui != null)
                 {
-                    var canvas = candidate.ui.GetComponentInParent<Canvas>();
-                    if (canvas == null || !canvas.isActiveAndEnabled || canvas.targetDisplay != 0)
-                        continue;
-                    var uiCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera ?? camera;
-                    if (canvas.renderMode == RenderMode.WorldSpace && uiCamera == null)
-                        continue;
-                    if (screenRect.width <= 0 || screenRect.height <= 0)
-                        continue;
                     candidate.ui.GetWorldCorners(corners);
-                    if (!TryProjectPoints(uiCamera, corners, 4, out normalized, out depthClipped))
-                        continue;
-                    if (uiCamera == null)
-                        normalized = Rect.MinMaxRect(normalized.xMin / screenRect.width, normalized.yMin / screenRect.height,
-                            normalized.xMax / screenRect.width, normalized.yMax / screenRect.height);
-                    else
-                        normalized = InViewport(normalized, uiCamera.rect);
-                    occludedBy = UiOccluder(candidate.target, Vector2.Scale(normalized.center,
-                        new Vector2(screenRect.width, screenRect.height)), hits);
+                    cornerCount = 4;
                 }
                 else
                 {
-                    if (camera == null || (candidate.target != null && (camera.cullingMask & (1 << candidate.target.layer)) == 0))
-                        continue;
                     BoxCorners(candidate.bounds, corners);
-                    if (!TryProjectPoints(camera, corners, 8, out normalized, out depthClipped))
-                        continue;
-                    occludedBy = WorldOccluder(candidate.target, candidate.bounds.center, camera);
-                    if (gameView)
-                        normalized = InViewport(normalized, camera.rect);
+                    cornerCount = 8;
                 }
+                if (!TryProjectPoints(camera, corners, cornerCount, out var normalized, out bool depthClipped))
+                    continue;
+                if (gameView)
+                    normalized = InViewport(normalized, camera.rect);
 
                 if (!TryPixelRect(normalized, panel, out RectInt rect, out bool edgeClipped))
                     continue;
@@ -99,12 +80,32 @@ namespace UnitySkills
                     entityId = candidate.target == null ? null : UnityObjectIdUtility.GetEntityId(candidate.target),
                     rect = new[] { rect.x, rect.y, rect.width, rect.height },
                     clipped = edgeClipped || depthClipped,
-                    occludedBy = occludedBy
+                    occludedBy = WorldOccluder(candidate.target, candidate.bounds.center, camera)
                 };
                 pixels.Mark(rect, mark.mark, panel);
                 marks.Add(mark);
             }
 
+            return false;
+        }
+
+        private static bool DrawUi(CapturePixels pixels, RectInt panel, List<CaptureMark> marks, int limit)
+        {
+            float width = Screen.width, height = Screen.height;
+            if (width <= 0 || height <= 0) return false;
+            foreach (var (target, name, bounds, blocker) in UiRuntimeSkills.CaptureRects())
+            {
+                var viewport = new Rect(bounds.x / width, 1 - bounds.yMax / height, bounds.width / width, bounds.height / height);
+                if (!TryPixelRect(viewport, panel, out var rect, out bool clipped)) continue;
+                if (marks.Count == limit) return true;
+                var mark = new CaptureMark
+                {
+                    mark = marks.Count + 1, name = name, entityId = UnityObjectIdUtility.GetEntityId(target),
+                    rect = new[] { rect.x, rect.y, rect.width, rect.height }, clipped = clipped, occludedBy = blocker
+                };
+                pixels.Mark(rect, mark.mark, panel);
+                marks.Add(mark);
+            }
             return false;
         }
 
@@ -137,6 +138,8 @@ namespace UnitySkills
                         .Concat(FindHelper.FindAll<ScrollRect>().Where(c => c.IsActive()).Select(c => c.transform));
                     foreach (var rect in controls.OfType<RectTransform>().Distinct())
                     {
+                        if (rect.GetComponentInParent<Canvas>()?.rootCanvas.renderMode != RenderMode.WorldSpace)
+                            continue;
                         var corners = new Vector3[4];
                         rect.GetWorldCorners(corners);
                         var bounds = new Bounds(corners[0], Vector3.zero);
@@ -185,11 +188,6 @@ namespace UnitySkills
             clipped = false;
             for (int i = 0; i < count; i++)
             {
-                if (camera == null)
-                {
-                    Add(corners[i]);
-                    continue;
-                }
                 Vector3 point = camera.WorldToViewportPoint(corners[i]);
                 if (point.z >= camera.nearClipPlane && point.z <= camera.farClipPlane)
                     Add(point);
@@ -237,18 +235,6 @@ namespace UnitySkills
             int bottom = Mathf.CeilToInt((1 - Mathf.Clamp01(viewport.yMin)) * panel.height);
             rect = new RectInt(panel.x + left, panel.y + top, Math.Max(1, right - left), Math.Max(1, bottom - top));
             return true;
-        }
-
-        private static string UiOccluder(GameObject target, Vector2 center, List<RaycastResult> hits)
-        {
-            var system = EventSystem.current;
-            if (system == null)
-                return null;
-            hits.Clear();
-            system.RaycastAll(new PointerEventData(system) { position = center }, hits);
-            var hit = hits.FirstOrDefault().gameObject;
-            return hit != null && hit != target && !hit.transform.IsChildOf(target.transform)
-                ? GameObjectFinder.GetPath(hit) : null;
         }
 
         private static string WorldOccluder(GameObject target, Vector3 center, Camera camera)
