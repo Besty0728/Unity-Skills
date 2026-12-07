@@ -36,6 +36,7 @@ namespace UnitySkills
         /// </summary>
         internal const long NonRunningReuseCheckSeconds = 30 * 60;
 
+        private static readonly object RegistryWriteGate = new object();
         private static readonly int CurrentPid = System.Diagnostics.Process.GetCurrentProcess().Id;
 
         public static string InstanceId { get; private set; }
@@ -193,7 +194,7 @@ namespace UnitySkills
                 AtomicReadModifyWrite(registry =>
                 {
                     var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    if (registry.TryGetValue(ProjectPath, out var existing) && existing != null)
+                    if (registry.TryGetValue(ProjectPath, out var existing) && existing != null && existing.pid == CurrentPid)
                     {
                         existing.last_active = now;
                         existing.port = port;
@@ -204,9 +205,9 @@ namespace UnitySkills
                             existing.statusSince = now;
                         }
                     }
-                    else
+                    else if (existing == null || !IsProcessAlive(existing.pid))
                     {
-                        // The heartbeat arrived before Register, so a full entry needs to be written here
+                        // Register may have lost a lock race during startup. Replace only a missing or dead owner.
                         registry[ProjectPath] = CreateSelfEntry(port, StatusRunning, now);
                     }
 
@@ -222,8 +223,8 @@ namespace UnitySkills
 
         /// <summary>
         /// The other instances a client could be pointed at, for error payloads (INSTANCE_MISMATCH). Read-only and free of
-        /// Unity API, so it is safe on any thread: the file is opened with FileShare.ReadWrite and never locked, and a
-        /// read that races a writer is retried briefly. Applies the same liveness rules as pruning (running entries need a
+        /// Unity API, so it is safe on any thread. Readers open the last published generation and share deletion so
+        /// writers can replace it. Applies the same liveness rules as pruning (running entries need a
         /// fresh heartbeat, reloading/stopped entries only a live pid) and leaves out this instance's own entry.
         /// Returns an empty list when the registry is missing or unreadable.
         /// </summary>
@@ -312,8 +313,7 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Lock-free read for callers that must not block or write (see <see cref="GetLiveInstances"/>). A writer truncates
-        /// and rewrites the file in place, so an empty or half-written read is retried a few times before giving up.
+        /// Lock-free read for callers that must not write. Retry briefly for a busy or partially written legacy file.
         /// </summary>
         private static Dictionary<string, InstanceInfo> ReadRegistrySnapshot()
         {
@@ -322,18 +322,7 @@ namespace UnitySkills
             {
                 try
                 {
-                    var path = RegistryFile;
-                    if (!File.Exists(path))
-                        break;
-
-                    string json;
-                    using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                    using (var reader = new StreamReader(stream, Encoding.UTF8, true))
-                        json = reader.ReadToEnd();
-
-                    if (!string.IsNullOrWhiteSpace(json))
-                        return JsonConvert.DeserializeObject<Dictionary<string, InstanceInfo>>(json)
-                               ?? new Dictionary<string, InstanceInfo>();
+                    return ReadRegistry(RegistryFile) ?? new Dictionary<string, InstanceInfo>();
                 }
                 catch (IOException) { }
                 catch (JsonException) { }
@@ -344,10 +333,39 @@ namespace UnitySkills
             return new Dictionary<string, InstanceInfo>();
         }
 
-        /// <summary>
-        /// Atomic read-modify-write with a cross-process file lock: mutual exclusion via FileStream(FileShare.None),
-        /// with atomicity of the write itself guaranteed by a .tmp file.
-        /// </summary>
+        private static Dictionary<string, InstanceInfo> ReadRegistry(string path, bool checkAdditionalContent = true)
+        {
+            if (!File.Exists(path)) return null;
+
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(stream, Encoding.UTF8, true))
+            using (var json = new JsonTextReader(reader))
+            {
+                var serializer = JsonSerializer.Create(SkillsCommon.JsonSettings);
+                serializer.CheckAdditionalContent = checkAdditionalContent;
+                return serializer.Deserialize<Dictionary<string, InstanceInfo>>(json);
+            }
+        }
+
+        private static Dictionary<string, InstanceInfo> ReadRegistryForUpdate(string path)
+        {
+            var legacyTemp = path + LibraryStateFile.TempSuffix;
+            Dictionary<string, InstanceInfo> registry;
+            try
+            {
+                // A legacy in-place rewrite could leave stale bytes after a complete JSON object.
+                registry = ReadRegistry(path, checkAdditionalContent: false);
+            }
+            catch (JsonException)
+            {
+                var recovered = ReadRegistry(legacyTemp);
+                if (recovered == null) throw;
+                return recovered;
+            }
+
+            return registry ?? ReadRegistry(legacyTemp) ?? new Dictionary<string, InstanceInfo>();
+        }
+
         private static void AtomicReadModifyWrite(Action<Dictionary<string, InstanceInfo>> modifier)
         {
             const int maxRetries = 5;
@@ -355,66 +373,36 @@ namespace UnitySkills
 
             var registryFile = RegistryFile;
             var directory = Path.GetDirectoryName(registryFile);
-            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+            if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
-            // Recovers from an interrupted write: if .tmp exists while the main file is missing or empty, restore from .tmp
-            var tmpFile = registryFile + ".tmp";
-            if (File.Exists(tmpFile) && (!File.Exists(registryFile) || new FileInfo(registryFile).Length == 0))
+            // POSIX record locks are per process. Also serialize callers within this Editor.
+            lock (RegistryWriteGate)
             {
-                try { File.Copy(tmpFile, registryFile, true); File.Delete(tmpFile); } catch { }
-            }
-
-            for (int attempt = 0; attempt < maxRetries; attempt++)
-            {
-                FileStream lockStream = null;
-                try
+                for (int attempt = 0; ; attempt++)
                 {
-                    lockStream = new FileStream(
-                        registryFile,
-                        FileMode.OpenOrCreate,
-                        FileAccess.ReadWrite,
-                        FileShare.None);
-
-                    var registry = new Dictionary<string, InstanceInfo>();
-                    if (lockStream.Length > 0)
+                    try
                     {
-                        using (var reader = new StreamReader(lockStream, Encoding.UTF8, true, 4096, leaveOpen: true))
+                        // Keep the lock file in place so it protects the same inode through every registry replacement.
+                        using (var lockStream = new FileStream(registryFile + ".lock",
+                            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite))
                         {
-                            var json = reader.ReadToEnd();
-                            registry = JsonConvert.DeserializeObject<Dictionary<string, InstanceInfo>>(json)
-                                       ?? new Dictionary<string, InstanceInfo>();
+                            lockStream.Lock(0, 1);
+                            var registry = ReadRegistryForUpdate(registryFile);
+                            modifier(registry);
+
+                            var json = JsonConvert.SerializeObject(registry, Formatting.Indented, SkillsCommon.JsonSettings);
+                            // Legacy writers used .tmp, which may still hold a complete recovery copy.
+                            LibraryStateFile.WriteAllText(registryFile, json, requireAtomicReplace: true, tempSuffix: ".pending");
                         }
+                        return;
                     }
-
-                    modifier(registry);
-
-                    // Write .tmp first, then swap it in wholesale, to guarantee atomicity
-                    var newJson = JsonConvert.SerializeObject(registry, Formatting.Indented);
-                    File.WriteAllText(tmpFile, newJson, Encoding.UTF8);
-
-                    lockStream.SetLength(0);
-                    lockStream.Seek(0, SeekOrigin.Begin);
-                    var bytes = Encoding.UTF8.GetBytes(newJson);
-                    lockStream.Write(bytes, 0, bytes.Length);
-                    lockStream.Flush();
-
-                    try { File.Delete(tmpFile); } catch { }
-
-                    return;
-                }
-                catch (IOException) when (attempt < maxRetries - 1)
-                {
-                    // File is held by another process; back off and retry
-                    System.Threading.Thread.Sleep(retryDelayMs * (attempt + 1));
-                }
-                finally
-                {
-                    lockStream?.Dispose();
+                    catch (IOException) when (attempt < maxRetries - 1)
+                    {
+                        System.Threading.Thread.Sleep(retryDelayMs * (attempt + 1));
+                    }
                 }
             }
-
-            throw new IOException($"Failed to acquire lock on registry file after {maxRetries} attempts");
         }
 
         /// <summary>

@@ -54,6 +54,34 @@ namespace UnitySkills.Tests.Core
             Assert.That(self.id, Is.EqualTo(RegistryService.InstanceId));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Register_RecoversLegacyWritesAndKeepsOtherEditors(bool tornPrimary)
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            string otherPath = Path.Combine(_tempRoot, "OtherEditor");
+            WriteRegistry(new Dictionary<string, RegistryService.InstanceInfo>
+            {
+                [otherPath] = Entry("OtherEditor", Process.GetCurrentProcess().Id, now, RegistryService.StatusRunning, now),
+            });
+
+            if (tornPrimary)
+            {
+                File.Move(_registryPath, _registryPath + ".tmp");
+                File.WriteAllText(_registryPath, "{\"torn\":");
+            }
+            else
+            {
+                File.AppendAllText(_registryPath, "\n}");
+            }
+
+            RegistryService.Register(8095);
+
+            var registry = ReadRegistry();
+            Assert.That(registry[otherPath].id, Is.EqualTo("OtherEditor"));
+            Assert.That(registry[RegistryService.ProjectPath].port, Is.EqualTo(8095));
+        }
+
         [Test]
         public void MarkReloading_KeepsTheEntryWithPortAndPid()
         {
@@ -98,6 +126,23 @@ namespace UnitySkills.Tests.Core
             RegistryService.Heartbeat(8095);
 
             Assert.That(ReadSelf().status, Is.EqualTo(RegistryService.StatusRunning));
+        }
+
+        [Test]
+        public void Heartbeat_RecoversAnEntryFromAnExitedEditor()
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            WriteRegistry(new Dictionary<string, RegistryService.InstanceInfo>
+            {
+                [RegistryService.ProjectPath] = Entry("ExitedEditor", DeadPid, now, RegistryService.StatusRunning, now),
+            });
+
+            RegistryService.Heartbeat(8095);
+
+            var current = ReadSelf();
+            Assert.That(current.pid, Is.EqualTo(Process.GetCurrentProcess().Id));
+            Assert.That(current.port, Is.EqualTo(8095));
+            Assert.That(current.id, Is.EqualTo(RegistryService.InstanceId));
         }
 
         [Test]

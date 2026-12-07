@@ -18,20 +18,22 @@ namespace UnitySkills.Internal
         /// rename. With <paramref name="backupPath"/>, the replaced generation is kept there. CLR only, so callable from
         /// any thread; callers serialize the writers of one path. On an exception the previous document is still in place,
         /// or, when the Windows copy fallback failed mid-copy, in <paramref name="backupPath"/>.
+        /// Set <paramref name="requireAtomicReplace"/> for readers in other processes that cannot see a partial copy.
         /// </summary>
-        internal static void Write(string path, Action<Stream> writeBody, string backupPath = null)
+        internal static void Write(string path, Action<Stream> writeBody, string backupPath = null,
+            bool requireAtomicReplace = false, string tempSuffix = TempSuffix)
         {
             if (string.IsNullOrEmpty(path)) throw new ArgumentException("A state file path is required.", nameof(path));
             if (writeBody == null) throw new ArgumentNullException(nameof(writeBody));
 
             string directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            string tmp = path + TempSuffix;
+            string tmp = path + tempSuffix;
             try
             {
                 using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
                     writeBody(stream);
-                Swap(tmp, path, backupPath);
+                Swap(tmp, path, backupPath, requireAtomicReplace);
             }
             catch
             {
@@ -41,10 +43,11 @@ namespace UnitySkills.Internal
         }
 
         /// <summary>UTF-8 without BOM through <see cref="Write"/>.</summary>
-        internal static void WriteAllText(string path, string text, string backupPath = null)
+        internal static void WriteAllText(string path, string text, string backupPath = null,
+            bool requireAtomicReplace = false, string tempSuffix = TempSuffix)
         {
             byte[] bytes = SkillsCommon.Utf8NoBom.GetBytes(text ?? string.Empty);
-            Write(path, stream => stream.Write(bytes, 0, bytes.Length), backupPath);
+            Write(path, stream => stream.Write(bytes, 0, bytes.Length), backupPath, requireAtomicReplace, tempSuffix);
         }
 
         /// <summary>
@@ -73,7 +76,7 @@ namespace UnitySkills.Internal
             }
         }
 
-        private static void Swap(string tmp, string path, string backupPath)
+        private static void Swap(string tmp, string path, string backupPath, bool requireAtomicReplace)
         {
             if (File.Exists(path))
             {
@@ -86,7 +89,7 @@ namespace UnitySkills.Internal
                 {
                     // The destination vanished after the check; the move below still lands the document.
                 }
-                catch (IOException) when (File.Exists(tmp))
+                catch (IOException) when (!requireAtomicReplace && File.Exists(tmp))
                 {
                     if (!File.Exists(path))
                     {
