@@ -5,7 +5,7 @@ Manage Game Cameras, Scene View navigation/shading, and persistent Scene View bo
 ## When to use
 - Creating, inspecting, configuring, listing, or deleting Game Cameras (`camera`)
 - Framing, orbiting, shading, or bookmarking the Editor Scene View (`camera`)
-- Capturing PNG screenshots (with optional `returnImage=true` base64 payload) of a Game Camera, composited Game View, or Editor Scene View (`visual_capture`)
+- Capturing and annotating camera, Game View, or Scene View PNGs, comparing pixels, and collecting multiple angles or Play Mode frames (`visual_capture`)
 
 ## Rules
 - `camera:get_info` returns Game Camera properties when any target locator (`name`/`entityId`/`instanceId`/`path`) is passed, and returns the Editor Scene View viewport camera when `sceneView=true` or no target locator is supplied.
@@ -35,14 +35,22 @@ Unified camera and Scene View skill dispatched by required `action` (`create`, `
 
 ### visual_capture
 
-Unified screenshot capture skill dispatched by required `action` (`screenshot`, `sceneview_screenshot`). Query `GET /skills/schema?names=visual_capture&action=<act>&wire=v2` for exact parameters.
+Query `GET /skills/schema?names=visual_capture&action=<act>&wire=v2` for exact parameters.
 
 ## Visual Capture Actions Overview
 
 | Action | Mode | Key Parameters & Notes |
 |--------|------|------------------------|
-| `screenshot` | FullAuto | `source` (`camera` or `game_view`; auto-inferred), camera locator, `savePath`/`filename`, `width`, `height`, `returnImage`, `maxDimension` |
-| `sceneview_screenshot` | FullAuto | `filename` (under `Assets/Screenshots/`), `includeOverlays` (default `true`, falls back to offscreen clean), `returnImage`, `maxDimension` |
+| `screenshot` | FullAuto | `source` (`camera` or `game_view`; auto-inferred), camera locator, `savePath`/`filename`, `width`, `height`, `annotate`, `returnImage` |
+| `sceneview_screenshot` | FullAuto | `filename` (under `Assets/Screenshots/`), `includeOverlays` (default `true`), `annotate`, `returnImage` |
+| `contact_sheet` | FullAuto | `preset` (`4-view` or `6-view`) frames the scene or specified scene object. Alternatively pass 4–6 `cameras` entries, each with a camera locator and optional `label`. `width`/`height` determine each panel's aspect ratio. |
+| `diff` | FullAuto | Compare equal-sized PNGs at `beforePath` and `afterPath`. A pixel changes if any RGBA channel differs by more than `threshold` (0–255). Supply `savePath` or `returnImage` for a highlighted PNG. |
+| `filmstrip` | FullAuto | In running Play Mode, capture `frameCount` (4–8) at `frameInterval` rendered frames, or pass 4–8 increasing `timePoints` in elapsed seconds (0–120). Poll `GET /jobs/{jobId}` for the saved PNG and frame metadata. |
+
+- `annotate` accepts `none`, `bounds` (renderers), `ui_rects` (UGUI selectables and scroll views), `colliders`, or `navmesh` (bounds per area). Annotated Scene View captures use its offscreen camera. Capture the composited Game View for screen-space UI.
+- `marks` entries include the mark number, name, entity ID when available, and clipping status. `occludedBy` names a center-point raycast blocker when one is found. The camera test uses colliders, and the UI test uses the active EventSystem. Marks are capped at 64 per panel with `marksTruncated` when the cap is exceeded.
+- Mark, panel, frame and diff rectangles are `[x,y,width,height]` from the top-left of the saved image. `differenceRate` ranges from 0 to 1. Scale coordinates by `imageWidth/width` and `imageHeight/height` when consuming a downsampled inline image.
+- `maxDimension` limits the longest side of contact sheets, filmstrips and base64 PNGs. Pass `savePath` under `Assets/` for new artifacts, or `filename` to save under `Assets/Screenshots/`. Filmstrip jobs can be cancelled with `job:cancel`.
 
 **DO NOT** (retired names and hallucinations):
 - Legacy `camera_create`, `camera_list`, `camera_get_info`, `camera_get_properties`, `camera_set_properties`, `camera_set_culling_mask`, `camera_set_orthographic`, `camera_set_transform`, `camera_look_at`, and `camera_align_view_to_object` are retired -> use `camera` with `action`.

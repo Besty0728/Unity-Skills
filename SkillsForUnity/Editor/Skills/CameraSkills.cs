@@ -12,7 +12,7 @@ namespace UnitySkills.Internal
     /// <summary>
     /// PNG downsampling + base64 encoding shared by the screenshot skills that support
     /// <c>returnImage=true</c> (camera_screenshot, camera_sceneview_screenshot, scene_screenshot):
-    /// lets AI clients without filesystem access (e.g. remote / MCP) pull pixels directly from the
+    /// lets AI clients without filesystem access pull pixels directly from the
     /// REST response instead of having to read the file saved at <c>path</c>.
     /// </summary>
     internal static class ScreenshotImageEncoder
@@ -124,13 +124,23 @@ namespace UnitySkills
     /// </summary>
     public static class CameraSkills
     {
+        public sealed class ContactCamera
+        {
+            public string name { get; set; }
+            public string path { get; set; }
+            public int instanceId { get; set; }
+            public string entityId { get; set; }
+            public string label { get; set; }
+        }
+
         private const string BookmarksPrefsKey = "UnitySkills_Bookmarks";
         private static readonly string[] ValidCameraActions =
         {
             "create", "get_info", "list", "configure", "delete",
             "sceneview_control", "sceneview_shading", "bookmark", "bookmark_list", "bookmark_delete"
         };
-        private static readonly string[] ValidVisualCaptureActions = { "screenshot", "sceneview_screenshot" };
+        private static readonly string[] ValidVisualCaptureActions =
+            { "screenshot", "sceneview_screenshot", "contact_sheet", "diff", "filmstrip" };
         private static readonly string[] ValidSceneViewModes = { "get_info", "set_transform", "look_at", "align_to_object" };
         private static readonly string[] ValidBookmarkOps = { "set", "goto", "list" };
         private static readonly string[] ValidScreenshotSources = { "camera", "game_view" };
@@ -350,7 +360,7 @@ namespace UnitySkills
         }
 
         [UnitySkill("visual_capture",
-            "Capture visual screenshots via action (screenshot for Game Camera or Game View, sceneview_screenshot for Editor Scene View). Supports returnImage=true base64 PNG responses.",
+            "Capture and compare Unity views. Render camera screenshots, Scene View and Game View, annotate visible objects, compose a multi-angle contact sheet or Play Mode filmstrip, and diff PNG pixels.",
             Category = SkillCategory.Camera,
             Operation = SkillOperation.Execute,
             Tags = new[] { "screenshot", "capture", "render", "png", "gameview", "scene-view", "visual" },
@@ -361,16 +371,32 @@ namespace UnitySkills
             "Capture a screenshot from a Game Camera (source='camera', or whenever name/entityId/instanceId/path is supplied) or the composited Game View (source='game_view', default when no camera locator is supplied). Set returnImage=true for base64 PNG output.",
             Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
             MutatesAssets = true, RiskLevel = "low",
-            Params = new[] { "source", "name", "entityId", "instanceId", "path", "savePath", "filename", "width", "height", "returnImage", "maxDimension" },
-            Outputs = new[] { "path", "width", "height", "isPlaying", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes" })]
+            Params = new[] { "source", "name", "entityId", "instanceId", "path", "savePath", "filename", "width", "height", "returnImage", "maxDimension", "annotate" },
+            Outputs = new[] { "path", "width", "height", "isPlaying", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes", "marks", "marksTruncated" })]
         [SkillAction("sceneview_screenshot",
             "Capture the Editor Scene View (with grid/gizmos/selection overlays when includeOverlays=true, auto-falling back to a clean offscreen render). Saved under Assets/Screenshots/. Set returnImage=true for base64 PNG output.",
             Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
             MutatesAssets = true, RiskLevel = "low",
-            Params = new[] { "filename", "includeOverlays", "returnImage", "maxDimension" },
-            Outputs = new[] { "path", "width", "height", "mode", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes" })]
+            Params = new[] { "filename", "includeOverlays", "returnImage", "maxDimension", "annotate" },
+            Outputs = new[] { "path", "width", "height", "mode", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes", "marks", "marksTruncated" })]
+        [SkillAction("contact_sheet",
+            "Render four to six labeled camera angles into one PNG. Frame a target's bounds or the scene (preset 4-view or 6-view), or pass a cameras array. Supports numbered annotations.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, MutatesAssets = true,
+            Params = new[] { "preset", "cameras", "name", "entityId", "instanceId", "path", "width", "height", "filename", "savePath", "annotate", "returnImage", "maxDimension" },
+            Outputs = new[] { "path", "width", "height", "panels", "marks", "marksTruncated", "imageBase64", "imageWidth", "imageHeight" })]
+        [SkillAction("diff",
+            "Compare two equal-size PNGs. Return the fraction of changed pixels and the change bounds. Supply savePath or returnImage for a highlighted diff.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.FullAuto, MutatesAssets = true,
+            Params = new[] { "beforePath", "afterPath", "threshold", "savePath", "returnImage", "maxDimension" },
+            RequiredParams = new[] { "beforePath", "afterPath" },
+            Outputs = new[] { "changedPixels", "totalPixels", "differenceRate", "changedBounds", "width", "height", "path", "imageBase64", "imageWidth", "imageHeight" })]
+        [SkillAction("filmstrip",
+            "Sample four to eight rendered Game View frames in Play Mode and save a labeled filmstrip PNG. Poll the returned jobId.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, MutatesAssets = true, LongRunning = true,
+            Params = new[] { "frameCount", "frameInterval", "timePoints", "filename", "savePath", "maxDimension" },
+            Outputs = new[] { "status", "jobId", "kind" })]
         public static object VisualCapture(
-            [SkillParam("Action: screenshot or sceneview_screenshot.")]
+            [SkillParam("Action: screenshot, sceneview_screenshot, contact_sheet, diff, or filmstrip.")]
             string action,
             [SkillParam("Capture source for screenshot: 'camera' (offscreen RenderTexture from a Game Camera) or 'game_view' (composited Game View). Defaults to 'camera' if a camera locator is supplied, otherwise 'game_view'.")]
             string source = null,
@@ -388,11 +414,28 @@ namespace UnitySkills
             bool includeOverlays = true,
             [SkillParam("When true, include base64-encoded PNG pixels (imageBase64/imageWidth/imageHeight/imageBytes) in the response.")]
             bool returnImage = false,
-            [SkillParam("Caps the longest side of the returnImage base64 PNG (clamped 256-4096); the file on disk is unaffected.")]
-            int maxDimension = 1280)
+            [SkillParam("Longest side limit (256-4096) for inline PNGs, contact sheets, and filmstrips.")]
+            int maxDimension = 1280,
+            [SkillParam("Numbered marks: none, bounds, ui_rects, colliders, or navmesh.")]
+            string annotate = "none",
+            [SkillParam("Contact sheet preset: 4-view (front, side, top, iso) or 6-view.")]
+            string preset = "4-view",
+            [SkillParam("Custom contact sheet: array of 4-6 camera objects with name/path/entityId and optional label.")]
+            ContactCamera[] cameras = null,
+            string beforePath = null,
+            string afterPath = null,
+            [SkillParam("Maximum tolerated difference per RGBA channel (0-255).")]
+            int threshold = 0,
+            int frameCount = 4,
+            [SkillParam("Number of rendered frames between filmstrip samples when timePoints is omitted.")]
+            int frameInterval = 10,
+            [SkillParam("Four to eight increasing elapsed times in seconds, overriding frameCount and frameInterval.")]
+            float[] timePoints = null)
         {
             if (Validate.Required(action, "action") is object actionErr)
                 return actionErr;
+            if (!CaptureMarks.TryParse(annotate, out var annotation, out var annotationError))
+                return annotationError;
 
             switch (action.Trim().ToLowerInvariant())
             {
@@ -426,22 +469,32 @@ namespace UnitySkills
                         var targetSavePath = !string.IsNullOrWhiteSpace(savePath)
                             ? savePath
                             : (!string.IsNullOrWhiteSpace(filename) ? "Assets/Screenshots/" + System.IO.Path.GetFileName(filename) : "Assets/screenshot.png");
-                        return CameraScreenshot(targetSavePath, width, height, name, instanceId, path, returnImage, maxDimension, entityId);
+                        return CaptureCameraScreenshot(targetSavePath, width, height, name, instanceId, path,
+                            returnImage, maxDimension, entityId, annotation);
                     }
 
                     var targetFilename = !string.IsNullOrWhiteSpace(filename)
                         ? filename
                         : (!string.IsNullOrWhiteSpace(savePath) ? System.IO.Path.GetFileName(savePath) : "screenshot.png");
-                    return SceneSkills.SceneScreenshot(targetFilename, width, height, returnImage, maxDimension);
+                    return annotation == CaptureAnnotation.None
+                        ? SceneSkills.SceneScreenshot(targetFilename, width, height, returnImage, maxDimension)
+                        : VisualCaptureService.GameViewImage(targetFilename, annotation, returnImage, maxDimension);
                 }
 
                 case "sceneview_screenshot":
-                    return CameraSceneViewScreenshot(
+                    return CaptureSceneViewScreenshot(
                         string.IsNullOrWhiteSpace(filename) ? "sceneview.png" : filename,
                         includeOverlays,
                         returnImage,
-                        maxDimension);
-
+                        maxDimension,
+                        annotation);
+                case "contact_sheet":
+                    return VisualCaptureService.ContactSheet(preset, cameras, name, path, instanceId, entityId,
+                        savePath, filename, width, height, annotation, returnImage, maxDimension);
+                case "diff":
+                    return VisualCaptureService.Diff(beforePath, afterPath, threshold, savePath, returnImage, maxDimension);
+                case "filmstrip":
+                    return FilmstripService.Start(savePath, filename, frameCount, frameInterval, timePoints, maxDimension);
                 default:
                     return SkillParamUtil.InvalidValueError(action, "action", ValidVisualCaptureActions);
             }
@@ -993,52 +1046,41 @@ namespace UnitySkills
         }
 
         public static object CameraScreenshot(string savePath = "Assets/screenshot.png", int width = 1920, int height = 1080, string name = null, int instanceId = 0, string path = null, bool returnImage = false, int maxDimension = 1280, string entityId = null)
-        {
-            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
-            if (err != null) return err;
-            if (Validate.SafePath(savePath, "savePath") is object pathErr) return pathErr;
-            if (!savePath.EndsWith(".png")) savePath += ".png";
-            var dir = System.IO.Path.GetDirectoryName(savePath);
-            if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
-            var rt = new RenderTexture(width, height, 24);
-            Texture2D tex = null;
-            RenderTexture oldTarget = cam.targetTexture;
-            byte[] pngBytes = null;
-            try
-            {
-                cam.targetTexture = rt;
-                cam.Render();
-                RenderTexture.active = rt;
-                tex = new Texture2D(width, height, TextureFormat.RGB24, false);
-                tex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                tex.Apply();
-                pngBytes = tex.EncodeToPNG();
-                System.IO.File.WriteAllBytes(savePath, pngBytes);
-            }
-            finally
-            {
-                cam.targetTexture = oldTarget;
-                RenderTexture.active = null;
-                if (rt != null) Object.DestroyImmediate(rt);
-                if (tex != null) Object.DestroyImmediate(tex);
-            }
-            AssetDatabase.ImportAsset(savePath);
+            => CaptureCameraScreenshot(savePath, width, height, name, instanceId, path, returnImage, maxDimension,
+                entityId, CaptureAnnotation.None);
 
-            var result = new Dictionary<string, object> { ["success"] = true, ["path"] = savePath, ["width"] = width, ["height"] = height };
-            if (returnImage)
-            {
-                var imageFields = ScreenshotImageEncoder.Encode(pngBytes, width, height, maxDimension, out var imageError);
-                if (imageError != null) return imageError;
-                foreach (var kv in imageFields) result[kv.Key] = kv.Value;
-            }
-            return result;
+        private static object CaptureCameraScreenshot(string savePath, int width, int height, string name,
+            int instanceId, string path, bool returnImage, int maxDimension, string entityId, CaptureAnnotation annotation)
+        {
+            var (camera, error) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
+            if (error != null) return error;
+            if (Validate.SafePath(savePath, "savePath") is object pathError) return pathError;
+            if (!savePath.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) savePath += ".png";
+            return VisualCaptureService.CameraImage(camera, savePath, width, height, annotation, returnImage, maxDimension);
         }
 
         public static object CameraSceneViewScreenshot(string filename = "sceneview.png", bool includeOverlays = true, bool returnImage = false, int maxDimension = 1280)
+            => CaptureSceneViewScreenshot(filename, includeOverlays, returnImage, maxDimension, CaptureAnnotation.None);
+
+        private static object CaptureSceneViewScreenshot(string filename, bool includeOverlays, bool returnImage,
+            int maxDimension, CaptureAnnotation annotation)
         {
             var sv = SceneView.lastActiveSceneView;
-            if (sv == null)
+            if (sv == null || sv.camera == null)
                 return new { error = "No active Scene View found. Open a Scene View window (Window > General > Scene)." };
+
+            if (annotation != CaptureAnnotation.None)
+            {
+                if (VisualCaptureService.GetOutputPath(null, filename, "sceneview", out var outputPath) is object pathError)
+                    return pathError;
+                var fields = new Dictionary<string, object>
+                {
+                    ["mode"] = "offscreen_clean",
+                    ["note"] = "Annotations use the Scene View camera viewport."
+                };
+                return VisualCaptureService.CameraImage(sv.camera, outputPath, Mathf.Max(1, sv.camera.pixelWidth),
+                    Mathf.Max(1, sv.camera.pixelHeight), annotation, returnImage, maxDimension, fields);
+            }
 
             // Same safety handling as scene_screenshot: strip all path components, force .png,
             // always save under Assets/Screenshots/.
@@ -1153,27 +1195,9 @@ namespace UnitySkills
             int w = Mathf.Max(1, cam.pixelWidth);
             int h = Mathf.Max(1, cam.pixelHeight);
 
-            var rt = new RenderTexture(w, h, 24);
-            Texture2D tex = null;
-            RenderTexture oldTarget = cam.targetTexture;
-            RenderTexture oldActive = RenderTexture.active;
-            try
-            {
-                cam.targetTexture = rt;
-                cam.Render();
-                RenderTexture.active = rt;
-                tex = new Texture2D(w, h, TextureFormat.RGB24, false);
-                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-                tex.Apply();
-                System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
-            }
-            finally
-            {
-                cam.targetTexture = oldTarget;
-                RenderTexture.active = oldActive;
-                if (rt != null) Object.DestroyImmediate(rt);
-                if (tex != null) Object.DestroyImmediate(tex);
-            }
+            var texture = VisualCaptureService.RenderCamera(cam, w, h);
+            try { System.IO.File.WriteAllBytes(path, texture.EncodeToPNG()); }
+            finally { Object.DestroyImmediate(texture); }
             return (w, h);
         }
 

@@ -44,6 +44,8 @@ namespace UnitySkills
             new Dictionary<string, TestRuntimeContext>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, SmokeRuntimeContext> SmokeRuntimeJobs =
             new Dictionary<string, SmokeRuntimeContext>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, (Action<BatchJobRecord> update, Action cleanup)> TransientJobs =
+            new Dictionary<string, (Action<BatchJobRecord>, Action)>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Job kinds whose progress is driven by Unity's own main-thread event loop
@@ -77,6 +79,8 @@ namespace UnitySkills
                 BatchPersistence.EnsureLoaded();
                 RecoverTestCallbacksAfterReload();
                 EditorApplication.update += ProcessJobs;
+                AssemblyReloadEvents.beforeAssemblyReload += StopTransientJobs;
+                EditorApplication.quitting += StopTransientJobs;
             }
             catch (Exception ex)
             {
@@ -164,6 +168,33 @@ namespace UnitySkills
             BatchPersistence.UpsertJob(job);
             BatchPersistence.FlushIfDirty();
             return job;
+        }
+
+        internal static BatchJobRecord StartTransientJob(string kind, string summary,
+            Action<BatchJobRecord> update, Action cleanup = null)
+        {
+            var job = CreateJob(kind, "queued", summary, true,
+                metadata: new Dictionary<string, object> { ["transient"] = true });
+            TransientJobs.Add(job.jobId, (update, cleanup));
+            return job;
+        }
+
+        private static void CleanupTransientJob(string jobId)
+        {
+            if (!TransientJobs.TryGetValue(jobId, out var runtime))
+                return;
+            TransientJobs.Remove(jobId);
+            try { runtime.cleanup?.Invoke(); }
+            catch (Exception ex) { SkillsLogger.LogWarning($"Job {jobId} cleanup failed: {ex.GetBaseException().Message}"); }
+        }
+
+        private static void StopTransientJobs()
+        {
+            foreach (string id in TransientJobs.Keys.ToArray())
+            {
+                CleanupTransientJob(id);
+                FailJob(id, "The editor reloaded or closed before this job finished.", "interrupted");
+            }
         }
 
         internal static BatchJobRecord StartScriptMutationJob(
@@ -813,6 +844,7 @@ namespace UnitySkills
             ComponentInvocationService.NotifyCancelled(job);
             RuntimeScenarioService.NotifyCancelled(job);
             ParticleSkills.NotifySimulateJobCancelled(job);
+            CleanupTransientJob(jobId);
 
             job.status = "cancelled";
             job.currentStage = "cancelled";
@@ -840,7 +872,7 @@ namespace UnitySkills
             if (job == null)
                 return null;
 
-            if (EngineDrivenJobKinds.Contains(job.kind ?? string.Empty))
+            if (EngineDrivenJobKinds.Contains(job.kind ?? string.Empty) || TransientJobs.ContainsKey(job.jobId))
             {
                 waitNotSupported = true;
                 Pump(jobId);
@@ -987,6 +1019,23 @@ namespace UnitySkills
                 if (!string.IsNullOrEmpty(onlyJobId) &&
                     !string.Equals(job.jobId, onlyJobId, StringComparison.OrdinalIgnoreCase))
                     continue;
+
+                if (TransientJobs.TryGetValue(job.jobId, out var runtime))
+                {
+                    try { runtime.update(job); }
+                    catch (Exception ex)
+                    {
+                        FailJob(job.jobId, ex.GetBaseException().Message);
+                    }
+                    if (IsTerminal(job.status))
+                        CleanupTransientJob(job.jobId);
+                    continue;
+                }
+                if (GetMetadataBool(job, "transient", false))
+                {
+                    FailJob(job.jobId, "The previous editor session ended before this job finished.", "interrupted");
+                    continue;
+                }
 
                 switch (job.kind)
                 {
