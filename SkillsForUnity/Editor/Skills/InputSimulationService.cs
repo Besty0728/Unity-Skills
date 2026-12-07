@@ -65,8 +65,8 @@ namespace UnitySkills
         private sealed class Bindings
         {
             internal MethodInfo AddDevice, RemoveDevice, FindControl, CreateState, WriteState, QueueEvent;
-            internal PropertyInfo ValueType, UpdateType;
-            internal EventInfo AfterUpdate;
+            internal PropertyInfo ValueType, UpdateType, EventIsValid;
+            internal EventInfo AfterUpdate, StateChanged;
 
             internal static Bindings Find()
             {
@@ -77,6 +77,7 @@ namespace UnitySkills
                 var device = Resolve("InputDevice");
                 var eventPtr = Resolve("LowLevel.InputEventPtr");
                 var stateEvent = Resolve("LowLevel.StateEvent");
+                var inputState = Resolve("LowLevel.InputState");
                 if (system == null || control == null || device == null || eventPtr == null || stateEvent == null)
                     return null;
                 var api = new Bindings
@@ -91,17 +92,23 @@ namespace UnitySkills
                         method.GetParameters().Length == 3 && method.GetParameters()[0].ParameterType == control),
                     QueueEvent = system.GetMethod("QueueEvent", new[] { eventPtr }),
                     ValueType = control.GetProperty("valueType"),
-                    UpdateType = Resolve("LowLevel.InputState")?.GetProperty("currentUpdateType"),
+                    UpdateType = inputState?.GetProperty("currentUpdateType"),
+                    EventIsValid = eventPtr.GetProperty("valid"),
+                    StateChanged = inputState?.GetEvent("onChange"),
                     AfterUpdate = system.GetEvent("onAfterUpdate")
                 };
                 return api.AddDevice != null && api.RemoveDevice != null && api.FindControl != null &&
                     api.CreateState != null && api.WriteState != null && api.QueueEvent != null &&
-                    api.ValueType != null && api.UpdateType != null && api.AfterUpdate != null ? api : null;
+                    api.ValueType != null && api.UpdateType != null && api.EventIsValid != null &&
+                    api.StateChanged != null && api.AfterUpdate != null ? api : null;
             }
         }
 
         private sealed class Session : IDisposable
         {
+            private static readonly MethodInfo StateChangeMethod =
+                typeof(Session).GetMethod(nameof(OnStateChange), BindingFlags.Instance | BindingFlags.NonPublic);
+
             private readonly Bindings _api;
             private readonly object _device;
             private readonly string _layout, _controlPath;
@@ -110,7 +117,8 @@ namespace UnitySkills
             private readonly double _startedAt = EditorApplication.timeSinceStartup;
             private object _control, _position, _pressed, _released;
             private Vector2 _mousePosition;
-            private bool _listening, _disposed;
+            private Delegate _stateChangeListener;
+            private bool _listening, _disposed, _pressProcessed, _releaseProcessed, _routedToEditor;
             private int _updates, _releaseAt = -1, _pressFrame;
             private double _pressTime;
 
@@ -161,36 +169,64 @@ namespace UnitySkills
 
             internal void Press()
             {
+                var handlerType = _api.StateChanged.EventHandlerType;
+                var handler = StateChangeMethod.MakeGenericMethod(handlerType.GetGenericArguments());
+                var listener = Delegate.CreateDelegate(handlerType, this, handler);
+                _api.StateChanged.AddEventHandler(null, listener);
+                _stateChangeListener = listener;
                 _api.AfterUpdate.AddEventHandler(null, (Action)AfterUpdate);
                 _listening = true;
                 Send(_pressed, true);
             }
 
-            private void AfterUpdate()
+            private string CurrentUpdate() => Convert.ToString(_api.UpdateType.GetValue(null));
+
+            private static bool IsPlayerUpdate(string update) => update == "Dynamic" || update == "Fixed" || update == "Manual";
+
+            private void OnStateChange<TDevice, TEvent>(TDevice device, TEvent stateEvent)
             {
-                string updateType = Convert.ToString(_api.UpdateType.GetValue(null));
-                if (updateType != "Dynamic" && updateType != "Fixed" && updateType != "Manual")
+                // A player update may run without accepting the event, for example when the Game view loses focus.
+                // Observe state events from this virtual device in the player buffer before counting the hold.
+                if (!ReferenceEquals(device, _device) || !(bool)_api.EventIsValid.GetValue(stateEvent))
                     return;
-                if (_updates == 0)
+                string update = CurrentUpdate();
+                if (update == "Editor")
+                    _routedToEditor = true;
+                if (!IsPlayerUpdate(update))
+                    return;
+                if (!_pressProcessed)
                 {
+                    _pressProcessed = true;
                     _pressFrame = Time.frameCount;
                     _pressTime = EditorApplication.timeSinceStartup;
                 }
-                _updates++;
+                else if (_releaseAt >= 0)
+                    _releaseProcessed = true;
+            }
+
+            private void AfterUpdate()
+            {
+                if (_pressProcessed && IsPlayerUpdate(CurrentUpdate()))
+                    _updates++;
             }
 
             internal void Tick(BatchJobRecord job)
             {
-                if (!EditorApplication.isPlaying || EditorApplication.timeSinceStartup - _startedAt > 30)
+                if (!EditorApplication.isPlaying)
                 {
-                    AsyncJobService.FailJob(job.jobId, "Play Mode stopped or the Input System did not finish processing the virtual input.");
+                    AsyncJobService.FailJob(job.jobId, "Play Mode stopped before the Input System finished processing the virtual input.");
                     return;
                 }
-                if (_updates == 0)
+                if (_routedToEditor || EditorApplication.timeSinceStartup - _startedAt > 30)
+                {
+                    AsyncJobService.FailJob(job.jobId, "The Input System did not deliver the virtual input to the player. Focus the Game view and check Input System focus settings before retrying.");
+                    return;
+                }
+                if (!_pressProcessed)
                     return;
                 if (_releaseAt >= 0)
                 {
-                    if (_updates <= _releaseAt)
+                    if (_updates <= _releaseAt || (_released != null && !_releaseProcessed))
                         return;
                     Dispose();
                     AsyncJobService.CompleteJob(job.jobId, "Virtual input delivered and device removed.",
@@ -235,7 +271,15 @@ namespace UnitySkills
                     if (_listening)
                         _api.AfterUpdate.RemoveEventHandler(null, (Action)AfterUpdate);
                 }
-                finally { _api.RemoveDevice.Invoke(null, new[] { _device }); }
+                finally
+                {
+                    try
+                    {
+                        if (_stateChangeListener != null)
+                            _api.StateChanged.RemoveEventHandler(null, _stateChangeListener);
+                    }
+                    finally { _api.RemoveDevice.Invoke(null, new[] { _device }); }
+                }
             }
         }
 
