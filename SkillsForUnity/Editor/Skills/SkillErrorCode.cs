@@ -40,6 +40,7 @@ namespace UnitySkills
         MethodNotAllowed,
         DryRunRequired,
         WorkflowConflict,
+        UnsupportedUnityVersion,
     }
 
     internal static class SkillErrorCodeExtensions
@@ -77,6 +78,7 @@ namespace UnitySkills
                 case SkillErrorCode.MethodNotAllowed:     return "METHOD_NOT_ALLOWED";
                 case SkillErrorCode.DryRunRequired:       return "DRYRUN_REQUIRED";
                 case SkillErrorCode.WorkflowConflict:     return "WORKFLOW_CONFLICT";
+                case SkillErrorCode.UnsupportedUnityVersion: return "UNSUPPORTED_UNITY_VERSION";
                 default:                                  return "UNKNOWN";
             }
         }

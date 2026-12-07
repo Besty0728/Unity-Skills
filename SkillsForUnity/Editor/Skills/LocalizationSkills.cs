@@ -1,0 +1,343 @@
+﻿using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using UnityEditor;
+using UnityEditor.Events;
+using UnityEngine;
+using UnityEngine.Events;
+using Object = UnityEngine.Object;
+
+namespace UnitySkills
+{
+    public static class LocalizationSkills
+    {
+        private const string Package = "com.unity.localization";
+        private const string RuntimeNamespace = "UnityEngine.Localization.";
+        private const string SettingsType = "UnityEditor.Localization.LocalizationEditorSettings";
+
+        [UnitySkill("localization", "List locales and string tables, edit translations, audit missing languages and bind TextMeshPro text.",
+            Category = SkillCategory.Localization, Operation = SkillOperation.Query | SkillOperation.Modify,
+            Tags = new[] { "localization", "translation", "locale", "string table", "i18n", "TextMeshPro" },
+            RequiresPackages = new[] { Package })]
+        [SkillAction("check", "Check the installed Unity Localization package and report its version.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "installed", "version" })]
+        [SkillAction("locales", "List registered locales, or add a Locale asset and register it with Localization.",
+            Operation = SkillOperation.Query | SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true,
+            Params = new[] { "mode", "locale", "assetPath" }, Outputs = new[] { "locales" })]
+        [SkillAction("table_list", "List string table collections and their existing locale tables.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Outputs = new[] { "tables" })]
+        [SkillAction("entry_get", "Read translations for a shared key in one or all existing locale tables.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "table", "key", "locale" }, RequiredParams = new[] { "table", "key" }, Outputs = new[] { "entries" })]
+        [SkillAction("entry_set", "Write a key and string value to an existing locale table. Use items to validate and write multiple translations together.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, SupportsBatchItems = true,
+            Params = new[] { "table", "key", "locale", "value", "items" }, Outputs = new[] { "entries" })]
+        [SkillAction("audit_missing", "Report missing or empty translations across the project's registered locales.",
+            Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "table", "limit" }, Outputs = new[] { "missing", "totalMissing", "truncated" })]
+        [SkillAction("bind_tmp", "Bind a string table key to a scene TMP_Text through a persistent LocalizeStringEvent listener.",
+            Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesScene = true,
+            Params = new[] { "table", "key", "name", "path", "entityId", "instanceId" },
+            RequiredParams = new[] { "table", "key" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "table", "key", "gameObject", "entityId" })]
+        public static object Manage(string action,
+            [SkillParam("String table collection name or GUID.")] string table = null,
+            string key = null, string locale = null, string value = null,
+            [SkillParam("Translation rows with locale, key, value and optional table overriding the top-level table.")] EntryWrite[] items = null,
+            [SkillParam("Locale mode: list or add.")] string mode = "list",
+            [SkillParam("New Locale asset path under Assets/.")] string assetPath = null,
+            int limit = 100, string name = null, string path = null, string entityId = null, int instanceId = 0)
+        {
+            var settings = SkillsCommon.FindTypeByName(SettingsType);
+            if (settings == null)
+                return new
+                {
+                    error = $"Install {Package} to work with Unity Localization data.",
+                    errorCode = SkillErrorCode.MissingPackage.ToWireString(),
+                    retryStrategy = SkillErrorResponse.RetryInstallAndRetry,
+                    suggestedFixes = new[] { SkillErrorResponse.AskUserBeforeInstall() }
+                };
+
+            try
+            {
+                switch (action?.ToLowerInvariant())
+                {
+                    case "check":
+                        return new { installed = true, version = PackageManagerHelper.GetInstalledVersion(Package) };
+                    case "locales":
+                        return ManageLocales(settings, mode, locale, assetPath);
+                    case "table_list":
+                        return new { tables = Collections(settings).Select(DescribeCollection).ToArray() };
+                    case "entry_get":
+                        return GetEntry(settings, table, key, locale);
+                    case "entry_set":
+                        return SetEntries(settings, table, key, locale, value, items);
+                    case "audit_missing":
+                        return Audit(settings, table, limit);
+                    case "bind_tmp":
+                        return Bind(settings, table, key, name, path, entityId, instanceId);
+                    default:
+                        return Bad($"Unknown localization action '{action}'.");
+                }
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException || ex.InnerException is InvalidOperationException)
+            {
+                return Bad(ex.InnerException.Message);
+            }
+        }
+
+        public sealed class EntryWrite
+        {
+            public string table { get; set; }
+            public string locale { get; set; }
+            public string key { get; set; }
+            public string value { get; set; }
+        }
+
+        private static object ManageLocales(Type settings, string mode, string code, string path)
+        {
+            mode = mode?.Trim().ToLowerInvariant() ?? "list";
+            if (mode == "list") return new { locales = Locales(settings).Select(DescribeLocale).ToArray() };
+            if (mode != "add") return SkillParamUtil.InvalidValueError(mode, "mode", new[] { "list", "add" });
+            if (Validate.Required(code, "locale") is object missingCode) return missingCode;
+            if (Validate.Required(path, "assetPath") is object missingPath) return missingPath;
+            if (Validate.SafePath(path, "assetPath") is object pathError) return pathError;
+            if (!path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || !path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
+                return Bad("Use a new Assets/*.asset path for the Locale.");
+            if (File.Exists(path) || AssetDatabase.LoadMainAssetAtPath(path) != null)
+                return Bad($"An asset already exists at '{path}'.");
+            if (!AssetDatabase.IsValidFolder(Path.GetDirectoryName(path)?.Replace('\\', '/')))
+                return Bad("Create the Locale's parent folder first.");
+            if (Locales(settings).Any(item => Equal(LocaleCode(item, "Identifier"), code)))
+                return Bad($"Locale '{code}' is already registered.");
+
+            var localeType = SkillsCommon.FindTypeByName(RuntimeNamespace + "Locale");
+            var locale = (Object)Method(localeType, "CreateLocale", typeof(string)).Invoke(null, new object[] { code });
+            AssetDatabase.CreateAsset(locale, path);
+            Undo.RegisterCreatedObjectUndo(locale, "Create Localization Locale");
+            try
+            {
+                var addressableSettings = SkillsCommon.FindTypeByName("UnityEditor.AddressableAssets.AddressableAssetSettingsDefaultObject");
+                var currentSettings = addressableSettings?.GetProperty("Settings", BindingFlags.Static | BindingFlags.Public)?.GetValue(null) as Object;
+                if (currentSettings != null) WorkflowManager.SnapshotObject(currentSettings);
+                Method(settings, "AddLocale", localeType, typeof(bool)).Invoke(null, new object[] { locale, true });
+                AssetDatabase.SaveAssets();
+            }
+            catch
+            {
+                AssetDatabase.DeleteAsset(path);
+                throw;
+            }
+            WorkflowManager.SnapshotCreatedAsset(locale);
+            return new { locales = Locales(settings).Select(DescribeLocale).ToArray() };
+        }
+
+        private static object DescribeLocale(Object locale) => new
+        {
+            code = LocaleCode(locale, "Identifier"), name = Property(locale, "LocaleName"), assetPath = AssetDatabase.GetAssetPath(locale)
+        };
+
+        private static object DescribeCollection(Object collection) => new
+        {
+            name = Property(collection, "TableCollectionName"),
+            guid = Property(Property(collection, "SharedData"), "TableCollectionNameGuid"),
+            assetPath = AssetDatabase.GetAssetPath(collection),
+            locales = Tables(collection).Select(table => new { locale = LocaleCode(table), assetPath = AssetDatabase.GetAssetPath(table) }).ToArray()
+        };
+
+        private static object GetEntry(Type settings, string name, string key, string locale)
+        {
+            if (Validate.Required(key, "key") is object keyError) return keyError;
+            var collection = FindCollection(settings, name);
+            if (collection == null) return Bad($"String table collection '{name}' was not found.");
+            var rows = Tables(collection);
+            if (locale != null) rows = rows.Where(table => Equal(LocaleCode(table), locale)).ToArray();
+            if (rows.Length == 0 && locale != null) return Bad($"Collection '{name}' has no table for '{locale}'.");
+            return new { entries = rows.Select(table => DescribeEntry(collection, table, key)).ToArray() };
+        }
+
+        private static object SetEntries(Type settings, string name, string key, string locale, string value, EntryWrite[] items)
+        {
+            var requested = items ?? new[] { new EntryWrite { table = name, locale = locale, key = key, value = value } };
+            if (requested.Length == 0 || requested.Length > 256) return Bad("Provide 1 to 256 translation entries.");
+            var known = Collections(settings);
+            var writes = new List<(Object collection, Object table, string key, string value)>();
+            var assets = new HashSet<Object>();
+            var unique = new HashSet<(Object table, string key)>();
+            for (int i = 0; i < requested.Length; i++)
+            {
+                var row = requested[i];
+                if (row == null || string.IsNullOrWhiteSpace(row.locale) || string.IsNullOrWhiteSpace(row.key) || row.value == null)
+                    return Bad($"Translation entry {i} needs locale, key and value. An empty string is allowed.");
+                string tableName = row.table ?? name;
+                var target = FindCollection(known, tableName);
+                if (target == null) return Bad($"String table collection '{tableName}' was not found.");
+                var table = Tables(target).FirstOrDefault(item => Equal(LocaleCode(item), row.locale));
+                if (table == null)
+                    return Bad($"Create the '{row.locale}' locale table in '{tableName}' before writing translations.");
+                if (!unique.Add((table, row.key)))
+                    return Bad($"Supply one value for key '{row.key}' in locale '{row.locale}'.");
+                var shared = (Object)Property(target, "SharedData");
+                assets.Add(shared);
+                assets.Add(table);
+                writes.Add((target, table, row.key, row.value));
+            }
+
+            foreach (var item in assets)
+            {
+                var path = AssetDatabase.GetAssetPath(item);
+                if (!path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || !AssetDatabase.IsOpenForEdit(path))
+                    return Bad($"Translation asset '{path}' is read-only.");
+                WorkflowManager.SnapshotObject(item);
+            }
+
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.RegisterCompleteObjectUndo(assets.ToArray(), "Set Localization Translations");
+            try
+            {
+                foreach (var write in writes)
+                {
+                    var entry = FindEntry(write.table, write.key);
+                    if (entry == null)
+                        Method(write.table.GetType(), "AddEntry", typeof(string), typeof(string))
+                            .Invoke(write.table, new object[] { write.key, write.value });
+                    else
+                        entry.GetType().GetProperty("Value").SetValue(entry, write.value);
+                }
+                foreach (var item in assets)
+                {
+                    EditorUtility.SetDirty(item);
+                    AssetDatabase.SaveAssetIfDirty(item);
+                }
+            }
+            catch
+            {
+                Undo.RevertAllDownToGroup(group);
+                throw;
+            }
+
+            return new { entries = writes.Select(write => DescribeEntry(write.collection, write.table, write.key)).ToArray() };
+        }
+
+        private static object Audit(Type settings, string name, int limit)
+        {
+            if (Validate.InRange(limit, 1, 1000, "limit") is object limitError) return limitError;
+            var collections = Collections(settings);
+            if (name != null)
+            {
+                var selected = FindCollection(collections, name);
+                if (selected == null) return Bad($"String table collection '{name}' was not found.");
+                collections = new[] { selected };
+            }
+
+            var locales = Locales(settings).Select(item => LocaleCode(item, "Identifier")).ToArray();
+            var missing = new List<object>(limit);
+            int totalMissing = 0;
+            foreach (var collection in collections)
+            {
+                var keys = (IEnumerable)Property(Property(collection, "SharedData"), "Entries");
+                var tables = Tables(collection).ToDictionary(item => LocaleCode(item), StringComparer.OrdinalIgnoreCase);
+                foreach (var key in keys)
+                {
+                    string keyName = (string)Property(key, "Key");
+                    foreach (string code in locales)
+                    {
+                        bool hasTable = tables.TryGetValue(code, out var table);
+                        var entry = hasTable ? FindEntry(table, keyName) : null;
+                        if (entry != null && !string.IsNullOrEmpty((string)Property(entry, "Value"))) continue;
+                        totalMissing++;
+                        if (missing.Count < limit)
+                            missing.Add(new { table = Property(collection, "TableCollectionName"), key = keyName, locale = code, tableExists = hasTable });
+                    }
+                }
+            }
+            return new { missing, totalMissing, truncated = totalMissing > missing.Count };
+        }
+
+        private static object Bind(Type settings, string name, string key, string objectName, string path, string entityId, int instanceId)
+        {
+            if (Validate.Required(key, "key") is object keyError) return keyError;
+            var collection = FindCollection(settings, name);
+            if (collection == null) return Bad($"String table collection '{name}' was not found.");
+            var shared = Property(collection, "SharedData");
+            var sharedEntry = Method(shared.GetType(), "GetEntry", typeof(string)).Invoke(shared, new object[] { key });
+            if (sharedEntry == null) return Bad($"Shared key '{key}' was not found in '{name}'.");
+            var (go, error) = GameObjectFinder.FindOrError(objectName, instanceId, path, entityId: entityId);
+            if (error != null) return error;
+
+            var tmpType = SkillsCommon.FindTypeByName("TMPro.TMP_Text");
+            var tmp = tmpType == null ? null : go.GetComponent(tmpType);
+            if (tmp == null) return Bad("The GameObject needs a TextMeshPro text component.");
+            var setter = tmpType.GetProperty("text")?.GetSetMethod();
+            var localizerType = SkillsCommon.FindTypeByName(RuntimeNamespace + "Components.LocalizeStringEvent");
+            var localizedString = SkillsCommon.FindTypeByName(RuntimeNamespace + "LocalizedString");
+            var reference = SkillsCommon.FindTypeByName(RuntimeNamespace + "Tables.TableReference");
+            var entryRef = SkillsCommon.FindTypeByName(RuntimeNamespace + "Tables.TableEntryReference");
+            if (setter == null || localizerType == null || localizedString == null || reference == null || entryRef == null)
+                return Bad("The installed packages do not expose the expected text localization APIs.");
+
+            var tableRef = Method(reference, "op_Implicit", typeof(Guid))
+                .Invoke(null, new[] { Property(shared, "TableCollectionNameGuid") });
+            var keyRef = Method(entryRef, "op_Implicit", typeof(long)).Invoke(null, new[] { Property(sharedEntry, "Id") });
+            var localized = Activator.CreateInstance(localizedString);
+            Method(localizedString, "SetReference", reference, entryRef).Invoke(localized, new[] { tableRef, keyRef });
+            var callback = (UnityAction<string>)Delegate.CreateDelegate(typeof(UnityAction<string>), tmp, setter);
+
+            var localizer = go.GetComponent(localizerType);
+            if (localizer == null)
+            {
+                localizer = Undo.AddComponent(go, localizerType);
+                WorkflowManager.SnapshotCreatedComponent(localizer);
+            }
+            else
+            {
+                WorkflowManager.SnapshotObject(localizer);
+                Undo.RecordObject(localizer, "Bind Localized Text");
+            }
+
+            var evt = (UnityEvent<string>)Property(localizer, "OnUpdateString");
+            bool alreadyBound = Enumerable.Range(0, evt.GetPersistentEventCount())
+                .Any(index => evt.GetPersistentTarget(index) == tmp && evt.GetPersistentMethodName(index) == setter.Name);
+            if (!alreadyBound) UnityEventTools.AddPersistentListener(evt, callback);
+            localizerType.GetProperty("StringReference").SetValue(localizer, localized);
+            EditorUtility.SetDirty(localizer);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(localizer);
+            return new { table = Property(collection, "TableCollectionName"), key, gameObject = go.name, entityId = UnityObjectIdUtility.GetEntityId(go) };
+        }
+
+        private static object DescribeEntry(Object collection, Object table, string key)
+        {
+            var entry = FindEntry(table, key);
+            return new
+            {
+                table = Property(collection, "TableCollectionName"), locale = LocaleCode(table), key,
+                keyId = entry == null ? null : Property(entry, "KeyId"),
+                value = entry == null ? null : Property(entry, "Value"),
+                exists = entry != null
+            };
+        }
+
+        private static string LocaleCode(object target, string property = "LocaleIdentifier") => (string)Property(Property(target, property), "Code");
+        private static object FindEntry(Object table, string key) => Method(table.GetType(), "GetEntry", typeof(string)).Invoke(table, new object[] { key });
+        private static Object[] Tables(Object collection) => Objects(Property(collection, "StringTables"));
+        private static Object[] Collections(Type settings) => Objects(Method(settings, "GetStringTableCollections").Invoke(null, null));
+        private static Object[] Locales(Type settings) => Objects(Method(settings, "GetLocales").Invoke(null, null));
+        private static Object[] Objects(object list) => ((IEnumerable)list).Cast<Object>().Where(item => item != null).ToArray();
+        private static object Property(object target, string name) => target.GetType().GetProperty(name).GetValue(target);
+        private static MethodInfo Method(Type type, string name, params Type[] parameters) => type.GetMethod(name, parameters);
+        private static bool Equal(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+        private static Object FindCollection(Type settings, string name) => FindCollection(Collections(settings), name);
+        private static Object FindCollection(IEnumerable<Object> collections, string name) =>
+            collections.FirstOrDefault(item => Equal((string)Property(item, "TableCollectionName"), name) ||
+                Equal(Property(Property(item, "SharedData"), "TableCollectionNameGuid").ToString(), name));
+        private static object Bad(string error) => new { error, errorCode = SkillParamUtil.SemanticInvalidCode };
+    }
+}
+
+// Producer:Betsy

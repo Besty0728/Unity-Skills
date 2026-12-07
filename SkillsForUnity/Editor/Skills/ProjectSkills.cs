@@ -196,10 +196,15 @@ namespace UnitySkills
         [SkillAction("build_settings", "Get build settings (platform, scenes)",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Outputs = new[] { "activeBuildTarget", "buildTargetGroup", "sceneCount", "scenes" })]
+        [SkillAction("build_profile", "On Unity 6, list, read, activate or build a Build Profile. Activation may switch platform and reload the Editor.",
+            Operation = SkillOperation.Query | SkillOperation.Execute, MutatesAssets = true, MayTriggerReload = true,
+            SupportsDryRun = false, RiskLevel = "high", LongRunning = true,
+            Params = new[] { "mode", "profilePath", "outputPath", "overwrite" },
+            Outputs = new[] { "profiles", "profile", "activeProfilePath", "jobId", "waitUrl" })]
         [SkillAction("build_player", "Build a standalone or mobile player asynchronously. Returns a jobId; poll /jobs/{id} or job:status for the BuildReport summary.",
             Operation = SkillOperation.Execute, MutatesAssets = true, SupportsDryRun = false, RiskLevel = "high",
             Params = new[] { "outputPath", "target", "scenes", "development", "overwrite" },
-            Outputs = new[] { "jobId", "kind", "platform", "outputPath", "scenes" })]
+            Outputs = new[] { "jobId", "kind", "platform", "outputPath", "scenes", "waitUrl" })]
         [SkillAction("packages", "List installed UPM packages",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Outputs = new[] { "manifest" })]
         [SkillAction("layers", "Get all Layer definitions",
@@ -221,7 +226,9 @@ namespace UnitySkills
         public static object ManageProject(string action,
             string filter = null, int limit = 50, string outputPath = null, string target = null,
             string[] scenes = null, bool development = false, bool overwrite = false, string tagName = null,
-            string layerName = null, int index = -1)
+            string layerName = null, int index = -1,
+            [SkillParam("Build Profile mode: list, get, activate, or build.")] string mode = "list",
+            [SkillParam("Path to a Build Profile asset. Get defaults to the active profile.")] string profilePath = null)
         {
             switch (action?.ToLowerInvariant())
             {
@@ -233,6 +240,8 @@ namespace UnitySkills
                     return ProjectListShaders(filter, limit);
                 case "build_settings":
                     return ProjectGetBuildSettings();
+                case "build_profile":
+                    return BuildProfileService.Dispatch(mode, profilePath, outputPath, overwrite);
                 case "build_player":
                     return BuildPlayer(outputPath, target, scenes, development, overwrite);
                 case "packages":

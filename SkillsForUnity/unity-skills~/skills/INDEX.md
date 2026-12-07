@@ -38,6 +38,9 @@ Mode labels are guidance only: `SA` means the module's skills mostly run directl
 | [probuilder](./probuilder/MODULE.md) | FA* | ProBuilder mesh edits | No |
 | [xr](./xr/MODULE.md) | FA | XRI setup | No |
 | [terrain](./terrain/MODULE.md) | FA | Terrain create/paint | No |
+| [unity_2d](./unity_2d/MODULE.md) | Mixed* | Tilemaps, Sprite Atlases, Physics2D, sorting and URP Light2D | Yes |
+| [input_actions](./input_actions/MODULE.md) | Mixed* | Input action assets, bindings and PlayerInput | No |
+| [localization](./localization/MODULE.md) | Mixed | Locales, string tables, translation audits and localized text | Yes |
 | [physics](./physics/MODULE.md) | Mixed | Raycast/overlap/gravity | No |
 | [navmesh](./navmesh/MODULE.md) | Mixed* | NavMesh bake/query | No |
 | [timeline](./timeline/MODULE.md) | FA* | Timeline tracks/clips | No |

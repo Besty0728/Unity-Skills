@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?style=for-the-badge&logo=unity" alt="Unity">
-  <img src="https://img.shields.io/badge/Skills-68-green?style=for-the-badge" alt="Skills">
+  <img src="https://img.shields.io/badge/Skills-71-green?style=for-the-badge" alt="Skills">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-orange?style=for-the-badge" alt="License"></a>
   <a href="README.md"><img src="https://img.shields.io/badge/README-English-blue?style=for-the-badge" alt="English"></a>
 </p>
@@ -84,7 +84,7 @@
 
 ## 🚀 核心特性
 
-- 🛠️ **68 REST Skills 全能库**：59 个源文件、55 个分类，另有 39 个 advisory 设计模块，支持 Batch 批处理。
+- 🛠️ **71 REST Skills 全能库**：62 个源文件、58 个分类，另有 39 个 advisory 设计模块，支持 Batch 批处理。
 - ⚡ **支持UnityCLI**：支持绑定UnityCLI，对应项目冷启动，不用开启UnityHub
 - 🔐 **三档权限模式**：Approval / Auto / Bypass + 双轨审批，对齐 Claude Code permission modes。
 - 🤖 **6 大 IDE 原生支持**：Claude Code / Antigravity / Codex / Cursor / OpenCode / Kimi Code，一键安装即用。
@@ -240,7 +240,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 ---
 
 <details>
-<summary><b>📦 Skills 分类概要 (68)</b></summary>
+<summary><b>📦 Skills 分类概要 (71)</b></summary>
 
 | 分类 | 数量 | 核心功能 |
 | :--- | :---: | :--- |
@@ -289,6 +289,9 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 | **Model** | 0 | 模型导入设置/Mesh信息/材质映射/动画/骨骼/批量 |
 | **NavMesh** | 1 | 烘焙/路径计算/Agent/Obstacle/采样/区域代价 |
 | **Optimization** | 1 | 纹理压缩/网格压缩/音频压缩/场景分析/静态标记/LOD/重复材质/过度绘制 |
+| **Unity2D** | 1 | 瓦片地图、图集、2D 物理和灯光 |
+| **InputActions** | 1 | 输入操作表、绑定、控制方案和 PlayerInput |
+| **Localization** | 1 | 语言、字符串表和本地化文本 |
 | **Profiler** | 2 | FPS/内存/纹理/网格/材质/音频/渲染统计/对象计数/AssetBundle |
 | **Scene** | 1 | 多场景加载/卸载/激活/截图/上下文/依赖分析/报告导出 |
 | **ScriptableObject** | 1 | 创建/读写/序列化属性路径写入(嵌套/数组/引用)/批量设置/删除/查找/JSON导入导出 |
@@ -338,14 +341,14 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 │   │   ├── SKILL.md                # 主 Skill 定义 (AI 读取)
 │   │   ├── scripts/
 │   │   │   └── unity_skills.py     # Python 客户端库
-│   │   ├── skills/                 # 92 个模块文档（53 个 REST/模块文档 + 39 个 advisory 文档）
+│   │   ├── skills/                 # 95 个模块文档（56 个 REST/模块文档 + 39 个 advisory 文档）
 │   │   └── references/             # Unity 开发参考文档
 │   ├── unity-skills-eval~/         # /unity-skills-eval 评测技能，装在 unity-skills 旁边
 │   │   └── SKILL.md
 │   ├── Evaluation~/                # 评测集：run_eval.py 运行器、usk_eval/、pack/（manifest + 41 题）
 │   └── Editor/
 │       ├── Locales/                # 独立多语言 JSON 资产 (en.json, zh-CN.json, ru.json)
-│       ├── Skills/                 # 核心 Skill 逻辑 (59 个 *Skills.cs → 55 个 SkillCategory 分类，共 68 Skills)
+│       ├── Skills/                 # 核心 Skill 逻辑 (62 个 *Skills.cs → 58 个 SkillCategory 分类，共 71 Skills)
 │       │   ├── SkillsHttpServer.cs # HTTP 服务器核心 (Producer-Consumer)
 │       │   ├── SkillRouter.cs      # 请求路由 & 反射发现 Skills
 │       │   ├── WorkflowManager.cs  # 持久化工作流 (Task/Session/Snapshot)
@@ -353,7 +356,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 │       │   ├── GameObjectFinder.cs # 统一 GO 查找器 (name/entityId/instanceId/path)
 │       │   ├── BatchExecutor.cs    # 泛型批处理框架
 │       │   ├── Localization.cs     # 多语言本地化管理引擎
-│       │   └── ...                 # 68 Skills 源码
+│       │   └── ...                 # 71 Skills 源码
 │       └── UI/                     # UI Toolkit 窗口与控制器
 │           ├── UnitySkillsWindow.{cs,uxml,uss} # 主控制面板窗口
 │           ├── UnityCliWindow.{cs,uxml,uss}    # Unity CLI 配置面板

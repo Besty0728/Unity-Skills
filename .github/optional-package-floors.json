@@ -51,6 +51,18 @@
     "ProBuilder": {
       "prefix": "UnitySkills.Tests.OptionalPackages.ProBuilderSkillsLiveTests.",
       "min": 8
+    },
+    "InputActions": {
+      "prefix": "UnitySkills.Tests.OptionalPackages.InputActionsLiveTests.",
+      "min": 3
+    },
+    "Localization": {
+      "prefix": "UnitySkills.Tests.OptionalPackages.LocalizationLiveTests.",
+      "min": 3
+    },
+    "Unity2D": {
+      "prefix": "UnitySkills.Tests.OptionalPackages.Unity2DLiveTests.",
+      "min": 4
     }
   },
   "2022": {
@@ -89,6 +101,18 @@
     "ProBuilder": {
       "prefix": "UnitySkills.Tests.OptionalPackages.ProBuilderSkillsLiveTests.",
       "min": 8
+    },
+    "InputActions": {
+      "prefix": "UnitySkills.Tests.OptionalPackages.InputActionsLiveTests.",
+      "min": 3
+    },
+    "Localization": {
+      "prefix": "UnitySkills.Tests.OptionalPackages.LocalizationLiveTests.",
+      "min": 3
+    },
+    "Unity2D": {
+      "prefix": "UnitySkills.Tests.OptionalPackages.Unity2DLiveTests.",
+      "min": 4
     }
   }
 }

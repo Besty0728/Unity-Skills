@@ -142,6 +142,8 @@ namespace UnitySkills.Tests.Core
                 { "batch", new[] { SkillCategory.Workflow } },
                 { "bookmark", new[] { SkillCategory.Camera } },
                 { "history", new[] { SkillCategory.Workflow } },
+                { "input_actions", new[] { SkillCategory.InputActions } },
+                { "unity_2d", new[] { SkillCategory.Unity2D } },
                 { "cleaner", new[] { SkillCategory.Cleaner, SkillCategory.Validation } },
                 { "graphics", new[] { SkillCategory.Graphics, SkillCategory.URP } },
                 { "volume", new[] { SkillCategory.Volume, SkillCategory.PostProcess } },

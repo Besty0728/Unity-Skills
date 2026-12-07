@@ -174,6 +174,9 @@ namespace UnitySkills.Tests.Core
 
             // A predeclared local assigned a cross-file helper result in a conditional branch.
             AssertParsedKeys(index, "DecalSkills", "ManageDecal", "renderer", "feature");
+
+            // An unqualified call to a helper declared in another part of the same skill class.
+            AssertParsedKeys(index, "AnimatorSkills", "ManageAnimator", "clipPath", "curves", "events", "tree");
         }
 
         /// <summary>
@@ -1205,7 +1208,7 @@ namespace UnitySkills.Tests.Core
                 return keys;
             }
 
-            /// <summary>Resolves a callee scoped to a class: `Type.M` only recognizes Type's M; a bare `M` only recognizes an M in the same class in the same file.</summary>
+            /// <summary>Resolves a bare call in its own class, including sibling <c>Type.Area.cs</c> files.</summary>
             private List<SourceMethod> ResolveCall(string callee, string callerOwner)
             {
                 if (Index == null)
@@ -1226,10 +1229,22 @@ namespace UnitySkills.Tests.Core
                     return candidates.Where(x => string.Equals(x.Owner, owner, StringComparison.Ordinal)).ToList();
                 }
 
-                return candidates
+                var local = candidates
                     .Where(x => string.Equals(x.File.Path, Path, StringComparison.Ordinal))
                     .Where(x => callerOwner == null || string.Equals(x.Owner, callerOwner, StringComparison.Ordinal))
                     .ToList();
+                if (local.Count != 0 || callerOwner == null || !IsClassSource(Path, callerOwner))
+                    return local;
+
+                var directory = System.IO.Path.GetDirectoryName(Path);
+                return candidates.Where(x => x.Owner == callerOwner && IsClassSource(x.File.Path, callerOwner) &&
+                    string.Equals(System.IO.Path.GetDirectoryName(x.File.Path), directory, StringComparison.Ordinal)).ToList();
+            }
+
+            private static bool IsClassSource(string path, string owner)
+            {
+                var name = System.IO.Path.GetFileNameWithoutExtension(path);
+                return name == owner || name.StartsWith(owner + ".", StringComparison.Ordinal);
             }
 
             // ---- General scanning utilities ----------------------------------------------

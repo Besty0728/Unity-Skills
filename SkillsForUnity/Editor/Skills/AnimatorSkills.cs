@@ -12,18 +12,19 @@ namespace UnitySkills
     /// manage parameters, list/add states, add transitions, assign controllers, and play states.
     /// Scene actions locate targets by name/entityId/instanceId/path.
     /// </summary>
-    public static class AnimatorSkills
+    public static partial class AnimatorSkills
     {
         private static readonly string[] ValidActions =
         {
-            "create_controller", "get_info", "parameter", "state", "transition", "assign", "play"
+            "create_controller", "get_info", "parameter", "state", "transition", "assign", "play",
+            "clip_curve", "clip_event", "blend_tree"
         };
 
         private static readonly string[] ParameterModes = { "add", "get", "set" };
         private static readonly string[] StateModes = { "list", "add" };
 
         [UnitySkill("animator",
-            "Manage Animator controllers, parameters, states, transitions, and playback via action (create_controller, get_info, parameter, state, transition, assign, play). Scene actions locate targets by name/entityId/instanceId/path.",
+            "Manage Animator controllers, states, parameters, clip curves, animation events, blend trees and playback. Scene actions locate targets by name, entityId or path.",
             Category = SkillCategory.Animator,
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Execute,
             Tags = new[] { "animator", "controller", "parameter", "state", "transition", "animation", "play" },
@@ -83,8 +84,19 @@ namespace UnitySkills
             RequiredParams = new[] { "stateName" },
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "success", "gameObject", "state", "layer" })]
+        [SkillAction("clip_curve", "Get clip curve bindings or set a float curve on an editable .anim clip. Setting can create a clip at a new path.",
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true,
+            Params = new[] { "mode", "clipPath", "bindingPath", "bindingType", "propertyName", "keyframes" },
+            RequiredParams = new[] { "clipPath" }, Outputs = new[] { "clipPath", "curves" })]
+        [SkillAction("clip_event", "Get or replace an AnimationClip's animation events. Set events to an empty array to clear them.",
+            Operation = SkillOperation.Query | SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true,
+            Params = new[] { "mode", "clipPath", "events" }, RequiredParams = new[] { "clipPath" },
+            Outputs = new[] { "clipPath", "events" })]
+        [SkillAction("blend_tree", "Get or set the 1D or 2D blend tree on an AnimatorController state. Setting replaces its child clip list.",
+            Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true,
+            Params = new[] { "mode", "stateName", "layer", "blendType", "blendParameter", "blendParameterY", "children" },
+            RequiredParams = new[] { "controllerPath", "stateName" }, Outputs = new[] { "controller", "stateName", "tree" })]
         public static object ManageAnimator(
-            [SkillParam("Action: create_controller, get_info, parameter, state, transition, assign, or play.")]
             string action,
             // Shared target / asset locators
             [SkillParam("Controller bare name (for create_controller, no path separators) or target scene GameObject name.")]
@@ -98,7 +110,7 @@ namespace UnitySkills
             // create_controller
             string folder = "Assets/Animations",
             // mode for parameter / state
-            [SkillParam("Sub-mode: 'add'|'get'|'set' for parameter; 'list'|'add' for state (auto-inferred when omitted).")]
+            [SkillParam("Parameter: add/get/set. State: list/add. Clip curves, events and blend trees: get/set, with get as the default.")]
             string mode = null,
             // parameter
             string paramName = null,
@@ -113,7 +125,7 @@ namespace UnitySkills
             // state / play
             [SkillParam("State name for state:add or play (play also accepts a 'SubMachine.State' dotted path for a state inside a sub-state machine).")]
             string stateName = null,
-            [SkillParam("Optional AnimationClip asset path to assign to the new state; an invalid path rejects the call before adding the state.")]
+            [SkillParam("AnimationClip asset path. Use an editable Assets/*.anim path when creating or setting clip data.")]
             string clipPath = null,
             int layer = 0,
             [SkillParam("Normalized start position within the state's clip: 0 = beginning, 1 = end.")]
@@ -122,7 +134,15 @@ namespace UnitySkills
             string fromState = null,
             string toState = null,
             bool hasExitTime = true,
-            float duration = 0.25f)
+            float duration = 0.25f,
+            [SkillParam("Relative transform path for a float curve. Empty targets the root.")] string bindingPath = "",
+            [SkillParam("Component type for a float curve, such as Transform or UnityEngine.SpriteRenderer.")] string bindingType = "Transform",
+            string propertyName = null,
+            [SkillParam("Ordered float keys with time, value and optional inTangent and outTangent.")] ClipCurveKey[] keyframes = null,
+            [SkillParam("Animation events with time, functionName and optional floatParameter, intParameter, stringParameter and objectParameterPath.")] ClipEventItem[] events = null,
+            [SkillParam("Simple1D, SimpleDirectional2D, FreeformDirectional2D or FreeformCartesian2D.")] string blendType = "Simple1D",
+            string blendParameter = null, string blendParameterY = null,
+            [SkillParam("Children with clipPath and threshold for 1D or x and y for 2D. Optional timeScale and mirror.")] BlendTreeChild[] children = null)
         {
             if (Validate.Required(action, "action") is object actionErr)
                 return actionErr;
@@ -150,6 +170,15 @@ namespace UnitySkills
 
                 case "play":
                     return AnimatorPlay(name, instanceId, path, stateName, layer, normalizedTime, entityId);
+
+                case "clip_curve":
+                    return ClipCurve(mode, clipPath, bindingPath, bindingType, propertyName, keyframes);
+
+                case "clip_event":
+                    return ClipEvents(mode, clipPath, events);
+
+                case "blend_tree":
+                    return EditBlendTree(mode, controllerPath, stateName, layer, blendType, blendParameter, blendParameterY, children);
 
                 default:
                     return SkillParamUtil.InvalidValueError(action, "action", ValidActions);

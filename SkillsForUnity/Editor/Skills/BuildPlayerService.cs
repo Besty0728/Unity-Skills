@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+#if UNITY_6000_0_OR_NEWER
+using UnityEditor.Build.Profile;
+#endif
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -13,7 +16,8 @@ namespace UnitySkills
     {
         private const int DiagnosticLimit = 50;
 
-        internal static object Start(string outputPath, string target, string[] scenes, bool development, bool overwrite)
+        internal static object Start(string outputPath, string target, string[] scenes, bool development, bool overwrite,
+            string profilePath = null)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 return new { error = "Cannot build while Unity is in or entering Play Mode." };
@@ -56,6 +60,8 @@ namespace UnitySkills
                 ["overwrite"] = overwrite,
                 ["buildStarted"] = false,
             };
+            if (profilePath != null)
+                metadata["profileGuid"] = AssetDatabase.AssetPathToGUID(profilePath);
             var job = AsyncJobService.CreateJob(
                 "build_player", "queued", $"Player build queued for {buildTarget}.", false,
                 metadata: metadata,
@@ -74,6 +80,7 @@ namespace UnitySkills
                 platform = buildTarget.ToString(),
                 outputPath = resolvedOutput,
                 scenes = resolvedScenes,
+                waitUrl = AsyncJobService.BuildWaitUrl(job.jobId),
             };
         }
 
@@ -97,6 +104,14 @@ namespace UnitySkills
                 return;
             }
 
+            if (ServerAvailabilityHelper.IsCompilationInProgress())
+                return;
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                AsyncJobService.FailJob(job.jobId, "Exit Play Mode before building a player.", "failed_validation", job.resultData);
+                return;
+            }
+
             if (!Enum.TryParse(GetString(job, "target"), out BuildTarget target))
             {
                 AsyncJobService.FailJob(job.jobId, "Persisted build target is invalid.", "failed_validation", job.resultData);
@@ -106,22 +121,79 @@ namespace UnitySkills
             var scenes = GetStrings(job, "scenes");
             var outputPath = GetString(job, "outputPath");
             var options = GetBool(job, "development") ? BuildOptions.Development : BuildOptions.None;
-            job.metadata["buildStarted"] = true;
-            Transition(job, "running", "building", 10, $"Building {target} player.", "build_started");
-            EventChannelService.Publish("job_started", new { jobId = job.jobId, kind = job.kind, stage = "building" });
+#if UNITY_6000_0_OR_NEWER
+            BuildProfile profile = null;
+            var profileGuid = GetString(job, "profileGuid");
+            if (!string.IsNullOrEmpty(profileGuid))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(profileGuid);
+                profile = AssetDatabase.LoadAssetAtPath<BuildProfile>(path);
+                if (profile == null || BuildProfileService.Target(profile) != target || !BuildProfileService.HasPlatformSettings(profile) ||
+                    !BuildProfileService.EnabledScenes(profile).SequenceEqual(scenes))
+                {
+                    AsyncJobService.FailJob(job.jobId, "The build profile or its scenes changed after the build was queued.",
+                        "failed_validation", job.resultData);
+                    return;
+                }
+            }
+#endif
+            if (!TryResolveOutputPath(outputPath, target, GetBool(job, "overwrite"), out _, out var validationError) ||
+                !ValidateDirtyScenes(scenes, out validationError))
+            {
+                AsyncJobService.FailJob(job.jobId, validationError, "failed_validation", job.resultData);
+                return;
+            }
 
             try
             {
+#if UNITY_6000_0_OR_NEWER
+                if (profile != null && profile != BuildProfile.GetActiveBuildProfile())
+                {
+                    if (GetBool(job, "profileActivationRequested"))
+                    {
+                        AsyncJobService.FailJob(job.jobId, "The intended build profile is no longer active.",
+                            "failed_validation", job.resultData);
+                        return;
+                    }
+
+                    BuildProfile.SetActiveBuildProfile(profile);
+                    if (profile != BuildProfile.GetActiveBuildProfile())
+                    {
+                        AsyncJobService.FailJob(job.jobId, "Unity did not activate the build profile.",
+                            "failed_validation", job.resultData);
+                        return;
+                    }
+
+                    // Let Unity apply the profile and compile its scripting defines before building.
+                    job.metadata["profileActivationRequested"] = true;
+                    Transition(job, "waiting_domain_reload", "scheduled", 5, "Waiting for Unity to apply the build profile.", "profile_activated");
+                    return;
+                }
+#endif
+                job.metadata["buildStarted"] = true;
+                Transition(job, "running", "building", 10, $"Building {target} player.", "build_started");
+                EventChannelService.Publish("job_started", new { jobId = job.jobId, kind = job.kind, stage = "building" });
+
                 var parent = Path.GetDirectoryName(outputPath);
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
-                var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                BuildReport report;
+#if UNITY_6000_0_OR_NEWER
+                if (profile != null)
                 {
-                    scenes = scenes,
-                    locationPathName = outputPath,
-                    target = target,
-                    options = options,
-                });
+                    report = BuildPipeline.BuildPlayer(new BuildPlayerWithProfileOptions
+                    {
+                        buildProfile = profile, locationPathName = outputPath, options = options
+                    });
+                }
+                else
+#endif
+                {
+                    report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                    {
+                        scenes = scenes, locationPathName = outputPath, target = target, options = options
+                    });
+                }
                 var data = BuildResultData(report, scenes, outputPath, target);
                 if (report == null || report.summary.result != BuildResult.Succeeded)
                 {

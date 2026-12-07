@@ -62,7 +62,10 @@ namespace UnitySkills
         HybridCLR,
         Addressables,
         QFramework,
-        Particle
+        Particle,
+        Unity2D,
+        InputActions,
+        Localization
     }
 
     /// <summary>

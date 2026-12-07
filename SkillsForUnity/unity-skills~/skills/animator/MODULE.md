@@ -4,7 +4,7 @@ Create controllers, states, transitions and parameters, assign controllers, and 
 
 - Create the controller and states before assigning or playing them. `parameter` uses `mode` `add`, `get`, or `set`; `state` uses `list` or `add`.
 - Parameters and playback on a scene object target its Animator; Editor preview outside Play Mode does not reproduce runtime progression. Trigger parameters reset after firing.
-- Add animation clips through Unity's Editor or import them; set Animator component properties through [component](../component/MODULE.md).
+- Create or edit float curves and events on editable `.anim` assets. Use [component](../component/MODULE.md) for Animator component properties.
 
 ### animator
 
@@ -21,5 +21,8 @@ Use `GET /skills/schema?names=animator&wire=v2` for the exact action parameters 
 | `transition` | FullAuto | Add a transition between two states in an AnimatorController layer. |
 | `assign` | FullAuto | Assign an AnimatorController asset to a GameObject (adds an Animator component if missing; supports name/entityId/instanceId/path). |
 | `play` | FullAuto | Play an animation state on a GameObject's Animator (supports name/entityId/instanceId/path). |
+| `clip_curve` | FullAuto | Read float curves or set a binding with ordered keyframes. `bindingPath` is relative to the Animator root. |
+| `clip_event` | FullAuto | Read or replace clip events. Set an empty `events` array to clear the clip. |
+| `blend_tree` | FullAuto | Read or set a state's 1D or 2D blend tree. Create the controller's float parameters before assigning children. |
 
 Retired per-operation names are not REST endpoints. Use this skill with an `action`; a `SKILL_NOT_FOUND` response suggests the replacement.

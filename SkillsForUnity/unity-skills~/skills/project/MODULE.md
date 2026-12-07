@@ -11,13 +11,13 @@ Project information and configuration. Parameters come from the schema (`GET /sk
 ## Rules
 - Eight query skills are `SemiAuto` read-only and run in every mode.
 - `project:add_tag` and `project:add_layer` are `FullAuto`: under Approval they need a grant.
-- `project:project:build_player` is high risk and has no dryRun: it runs only in Bypass or when allowlisted. It returns at once with a `jobId`; poll `GET /jobs/{id}` for the BuildReport summary. Output must stay inside the project directory.
+- `project:build_player` and `project:build_profile` run in Bypass or when allowlisted. Player builds return a `waitUrl` for the BuildReport summary. Output must stay inside the project directory.
 - Player Settings and Build Settings are read-only here. To edit them, open the window with `editor:execute_menu` (`Edit/Project Settings...` or `File/Build Settings...`). That skill is refused under Approval and Auto, so under those modes tell the user to open the window.
 
 ## Routing
 - Graphics, quality or SRP configuration → `graphics` module.
 - Layers can be read (`project:layers`) and defined (`project:add_layer`); tags can be added (`project:add_tag`).
-- Build settings → `project:build_settings`; producing a player → `project:project:build_player`.
+- Build settings → `project:build_settings`; producing a player → `project:build_player`.
 - Installed packages with their versions → `package:list`; the manifest entries → `project:packages`.
 
 ## Skills
@@ -46,7 +46,10 @@ Build settings: platform and scenes.
 
 **Returns:** `{ success, activeBuildTarget, buildTargetGroup, sceneCount, scenes }`
 
-#### project:project:project:build_player
+#### project:build_profile
+Unity 6 only. Use `mode:"list"` to find profile paths, `get` to inspect an asset or the active profile, `activate` to switch to a profile, and `build` to queue a build with that profile's enabled scenes and settings. Pass `profilePath` for activation or building. The build job activates the requested profile when needed and waits for Unity to apply it. Poll the returned `waitUrl` through any reload. On Unity 2022.3 use `build_settings` to inspect the active platform and scenes.
+
+#### project:build_player
 Build a player through `BuildPipeline.BuildPlayer`; returns at once with an async job.
 
 | Parameter | Type | Required | Default | Description |
@@ -57,7 +60,7 @@ Build a player through `BuildPipeline.BuildPlayer`; returns at once with an asyn
 | development | bool | No | false | Development build |
 | overwrite | bool | No | false | Overwrite existing output |
 
-**Returns:** `{ success, status: "accepted", jobId, kind, platform, outputPath, scenes }`
+**Returns:** `{ success, status: "accepted", jobId, kind, platform, outputPath, scenes, waitUrl }`
 
 #### project:packages
 Installed UPM packages from the project manifest.

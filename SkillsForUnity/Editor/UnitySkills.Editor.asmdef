@@ -95,6 +95,11 @@
             "define": "COM_UNITY_MODULES_PHYSICS"
         },
         {
+            "name": "com.unity.modules.tilemap",
+            "expression": "",
+            "define": "COM_UNITY_MODULES_TILEMAP"
+        },
+        {
             "name": "com.unity.modules.physics2d",
             "expression": "",
             "define": "COM_UNITY_MODULES_PHYSICS2D"
