@@ -296,9 +296,16 @@ namespace UnitySkills
             }
 
             public void EmitPlan(string actionLabel,
-                List<object> create = null, List<object> modify = null, List<object> delete = null)
+                List<object> create = null, List<object> modify = null, List<object> delete = null, bool? atomic = null)
             {
                 if (Plan == null) return;
+                var batchPreview = new Dictionary<string, object>
+                {
+                    ["totalItems"] = Items.Count,
+                    ["items"] = ItemPlans.ToArray()
+                };
+                if (atomic.HasValue)
+                    batchPreview["atomic"] = atomic.Value;
                 MarkSemantic(Plan);
                 SetPlanDetails(Plan,
                     new List<object>
@@ -313,11 +320,7 @@ namespace UnitySkills
                     create: create, modify: modify, delete: delete,
                     extra: new Dictionary<string, object>
                     {
-                        ["batchPreview"] = new Dictionary<string, object>
-                        {
-                            ["totalItems"] = Items.Count,
-                            ["items"] = ItemPlans.ToArray()
-                        }
+                        ["batchPreview"] = batchPreview
                     });
             }
         }

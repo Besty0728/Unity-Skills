@@ -133,6 +133,51 @@ namespace UnitySkills.Tests.Core
             Assert.That((string)response["suggestedFixes"][0]["args"]["action"], Is.EqualTo("import"));
         }
 
+        [TestCase(0, 0d)]
+        [TestCase(1, 0.01d)]
+        [TestCase(60, 0.6d)]
+        [TestCase(100, 1d)]
+        public void RetiredAudioImport_RetryKeepsPercentageUnits(int oldQuality, double normalized)
+        {
+            var request = new JObject { ["quality"] = oldQuality }.ToString();
+            var fix = JObject.Parse(SkillRouter.Execute("audio_set_import_settings", request))["suggestedFixes"][0];
+            Assert.That((string)fix["skill"], Is.EqualTo("asset_import"));
+            Assert.That((string)fix["args"]["action"], Is.EqualTo("set_settings"));
+            Assert.That(fix["args"].Value<double?>("quality"), Is.EqualTo(normalized).Within(1e-6));
+            var other = JObject.Parse(SkillRouter.Execute("audio_set_settings", request))["suggestedFixes"][0];
+            Assert.That((string)other["skill"], Is.EqualTo("audio"));
+            Assert.That(other["args"]["quality"], Is.Null);
+        }
+
+        [TestCase("model_find_assets", "Model")]
+        [TestCase("texture_find_assets", "Texture2D")]
+        public void RetiredAssetSearch_RetryKeepsTypeAndFilter(string old, string type)
+        {
+            var fix = JObject.Parse(SkillRouter.Execute(old, "{\"filter\":\"l:ui Logo\"}"))["suggestedFixes"][0];
+            Assert.That((string)fix["args"]["assetType"], Is.EqualTo(type));
+            Assert.That((string)fix["args"]["searchFilter"], Is.EqualTo("l:ui Logo"));
+        }
+
+        [TestCase("texture_get_info", "assetType", "Texture2D")]
+        [TestCase("graphics_get_shader_stripping", "section", "shader_stripping")]
+        [TestCase("graphics_list_always_included_shaders", "section", "always_included_shaders")]
+        [TestCase("postprocess_set_bloom", "effectType", "Bloom")]
+        [TestCase("postprocess_set_depth_of_field", "effectType", "DepthOfField")]
+        public void RetiredSpecializations_RetrySelectsTheOldBranch(string old, string parameter, string expected)
+        {
+            var args = JObject.Parse(SkillRouter.Execute(old, "{}"))["suggestedFixes"][0]["args"];
+            Assert.That((string)args[parameter], Is.EqualTo(expected));
+        }
+
+        [TestCase("postprocess_set_parameter", "postProcessOnly", true)]
+        [TestCase("postprocess_list_effects", "postProcessOnly", true)]
+        [TestCase("ui_set_rect_transform_batch", "atomic", false)]
+        public void RetiredSpecializations_RetryKeepsBehaviorFlags(string old, string parameter, bool expected)
+        {
+            var args = JObject.Parse(SkillRouter.Execute(old, "{}"))["suggestedFixes"][0]["args"];
+            Assert.That(args.Value<bool?>(parameter), Is.EqualTo(expected));
+        }
+
         [TestCase("animator_get_parameters", "animator", "get_parameters")]
         [TestCase("animator_list_states", "animator", "list_states")]
         [TestCase("audio_find_sources_in_scene", "audio", "find_sources")]

@@ -399,8 +399,11 @@ namespace UnitySkills
             var hintWords = new List<string>();
             var hintedCats = ExtractComponentTypeHints(rawKeywords, hintWords);
             matchedCats.UnionWith(hintedCats);
-            // Generic component_* rule: the intent talks about a component type but names no other module.
-            bool genericRule = hintedCats.Contains(SkillCategory.Component) && !explicitCats.Any(_genericRuleSuppressors.Contains);
+            // A scene can be the location of a component field write rather than the thing being edited.
+            bool sceneComponentFieldWrite = explicitCats.Contains(SkillCategory.Component) && matchedOps.Contains(SkillOperation.Modify) &&
+                (hintWords.Contains("field") || hintWords.Contains("property") || hintWords.Contains("properties"));
+            bool genericRule = hintedCats.Contains(SkillCategory.Component) && !explicitCats.Any(category =>
+                _genericRuleSuppressors.Contains(category) && !(category == SkillCategory.Scene && sceneComponentFieldWrite));
             // No verb at all ("box collider center size"): the caller wants component property access either way.
             bool genericAnyOp = genericRule && matchedOps.Count == 0;
             // "add public field to script": an explicit script intent about something *inside* a file is an edit, not a new file.

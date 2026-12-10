@@ -155,7 +155,6 @@ namespace UnitySkills
                 switch (property.propertyType)
                 {
                     case SerializedPropertyType.Integer:
-                    case SerializedPropertyType.LayerMask:
                     case SerializedPropertyType.ArraySize:
                         if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
                         {
@@ -163,6 +162,21 @@ namespace UnitySkills
                             return true;
                         }
                         error = $"Expected integer value for '{property.propertyPath}'";
+                        return false;
+
+                    case SerializedPropertyType.LayerMask:
+                        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mask))
+                        {
+                            property.longValue = mask;
+                            return true;
+                        }
+                        var layer = string.IsNullOrEmpty(value) ? -1 : LayerMask.NameToLayer(value);
+                        if (layer >= 0)
+                        {
+                            property.intValue = 1 << layer;
+                            return true;
+                        }
+                        error = $"Expected a numeric mask or an existing Unity layer name for '{property.propertyPath}': '{value}'";
                         return false;
 
                     case SerializedPropertyType.Boolean:

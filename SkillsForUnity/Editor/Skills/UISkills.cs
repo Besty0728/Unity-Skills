@@ -136,7 +136,7 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "name", "entityId", "instanceId" })]
         [SkillAction("configure",
-            "Configure Text/TMP, Image, Selectable (transition, colors, navigation), and/or full RectTransform properties (anchors, pivot, anchoredPosition3D, sizeDelta, offsets, local transform, width, height, preset) on one or more UI elements (supports items batch).",
+            "Configure Text/TMP, Image, Selectable (transition, colors, navigation), and/or full RectTransform properties (anchors, pivot, anchoredPosition3D, sizeDelta, offsets, local transform, width, height, preset). With items, top-level atomic=false keeps successful edits when another item fails.",
             Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
             Params = new[]
@@ -161,9 +161,10 @@ namespace UnitySkills
                 "localPosX", "localPosY", "localPosZ",
                 "localRotX", "localRotY", "localRotZ",
                 "localScaleX", "localScaleY", "localScaleZ",
-                "width", "height", "items"
+                "width", "height", "items", "atomic"
             },
             RequiresInput = new[] { "gameObject" },
+            BatchOutputs = new[] { "totalItems", "successCount", "failCount", "results", "completed" },
             Outputs = new[] { "name", "entityId", "instanceId" })]
         [SkillAction("align",
             "Align (Left/Center/Right/Top/Middle/Bottom, min 2) or distribute evenly (direction: Horizontal/Vertical or mode='distribute', min 3) the currently selected UI elements in the Hierarchy.",
@@ -329,7 +330,9 @@ namespace UnitySkills
             int limit = 50,
             // Batch payload
             [SkillParam(BatchItemsNote)]
-            string items = null)
+            string items = null,
+            [SkillParam("With configure and items, defaults to true (roll back the batch on failure). Set false at the top level to keep successful edits and return each failed item's error.")]
+            bool? atomic = null)
         {
             if (Validate.Required(action, "action") is object actionErr)
                 return actionErr;
@@ -373,7 +376,9 @@ namespace UnitySkills
                         posX ?? x, posY ?? y, width, height, left, right, top, bottom);
 
                 case "configure":
-                    if (hasItems) return UIConfigureBatch(items);
+                    if (hasItems) return UIConfigureBatch(items, atomic ?? true);
+                    if (atomic.HasValue)
+                        return SkillErrorResponse.Build(SkillErrorCode.SemanticInvalid, "Parameter 'atomic' requires 'items'.");
                     return UIConfigure(
                         name, instanceId, path, entityId,
                         text,
@@ -2500,9 +2505,9 @@ namespace UnitySkills
             return result;
         }
 
-        private static object UIConfigureBatch(string items)
+        private static object UIConfigureBatch(string items, bool atomic)
         {
-            return BatchExecutor.Execute<BatchConfigureItem>(items, item => UIConfigure(
+            var result = BatchExecutor.Execute<BatchConfigureItem>(items, item => UIConfigure(
                 item.name, item.instanceId, item.path, item.entityId,
                 item.text,
                 item.type, item.fillMethod, item.fillAmount, item.fillClockwise, item.fillOrigin,
@@ -2525,7 +2530,18 @@ namespace UnitySkills
                 item.localScaleX, item.localScaleY, item.localScaleZ,
                 item.width, item.height),
                 item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(),
-                atomic: true);
+                atomic: atomic);
+
+            // A mixed result commits its successful edits through the router while preserving the failed items in results.
+            if (!atomic && result is IDictionary<string, object> batch && (int)batch["successCount"] > 0 && (int)batch["failCount"] > 0)
+            {
+                batch.Remove("error");
+                batch.Remove("errorCode");
+                batch.Remove("retryStrategy");
+                batch.Remove("suggestedFixes");
+                batch["completed"] = true;
+            }
+            return result;
         }
 
         private class BatchConfigureItem

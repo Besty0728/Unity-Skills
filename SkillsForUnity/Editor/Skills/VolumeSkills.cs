@@ -61,7 +61,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             RequiresPackages = new[] { "com.unity.render-pipelines.core" },
             Params = new[] { "profilePath", "componentType", "effectType", "postProcessOnly", "name", "entityId", "instanceId", "path" },
-            Outputs = new[] { "success" })]
+            Outputs = new[] { "profilePath", "componentType", "effectType", "component", "name", "componentCount", "components", "gameObject", "entityId", "instanceId", "path" })]
         [SkillAction("add_component",
             "Add a VolumeComponent or post-process effect override to a VolumeProfile.",
             Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
@@ -111,7 +111,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             RequiresPackages = new[] { "com.unity.render-pipelines.core" },
             Params = new[] { "includePostProcess", "postProcessOnly", "sceneVolumes", "limit" },
-            Outputs = new[] { "count" })]
+            Outputs = new[] { "pipeline", "count", "components", "effects", "volumes" })]
         public static object ManageVolume(
             [SkillParam("Action to perform: create, create_profile, get_info, add_component, remove_component, patch, set_override, or list.")]
             string action,

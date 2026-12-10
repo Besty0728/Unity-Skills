@@ -78,7 +78,7 @@ namespace UnitySkills
             Params = new[] { "scriptPath" },
             RequiredParams = new[] { "scriptPath" },
             RequiresInput = new[] { "scriptPath" },
-            Outputs = new[] { "path", "className" })]
+            Outputs = new[] { "path", "className", "baseClass", "publicMethods", "publicFields" })]
         [SkillAction("rename",
             "Rename a C# script file in place (file only, not the class declaration inside it).",
             Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -108,7 +108,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query | SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "scriptPath", "pattern", "folder", "isRegex", "limit" },
             RequiresInput = new[] { "scriptPath|pattern" },
-            Outputs = new[] { "mode" })]
+            Outputs = new[] { "mode", "pattern", "matchCount", "matches", "scriptPath", "isCompiling", "hasErrors", "errorCount", "errors" })]
         public static object ManageScript(
             [SkillParam("Action to perform: create, read, replace, append, list, info, rename, move, delete, or analyze.")]
             string action,

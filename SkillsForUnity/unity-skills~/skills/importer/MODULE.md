@@ -50,7 +50,7 @@ Unified Texture, Sprite, Model, and Audio importer skill (`action` selects the o
 Key `set_settings` fields:
 - **Texture**: `textureType`, `maxSize` (32..8192), `filterMode` (`Point|Bilinear|Trilinear`), `compression`, `mipmapEnabled`, `sRGB`, `readable`, `alphaIsTransparency`, `pixelsPerUnit`, `wrapMode` (`Repeat|Clamp|Mirror|MirrorOnce`), `npotScale`.
 - **Model**: `globalScale`, `useFileScale`, `meshCompression` (`Off|Low|Medium|High`), `isReadable`, `generateSecondaryUV`, `generateColliders`, `importBlendShapes`, `importCameras`, `importLights`, `animationType`, `importAnimation`, `materialImportMode`.
-- **Audio**: `forceToMono`, `loadInBackground`, `ambisonic`, `loadType` (`DecompressOnLoad|CompressedInMemory|Streaming`), `compressionFormat` (`PCM|Vorbis|ADPCM`), `quality` (`0.0..1.0`), `sampleRateSetting`.
+- **Audio**: `forceToMono`, `loadInBackground`, `ambisonic`, `loadType` (`DecompressOnLoad|CompressedInMemory|Streaming`), `compressionFormat` (`PCM|Vorbis|ADPCM`), `quality` (`0.0..1.0`), `sampleRateSetting`. Divide the integer percentage from legacy `audio_set_import_settings` by 100. Its `quality:1` becomes `quality:0.01`. Legacy `audio_set_settings` already used normalized values.
 
 ### audio
 

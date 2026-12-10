@@ -2,7 +2,11 @@
 
 Use `component` with `action:"get_methods"` before invoking a component or static C# method. Discovery returns metadata without executing getters or methods. Select an explicit signature when overloads are ambiguous. Invocation defaults to Play Mode, runs as a job, and can have arbitrary side effects; cancellation stops waiting and subsequent steps, without undoing a started synchronous call.
 
+Pass positional arguments as an array. To pass a scene Transform to `SelectTarget(Transform target)`, send `"parameterTypes":["UnityEngine.Transform"],"arguments":[{"referencePath":"Root/Target"}]` with the invocation. For an asset argument, use an object containing `assetPath`. After acceptance, poll `GET /jobs/{jobId}` on the pinned Editor until terminal. Read `resultData.returnValue`, `resultData.refOut` and `resultData.logWindow` from the job. A returned live Unity object has `entityId`, `instanceId`, `name` and `type`. When a method returns a GameObject, use its `entityId` directly in the next read.
+
 Use `play_scenario:run` for behavioral evidence: an invocation followed by an explicit assertion, or a condition that must become true. Steps pass through Router permission gates. Read the job's actual values, tolerances, compilation evidence and log window. A completed invocation alone does not prove the target behavior.
+
+Use `wait_condition` for a known target's eventual state and `wait_frames` for behavior measured in rendered frames. For a GameObject returned by a standalone invocation, read `editor:inspect_playmode` with its `entityId` and check `isPlaying` before using the transform. For fixed-step physics, measure Unity simulation progress and use wall time only as a polling deadline. Batch Editors can advance simulation at a different rate than wall time. If you started Play Mode manually, exit it when the read-back is complete.
 
 The shipped `scripts/runtime_verification.py` exports:
 

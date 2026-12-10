@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System.IO;
+using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -208,6 +209,142 @@ namespace UnitySkills.Tests.Core
 
             Assert.That(result["isTruncated"], Is.Null, result.ToString(Formatting.None));
             Assert.That(result["components"], Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public void PagingKeys_PageAudioClipSearchButNotSingleClipMetadata()
+        {
+            var name = "ExplicitPagingAudio" + System.Guid.NewGuid().ToString("N");
+            var paths = new[] { $"Assets/{name}A.wav", $"Assets/{name}B.wav" };
+            try
+            {
+                foreach (var path in paths)
+                {
+                    WriteSilentWave(path);
+                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                }
+
+                SkillRouter.SummaryAutoTruncate = true;
+                SkillRouter.SummaryPageSize = 1;
+                var args = new JObject { ["action"] = "clip_info", ["filter"] = name, ["verbose"] = false };
+                var full = Run("audio", args);
+                Assert.That(full["clips"], Has.Count.EqualTo(2));
+                Assert.That(full["isTruncated"], Is.Null);
+
+                args["pageOffset"] = 1;
+                args["pageLimit"] = 1;
+                var page = Run("audio", args);
+                Assert.That(page["totalFound"]?.Value<int>(), Is.EqualTo(2));
+                Assert.That(page["totalCount"]?.Value<int>(), Is.EqualTo(2));
+                Assert.That(JToken.DeepEquals(page["clips"], new JArray(full["clips"][1])), Is.True, page.ToString());
+
+                var single = Run("audio", new JObject { ["action"] = "clip_info", ["assetPath"] = paths[0], ["pageLimit"] = 1 });
+                Assert.That(single["length"]?.Value<float>(), Is.GreaterThan(0));
+                Assert.That(single["pagingIgnored"]?.ToString(), Does.Contain("no list"));
+            }
+            finally
+            {
+                foreach (var path in paths)
+                {
+                    if (!AssetDatabase.DeleteAsset(path))
+                        File.Delete(path);
+                }
+            }
+        }
+
+        [Test]
+        public void PagingKeys_SelectTheScriptAnalysisBranch()
+        {
+            // Unity ignores dot-directories, so the probe can be read as a C# file without importing it.
+            var probeName = "ExplicitPaging" + System.Guid.NewGuid().ToString("N");
+            var folder = "Assets/." + probeName;
+            Directory.CreateDirectory(folder);
+            try
+            {
+                var path = $"{folder}/{probeName}.cs";
+                File.WriteAllLines(path, new[] { "// PagingMarker first", "// PagingMarker second" });
+                var args = new JObject
+                {
+                    ["action"] = "analyze", ["pattern"] = "PagingMarker", ["scriptPath"] = path,
+                    ["pageOffset"] = 1, ["pageLimit"] = 1
+                };
+                var search = Run("script", args);
+                Assert.That(search["matchCount"]?.Value<int>(), Is.EqualTo(2));
+                Assert.That(search["matches"], Has.Count.EqualTo(1));
+                Assert.That(search["matches"]?[0]?["line"]?.Value<int>(), Is.EqualTo(2));
+
+                args.Remove("pattern");
+                var diagnostics = Run("script", args);
+                Assert.That(diagnostics["mode"]?.ToString(), Is.EqualTo("compile_feedback"));
+                Assert.That(diagnostics["errors"], Has.Count.Zero);
+                Assert.That(diagnostics["totalCount"]?.Value<int>(), Is.Zero);
+                Assert.That(diagnostics["pagingIgnored"], Is.Null);
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PagingKeys_UseTheBatchOutputsForItems(bool useJsonString)
+        {
+            var items = new JArray(
+                new JObject { ["componentType"] = "UnityEngine.Rigidbody", ["methodName"] = "Sleep" },
+                new JObject { ["componentType"] = "UnityEngine.Rigidbody", ["methodName"] = "WakeUp" });
+            var args = new JObject
+            {
+                ["action"] = "get_methods", ["items"] = useJsonString ? (JToken)new JValue(items.ToString(Formatting.None)) : items,
+                ["pageOffset"] = 1, ["pageLimit"] = 1
+            };
+            var page = Run("component", args);
+
+            Assert.That(page["totalItems"]?.Value<int>(), Is.EqualTo(2));
+            Assert.That(page["successCount"]?.Value<int>(), Is.EqualTo(2));
+            Assert.That(page["totalCount"]?.Value<int>(), Is.EqualTo(2));
+            Assert.That(page["results"], Has.Count.EqualTo(1));
+            Assert.That(page.SelectTokens("$..methods[*].name").Values<string>(), Is.EqualTo(new[] { "WakeUp" }));
+        }
+
+        [TestCase("audio", "clip_info", "clips")]
+        [TestCase("decal", "get_info", "decals")]
+        [TestCase("graphics", "get_settings", "shaders")]
+        [TestCase("script", "analyze", "matches")]
+        [TestCase("script", "analyze", "errors")]
+        [TestCase("scriptable_object", "find", "types")]
+        [TestCase("shader", "info", "properties")]
+        [TestCase("shadergraph", "inspect", "templates")]
+        [TestCase("shadergraph", "inspect", "nodes")]
+        [TestCase("shadergraph", "inspect", "properties")]
+        [TestCase("shadergraph", "inspect", "keywords")]
+        [TestCase("volume", "list", "effects")]
+        [TestCase("volume", "list", "components")]
+        [TestCase("volume", "list", "volumes")]
+        public void WireV2Schema_PublishesThePageableOutput(string skill, string action, string output)
+        {
+            var schema = JObject.Parse(SkillRouter.GetFilteredSchema($"?names={skill}&action={action}&wire=v2"));
+            Assert.That(schema["skills"]?[0]?["actions"]?[action]?["outputs"]?.Values<string>(), Does.Contain(output), schema.ToString());
+        }
+
+        private static void WriteSilentWave(string path)
+        {
+            const int sampleRate = 44100;
+            const int dataSize = sampleRate / 10 * sizeof(short);
+            using var file = new BinaryWriter(File.Create(path));
+            file.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+            file.Write(36 + dataSize);
+            file.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+            file.Write(16); // PCM format chunk size
+            file.Write((short)1); // PCM format
+            file.Write((short)1); // mono
+            file.Write(sampleRate);
+            file.Write(sampleRate * sizeof(short));
+            file.Write((short)sizeof(short)); // block align
+            file.Write((short)16); // bits per sample
+            file.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+            file.Write(dataSize);
+            file.Write(new byte[dataSize]);
         }
 
         private static JToken Run(string skill, JObject args)

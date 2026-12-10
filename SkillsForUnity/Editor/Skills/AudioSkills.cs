@@ -38,7 +38,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
             Params = new[] { "operation", "name", "entityId", "instanceId", "path", "clipPath", "volume", "pitch", "loop", "playOnAwake", "mute", "spatialBlend", "minDistance", "maxDistance", "priority", "limit", "items" },
-            Outputs = new[] { "gameObject", "entityId", "instanceId" })]
+            Outputs = new[] { "gameObject", "entityId", "instanceId", "totalFound", "showing", "sources" })]
         [SkillAction("find_sources", "List individual AudioSource components in the scene with their clip, volume, loop and enabled state.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Params = new[] { "limit" }, Outputs = new[] { "totalFound", "showing", "sources" })]
@@ -50,7 +50,7 @@ namespace UnitySkills
             "Inspect one AudioClip asset (assetPath) or search AudioClip assets in the project (filter, limit).",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "assetPath", "filter", "limit" },
-            Outputs = new[] { "name", "path" })]
+            Outputs = new[] { "name", "path", "length", "channels", "frequency", "samples", "loadType", "totalFound", "showing", "clips" })]
         [SkillAction("mixer_create",
             "Create a new AudioMixer (.mixer) asset in the specified folder.",
             Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,

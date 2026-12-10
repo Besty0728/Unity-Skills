@@ -39,17 +39,17 @@ Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, 
 | `gameobject {action:"delete", name}` · `asset {action:"delete", assetPath}` (dryRun first) |
 | `component {action:"add", name, componentType}` |
 | `component {action:"set", name, componentType, propertyName, value}` — vectors, colours `"1,2,3"`; references `referenceName`/`referencePath`/`assetPath` |
-| `component {action:"get", name, componentType}` |
+| `component {action:"get", name, componentType}` — group up to 50 reads in `/skills/batch` |
 | `material {action:"assign", name, materialPath}` · `scene {action:"save"}` |
 | `script {action:"create", scriptName, folder, content}` — full source; wait below |
 
 ## Everything else: one discovery call
 
-`GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2` → exact schemas for matched actions. For several needs, repeat `intent=` with `schemaScope=shared`. Known action → `GET /skills/schema?names=a&action=b&wire=v2`. Send `action` in the JSON body. Shared schemas, wider queries and constants → [discovery](references/protocol-discovery.md).
+Use the table above directly. For other actions, `GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2`. For several intents repeat `intent=` with `schemaScope=shared`. Known action → `GET /skills/schema?names=a&action=b&wire=v2`. Send `action` in the body. [Discovery options](references/protocol-discovery.md)
 
 ## Execute
 
-Several steps, one call: `POST /skills/batch?expectProject=<project>` `{"steps":[{"skill":"gameobject","args":{"action":"create","name":"Rig"}},{"skill":"gameobject","args":{"action":"create","name":"Arm","parentName":"Rig"}}]}` — ≤50 steps; a step may use objects/components earlier steps add, by name or `{"$ref":"$0.entityId"}`; the first failure skips the rest unless `continueOnError:true`; `?mode=transactional` = all-or-nothing → [batch](skills/batch/MODULE.md).
+`POST /skills/batch?expectProject=<project>` `{"steps":[{"skill":"gameobject","args":{"action":"create","name":"Rig"}},{"skill":"gameobject","args":{"action":"create","name":"Arm","parentName":"Rig"}}]}`. Up to 50 steps. Reference earlier objects by name or `{"$ref":"$0.entityId"}`. Success returns top-level `status:"completed"`, `executed`, `failed:0`, `results`. First failure skips later steps unless `continueOnError:true`. `?mode=transactional` rolls back on failure. [Batch](skills/batch/MODULE.md)
 
 **dryRun.** If this table, recommend or schema gave you the signature this session, execute directly: a failed validation runs nothing and returns the dryRun report. Script writes (`script:create`/`script:append`/`script:replace`) execute directly too. DryRun first (`?mode=dryRun&wire=v2`) only for deletes (`operation` has `Delete`: including `gameobject:delete` and `component:remove`, asset/folder cleanup), every other `mayTriggerReload` skill, non-transactional multi-step batches, approval mode or when unsure.
 

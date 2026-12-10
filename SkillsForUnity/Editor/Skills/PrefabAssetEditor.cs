@@ -95,26 +95,38 @@ namespace UnitySkills.Internal
             catch (Exception ex) { return Error(ex); }
         }
 
-        internal static GameObject Resolve(GameObject root, string path)
+        internal static GameObject Resolve(GameObject root, string path, bool allowBareName = false)
         {
             if (string.IsNullOrEmpty(path)) return root;
             if (path.StartsWith("/", StringComparison.Ordinal) || path.EndsWith("/", StringComparison.Ordinal))
                 throw new EditFailure("gameObjectPath must be a root-relative path without leading or trailing slashes");
+            var segments = path.Split('/');
             var current = root.transform;
-            foreach (var segment in path.Split('/'))
+            foreach (var segment in segments)
             {
                 if (segment.Length == 0 || segment == "." || segment == "..") throw new EditFailure("Invalid hierarchy path");
                 var matches = new List<Transform>();
                 for (var i = 0; i < current.childCount; i++)
                     if (current.GetChild(i).name == segment) matches.Add(current.GetChild(i));
-                if (matches.Count == 0) throw new EditFailure($"Prefab node not found: {path}", SkillErrorCode.TargetNotFound);
-                if (matches.Count > 1) throw new EditFailure($"Ambiguous prefab node path: {path}", details: new
+                if (matches.Count == 0 && allowBareName && segments.Length == 1)
                 {
-                    candidates = matches.Select(t => new { gameObjectPath = PathOf(root, t.gameObject), siblingIndex = t.GetSiblingIndex() }).ToArray()
-                });
+                    var byName = root.GetComponentsInChildren<Transform>(true).Where(t => t.name == path).ToArray();
+                    if (byName.Length == 1)
+                        return Resolve(root, PathOf(root, byName[0].gameObject));
+                    if (byName.Length > 1) throw AmbiguousPath(root, path, byName);
+                }
+                if (matches.Count == 0) throw new EditFailure($"Prefab node not found: {path}", SkillErrorCode.TargetNotFound);
+                if (matches.Count > 1) throw AmbiguousPath(root, path, matches);
                 current = matches[0];
             }
             return current.gameObject;
+        }
+
+        private static EditFailure AmbiguousPath(GameObject root, string path, IEnumerable<Transform> matches)
+        {
+            var candidates = matches.Select(t => new { gameObjectPath = PathOf(root, t.gameObject), siblingIndex = t.GetSiblingIndex() }).ToArray();
+            var paths = candidates.Select(c => c.gameObjectPath.Length == 0 ? "<root>" : c.gameObjectPath);
+            return new EditFailure($"Ambiguous prefab node path '{path}'. Candidates: {string.Join(", ", paths)}", details: new { candidates });
         }
 
         internal static string PathOf(GameObject root, GameObject target)
@@ -522,7 +534,7 @@ namespace UnitySkills.Internal
 
         private static Receipt Apply(GameObject root, string op, JObject args)
         {
-            var target = Resolve(root, args.Value<string>("gameObjectPath"));
+            var target = Resolve(root, args.Value<string>("gameObjectPath"), allowBareName: op == "set_serialized_property");
             var receipt = new Receipt { Op = op, Target = target, OriginalPath = PathOf(root, target) };
             var typeName = args.Value<string>("componentType");
             var index = Integer(args, "componentIndex");
@@ -847,10 +859,11 @@ namespace UnitySkills.Internal
         }
 
         /// <summary>Checks one validated op against existing saved prefab asset state only (dryRun never loads contents or saves).</summary>
-        internal static void PreviewOp(string prefabPath, string op, JObject args)
+        internal static string PreviewOp(string prefabPath, string op, JObject args)
         {
             var root = RequireAsset(prefabPath, true);
-            var target = Resolve(root, args.Value<string>("gameObjectPath"));
+            var target = Resolve(root, args.Value<string>("gameObjectPath"), allowBareName: op == "set_serialized_property");
+            var targetPath = PathOf(root, target);
 
             if (op == "delete_gameobject" || op == "set_parent")
                 EditableStructure(root, target);
@@ -892,7 +905,7 @@ namespace UnitySkills.Internal
             }
 
             if (op != "add_component" && op != "remove_component" && op != "set_component_enabled" && op != "set_serialized_property")
-                return;
+                return targetPath;
 
             if (op == "add_component")
             {
@@ -901,7 +914,7 @@ namespace UnitySkills.Internal
                 for (var constrained = type; constrained != null && typeof(Component).IsAssignableFrom(constrained); constrained = constrained.BaseType)
                     if (constrained.IsDefined(typeof(DisallowMultipleComponent), false) && target.GetComponent(constrained) != null)
                         throw new EditFailure("Component disallows multiple instances");
-                return;
+                return targetPath;
             }
 
             var component = FindComponent(target, Required(args, "componentType"), Integer(args, "componentIndex"));
@@ -922,6 +935,7 @@ namespace UnitySkills.Internal
                 // Conversion mutates only this transient SerializedObject copy; dryRun never calls ApplyModifiedProperties.
                 PrepareProperty(root, component, args, out _, out _, out _, out _);
             }
+            return targetPath;
         }
 
         private static void InitializeFields()

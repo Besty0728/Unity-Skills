@@ -101,7 +101,7 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "gameObject", "entityId", "instanceId", "path", "componentCount", "components" })]
         [SkillAction("get",
-            "Read public/private C# properties & fields (serialized=false) or Inspector SerializedProperties (serialized=true, includeHidden/includeChildren/limit). Omit componentType to list components.",
+            "Read public/private C# properties and fields or Inspector data (serialized=true, includeHidden/includeChildren/limit). Omit componentType to list components. For many targets, send up to 50 reads per /skills/batch.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "componentType", "serialized", "includePrivate", "includeChildren", "limit", "includeHidden", "includeProperties" },
             RequiresInput = new[] { "gameObject" },
@@ -136,7 +136,7 @@ namespace UnitySkills
             RequiredParams = new[] { "componentType" },
             Outputs = new[] { "componentType", "methods" })]
         [SkillAction("invoke",
-            "Invoke an exact component or static C# method as an async job (NeverInSemi; executionMode play|edit must match current Editor state; supports non-atomic items batch).",
+            "Invoke a component or static C# method as an async job. Poll GET /jobs/{jobId} for resultData.returnValue (Unity objects expose entityId), refOut, and logWindow. Items batch is non-atomic.",
             Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
             RiskLevel = "high", MutatesScene = true, MutatesAssets = true, MayEnterPlayMode = true, MayTriggerReload = true,
             SupportsDryRun = true, SupportsBatchItems = true,
@@ -197,7 +197,7 @@ namespace UnitySkills
             string parameterTypes = null,
             [SkillParam("JSON array string of CLR type names closing a generic method.")]
             string genericTypeArguments = null,
-            [SkillParam("JSON array string of positional method arguments.")]
+            [SkillParam("Positional JSON array or JSON array string. For a UnityEngine.Object argument use an object such as {\"referencePath\":\"Root/Target\"} for a scene object or component, or {\"assetPath\":\"Assets/Target.asset\"} for an asset. Also accepts referenceEntityId, referenceInstanceId, or referenceName.")]
             string arguments = null,
             [SkillParam("'play' (default) or 'edit', lowercase, and it must equal the Editor's current state: 'play' only while in Play Mode, 'edit' only while stopped.")]
             string executionMode = "play",

@@ -46,7 +46,7 @@ namespace UnitySkills
             "Read-only inspection of Shader Graph assets, templates, supported nodes, info summary, full topology structure (node/slot IDs), blackboard properties, or keywords (selected by mode).",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "mode", "assetPath", "filter", "includeSubGraphs", "limit", "maxNodes", "maxEdges" },
-            Outputs = new[] { "success" })]
+            Outputs = new[] { "assetPath", "kind", "count", "assets", "templates", "nodes", "edges", "properties", "keywords", "nodeCount", "edgeCount", "propertyCount", "keywordCount" })]
         [SkillAction("blackboard",
             "Add, update, or list Shader Graph blackboard properties and keywords; use blackboard_remove for removal.",
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,

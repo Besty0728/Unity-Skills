@@ -129,10 +129,10 @@ namespace UnitySkills
                 {
                     foreach (var (op, opArgs) in ops)
                     {
+                        var gameObjectPath = opArgs.Value<string>("gameObjectPath") ?? "";
                         try
                         {
-                            UnitySkills.Internal.PrefabAssetEditor.RequireAsset(prefabPath, true);
-                            UnitySkills.Internal.PrefabAssetEditor.PreviewOp(prefabPath, op, opArgs);
+                            gameObjectPath = UnitySkills.Internal.PrefabAssetEditor.PreviewOp(prefabPath, op, opArgs);
                         }
                         catch (Exception ex)
                         {
@@ -143,7 +143,7 @@ namespace UnitySkills
                             else
                                 AddSemanticError(validation, "prefabPath", ex.Message);
                         }
-                        planned.Add(new { op, prefabPath, gameObjectPath = opArgs.Value<string>("gameObjectPath") ?? "" });
+                        planned.Add(new { op, prefabPath, gameObjectPath });
                         pendingAssets.Add(prefabPath);
                     }
                 }

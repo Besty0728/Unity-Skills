@@ -50,7 +50,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "shaderNameOrPath", "shaderPath", "includeSource", "includeProperties" },
             RequiresInput = new[] { "shaderNameOrPath|shaderPath" },
-            Outputs = new[] { "path" })]
+            Outputs = new[] { "path", "shaderName", "propertyCount", "properties", "lines", "content" })]
         [SkillAction("delete",
             "Delete a .shader asset file to trash with workflow rollback snapshot (NeverInSemi).",
             Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,

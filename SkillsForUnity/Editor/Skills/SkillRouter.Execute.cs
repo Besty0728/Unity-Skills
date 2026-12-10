@@ -437,13 +437,23 @@ namespace UnitySkills
                     // "Summary Mode" logic with pagination
                     var jsonResult = JToken.FromObject(result);
 
-                    var arr = FindPageArray(jsonResult, skill, policy, explicitPaging, out var arrayProperty);
+                    var outputs = policy.SupportsBatchItems && SkillPlanningService.HasBatchItemsArg(args)
+                        ? ActionBatchOutputNames(policy.ActionInfo)
+                        : policy.Outputs;
+                    // The post-process list publishes effects and a components alias for the same entries.
+                    var arrayAlias = explicitPaging && policy.PermissionKey == "volume:list" &&
+                        jsonResult is JObject volume && volume["effects"] is JArray effects &&
+                        volume["components"] is JArray components && JToken.DeepEquals(effects, components)
+                        ? "components" : null;
+                    var arr = FindPageArray(jsonResult, outputs, explicitPaging, arrayAlias, out var arrayProperty);
                     if (arr == null && explicitPaging && jsonResult is JObject unpageable)
                     {
                         // Returning everything without a word would read as the page that was asked for.
-                        unpageable["pagingIgnored"] = DescribeUnpageableResult(unpageable, skill, policy);
+                        unpageable["pagingIgnored"] = DescribeUnpageableResult(unpageable, outputs, arrayAlias);
                         return SerializeSuccessResponse(unpageable, sceneDiff, resolutionNotes);
                     }
+                    if (arrayProperty != "effects")
+                        arrayAlias = null;
                     // Read once: a single main-thread EditorPrefs-backed property access, reused below as both the
                     // auto-truncation trigger and the default page size, so the two can never disagree with each other.
                     int summaryPageSize = SummaryPageSize;
@@ -466,15 +476,8 @@ namespace UnitySkills
                                 ["items"] = new JArray(),
                                 ["hint"] = $"Offset {startIndex} is beyond array bounds (totalCount: {arr.Count}). To see items, pass a lower 'pageOffset' value."
                             };
-                            if (arrayProperty != null)
-                            {
-                                var preserved = (JObject)jsonResult.DeepClone();
-                                preserved[arrayProperty] = new JArray();
-                                foreach (var property in emptyWrapper.Properties().Where(property => property.Name != "items"))
-                                    preserved[property.Name] = property.Value;
-                                return SerializeSuccessResponse(preserved, sceneDiff, resolutionNotes);
-                            }
-                            return SerializeSuccessResponse(emptyWrapper, sceneDiff, resolutionNotes);
+                            return SerializeSuccessResponse(
+                                ApplyResultPage(jsonResult, arrayProperty, arrayAlias, emptyWrapper), sceneDiff, resolutionNotes);
                         }
 
                         int endIndex = (int)Math.Min((long)startIndex + pageSize, arr.Count);
@@ -510,16 +513,8 @@ namespace UnitySkills
                             wrapper["hint"] = $"Showing items {startIndex}-{endIndex - 1} of {arr.Count} (last page).";
                         }
 
-                        if (arrayProperty != null)
-                        {
-                            var preserved = (JObject)jsonResult.DeepClone();
-                            preserved[arrayProperty] = paginatedItems;
-                            foreach (var property in wrapper.Properties().Where(property => property.Name != "items"))
-                                preserved[property.Name] = property.Value;
-                            return SerializeSuccessResponse(preserved, sceneDiff, resolutionNotes);
-                        }
-
-                        return SerializeSuccessResponse(wrapper, sceneDiff, resolutionNotes);
+                        return SerializeSuccessResponse(
+                            ApplyResultPage(jsonResult, arrayProperty, arrayAlias, wrapper), sceneDiff, resolutionNotes);
                     }
                 }
 
@@ -590,6 +585,20 @@ namespace UnitySkills
                 EditorChangeTrackerService.EndRestExecution();
                 WorkflowManager.NoteAgentCall();
             }
+        }
+
+        private static JObject ApplyResultPage(JToken result, string arrayProperty, string arrayAlias, JObject page)
+        {
+            if (arrayProperty == null)
+                return page;
+
+            var preserved = (JObject)result.DeepClone();
+            preserved[arrayProperty] = page["items"];
+            if (arrayAlias != null)
+                preserved[arrayAlias] = page["items"];
+            foreach (var property in page.Properties().Where(property => property.Name != "items"))
+                preserved[property.Name] = property.Value;
+            return preserved;
         }
 
         /// <summary>

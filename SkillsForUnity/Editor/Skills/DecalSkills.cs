@@ -47,7 +47,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
             Params = new[] { "name", "entityId", "instanceId", "path", "findAll", "limit" },
-            Outputs = new[] { "success" })]
+            Outputs = new[] { "name", "entityId", "instanceId", "path", "material", "size", "count", "decals" })]
         [SkillAction("configure",
             "Modify Decal Projector properties (single or items batch) and/or ensure the active URP renderer has a DecalRendererFeature (ensureRendererFeature=true).",
             Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,

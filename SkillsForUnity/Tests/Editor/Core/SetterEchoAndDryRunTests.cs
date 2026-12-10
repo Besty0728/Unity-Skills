@@ -638,6 +638,133 @@ namespace UnitySkills.Tests.Core
             GameObjectFinder.InvalidateCache();
             return go;
         }
+
+        [Test]
+        public void UIConfigureBatch_AtomicFalse_KeepsSuccessfulWritesAndTheirReadback()
+        {
+            var first = new GameObject("FirstRect", typeof(RectTransform));
+            var last = new GameObject("LastRect", typeof(RectTransform));
+            try
+            {
+                var firstRect = first.GetComponent<RectTransform>();
+                var lastRect = last.GetComponent<RectTransform>();
+                firstRect.anchoredPosition = new Vector2(2, 5);
+                lastRect.anchoredPosition = new Vector2(3, 6);
+                var payload = Payload("ui", "{\"action\":\"configure\",\"atomic\":false,\"items\":[" +
+                    "{\"name\":\"FirstRect\",\"anchoredPosX\":12},{\"name\":\"MissingRect\",\"anchoredPosX\":20}," +
+                    "{\"name\":\"LastRect\",\"anchoredPosX\":30}]}");
+
+                Assert.That(firstRect.anchoredPosition, Is.EqualTo(new Vector2(12, 5)));
+                Assert.That(lastRect.anchoredPosition, Is.EqualTo(new Vector2(30, 6)));
+                Assert.That(payload.Value<bool>("completed"), Is.True);
+                Assert.That(payload.Value<bool?>("success"), Is.False);
+                Assert.That(payload.Value<int>("totalItems"), Is.EqualTo(3));
+                Assert.That(payload.Value<int>("successCount"), Is.EqualTo(2));
+                Assert.That(payload.Value<int>("failCount"), Is.EqualTo(1));
+                var results = (JArray)payload["results"];
+                Assert.That(results[0]["anchoredPosition3D"].Value<float>("x"), Is.EqualTo(firstRect.anchoredPosition.x));
+                Assert.That(results[1].Value<string>("errorCode"), Is.EqualTo("TARGET_NOT_FOUND"));
+                Assert.That(results[1].Value<string>("error"), Does.Contain("MissingRect"));
+                Assert.That(results[2]["anchoredPosition3D"].Value<float>("x"), Is.EqualTo(lastRect.anchoredPosition.x));
+
+                UnityEditor.Undo.PerformUndo();
+                Assert.That(firstRect.anchoredPosition, Is.EqualTo(new Vector2(2, 5)));
+                Assert.That(lastRect.anchoredPosition, Is.EqualTo(new Vector2(3, 6)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(last);
+                UnityEngine.Object.DestroyImmediate(first);
+            }
+        }
+
+        [Test]
+        public void UIConfigureBatch_Default_RollsBackAWriteOnItemFailure()
+        {
+            var element = new GameObject("ValidRect", typeof(RectTransform));
+            var nonUi = new GameObject("NoRect");
+            try
+            {
+                var rect = element.GetComponent<RectTransform>();
+                rect.anchoredPosition = new Vector2(2, 5);
+                var response = JObject.Parse(SkillRouter.Execute("ui", "{\"action\":\"configure\",\"items\":[" +
+                    "{\"name\":\"ValidRect\",\"anchoredPosX\":12},{\"name\":\"NoRect\",\"anchoredPosX\":20}]}"));
+
+                Assert.That(response.Value<string>("errorCode"), Is.EqualTo("SEMANTIC_INVALID"), response.ToString());
+                Assert.That(response.Value<bool>("rolledBack"), Is.True);
+                Assert.That(response.Value<int>("revertedCount"), Is.EqualTo(1));
+                Assert.That(response["results"][0].Value<bool>("reverted"), Is.True);
+                Assert.That(rect.anchoredPosition, Is.EqualTo(new Vector2(2, 5)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(nonUi);
+                UnityEngine.Object.DestroyImmediate(element);
+            }
+        }
+
+        [Test]
+        public void UIConfigureBatch_AtomicFalse_AllItemsFailedReturnsStructuredError()
+        {
+            var response = JObject.Parse(SkillRouter.Execute("ui", "{\"action\":\"configure\",\"atomic\":false," +
+                "\"items\":[{\"name\":\"MissingRect\",\"anchoredPosX\":12}]}"));
+
+            Assert.That(response.Value<string>("errorCode"), Is.EqualTo("SEMANTIC_INVALID"), response.ToString());
+            Assert.That(response.Value<int>("successCount"), Is.Zero);
+            Assert.That(response.Value<int>("failCount"), Is.EqualTo(1));
+            Assert.That(response["results"][0].Value<string>("errorCode"), Is.EqualTo("TARGET_NOT_FOUND"));
+        }
+
+        [Test]
+        public void UIConfigureBatch_AtomicFalse_PreviewsFailedItemsWithoutMutatingTheScene()
+        {
+            var element = new GameObject("ValidRect", typeof(RectTransform));
+            try
+            {
+                var rect = element.GetComponent<RectTransform>();
+                rect.anchoredPosition = new Vector2(2, 5);
+                const string body = "{\"action\":\"configure\",\"atomic\":false,\"items\":[" +
+                    "{\"name\":\"ValidRect\",\"anchoredPosX\":12},{\"name\":\"MissingRect\",\"anchoredPosX\":20}]}";
+
+                var dryRun = JObject.Parse(SkillRouter.DryRun("ui", body));
+                Assert.That(dryRun.Value<bool>("valid"), Is.True, dryRun.ToString());
+                Assert.That(dryRun["validation"]["warnings"][0].Value<string>(), Does.Contain("items[1]").And.Contain("MissingRect"));
+
+                var plan = JObject.Parse(SkillRouter.Plan("ui", body));
+                Assert.That(plan.Value<bool>("valid"), Is.True, plan.ToString());
+                var preview = plan["batchPreview"];
+                Assert.That(preview.Value<bool?>("atomic"), Is.False);
+                Assert.That(preview["items"][0].Value<bool>("valid"), Is.True);
+                Assert.That(preview["items"][1].Value<bool?>("valid"), Is.False);
+                Assert.That(preview["items"][1]["errors"][0].Value<string>(), Does.Contain("MissingRect"));
+                Assert.That(rect.anchoredPosition, Is.EqualTo(new Vector2(2, 5)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(element);
+            }
+        }
+
+        [Test]
+        public void UIConfigureBatch_AtomicInsideAnItem_IsRejectedBeforeWriting()
+        {
+            var element = new GameObject("ValidRect", typeof(RectTransform));
+            try
+            {
+                var rect = element.GetComponent<RectTransform>();
+                rect.anchoredPosition = new Vector2(2, 5);
+                var response = JObject.Parse(SkillRouter.Execute("ui", "{\"action\":\"configure\",\"items\":[" +
+                    "{\"name\":\"ValidRect\",\"anchoredPosX\":12,\"atomic\":false}]}"));
+
+                Assert.That(response.Value<string>("errorCode"), Is.EqualTo("SEMANTIC_INVALID"), response.ToString());
+                Assert.That(response.Value<string>("error"), Does.Contain("top level"));
+                Assert.That(rect.anchoredPosition, Is.EqualTo(new Vector2(2, 5)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(element);
+            }
+        }
 #endif
     }
 }

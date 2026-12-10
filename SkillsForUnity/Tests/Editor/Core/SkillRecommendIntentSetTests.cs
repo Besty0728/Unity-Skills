@@ -102,6 +102,19 @@ namespace UnitySkills.Tests.Core
             Assert.That(markers, Does.Not.Contain("operation:Modify"));
         }
 
+        [TestCase("add a component to a scene object and set its field to a Transform reference")]
+        [TestCase("set a Transform reference property on a scene component")]
+        public void Recommend_SceneComponentFieldWrite_LeadsWithComponentSet(string intent)
+        {
+            var packages = new Dictionary<string, bool> { ["com.unity.netcode.gameobjects"] = false };
+            var response = JObject.Parse(SkillRouter.GetRecommendationsWithPackageCacheForTests(
+                "?intent=" + System.Uri.EscapeDataString(intent) + "&topN=2&includeSchema=true&wire=v2", packages));
+            var result = response["results"]?.First;
+            Assert.That((string)result?["name"], Is.EqualTo("component"));
+            Assert.That((string)result?["matchedActions"]?.First, Is.EqualTo("set"));
+            Assert.That(result?["schema"]?["actions"]?["set"]?["params"]?["referencePath"], Is.Not.Null);
+        }
+
         private static bool MatchesTarget(JObject entry, string target)
         {
             var parts = target.Split(':');

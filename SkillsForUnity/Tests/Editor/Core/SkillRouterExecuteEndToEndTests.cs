@@ -234,6 +234,21 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void Execute_UIConfigureBatch_AtomicFalseStillRequiresApproval()
+        {
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Approval;
+            SkillsModeManager.PanelApprovalRequired = false;
+            var rect = new GameObject("ValidRect", typeof(RectTransform)).GetComponent<RectTransform>();
+            rect.anchoredPosition = new Vector2(2, 5);
+
+            var response = JObject.Parse(SkillRouter.Execute("ui", "{\"action\":\"configure\",\"atomic\":false,\"items\":[" +
+                "{\"name\":\"ValidRect\",\"anchoredPosX\":12},{\"name\":\"MissingRect\",\"anchoredPosX\":20}]}"));
+
+            Assert.That(response.Value<string>("errorCode"), Is.EqualTo("MODE_RESTRICTED"), response.ToString());
+            Assert.That(rect.anchoredPosition, Is.EqualTo(new Vector2(2, 5)));
+        }
+
+        [Test]
         public void Execute_AssetCreateFolderBatch_CreatesParentBeforeChild()
         {
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;

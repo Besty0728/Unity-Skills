@@ -745,10 +745,9 @@ namespace UnitySkills
 
         /// <summary>
         /// The list a summary page is cut from: the result itself when it is an array, else the first of the conventional
-        /// names. Explicit paging keys also reach a list under any other name when it is the only top-level array the skill
-        /// declares in its Outputs (prefab_find_instances' instances); automatic truncation keeps to the conventional names.
+        /// names. Explicit paging keys also reach the sole top-level array declared by the active output contract.
         /// </summary>
-        private static JArray FindPageArray(JToken result, SkillInfo skill, EffectiveSkillPolicy policy, bool explicitPaging, out string propertyName)
+        private static JArray FindPageArray(JToken result, string[] outputs, bool explicitPaging, string arrayAlias, out string propertyName)
         {
             propertyName = null;
             if (result is JArray array)
@@ -768,7 +767,7 @@ namespace UnitySkills
             if (!explicitPaging)
                 return null;
 
-            var declared = DeclaredTopLevelArrays(obj, policy?.Outputs ?? skill?.Outputs);
+            var declared = DeclaredTopLevelArrays(obj, outputs, arrayAlias);
             if (declared.Count != 1)
                 return null;
 
@@ -776,9 +775,9 @@ namespace UnitySkills
             return (JArray)declared[0].Value;
         }
 
-        private static List<JProperty> DeclaredTopLevelArrays(JObject result, string[] outputs) =>
+        private static List<JProperty> DeclaredTopLevelArrays(JObject result, string[] outputs, string arrayAlias) =>
             result.Properties()
-                .Where(property => property.Value is JArray &&
+                .Where(property => property.Name != arrayAlias && property.Value is JArray &&
                     outputs != null &&
                     outputs.Any(output => string.Equals(output, property.Name, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
@@ -787,9 +786,9 @@ namespace UnitySkills
         /// Why explicit paging keys left a result whole: it declares no list, or several, so there is no one to page.
         /// Reported in the result instead of silently returning everything.
         /// </summary>
-        private static string DescribeUnpageableResult(JObject result, SkillInfo skill, EffectiveSkillPolicy policy)
+        private static string DescribeUnpageableResult(JObject result, string[] outputs, string arrayAlias)
         {
-            var lists = DeclaredTopLevelArrays(result, policy?.Outputs ?? skill?.Outputs).Select(property => property.Name).ToList();
+            var lists = DeclaredTopLevelArrays(result, outputs, arrayAlias).Select(property => property.Name).ToList();
             return lists.Count == 0
                 ? "Paging keys ignored: this result has no list to page."
                 : $"Paging keys ignored: this result has {lists.Count} lists ({string.Join(", ", lists)}), not one to page.";

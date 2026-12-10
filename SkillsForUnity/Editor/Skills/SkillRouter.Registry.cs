@@ -467,7 +467,7 @@ namespace UnitySkills
                             {
                                 action = "retry",
                                 skill = correct,
-                                args = SkillMisnomers.RetryArguments(name, correctAction),
+                                args = SkillMisnomers.RetryArguments(name, correctAction, json),
                                 reason = $"Known wrong or retired name; use '{correct}' with action='{correctAction}' instead"
                             }
                         };

@@ -619,22 +619,7 @@ namespace UnitySkills
         {
             if (HasBatchItemsArg(validation?.Args))
             {
-                var ctx = TryBeginBatchAnalyze(validation, plan);
-                if (ctx == null) return;
-                var modifies = new List<object>();
-                for (int i = 0; i < ctx.Items.Count; i++)
-                {
-                    var item = ctx.GetItem(i);
-                    var errors = new List<string>();
-                    var target = ResolveTarget(item);
-                    if (target.Error != null)
-                        errors.Add(ExtractError(target.Error));
-                    ctx.ReportItemErrors(i, errors);
-                    ctx.AddItemPlan(i, target.Error == null ? target.Path : InferPrimaryTarget(item), errors.Count == 0, errors.ToArray());
-                    if (errors.Count == 0)
-                        modifies.Add(new Dictionary<string, object> { ["target"] = target.Path });
-                }
-                ctx.EmitPlan($"UI {validation.EffectivePolicy?.Action ?? "modify"} (batch)", modify: modifies);
+                AnalyzeUiBatchTargets(validation, plan);
                 return;
             }
 
@@ -657,11 +642,53 @@ namespace UnitySkills
             }
         }
 
+        private static void AnalyzeUiBatchTargets(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan, bool? atomic = null)
+        {
+            var ctx = TryBeginBatchAnalyze(validation, plan);
+            if (ctx == null) return;
+
+            var modifies = new List<object>();
+            for (int i = 0; i < ctx.Items.Count; i++)
+            {
+                var item = ctx.GetItem(i);
+                var errors = new List<string>();
+                if (atomic.HasValue && item.TryGetValue("atomic", StringComparison.OrdinalIgnoreCase, out _))
+                {
+                    const string error = "Set 'atomic' at the request's top level, alongside 'items'.";
+                    AddSemanticError(validation, $"items[{i}].atomic", error);
+                    errors.Add(error);
+                }
+
+                var target = ResolveTarget(item);
+                if (target.Error != null)
+                {
+                    var error = ExtractError(target.Error);
+                    if (atomic == false)
+                        AddWarning(validation, $"items[{i}]: {error}");
+                    else
+                        AddSemanticError(validation, $"items[{i}]", error);
+                    errors.Add(error);
+                }
+
+                ctx.AddItemPlan(i, target.Error == null ? target.Path : InferPrimaryTarget(item), errors.Count == 0, errors.ToArray());
+                if (errors.Count == 0)
+                    modifies.Add(new Dictionary<string, object> { ["target"] = target.Path });
+            }
+            ctx.EmitPlan($"UI {validation.EffectivePolicy?.Action ?? "modify"} (batch)", modify: modifies, atomic: atomic);
+        }
+
         private static void AnalyzeUiConfigureOrBatch(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
         {
             if (HasBatchItemsArg(validation?.Args))
             {
-                AnalyzeUiTargetOrBatch(validation, plan);
+                AnalyzeUiBatchTargets(validation, plan, GetBoolArg(validation.Args, "atomic", true));
+                return;
+            }
+
+            if (validation?.Args != null && validation.Args.TryGetValue("atomic", StringComparison.OrdinalIgnoreCase, out var atomic) &&
+                atomic.Type != JTokenType.Null)
+            {
+                AddSemanticError(validation, "atomic", "Parameter 'atomic' requires 'items'.");
                 return;
             }
 

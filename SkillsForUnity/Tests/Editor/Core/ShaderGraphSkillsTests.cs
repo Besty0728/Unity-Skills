@@ -51,6 +51,18 @@ namespace UnitySkills.Tests.Core
             }
         }
 
+        [TestCase("templates", "templates")]
+        [TestCase("supported_nodes", "nodes")]
+        public void ShaderGraphCatalogInspection_HonorsPagingKeys(string mode, string output)
+        {
+            var full = ToJObject(ShaderGraphSkills.ManageShaderGraph("inspect", mode: mode));
+            if (full["error"]?.ToString().Contains("Shader Graph package") == true)
+                Assert.Ignore("Shader Graph package is unavailable.");
+
+            Assert.That(full["success"]?.Value<bool>(), Is.True, full.ToString());
+            AssertPagedList(mode, null, output, (JArray)full[output]);
+        }
+
         [Test]
         public void ShaderGraphConstrainedEditing_WorksWhenPackageInstalled()
         {
@@ -105,6 +117,12 @@ namespace UnitySkills.Tests.Core
                 Assert.IsTrue(keywords["success"]?.Value<bool>() ?? false);
                 Assert.That(keywords["count"]?.Value<int>() ?? 0, Is.GreaterThanOrEqualTo(1));
 
+                AssertPagedList("properties", assetPath, "properties", (JArray)properties["properties"]);
+                AssertPagedList("keywords", assetPath, "keywords", (JArray)keywords["keywords"]);
+                var structure = InspectWithPaging("structure", assetPath);
+                Assert.That(structure["pagingIgnored"]?.ToString(),
+                    Does.Contain("nodes").And.Contain("edges").And.Contain("properties").And.Contain("keywords"));
+
                 var info = ToJObject(ShaderGraphSkills.ManageShaderGraph(
                     "inspect",
                     mode: "info",
@@ -118,6 +136,23 @@ namespace UnitySkills.Tests.Core
                 if (AssetDatabase.IsValidFolder(directory))
                     AssetDatabase.DeleteAsset(directory);
             }
+        }
+
+        private static void AssertPagedList(string mode, string assetPath, string output, JArray full)
+        {
+            var page = InspectWithPaging(mode, assetPath);
+            Assert.That(page["totalCount"]?.Value<int>(), Is.EqualTo(full.Count), page.ToString());
+            Assert.That(JToken.DeepEquals(page[output], new JArray(full.Take(1))), Is.True, page.ToString());
+        }
+
+        private static JObject InspectWithPaging(string mode, string assetPath)
+        {
+            var args = new JObject { ["action"] = "inspect", ["mode"] = mode, ["pageLimit"] = 1 };
+            if (assetPath != null)
+                args["assetPath"] = assetPath;
+            var response = JObject.Parse(SkillRouter.Execute("shadergraph", args.ToString(Formatting.None)));
+            Assert.That(response["status"]?.ToString(), Is.EqualTo("success"), response.ToString());
+            return (JObject)response["result"];
         }
 
         [Test]

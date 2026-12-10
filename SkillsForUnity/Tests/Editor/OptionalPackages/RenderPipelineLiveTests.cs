@@ -126,6 +126,11 @@ namespace UnitySkills.Tests.OptionalPackages
 
             var all = Ok(Run("decal", new JObject { ["action"] = "get_info", ["findAll"] = true }));
             Assert.That(all["count"]?.Value<int>(), Is.EqualTo(2), all.ToString());
+
+            var page = Ok(Run("decal", new JObject { ["action"] = "get_info", ["findAll"] = true, ["pageOffset"] = 1, ["pageLimit"] = 1 }));
+            Assert.That(page["count"]?.Value<int>(), Is.EqualTo(2), page.ToString());
+            Assert.That(page["totalCount"]?.Value<int>(), Is.EqualTo(2));
+            Assert.That(JToken.DeepEquals(page["decals"], new JArray(all["decals"][1])), Is.True, page.ToString());
         }
 
         // URP 14 exposes the mask as uint, URP 17 as the RenderingLayerMask struct.
@@ -207,6 +212,34 @@ namespace UnitySkills.Tests.OptionalPackages
     {
         protected override string ProbeSkill => "volume";
         protected override JObject ProbeArgs => new JObject { ["action"] = "list", ["postProcessOnly"] = true };
+
+        [Test]
+        public void ListPaging_KeepsTheEffectsAliasInSync()
+        {
+            var args = ProbeArgs;
+            var response = Run("volume", args);
+            if (ProjectSkills.DetectRenderPipeline() == ProjectSkills.RenderPipelineType.BuiltIn)
+            {
+                AssertError(response);
+                Assert.That((string)response["error"], Does.Contain("Built-in Render Pipeline"));
+                return;
+            }
+            var all = Ok(response);
+            var effects = (JArray)all["effects"];
+            Assert.That(effects.Count, Is.GreaterThan(1));
+
+            args["pageLimit"] = 1;
+            args["pageOffset"] = 1;
+            var page = Ok(Run("volume", args));
+            Assert.That(page["totalCount"]?.Value<int>(), Is.EqualTo(effects.Count));
+            Assert.That(JToken.DeepEquals(page["effects"], new JArray(effects[1])), Is.True, page.ToString());
+            Assert.That(JToken.DeepEquals(page["effects"], page["components"]), Is.True);
+
+            args["pageOffset"] = effects.Count;
+            var last = Ok(Run("volume", args));
+            Assert.That(last["effects"], Has.Count.Zero);
+            Assert.That(last["components"], Has.Count.Zero);
+        }
 
         private static string CreateProfile()
         {

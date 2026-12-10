@@ -10,6 +10,7 @@ namespace UnitySkills.Tests.Fixtures
         public GameObject target;
         public Component component;
         public Material material;
+        public LayerMask layerMask;
         public Settings settings = new Settings();
         public int[] values = new[] { 1, 2 };
         public string label = "original";

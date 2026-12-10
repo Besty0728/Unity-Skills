@@ -182,6 +182,143 @@ namespace UnitySkills.Tests.Core
             Assert.That(probe.label, Is.Empty);
         }
 
+        [TestCase("Default", 1)]
+        [TestCase("32", 32)]
+        [TestCase("-1", -1)]
+        public void PrefabAssetEdit_LayerMaskAcceptsNameAndSignedNumericValues(string value, int expected)
+        {
+            var path = Create("Masks", root => root.AddComponent<PrefabAssetProbe>());
+            var before = File.ReadAllBytes(path);
+            var ops = new JArray(Op("set_serialized_property", new { componentType = nameof(PrefabAssetProbe), propertyPath = "layerMask", value }));
+            var args = JsonConvert.SerializeObject(new { prefabPath = path, ops });
+
+            var dry = JObject.Parse(SkillActionTestCall.DryRun("prefab:edit", args));
+            Assert.That(dry.Value<bool>("valid"), Is.True, dry.ToString());
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+
+            var result = JObject.Parse(SkillActionTestCall.Execute("prefab:edit", args));
+            Assert.That(result.Value<string>("status"), Is.EqualTo("success"), result.ToString());
+            Assert.That(result["result"]["results"][0].Value<int>("valueSet"), Is.EqualTo(expected));
+            Assert.That(Asset(path).GetComponent<PrefabAssetProbe>().layerMask.value, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void PrefabAssetEdit_UnknownLayerFailsPreviewAndRollsBackEarlierOperations()
+        {
+            var path = Create("InvalidMask", root => root.AddComponent<PrefabAssetProbe>());
+            var before = File.ReadAllBytes(path);
+            var invalid = Op("set_serialized_property", new
+            {
+                componentType = nameof(PrefabAssetProbe),
+                propertyPath = "layerMask",
+                value = "__UnitySkillsMissingLayer__"
+            });
+            var dry = JObject.Parse(SkillActionTestCall.DryRun("prefab:edit", JsonConvert.SerializeObject(new { prefabPath = path, ops = new JArray(invalid) })));
+            Assert.That(dry.Value<bool>("valid"), Is.False, dry.ToString());
+            Assert.That(dry.ToString(), Does.Contain("existing Unity layer name").And.Contain("__UnitySkillsMissingLayer__"));
+
+            var ops = new JArray(Op("set_active", new { gameObjectPath = "Child", active = false }), invalid);
+            var failure = Failure(PrefabSkills.Prefab("edit", prefabPath: path, ops: ops.ToString(Formatting.None)));
+            Assert.That(failure.Value<bool>("rolledBack"), Is.True);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+            Assert.That(Asset(path).transform.Find("Child").gameObject.activeSelf, Is.True);
+        }
+
+        [Test]
+        public void PrefabAssetEdit_SerializedPropertyResolvesUniqueInactiveDescendantByName()
+        {
+            var path = Create("Deep", root =>
+            {
+                var leaf = new GameObject("Leaf");
+                leaf.transform.SetParent(root.transform.Find("Child"), false);
+                leaf.SetActive(false);
+                leaf.AddComponent<BoxCollider>();
+            });
+            var before = File.ReadAllBytes(path);
+            var ops = new JArray(Op("set_serialized_property", new
+            {
+                gameObjectPath = "Leaf",
+                componentType = "BoxCollider",
+                propertyPath = "m_IsTrigger",
+                value = "true"
+            }));
+            var args = JsonConvert.SerializeObject(new { prefabPath = path, ops });
+
+            var dry = JObject.Parse(SkillActionTestCall.DryRun("prefab:edit", args));
+            Assert.That(dry.Value<bool>("valid"), Is.True, dry.ToString());
+            Assert.That(dry.ToString(), Does.Contain("Child/Leaf"));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+
+            var result = JObject.Parse(SkillActionTestCall.Execute("prefab:edit", args));
+            Assert.That(result.Value<string>("status"), Is.EqualTo("success"), result.ToString());
+            Assert.That(result["result"]["results"][0].Value<string>("gameObjectPath"), Is.EqualTo("Child/Leaf"));
+            var leafAsset = Asset(path).transform.Find("Child/Leaf");
+            Assert.That(leafAsset.gameObject.activeSelf, Is.False);
+            Assert.That(leafAsset.GetComponent<BoxCollider>().isTrigger, Is.True);
+        }
+
+        [Test]
+        public void PrefabAssetEdit_SerializedPropertyPrefersExactPathToMatchingDescendantNames()
+        {
+            var path = Create("Exact", root =>
+            {
+                var branch = new GameObject("Branch");
+                branch.transform.SetParent(root.transform, false);
+                var child = new GameObject("Child");
+                child.transform.SetParent(branch.transform, false);
+                child.AddComponent<BoxCollider>();
+            });
+            var ops = new JArray(Op("set_serialized_property", new
+            {
+                gameObjectPath = "Child",
+                componentType = "BoxCollider",
+                propertyPath = "m_IsTrigger",
+                value = "true"
+            }));
+            var args = JsonConvert.SerializeObject(new { prefabPath = path, ops });
+            var result = JObject.Parse(SkillActionTestCall.Execute("prefab:edit", args));
+
+            Assert.That(result.Value<string>("status"), Is.EqualTo("success"), result.ToString());
+            var asset = Asset(path).transform;
+            Assert.That(asset.Find("Child").GetComponent<BoxCollider>().isTrigger, Is.True);
+            Assert.That(asset.Find("Branch/Child").GetComponent<BoxCollider>().isTrigger, Is.False);
+        }
+
+        [Test]
+        public void PrefabAssetEdit_AmbiguousDescendantNameReportsCandidatePathsAndLeavesAssetUnchanged()
+        {
+            var path = Create("AmbiguousDescendants", root =>
+            {
+                foreach (var branchName in new[] { "Left", "Right" })
+                {
+                    var branch = new GameObject(branchName);
+                    branch.transform.SetParent(root.transform, false);
+                    var leaf = new GameObject("Leaf");
+                    leaf.transform.SetParent(branch.transform, false);
+                    leaf.AddComponent<BoxCollider>();
+                }
+            });
+            var before = File.ReadAllBytes(path);
+            var ops = new JArray(Op("set_serialized_property", new
+            {
+                gameObjectPath = "Leaf",
+                componentType = "BoxCollider",
+                propertyPath = "m_IsTrigger",
+                value = "true"
+            }));
+            var args = JsonConvert.SerializeObject(new { prefabPath = path, ops });
+
+            var dry = JObject.Parse(SkillActionTestCall.DryRun("prefab:edit", args));
+            Assert.That(dry.Value<bool>("valid"), Is.False, dry.ToString());
+            Assert.That(dry.ToString(), Does.Contain("Left/Leaf").And.Contain("Right/Leaf"));
+
+            var failure = Failure(PrefabSkills.Prefab("edit", prefabPath: path, ops: ops.ToString(Formatting.None)));
+            Assert.That(failure.Value<bool>("rolledBack"), Is.True);
+            Assert.That(failure["details"]["candidates"].Select(candidate => candidate.Value<string>("gameObjectPath")),
+                Is.EquivalentTo(new[] { "Left/Leaf", "Right/Leaf" }));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+        }
+
         [Test]
         public void InternalReferences_SurviveSaveAndCanBeCleared()
         {

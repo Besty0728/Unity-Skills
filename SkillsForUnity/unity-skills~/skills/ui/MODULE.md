@@ -1,6 +1,6 @@
 # Unity UI Skill
 
-Build, arrange, style, inspect, find, and delete Unity UGUI (Canvas) hierarchies through the single unified `ui` skill. This module is separate from UI Toolkit (`uitoolkit` / `uitoolkit_document`). Per-action parameters come from `GET /skills/schema?names=ui&wire=v2` (or `&action=<act>` for one action). Execution, dryRun, and verification rules: root [SKILL.md](../../SKILL.md). Extended examples: [UI_REFERENCE.md](UI_REFERENCE.md).
+Use `ui` for Canvas-based UGUI. For UI Toolkit use `uitoolkit` or `uitoolkit_document`. See the [execution and dryRun rules](../../SKILL.md) and [UGUI examples](UI_REFERENCE.md).
 
 ## When to use
 - Creating a Canvas and UGUI controls (panels, buttons, text, images, sliders, toggles, dropdowns, input fields, scroll views, scrollbars)
@@ -16,11 +16,12 @@ Build, arrange, style, inspect, find, and delete Unity UGUI (Canvas) hierarchies
 - **ColorBlock partial updates**: on `configure`, every Selectable color channel (`normalR/G/B/A`, `highlightedR/G/B/A`, `pressedR/G/B/A`, `disabledR/G/B/A`) is independent (0–1 floats); omitted channels keep their current value.
 - **Selection-driven alignment**: `align` operates on the UI elements currently selected in the Hierarchy (at least 2 for align, at least 3 for distribute).
 - **Batching** (`items` JSON array string): `create`, `add_layout`, `set_layout`, `configure`, and `delete` all support `items`. Prefer `create` with `items` when creating two or more controls.
+- `configure` batches are atomic by default. Top-level `atomic:false` keeps successful edits. Mixed results carry `completed:true`, `success:false`, counts and per-item `results`. Correct and retry failed items. If all fail, the request returns a structured error. Dry run lists unresolved targets in `validation.warnings`; the full plan also flags them in `batchPreview`.
 - **World-space XR UI**: build a Canvas here first, then convert it with XR skills if needed.
 
 ### ui
 
-Unified UGUI management skill dispatched by required `action` (`create`, `add_layout`, `set_layout`, `configure`, `align`, `get_info`, `find`, `delete`). Shared target locators: `entityId`, `instanceId`, `path`, `name`. Batching via `items` JSON array is supported on `create`, `add_layout`, `set_layout`, `configure`, and `delete`. Query `GET /skills/schema?names=ui&action=<act>&wire=v2` for exact per-action fields.
+Pass the required `action`. Get its parameters with `GET /skills/schema?names=ui&action=<act>&wire=v2`, or omit `action` for the resource schema.
 
 ## Actions Overview
 
@@ -29,7 +30,7 @@ Unified UGUI management skill dispatched by required `action` (`create`, `add_la
 | `create` | FullAuto | Yes | `type` (req: `canvas`, `panel`, `button`, `text`, `image`, `rawimage`, `inputfield`, `slider`, `toggle`, `dropdown`, `scrollview`, `scrollbar`), `name`, `parent*`, plus per-type params (`renderMode`, `text`, `label`, `fontSize`, `r/g/b/a`, `width/height`, `posX/Y`, `spritePath`, `texturePath`, `placeholder`, `contentType`, `minValue/maxValue/value/wholeNumbers`, `isOn`, `options`, `horizontal/vertical/movementType`, `direction/size/numberOfSteps`) |
 | `add_layout` | FullAuto | Yes (atomic) | `kind` or `component` (`layoutElement`, `canvasGroup`, `mask`, `rectMask2D`, `outline`, `shadow`, `vertical`, `horizontal`, `grid`); preserves all `LayoutElement`, `CanvasGroup`, `Mask`, `Outline`/`Shadow`, and `LayoutGroup` fields |
 | `set_layout` | FullAuto | Yes (atomic) | `layoutType` (`Vertical`/`Horizontal`/`Grid`, `spacing`, `padding*`, `gridColumns`, `cellSizeX/Y`, `childAlignment`, `controlChild*`, `childForceExpand*`), `preset` (12 presets, `setPivot`, `setPosition`), and/or rect (`x/y/posX/posY`, `width/height`, `left/right/top/bottom`) |
-| `configure` | FullAuto | Yes (atomic) | `text`; Image (`type`, `fillMethod`, `fillAmount`, `fillClockwise`, `fillOrigin`, `preserveAspect`, `spritePath`, `pixelsPerUnitMultiplier`); Selectable (`transition`, `interactable`, `navigationMode`, `normal/highlighted/pressed/disabled` `R/G/B/A`, `colorMultiplier`, `fadeDuration`); full `RectTransform` (`preset`, `anchorMin/Max*`, `pivot*`, `anchoredPos*`, `sizeDelta*`, `offsetMin/Max*`, `localPos/Rot/Scale*`, `width/height`) |
+| `configure` | FullAuto | Yes (atomic by default) | `text`; Image (`type`, `fillMethod`, `fillAmount`, `fillClockwise`, `fillOrigin`, `preserveAspect`, `spritePath`, `pixelsPerUnitMultiplier`); Selectable (`transition`, `interactable`, `navigationMode`, `normal/highlighted/pressed/disabled` `R/G/B/A`, `colorMultiplier`, `fadeDuration`); full `RectTransform` (`preset`, `anchorMin/Max*`, `pivot*`, `anchoredPos*`, `sizeDelta*`, `offsetMin/Max*`, `localPos/Rot/Scale*`, `width/height`) |
 | `align` | FullAuto | No | Selection-driven: `alignment` (`Left`/`Center`/`Right`/`Top`/`Middle`/`Bottom`, min 2) or distribute via `direction` (`Horizontal`/`Vertical`) / `mode:"distribute"` (min 3) |
 | `get_info` | SemiAuto (RO) | No | Returns full `RectTransform` geometry, `uiType`, and attached UI `components` summary (`canvas`, `text`, `image`, `rawImage`, `selectable`, `canvasGroup`, `layoutElement`, `layoutGroup`, `mask`) |
 | `find` | SemiAuto (RO) | No | `uiType` (optional filter, e.g. `Canvas`, `Button`, `Text`, `Image`), `limit` (default `50`) |
@@ -37,6 +38,7 @@ Unified UGUI management skill dispatched by required `action` (`create`, `add_la
 
 **DO NOT** (retired names and hallucinations):
 - Legacy `ui_create_*`, `ui_create_batch`, `ui_set_text`, `ui_set_image`, `ui_configure_selectable`, `ui_set_rect`, `ui_set_anchor`, `ui_set_rect_transform`, `ui_set_rect_transform_batch`, `ui_get_rect_transform`, `ui_layout_children`, `ui_align_selected`, `ui_distribute_selected`, `ui_add_layout_element`, `ui_add_canvas_group`, `ui_add_mask`, `ui_add_outline`, and `ui_find_all` are retired → use `ui` with `action` (and `items` for batching).
+- `ui_set_rect_transform_batch` → `ui` with `{"action":"configure","atomic":false,"items":[{"name":"Panel","anchoredPosX":12}]}` to retain the legacy partial-success behavior.
 - `ui_add_canvas` / `ui_create_label` / `ui_create_checkbox` → `ui` (`action:"create"`, `type:"canvas"` / `"text"` / `"toggle"`).
 - `ui_set_color` → `component` (`action:"set"`) on `Image`/`Text`, or `ui` (`action:"configure"`) for Selectable colors.
 - Do not confuse UGUI (`ui`) with UI Toolkit (`uitoolkit` / `uitoolkit_document`).

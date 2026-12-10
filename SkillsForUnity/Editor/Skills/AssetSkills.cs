@@ -36,14 +36,14 @@ namespace UnitySkills
             MutatesAssets = true,
             RiskLevel = "medium")]
         [SkillAction("find",
-            "Find assets by Unity FindAssets filter, optional assetType (e.g. Texture2D, Model, Material), optional folder scope, or texture dimension range (minSize/maxSize in pixels).",
+            "Find assets by Unity FindAssets filter, optional assetType, folder, or texture dimension range (minSize/maxSize in pixels). Texture2D searches include the visible texture's name and dimensions, including when it is a sub-asset.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "searchFilter", "assetType", "folder", "minSize", "maxSize", "limit" },
             Outputs = new[] { "count", "totalFound", "assets" })]
         [SkillAction("get_info",
-            "Get detailed metadata about an asset (path, name, type, guid, labels; plus dimensions/format/memory for Texture2D or clip details for AudioClip).",
+            "Get detailed metadata about the main asset, including texture or audio details. Pass assetType: Texture2D to read the visible texture at the path, including a Texture2D sub-asset.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
-            Params = new[] { "assetPath" },
+            Params = new[] { "assetPath", "assetType" },
             RequiredParams = new[] { "assetPath" },
             RequiresInput = new[] { "assetPath" },
             Outputs = new[] { "path", "name", "type", "guid", "labels" })]
@@ -131,7 +131,7 @@ namespace UnitySkills
             string folderPath = null,
             [SkillParam("Unity FindAssets syntax: name substrings and/or 't:Type' (e.g. t:Material), 'l:Label'; spaces act as AND.")]
             string searchFilter = "",
-            [SkillParam("Optional Unity type filter for find (e.g. Texture2D, Model, Material, AudioClip, Prefab).")]
+            [SkillParam("For find: Unity type filter (e.g. Texture2D, Model, Material, AudioClip, Prefab). For get_info: Texture2D selects the visible texture at the asset path; omit for the main asset.")]
             string assetType = null,
             [SkillParam("Optional folder scope under Assets/ for find.")]
             string folder = null,
@@ -155,7 +155,7 @@ namespace UnitySkills
                 case "find":
                     return FindAssets(searchFilter, assetType, folder, minSize, maxSize, limit ?? 50);
                 case "get_info":
-                    return GetAssetInfo(assetPath);
+                    return GetAssetInfo(assetPath, assetType);
                 case "import":
                     return !string.IsNullOrEmpty(items)
                         ? ImportBatch(items)
@@ -236,6 +236,9 @@ namespace UnitySkills
                 filterParts.Add(searchFilter.Trim());
 
             var effectiveFilter = string.Join(" ", filterParts);
+            var textureFilterActive = !sizeFilterActive && effectiveFilter.Length > 0 && effectiveFilter
+                .Split((char[])null, StringSplitOptions.RemoveEmptyEntries)
+                .Any(part => string.Equals(part, "t:Texture2D", StringComparison.OrdinalIgnoreCase));
             var guids = searchFolders != null
                 ? AssetDatabase.FindAssets(effectiveFilter, searchFolders)
                 : AssetDatabase.FindAssets(effectiveFilter);
@@ -262,7 +265,8 @@ namespace UnitySkills
                 {
                     totalMatched++;
                     if (results.Count >= limit) continue;
-                    var asset = AssetDatabase.LoadMainAssetAtPath(assetPath);
+                    UnityEngine.Object asset = textureFilterActive ? AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath) : null;
+                    if (asset == null) asset = AssetDatabase.LoadMainAssetAtPath(assetPath);
                     if (asset is Texture2D tex)
                     {
                         results.Add(new { path = assetPath, name = tex.name, type = nameof(Texture2D), width = tex.width, height = tex.height });
@@ -289,13 +293,27 @@ namespace UnitySkills
             };
         }
 
-        private static object GetAssetInfo(string assetPath)
+        private static object GetAssetInfo(string assetPath, string assetType)
         {
             if (Validate.Required(assetPath, "assetPath") is object reqErr) return reqErr;
 
-            var asset = AssetDatabase.LoadMainAssetAtPath(assetPath);
+            var requestedType = assetType?.Trim();
+            var selectTexture = !string.IsNullOrEmpty(requestedType);
+            if (selectTexture &&
+                !string.Equals(requestedType, nameof(Texture2D), StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(requestedType, "t:Texture2D", StringComparison.OrdinalIgnoreCase))
+                return SkillErrorResponse.Build(SkillErrorCode.SemanticInvalid,
+                    "assetType must be Texture2D for get_info. Omit it to read the main asset.",
+                    details: new { parameter = "assetType", validValues = new[] { nameof(Texture2D) } },
+                    retryStrategy: SkillErrorResponse.RetryFixAndRetry);
+
+            var asset = selectTexture ? AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath) : AssetDatabase.LoadMainAssetAtPath(assetPath);
             if (asset == null)
-                return new { error = $"Asset not found: {assetPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+                return new { error = $"{(selectTexture ? "Visible Texture2D" : "Asset")} not found: {assetPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
+
+            var labelAsset = asset;
+            if (selectTexture && AssetDatabase.IsSubAsset(asset))
+                labelAsset = AssetDatabase.LoadMainAssetAtPath(assetPath) ?? asset;
 
             var result = new Dictionary<string, object>
             {
@@ -304,7 +322,7 @@ namespace UnitySkills
                 ["name"] = asset.name,
                 ["type"] = asset.GetType().Name,
                 ["guid"] = AssetDatabase.AssetPathToGUID(assetPath),
-                ["labels"] = AssetDatabase.GetLabels(asset)
+                ["labels"] = AssetDatabase.GetLabels(labelAsset)
             };
 
             if (asset is Texture2D tex)

@@ -43,7 +43,7 @@ namespace UnitySkills
             "Find ScriptableObject assets by typeName under searchPath, or list available ScriptableObject C# types (set listTypes=true or omit typeName, with optional filter).",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "typeName", "searchPath", "listTypes", "filter", "limit" },
-            Outputs = new[] { "count" })]
+            Outputs = new[] { "count", "types", "assets" })]
         [SkillAction("get",
             "Read public fields/properties via reflection (serialized=false) or Inspector SerializedProperties (serialized=true, including private [SerializeField] and nested/array paths).",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",

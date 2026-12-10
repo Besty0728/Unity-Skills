@@ -178,7 +178,7 @@ namespace UnitySkills
             "Read GraphicsSettings: section='overview' (default), 'always_included_shaders', or 'shader_stripping'.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "section" },
-            Outputs = new[] { "success" })]
+            Outputs = new[] { "currentQuality", "defaultRenderPipeline", "currentRenderPipeline", "alwaysIncludedShaderCount", "shaderStripping", "count", "shaders", "lightmap", "fog", "instancing" })]
         [SkillAction("set_settings",
             "Modify GraphicsSettings: add/remove Always Included Shaders (addShader / removeShader) and/or configure shader stripping modes (lightmapMode/fogMode/instancingMode or *Value).",
             Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,

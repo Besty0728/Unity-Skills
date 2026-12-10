@@ -18,7 +18,8 @@ AssetDatabase operations: find, inspect, import, move, copy, rename, delete, cre
 
 ## Pitfalls
 - Creating materials, scripts, or ScriptableObject assets is not done here: use `material` (`action="create"`), `script` (`action="create"`), or `scriptable_object` (`action="create"`). Use `asset(action="create_folder")` for folders.
-- `find` supports Unity `AssetDatabase.FindAssets` filters (`t:Type`, `l:Label`, name fragments, or combinations such as `t:Material player`), plus optional `assetType` (`Texture2D`, `Model`, `AudioClip`, etc.), `folder`, and pixel bounds `minSize`/`maxSize` for textures.
+- `find` supports Unity `AssetDatabase.FindAssets` filters (`t:Type`, `l:Label`, name fragments, or combinations such as `t:Material player`), plus optional `assetType` (`Texture2D`, `Model`, `AudioClip`, etc.), `folder`, and pixel bounds `minSize`/`maxSize` for textures. Texture2D searches report the visible texture's name and dimensions, including for sub-assets.
+- `get_info` reads the main asset by default. Pass `assetType: "Texture2D"` to inspect the visible texture at that path when the main asset is another type.
 - `rename` changes only the filename within its current folder (preserving extension when omitted); use `move` to relocate across folders.
 - `labels` reads labels when `labels` is omitted and overwrites labels when a comma-separated string is supplied (pass `""` to clear all labels).
 
@@ -31,7 +32,7 @@ Unified AssetDatabase management skill (`action` selects the operation).
 | Action | Mode | Batch `items` | Purpose |
 |---|---|---|---|
 | `find` | SemiAuto (RO) | No | Search project assets (`searchFilter?`, `assetType?`, `folder?`, `minSize?`, `maxSize?`, `limit?`) |
-| `get_info` | SemiAuto (RO) | No | Read asset metadata, GUID, labels, plus texture/audio details (`assetPath`) |
+| `get_info` | SemiAuto (RO) | No | Read asset metadata, GUID, labels, plus texture/audio details (`assetPath`, `assetType?`) |
 | `import` | FullAuto (High) | Yes | Import external file(s) into `Assets/` (`sourcePath`, `destinationPath`) |
 | `move` | FullAuto | Yes | Move or rename asset(s) (`sourcePath`, `destinationPath`) |
 | `copy` | FullAuto | Yes | Duplicate/copy asset(s) (`assetPath`, `destinationPath?`) |

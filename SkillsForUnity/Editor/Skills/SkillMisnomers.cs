@@ -1,6 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace UnitySkills
 {
@@ -1245,12 +1248,25 @@ namespace UnitySkills
         };
 
         // Some legacy endpoints encoded a discriminator in their name. Include it in the retry payload.
-        private static readonly Dictionary<string, (string Parameter, string Value)> _retrySelectors =
-            new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase)
+        private static readonly Dictionary<string, (string Parameter, object Value)> _retrySelectors =
+            new Dictionary<string, (string, object)>(StringComparer.OrdinalIgnoreCase)
         {
             ["animator_add_parameter"] = ("mode", "add"),
             ["animator_add_state"] = ("mode", "add"),
             ["animator_set_parameter"] = ("mode", "set"),
+            ["graphics_get_shader_stripping"] = ("section", "shader_stripping"),
+            ["graphics_list_always_included_shaders"] = ("section", "always_included_shaders"),
+            ["model_find_assets"] = ("assetType", "Model"),
+            ["postprocess_add_effect"] = ("postProcessOnly", true),
+            ["postprocess_get_effect"] = ("postProcessOnly", true),
+            ["postprocess_list_effects"] = ("postProcessOnly", true),
+            ["postprocess_remove_effect"] = ("postProcessOnly", true),
+            ["postprocess_set_parameter"] = ("postProcessOnly", true),
+            ["postprocess_set_bloom"] = ("effectType", "Bloom"),
+            ["postprocess_set_color_adjustments"] = ("effectType", "ColorAdjustments"),
+            ["postprocess_set_depth_of_field"] = ("effectType", "DepthOfField"),
+            ["postprocess_set_tonemapping"] = ("effectType", "Tonemapping"),
+            ["postprocess_set_vignette"] = ("effectType", "Vignette"),
             ["shadergraph_add_keyword"] = ("operation", "add_keyword"),
             ["shadergraph_add_node"] = ("operation", "add"),
             ["shadergraph_add_property"] = ("operation", "add_property"),
@@ -1272,6 +1288,9 @@ namespace UnitySkills
             ["shadergraph_set_node_settings"] = ("operation", "set_settings"),
             ["shadergraph_update_keyword"] = ("operation", "update_keyword"),
             ["shadergraph_update_property"] = ("operation", "update_property"),
+            ["texture_get_info"] = ("assetType", "Texture2D"),
+            ["texture_find_assets"] = ("assetType", "Texture2D"),
+            ["texture_find_by_size"] = ("assetType", "Texture2D"),
             ["ui_add_canvas"] = ("type", "canvas"),
             ["ui_create_button"] = ("type", "button"),
             ["ui_create_canvas"] = ("type", "canvas"),
@@ -1287,13 +1306,34 @@ namespace UnitySkills
             ["ui_create_slider"] = ("type", "slider"),
             ["ui_create_text"] = ("type", "text"),
             ["ui_create_toggle"] = ("type", "toggle"),
+            ["ui_set_rect_transform_batch"] = ("atomic", false),
         };
 
-        internal static Dictionary<string, string> RetryArguments(string legacyName, string action)
+        internal static Dictionary<string, object> RetryArguments(string legacyName, string action, string json)
         {
-            var args = new Dictionary<string, string> { ["action"] = action };
+            var args = new Dictionary<string, object> { ["action"] = action };
             if (_retrySelectors.TryGetValue(legacyName, out var selector))
                 args[selector.Parameter] = selector.Value;
+            bool percentQuality = legacyName.Equals("audio_set_import_settings", StringComparison.OrdinalIgnoreCase);
+            bool renamedFilter = legacyName.Equals("model_find_assets", StringComparison.OrdinalIgnoreCase) ||
+                                 legacyName.Equals("texture_find_assets", StringComparison.OrdinalIgnoreCase);
+            if ((!percentQuality && !renamedFilter) || string.IsNullOrWhiteSpace(json))
+                return args;
+
+            try
+            {
+                var old = SkillsCommon.ParseObjectKeepingStrings(json);
+                if (percentQuality && old.TryGetValue("quality", StringComparison.OrdinalIgnoreCase, out var quality) &&
+                    int.TryParse(quality.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var percent))
+                    args["quality"] = Math.Max(0, Math.Min(100, percent)) / 100.0;
+                if (renamedFilter && old.TryGetValue("filter", StringComparison.OrdinalIgnoreCase, out var filter) &&
+                    filter.Type == JTokenType.String)
+                    args["searchFilter"] = filter.Value<string>();
+            }
+            catch (JsonException)
+            {
+                // A malformed legacy request can still receive the resource and action hint.
+            }
             return args;
         }
 
