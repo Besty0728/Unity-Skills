@@ -47,7 +47,10 @@ namespace UnitySkills.Tests.Core
     internal sealed class DryRunPolicyTestHarness
     {
         private static readonly string[] StringPrefKeys =
-            { "UnitySkills_OperatingMode", "UnitySkills_AllowlistSkills", "UnitySkills_GrantedSkills" };
+        {
+            "UnitySkills_OperatingMode", "UnitySkills_AllowlistSkills", "UnitySkills_AllowlistActionPermissions",
+            "UnitySkills_GrantedSkills",
+        };
         private static readonly string[] BoolPrefKeys =
             { "UnitySkills_PanelApprovalRequired", "UnitySkills_AllowlistMigratedFromGranted" };
 

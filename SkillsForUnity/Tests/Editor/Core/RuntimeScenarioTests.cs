@@ -1,7 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+using Object = UnityEngine.Object;
 
 namespace UnitySkills.Tests.Core
 {
@@ -137,6 +141,65 @@ namespace UnitySkills.Tests.Core
                 RuntimeScenarioService.Process(job);
             Assert.That(job.status, Is.EqualTo("completed"), job.error);
             Assert.That(targets, Is.EqualTo(new[] { "ui_runtime:interact", "play_scenario:input_simulate", "visual_capture:screenshot" }));
+        }
+
+        [Test]
+        public void RuntimeToolkitPickingHonorsOverlappingPanelOrder()
+        {
+            var targetObject = new GameObject("UIToolkit target document");
+            var overlayObject = new GameObject("UIToolkit overlay document");
+            var targetSettings = ScriptableObject.CreateInstance<PanelSettings>();
+            var overlaySettings = ScriptableObject.CreateInstance<PanelSettings>();
+            try
+            {
+                overlaySettings.sortingOrder = 20;
+                var target = AddPanelContent(targetObject, targetSettings, "target-control");
+                var overlay = AddPanelContent(overlayObject, overlaySettings, "covering-element");
+                var point = new Vector2(20, 20);
+                Assert.That(target.panel.Pick(point), Is.SameAs(target));
+                IPanel[] TestedPanels() => UiRuntimeSkills.GetScreenPanels()?.Where(panel =>
+                    ReferenceEquals(panel, target.panel) || ReferenceEquals(panel, overlay.panel)).ToArray();
+
+                var panels = TestedPanels();
+                Assert.That(panels, Does.Contain(overlay.panel));
+                Assert.That(panels, Does.Contain(target.panel));
+                Assert.That(UiRuntimeSkills.FindToolkitBlocker(target, point, panels), Does.EndWith("/covering-element"));
+
+                overlaySettings.sortingOrder = -20;
+                Assert.That(UiRuntimeSkills.FindToolkitBlocker(target, point, TestedPanels()), Is.Null);
+
+                overlaySettings.sortingOrder = 20;
+                overlay.pickingMode = PickingMode.Ignore;
+                Assert.That(UiRuntimeSkills.FindToolkitBlocker(target, point, TestedPanels()), Is.Null);
+            }
+            finally
+            {
+                Object.DestroyImmediate(overlayObject);
+                Object.DestroyImmediate(targetObject);
+                Object.DestroyImmediate(overlaySettings);
+                Object.DestroyImmediate(targetSettings);
+            }
+        }
+
+        private static VisualElement AddPanelContent(GameObject owner, PanelSettings settings, string name)
+        {
+            owner.SetActive(false);
+            var document = owner.AddComponent<UIDocument>();
+            document.panelSettings = settings;
+            owner.SetActive(true);
+            var root = document.rootVisualElement;
+            var panelRoot = root.panel.visualTree;
+            foreach (var container in new[] { panelRoot, root })
+            {
+                container.style.width = 100;
+                container.style.height = 100;
+                container.pickingMode = PickingMode.Ignore;
+            }
+            var element = new VisualElement { name = name };
+            element.style.width = 40;
+            element.style.height = 40;
+            root.Add(element);
+            return element;
         }
 
         [Test]

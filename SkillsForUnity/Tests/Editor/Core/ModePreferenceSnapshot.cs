@@ -15,7 +15,8 @@ namespace UnitySkills.Tests.Core
     {
         private static readonly string[] StringKeys =
         {
-            "UnitySkills_OperatingMode", "UnitySkills_AllowlistSkills", "UnitySkills_GrantedSkills",
+            "UnitySkills_OperatingMode", "UnitySkills_AllowlistSkills", "UnitySkills_AllowlistActionPermissions",
+            "UnitySkills_GrantedSkills",
         };
 
         private static readonly string[] BoolKeys =

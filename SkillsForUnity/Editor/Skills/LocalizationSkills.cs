@@ -4,10 +4,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.Events;
 using UnityEngine;
 using UnityEngine.Events;
+using UnitySkills.Internal;
 using Object = UnityEngine.Object;
 
 namespace UnitySkills
@@ -17,6 +19,22 @@ namespace UnitySkills
         private const string Package = "com.unity.localization";
         private const string RuntimeNamespace = "UnityEngine.Localization.";
         private const string SettingsType = "UnityEditor.Localization.LocalizationEditorSettings";
+        private const string AddressablesConfigType = "UnityEditor.AddressableAssets.AddressableAssetSettingsDefaultObject";
+        private const string AddressablesConfig = "com.unity.addressableassets";
+        private const string LegacyAddressablesConfig = "AddressableAssetSettings";
+        private const string AddressablesFolder = "Assets/AddressableAssetsData";
+        private static readonly string[] AddressablesConfigKeys = { AddressablesConfig, LegacyAddressablesConfig };
+
+        [InitializeOnLoadMethod]
+        private static void RegisterRestorers()
+        {
+            if (ImportWorkerGate.IsWorkerProcess) return;
+            foreach (string key in AddressablesConfigKeys)
+                WorkflowSettingRestorerRegistry.Register(ConfigSnapshotKey(key),
+                    () => CaptureConfig(key), value => RestoreConfig(key, value));
+            WorkflowManager.AssetRestoreStarting += DetachRestoredAddressables;
+            WorkflowManager.AssetRestoreCompleted += InvalidateRestoredLocales;
+        }
 
         [UnitySkill("localization", "List locales and string tables, edit translations, audit missing languages and bind TextMeshPro text.",
             Category = SkillCategory.Localization, Operation = SkillOperation.Query | SkillOperation.Modify,
@@ -26,7 +44,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Outputs = new[] { "installed", "version" })]
         [SkillAction("locales", "List registered locales, or add a Locale asset and register it with Localization.",
-            Operation = SkillOperation.Query | SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true,
+            Operation = SkillOperation.Query | SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, SkipAutoPresnapshot = true,
             Params = new[] { "mode", "locale", "assetPath" }, Outputs = new[] { "locales" })]
         [SkillAction("table_list", "List string table collections and their existing locale tables.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Outputs = new[] { "tables" })]
@@ -35,7 +53,7 @@ namespace UnitySkills
             Params = new[] { "table", "key", "locale" }, RequiredParams = new[] { "table", "key" }, Outputs = new[] { "entries" })]
         [SkillAction("entry_set", "Write a key and string value to an existing locale table. Use items to validate and write multiple translations together.",
             Operation = SkillOperation.Modify, TracksWorkflow = true, MutatesAssets = true, SupportsBatchItems = true,
-            Params = new[] { "table", "key", "locale", "value", "items" }, Outputs = new[] { "entries" })]
+            Params = new[] { "table", "key", "locale", "value", "items" }, Outputs = new[] { "entries" }, BatchOutputs = new[] { "entries" })]
         [SkillAction("audit_missing", "Report missing or empty translations across the project's registered locales.",
             Operation = SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Params = new[] { "table", "limit" }, Outputs = new[] { "missing", "totalMissing", "truncated" })]
@@ -112,28 +130,215 @@ namespace UnitySkills
                 return Bad($"An asset already exists at '{path}'.");
             if (!AssetDatabase.IsValidFolder(Path.GetDirectoryName(path)?.Replace('\\', '/')))
                 return Bad("Create the Locale's parent folder first.");
-            if (Locales(settings).Any(item => Equal(LocaleCode(item, "Identifier"), code)))
-                return Bad($"Locale '{code}' is already registered.");
 
             var localeType = SkillsCommon.FindTypeByName(RuntimeNamespace + "Locale");
-            var locale = (Object)Method(localeType, "CreateLocale", typeof(string)).Invoke(null, new object[] { code });
-            AssetDatabase.CreateAsset(locale, path);
-            Undo.RegisterCreatedObjectUndo(locale, "Create Localization Locale");
+            var previousConfig = AddressablesConfigKeys.ToDictionary(key => key, CaptureConfig);
+            var addressables = ReadAddressableSettings();
+            string groupsFolder = (addressables?.GetType().GetProperty("GroupFolder")?.GetValue(addressables) as string)?.Replace('\\', '/');
+            var folders = new[] { groupsFolder, ReadConfig(AddressablesConfig) == null || addressables == null ? AddressablesFolder : null };
+            var previousPaths = AddressablesPaths(folders);
+            var existingAssets = addressables == null ? Array.Empty<Object>()
+                : Objects(Property(addressables, "groups")).Append(addressables).Distinct().ToArray();
+            var previousAssets = WorkflowManager.IsRecording
+                ? existingAssets.Select(asset => WorkflowManager.CaptureObjectSnapshot(asset)).Where(snapshot => snapshot != null).ToArray()
+                : Array.Empty<ObjectSnapshot>();
+
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            bool committed = false;
             try
             {
-                var addressableSettings = SkillsCommon.FindTypeByName("UnityEditor.AddressableAssets.AddressableAssetSettingsDefaultObject");
-                var currentSettings = addressableSettings?.GetProperty("Settings", BindingFlags.Static | BindingFlags.Public)?.GetValue(null) as Object;
-                if (currentSettings != null) WorkflowManager.SnapshotObject(currentSettings);
+                if (Locales(settings).Any(item => Equal(LocaleCode(item, "Identifier"), code)))
+                    return Bad($"Locale '{code}' is already registered.");
+
+                // Localization's asset postprocessor can register the Locale during CreateAsset without recording Undo.
+                if (existingAssets.Length > 0)
+                    Undo.RecordObjects(existingAssets, "Register Localization Locale");
+                var locale = (Object)Method(localeType, "CreateLocale", typeof(string)).Invoke(null, new object[] { code });
+                AssetDatabase.CreateAsset(locale, path);
                 Method(settings, "AddLocale", localeType, typeof(bool)).Invoke(null, new object[] { locale, true });
+                var locales = Locales(settings);
+                if (!locales.Contains(locale))
+                    return Bad($"Unity Localization could not register Locale '{code}'.");
                 AssetDatabase.SaveAssets();
+
+                foreach (var snapshot in previousAssets)
+                    if (snapshot.liveTarget != null && EditorJsonUtility.ToJson(snapshot.liveTarget) != snapshot.originalJson)
+                        WorkflowManager.AddCapturedObjectSnapshot(snapshot);
+
+                foreach (string createdPath in CreatedAddressablesPaths(folders, previousPaths))
+                {
+                    if (Equal(createdPath, path))
+                        continue;
+                    if (AssetDatabase.IsValidFolder(createdPath))
+                        WorkflowManager.SnapshotCreatedFolder(createdPath);
+                    else
+                        WorkflowManager.SnapshotCreatedAsset(AssetDatabase.LoadMainAssetAtPath(createdPath));
+                }
+                // On redo, restore the Addressables assets before importing the Locale that depends on them.
+                WorkflowManager.SnapshotCreatedAsset(locale);
+                foreach (var config in previousConfig)
+                    if (CaptureConfig(config.Key) != config.Value)
+                        WorkflowManager.SnapshotSetting(ConfigSnapshotKey(config.Key), config.Value, "Addressables: " + config.Key);
+
+                var result = new { locales = locales.Select(DescribeLocale).ToArray() };
+                // On failure, let the asset deletion callback see the live Locale before Unity Undo can destroy it.
+                Undo.RegisterCreatedObjectUndo(locale, "Create Localization Locale");
+                Undo.CollapseUndoOperations(undoGroup);
+                committed = true;
+                return result;
             }
-            catch
+            finally
             {
-                AssetDatabase.DeleteAsset(path);
-                throw;
+                if (!committed)
+                {
+                    if (addressables == null)
+                        DetachAddressablesPostprocessor(ReadAddressableSettings());
+                    Undo.FlushUndoRecordObjects();
+                    Undo.RevertAllDownToGroup(undoGroup);
+                    foreach (var config in previousConfig)
+                        if (CaptureConfig(config.Key) != config.Value)
+                            RestoreConfig(config.Key, config.Value);
+                    foreach (string createdPath in CreatedAddressablesPaths(folders, previousPaths).Reverse())
+                        AssetDatabase.DeleteAsset(createdPath);
+                    if (File.Exists(path))
+                        AssetDatabase.DeleteAsset(path);
+                    InvalidateLocaleCache();
+                    AssetDatabase.SaveAssets();
+                }
             }
-            WorkflowManager.SnapshotCreatedAsset(locale);
-            return new { locales = Locales(settings).Select(DescribeLocale).ToArray() };
+        }
+
+        private static string ConfigSnapshotKey(string key) => "localization.addressables." + key;
+
+        private static Object ReadConfig(string key) => EditorBuildSettings.TryGetConfigObject(key, out Object asset) ? asset : null;
+
+        private static string CaptureConfig(string key)
+        {
+            var asset = ReadConfig(key);
+            return JsonConvert.SerializeObject(asset == null ? null : GlobalObjectId.GetGlobalObjectIdSlow(asset).ToString(),
+                SkillsCommon.JsonSettings);
+        }
+
+        private static bool RestoreConfig(string key, string valueJson)
+        {
+            string id = JsonConvert.DeserializeObject<string>(valueJson, SkillsCommon.JsonSettings);
+            if (id == null)
+                EditorBuildSettings.RemoveConfigObject(key);
+            else
+            {
+                if (!GlobalObjectId.TryParse(id, out var globalId) ||
+                    GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalId) is not Object asset || asset == null)
+                    return false;
+                EditorBuildSettings.AddConfigObject(key, asset, true);
+            }
+
+            // The package caches the default object separately from EditorBuildSettings.
+            SkillsCommon.FindTypeByName(AddressablesConfigType)?.GetField("s_DefaultSettingsObject", BindingFlags.Static | BindingFlags.NonPublic)
+                ?.SetValue(null, ReadConfig(AddressablesConfig) == null ? ReadConfig(LegacyAddressablesConfig) : null);
+            return true;
+        }
+
+        private static Object ReadAddressableSettings()
+        {
+            var type = SkillsCommon.FindTypeByName("UnityEditor.AddressableAssets.Settings.AddressableAssetSettings");
+            if (type == null) return null;
+
+            // The package's Settings getter migrates the legacy key, so read the pointers without invoking it.
+            var config = ReadConfig(AddressablesConfig);
+            if (config != null)
+            {
+                using var serialized = new SerializedObject(config);
+                string guid = (serialized.FindProperty("m_AddressableAssetSettingsGuid") ??
+                    serialized.FindProperty("m_addressableAssetSettingsGuid"))?.stringValue;
+                if (!string.IsNullOrEmpty(guid))
+                {
+                    var settings = AssetDatabase.LoadAssetAtPath(AssetDatabase.GUIDToAssetPath(guid), type);
+                    if (settings != null) return settings;
+                }
+            }
+
+            return ReadConfig(LegacyAddressablesConfig) ??
+                AssetDatabase.LoadAssetAtPath(AddressablesFolder + "/AddressableAssetSettings.asset", type);
+        }
+
+        private static HashSet<string> AddressablesPaths(IEnumerable<string> folders)
+        {
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string folder in folders)
+            {
+                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+                    continue;
+                paths.Add(folder);
+                foreach (string path in Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories))
+                    if (!path.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
+                        paths.Add(path.Replace('\\', '/'));
+            }
+            return paths;
+        }
+
+        private static IEnumerable<string> CreatedAddressablesPaths(IEnumerable<string> folders, HashSet<string> previousPaths) =>
+            AddressablesPaths(folders).Where(path => !previousPaths.Contains(path))
+                // Restore deletes these in reverse. Back up settings and groups before deletion of their dependencies can dirty them.
+                .OrderBy(path => !Directory.Exists(path))
+                .ThenBy(path => AssetDatabase.GetMainAssetTypeAtPath(path)?.Name == "AddressableAssetGroup")
+                .ThenBy(path => path.EndsWith("/AddressableAssetSettings.asset", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(path => path.EndsWith("/DefaultObject.asset", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(path => path, StringComparer.Ordinal);
+
+        private static void InvalidateRestoredLocales(IReadOnlyList<ObjectSnapshot> snapshots)
+        {
+            if (!snapshots.Any(snapshot => snapshot.typeName == "Locale" || snapshot.typeName == "AddressableAssetGroup"))
+                return;
+            InvalidateLocaleCache();
+            // The Locale importer can repair a group's entry in memory during redo.
+            if (!snapshots.Any(snapshot => snapshot.typeName == "Locale" && snapshot.type == SnapshotType.Created))
+                return;
+            foreach (var snapshot in snapshots.Where(item => item.typeName == "AddressableAssetGroup" && item.type != SnapshotType.Deleted))
+            {
+                var group = AssetDatabase.LoadMainAssetAtPath(snapshot.assetPath);
+                if (group != null)
+                    AssetDatabase.SaveAssetIfDirty(group);
+            }
+        }
+
+        private static void DetachRestoredAddressables(IReadOnlyList<ObjectSnapshot> snapshots)
+        {
+            if (!snapshots.Any(snapshot => snapshot.type == SnapshotType.Created && snapshot.typeName == "AddressableAssetSettings"))
+                return;
+            var addressables = ReadAddressableSettings();
+            string settingsPath = addressables != null ? AssetDatabase.GetAssetPath(addressables) : null;
+            if (settingsPath != null && snapshots.Any(snapshot => snapshot.type == SnapshotType.Created && Equal(snapshot.assetPath, settingsPath)))
+                DetachAddressablesPostprocessor(addressables);
+        }
+
+        private static void DetachAddressablesPostprocessor(Object settings)
+        {
+            if (settings == null) return;
+            // Addressables registers an instance callback that can outlive deletion of its settings asset.
+            // Detach that instance before it can deduplicate entries in the groups recreated during redo.
+            var type = SkillsCommon.FindTypeByName("UnityEditor.AddressableAssets.Settings.AddressablesAssetPostProcessor");
+            var dispatcher = type?.GetProperty("OnPostProcess", BindingFlags.Static | BindingFlags.Public)?.GetValue(null);
+            var unregister = dispatcher?.GetType().GetMethod("Unregister");
+            var method = settings.GetType().GetMethod("OnPostprocessAllAssets", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (unregister == null || method == null) return;
+            var callback = Delegate.CreateDelegate(unregister.GetParameters()[0].ParameterType, settings, method, false);
+            if (callback != null)
+                unregister.Invoke(dispatcher, new object[] { callback });
+        }
+
+        private static void InvalidateLocaleCache()
+        {
+            var settings = SkillsCommon.FindTypeByName(SettingsType);
+            var instance = settings?.GetProperty("Instance", BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null);
+            if (instance == null) return;
+
+            var addressables = ReadAddressableSettings();
+            addressables?.GetType().GetMethod("ClearFindAssetEntryCache", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.Invoke(addressables, null);
+            const BindingFlags instanceFields = BindingFlags.Instance | BindingFlags.NonPublic;
+            settings.GetField("m_ProjectLocales", instanceFields)?.SetValue(instance, null);
+            settings.GetField("m_ProjectPseudoLocales", instanceFields)?.SetValue(instance, null);
         }
 
         private static object DescribeLocale(Object locale) => new

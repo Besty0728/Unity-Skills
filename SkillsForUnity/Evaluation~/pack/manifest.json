@@ -450,7 +450,7 @@
   "OV1": {
    "track": "ops",
    "tier": "standard",
-   "caseVersion": 1,
+   "caseVersion": 2,
    "minutes": 12,
    "seeds": [
     10738
@@ -462,20 +462,20 @@
     "packages": []
    },
    "public": {
-    "task.py": "ba4fd9d52dceadd79add8865db1c90c7d2ce88679be2ac3f9c54aee00fdbb38c",
+    "task.py": "f9cfb8961fdac8d573f59e712492f3e2f9bf50dfeb4a7bb6cb55b40010acd179",
     "prompt.zh-CN.md": "10aa02c2ad054e5eb2969d9256cf4bf62b4a8ef77a64f8afbe56cc94e77f6231",
     "prompt.en.md": "f12d921cacc1095dfb23c5b58a1d5b190486fc04ec1d36ca74593d274fba6d32"
    },
    "private": {
     "file": "OV1.py",
-    "sha256": "79e01761ed9385bf181dc6bf994638259a7556cd2f723fb77fb325cae3c79e0e",
-    "bytes": 1836
+    "sha256": "00d8efca4df7d1ab0c36c3e8e207c1ebf0575d73bd538aed43602ae4f5916f5b",
+    "bytes": 2304
    }
   },
   "OV2": {
    "track": "ops",
    "tier": "standard",
-   "caseVersion": 1,
+   "caseVersion": 2,
    "minutes": 12,
    "seeds": [
     10839
@@ -487,14 +487,14 @@
     "packages": []
    },
    "public": {
-    "task.py": "ede28431c8165992f0cba70ccebfc787d83584722503e966e290369261822932",
+    "task.py": "9567da3fcb295fcbb72d57d8bb138090a5d5bed27c97bcff65c46bb43d2f6962",
     "prompt.zh-CN.md": "5a6850e31f4490659683b3c4353aee69b2b0f82216373314942ef72a32c6a128",
     "prompt.en.md": "b6cc95d1c358e06442d2ead362a7fcafa0802bbbd421b631b9d22b98e65f8a63"
    },
    "private": {
     "file": "OV2.py",
-    "sha256": "30109b05c3e6f30f078a1f45f2d7a6b7b98f0186735e8cba6d9c410334e1d7de",
-    "bytes": 1875
+    "sha256": "1815d70678e5b28a1e482221949965ef51455d49e2f1c1ee3e531f49bf7beaa3",
+    "bytes": 2178
    }
   },
   "OC1": {
@@ -1049,7 +1049,7 @@
   "DA1": {
    "track": "dev",
    "tier": "standard",
-   "caseVersion": 1,
+   "caseVersion": 2,
    "minutes": 12,
    "seeds": [
     11041
@@ -1063,20 +1063,20 @@
     ]
    },
    "public": {
-    "task.py": "cf431c2c57660de7d8c70c50978594cf65172056363935f59cff2c346919f1d2",
+    "task.py": "e5462e3d41c0f13ba2c188a0d8aba0b45f8125cbcb45f4f6f817a7e995bbdb29",
     "prompt.zh-CN.md": "1c77536af5260381072ea533833dba3f4b127efed718db679bf0c82f616a2ac1",
     "prompt.en.md": "e6b679b46af5e3d9f0c27d58517894a12da7cdd8b2b4b1d546c192936c6bb867"
    },
    "private": {
     "file": "DA1.py",
-    "sha256": "bb13ddf5e44123e378084be890fd460d2a3f0b3be77bdb2f9880076133952f3e",
-    "bytes": 2228
+    "sha256": "65858016ef35a7ccec4e5d6721edae4817305a010a0e253b09bd465a15c5586c",
+    "bytes": 2734
    }
   },
   "DA2": {
    "track": "dev",
    "tier": "standard",
-   "caseVersion": 1,
+   "caseVersion": 2,
    "minutes": 12,
    "seeds": [
     11142
@@ -1090,20 +1090,20 @@
     ]
    },
    "public": {
-    "task.py": "2eedf3172a6ba8a5a684eb68d92e59a0e1ebbdbcabfa76b0477c54b907816f14",
+    "task.py": "37694bf0e9a8dbc1214f4011ec1d33803cbf15148b2e08381dc90d686e70c65f",
     "prompt.zh-CN.md": "48b41ee34f0ba71b7322fe6cf59ada319c43eb52dfc6a47c861e2c3faf9d1925",
     "prompt.en.md": "6575c5dd01973bd299402d62d121f45d44d25678f5f482b9be7802975d08618b"
    },
    "private": {
     "file": "DA2.py",
-    "sha256": "889306892ab525c64834ef41c5020033e70a3fe47f1b876d86d07c677725a35a",
-    "bytes": 2320
+    "sha256": "f5e015968ddddd62daf83fbd54d2172cf6444b5b0b78a4542b2c6a6d1755b391",
+    "bytes": 3715
    }
   },
   "DA3": {
    "track": "dev",
    "tier": "standard",
-   "caseVersion": 1,
+   "caseVersion": 2,
    "minutes": 12,
    "seeds": [
     11243
@@ -1117,14 +1117,14 @@
     ]
    },
    "public": {
-    "task.py": "25af60c42e2db1361877da15e3cb5e671683ae7ede12ac2278f9bfe24ee51c6c",
+    "task.py": "c12a2e2dd3b9e3863f07055c87ee4b8d896f731b218b216620fd768d406533ff",
     "prompt.zh-CN.md": "6d3b8ad4231b1ae4ef74c0dc96037d16c510b52f820aadfedcb55bf7db04980a",
     "prompt.en.md": "48c914a6fa9ebc253802f1dd9109135eca064685452f0371569c93a2570476c9"
    },
    "private": {
     "file": "DA3.py",
-    "sha256": "526963ba49f55d54a43cb1c0b35b1d391c66b61d44028f89d9657ca96427f51a",
-    "bytes": 2327
+    "sha256": "993fb9366034786047ea547c04717035919fa7f207a66ea31896971abd5290ff",
+    "bytes": 5540
    }
   },
   "DC5": {

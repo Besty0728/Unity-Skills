@@ -239,6 +239,9 @@ namespace UnitySkills
         /// <summary>True when this action accepts an <c>items: [...]</c> batch array.</summary>
         public bool SupportsBatchItems { get; set; }
 
+        /// <summary>Top-level fields returned for items when the action uses a custom batch result.</summary>
+        public string[] BatchOutputs { get; set; }
+
         /// <summary>Risk level: "low" (default), "medium", or "high".</summary>
         public string RiskLevel { get; set; } = "low";
 
@@ -286,6 +289,7 @@ namespace UnitySkills
         public bool SupportsDryRun { get; internal set; } = true;
         public bool LongRunning { get; internal set; }
         public bool SupportsBatchItems { get; internal set; }
+        public string[] BatchOutputs { get; internal set; }
         public string RiskLevel { get; internal set; } = "low";
         public string[] Params { get; internal set; }
         public string[] RequiredParams { get; internal set; }

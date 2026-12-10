@@ -317,7 +317,7 @@ namespace UnitySkills
             // to help clients migrate to /permission/allowlist/remove.
             if (all)
             {
-                int before = SkillsModeManager.AllowlistSkills.Count;
+                int before = SkillsModeManager.AllowlistSkills.Count + SkillsModeManager.AllowlistEntriesNeedingReview.Count;
                 SkillsModeManager.ClearAllowlist();
                 job.StatusCode = 200;
                 job.ResponseJson = JsonConvert.SerializeObject(new
@@ -363,6 +363,11 @@ namespace UnitySkills
             {
                 allowlist = allowlist,
                 count = allowlist.Count,
+                needsReview = SkillsModeManager.AllowlistEntriesNeedingReview.Select(legacyName => new
+                {
+                    legacyName,
+                    suggestedPermissionKeys = SkillMisnomers.SuggestedPermissionKeysForLegacyEntry(legacyName)
+                }).ToArray()
             }, _jsonSettings);
         }
 
@@ -405,7 +410,7 @@ namespace UnitySkills
 
             if (all)
             {
-                int before = SkillsModeManager.AllowlistSkills.Count;
+                int before = SkillsModeManager.AllowlistSkills.Count + SkillsModeManager.AllowlistEntriesNeedingReview.Count;
                 SkillsModeManager.ClearAllowlist();
                 job.StatusCode = 200;
                 job.ResponseJson = JsonConvert.SerializeObject(new

@@ -103,6 +103,20 @@ class ParamsFileTests(unittest.TestCase):
         self.assertEqual(batches, [steps["steps"]])
 
 
+class ScriptHelperTests(unittest.TestCase):
+    def test_create_uses_the_action_endpoint_and_waits_for_its_job(self):
+        cli = load_cli()
+        client = mock.Mock()
+        client.call.return_value = {"success": True, "jobId": "compile-1"}
+        client.wait_for_job.return_value = {"status": "completed"}
+        with mock.patch.object(cli, "_default_client", client):
+            result = cli.create_script("Spin", content="class Spin {}", folder="Assets/Probe")
+        client.call.assert_called_once_with("script", action="create", scriptName="Spin",
+                                            content="class Spin {}", folder="Assets/Probe")
+        client.wait_for_job.assert_called_once_with("compile-1", timeout=120.0)
+        self.assertEqual(result["compilation"], {"status": "completed"})
+
+
 if __name__ == "__main__":
     unittest.main()
 

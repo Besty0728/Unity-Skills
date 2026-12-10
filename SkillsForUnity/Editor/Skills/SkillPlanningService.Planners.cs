@@ -11,35 +11,18 @@ namespace UnitySkills
 {
     internal static partial class SkillPlanningService
     {
-        private static void AnalyzeRuntimeExecution(string name, SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
+        private static void AnalyzeRuntimeScenario(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
         {
             if (!validation.Valid) return;
             try
             {
                 var args = validation.Args;
-                object preview;
-                if (name == "play_scenario:run")
-                    preview = RuntimeScenarioService.Preview(
-                        args["steps"] is JArray steps ? steps.ToString(Newtonsoft.Json.Formatting.None) : args.Value<string>("steps"),
-                        args.Value<string>("executionMode") ?? "play",
-                        args.Value<int?>("timeoutSeconds") ?? 60, args.Value<string>("filmstripPath"));
-                else if (name.EndsWith("_batch", StringComparison.Ordinal))
-                {
-                    var items = JArray.Parse(args.Value<string>("items") ?? "");
-                    var results = new JArray();
-                    foreach (var item in items)
-                    {
-                        var request = item.ToObject<ComponentInvocationService.Request>(Newtonsoft.Json.JsonSerializer.Create(SkillsCommon.JsonSettings));
-                        var result = JToken.FromObject(ComponentInvocationService.Preview(request));
-                        if (result["error"] != null) validation.SemanticErrors.Add(new { parameter = "items", error = result["error"].ToString(), details = result["details"] });
-                        results.Add(result);
-                    }
-                    preview = results;
-                }
-                else
-                    preview = ComponentInvocationService.Preview(args.ToObject<ComponentInvocationService.Request>(Newtonsoft.Json.JsonSerializer.Create(SkillsCommon.JsonSettings)));
-                var data = JToken.FromObject(preview);
-                if (data is JObject && data["error"] != null) validation.SemanticErrors.Add(new { parameter = "target", error = data["error"].ToString(), details = data["details"] });
+                var data = JObject.FromObject(RuntimeScenarioService.Preview(
+                    args["steps"] is JArray steps ? steps.ToString(Newtonsoft.Json.Formatting.None) : args.Value<string>("steps"),
+                    args.Value<string>("executionMode") ?? "play",
+                    args.Value<int?>("timeoutSeconds") ?? 60, args.Value<string>("filmstripPath")));
+                if (data["error"] != null)
+                    validation.SemanticErrors.Add(new { parameter = "target", error = data["error"].ToString(), details = data["details"] });
                 if (plan != null)
                 {
                     plan["runtimePreview"] = data;
@@ -77,6 +60,7 @@ namespace UnitySkills
             RegisterScenePlanners();
             RegisterSceneWorldPlanners();
             RegisterParticlePlanners();
+            RegisterPlanner("play_scenario", "run", AnalyzeRuntimeScenario);
             RegisterPlanner("workflow", "restore", AnalyzeWorkflowRestore);
             RegisterPlanner("workflow", "undo_task", AnalyzeWorkflowUndoTask);
             RegisterPlanner("workflow", "redo_task", AnalyzeWorkflowRedoTask);
@@ -93,14 +77,8 @@ namespace UnitySkills
                 return;
 
             var actionName = validation?.ResolvedAction?.Action;
-            var permissionKey = validation?.EffectivePolicy?.PermissionKey ?? skill.Name;
-
             if (TryGetPlanner(skill.Name, actionName, out var registeredHandler))
-            {
                 registeredHandler(validation, plan);
-            }
-            else if (SkillsHttpServer.IsRuntimeInvocationSkill(permissionKey))
-                AnalyzeRuntimeExecution(permissionKey, validation, plan);
 
             // Must go last, not first: the per-skill analyzers above name the parameter that genuinely can't be resolved,
             // and this generic check actively yields when one of them already covers the same target (see TokenAlreadyReported).

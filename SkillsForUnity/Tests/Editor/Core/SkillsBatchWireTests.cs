@@ -97,6 +97,61 @@ namespace UnitySkills.Tests.Core
 
         // ---------- helpers ----------
 
+        [Test]
+        public void PreviewChecksReferencesAgainstTheSelectedAction()
+        {
+            var steps = JArray.Parse(@"[
+                { 'skill':'gameobject', 'args':{ 'action':{ '$param':'query' }, 'name':'Probe' } },
+                { 'skill':'gameobject', 'args':{ 'action':'get_info', 'entityId':{ '$ref':'$0.entityId' } } }
+            ]");
+            var response = SkillsHttpServer.ExecuteBatchCore(steps, new JObject { ["query"] = " find " },
+                continueOnError: false, dryRun: true, transactional: false, agentId: "tests", wire: 2);
+            var warnings = response["results"][1]["result"]?["validation"]?["warnings"];
+            Assert.That(warnings?.ToString(), Does.Contain("field 'entityId'"), response.ToString());
+        }
+
+        [TestCase("ui_runtime", "interact")]
+        [TestCase("play_scenario", "input_simulate")]
+        public void RuntimeEventsCannotBeRolledBack(string skill, string action)
+        {
+            Assert.That(SkillsHttpServer.IsRuntimeInvocationSkill(skill, action), Is.True);
+        }
+
+        [TestCase("ui_runtime", "{\"action\":\"interact\",\"operation\":\"click\",\"uiDocument\":\"Menu\",\"elementName\":\"Confirm\"}")]
+        [TestCase("play_scenario", "{\"action\":\"input_simulate\",\"device\":\"Keyboard\",\"control\":\"space\"}")]
+        [TestCase("play_scenario", "{\"action\":\"play_capture\"}")]
+        public void RuntimeEventPlansUseTheirOwnParameters(string skill, string args)
+        {
+            var plan = JObject.Parse(SkillRouter.Plan(skill, args));
+            Assert.That(plan.Value<bool>("valid"), Is.True, plan.ToString());
+            Assert.That(plan["runtimePreview"], Is.Null, plan.ToString());
+        }
+
+        [Test]
+        public void TransactionPrecheckResolvesStaticActionSlots()
+        {
+            const string body = @"{ 'params':{ 'op':' read ' }, 'steps':[
+                { 'skill':'script','args':{ 'action':{ '$param':'op' },'scriptPath':'Assets/Missing.cs' } }
+            ] }";
+            var (code, response) = ProcessRequest("POST", "/skills/batch", "?mode=transactional", body);
+            Assert.That(code, Is.EqualTo(200), response);
+            Assert.That(JObject.Parse(response)["transactional"]?.Value<bool>(), Is.True, response);
+        }
+
+        [TestCase("unity_2d", "tilemap_paint", "changed", "painted")]
+        [TestCase("localization", "entry_set", "entries")]
+        public void SchemaReportsTheActualBatchResult(string skill, string action, params string[] fields)
+        {
+            foreach (var query in new[] { "?wire=v2", $"?wire=v2&names={skill}&action={action}" })
+            {
+                var schema = JObject.Parse(SkillRouter.GetFilteredSchema(query));
+                var entries = (JArray)schema["skills"];
+                var entry = System.Linq.Enumerable.Single(entries, row => (string)row["name"] == skill);
+                var outputs = (entry["actions"][action]["batchOutputs"] ?? schema["batchOutputs"]) as JArray;
+                Assert.That(outputs?.Values<string>(), Is.EquivalentTo(fields), query);
+            }
+        }
+
         private static JArray OneReadOnlyStep() => new JArray
         {
             new JObject { ["skill"] = "scene", ["args"] = new JObject { ["action"] = "get_info" } },

@@ -41,6 +41,10 @@ namespace UnitySkills.Tests.Core
         /// implementation's <c>_alwaysHiddenSkillNames</c>, since referencing it would let the expected value go empty right along with the list if it were ever cleared.
         /// </summary>
         private static readonly string[] AlwaysHiddenSkillNames = { "editor:execute_menu" };
+        private static readonly string[] NonAuthoringActionKeys =
+        {
+            "camera:bookmark", "camera:bookmark_set", "camera:bookmark_goto", "camera:bookmark_delete", "scene:report",
+        };
 
         /// <summary>
         /// Each write has valid inputs so semantic validation reaches the surface gate. Scene targets
@@ -691,6 +695,7 @@ namespace UnitySkills.Tests.Core
         {
             if (profile == SurfaceProfileKind.Full || readOnly) return false;
             if (AlwaysHiddenSkillNames.Contains(name, StringComparer.Ordinal)) return true;
+            if (!mutatesScene && NonAuthoringActionKeys.Contains(name, StringComparer.Ordinal)) return false;
             var hidden = SkillsSurfaceProfile.HiddenCategories(profile);
             if (hidden != null && hidden.Contains(category)) return true;
             return profile == SurfaceProfileKind.NoSceneAuthoring && mutatesScene;

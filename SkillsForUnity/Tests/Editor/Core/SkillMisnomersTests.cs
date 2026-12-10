@@ -89,7 +89,83 @@ namespace UnitySkills.Tests.Core
             Assert.That((pfSkill, pfAction), Is.EqualTo(("prefab", "instantiate")));
 
             Assert.That(SkillMisnomers.TryGetCorrection("prefab_add_component", out var peSkill, out var peAction), Is.True);
-            Assert.That((peSkill, peAction), Is.EqualTo(("prefab_edit", (string)null)));
+            Assert.That((peSkill, peAction), Is.EqualTo(("prefab", "edit")));
+        }
+
+        [Test]
+        public void EquivalentLegacyGrants_ResolveToRegisteredActionsWithoutOtherResourceAccess()
+        {
+            foreach (var entry in SkillMisnomers.EquivalentPermissionKeys)
+            {
+                Assert.That(SkillRouter.TryResolvePermissionKey(entry.Value, out _, out var action), Is.True, entry.Key);
+                Assert.That(action, Is.Not.Null, entry.Key);
+                if (string.Equals(entry.Key, "asset_import", StringComparison.Ordinal))
+                {
+                    Assert.That(entry.Value, Is.EqualTo("asset:import"));
+                    continue;
+                }
+
+                Assert.That(SkillMisnomers.TryGetCorrection(entry.Key, out var skill, out var name), Is.True, entry.Key);
+                Assert.That(entry.Value, Is.EqualTo($"{skill}:{name}"), entry.Key);
+                if (entry.Value != "asset:import")
+                    Assert.That(action.SupportsBatchItems, Is.False, entry.Key);
+            }
+        }
+
+        [TestCase("scriptableobject_export_json", "scriptable_object", "get_json", "export_json")]
+        [TestCase("scene_dependency_analyze", "scene", "dependencies", "export_dependencies")]
+        public void RetiredMixedExports_SuggestActionForSuppliedArguments(string old, string resource, string read, string write)
+        {
+            var get = JObject.Parse(SkillRouter.Execute(old, "{}"));
+            var export = JObject.Parse(SkillRouter.Execute(old, "{\"savePath\":\"Assets/tmp.txt\"}"));
+            Assert.That((string)get["suggestedFixes"][0]["skill"], Is.EqualTo(resource));
+            Assert.That((string)get["suggestedFixes"][0]["args"]["action"], Is.EqualTo(read));
+            Assert.That((string)export["suggestedFixes"][0]["args"]["action"], Is.EqualTo(write));
+        }
+
+        [Test]
+        public void OldAssetImportShape_SuggestsAssetImportActionInsteadOfImporterSettings()
+        {
+            const string body = "{\"sourcePath\":\"source.txt\",\"destinationPath\":\"Assets/destination.txt\"}";
+            var response = JObject.Parse(SkillRouter.Execute("asset_import", body));
+            Assert.That((string)response["errorCode"], Is.EqualTo("MISSING_PARAM"));
+            Assert.That((string)response["suggestedFixes"][0]["skill"], Is.EqualTo("asset"));
+            Assert.That((string)response["suggestedFixes"][0]["args"]["action"], Is.EqualTo("import"));
+        }
+
+        [TestCase("animator_get_parameters", "animator", "get_parameters")]
+        [TestCase("animator_list_states", "animator", "list_states")]
+        [TestCase("audio_find_sources_in_scene", "audio", "find_sources")]
+        [TestCase("audio_get_source_info", "audio", "get_source_info")]
+        [TestCase("audio_get_settings", "asset_import", "get_settings")]
+        [TestCase("model_get_animations_info", "asset_import", "get_animation_clips")]
+        [TestCase("model_get_rig_info", "asset_import", "get_skeleton")]
+        [TestCase("texture_get_platform_settings", "asset_import", "get_platform_settings")]
+        [TestCase("graphics_get_quality_settings", "graphics", "get_quality")]
+        [TestCase("graphics_get_render_pipeline_assets", "graphics", "list_srp_assets")]
+        [TestCase("urp_get_info", "graphics", "get_urp_asset")]
+        [TestCase("urp_list_renderer_features", "graphics", "list_urp_features")]
+        public void LegacyReads_AreExposedWithoutApprovalWhenSceneAuthoringIsDisabled(string old, string resource, string name)
+        {
+            SkillsSurfaceProfile.Current = SurfaceProfileKind.NoSceneAuthoring;
+            Assert.That(SkillMisnomers.TryGetCorrection(old, out var skillName, out var actionName), Is.True);
+            Assert.That((skillName, actionName), Is.EqualTo((resource, name)));
+            Assert.That(SkillRouter.TryResolvePermissionKey($"{resource}:{name}", out var skill, out var action), Is.True);
+            Assert.That(action.ReadOnly, Is.True);
+            Assert.That(SkillsModeManager.ApprovalBehaviorForAction(action), Is.EqualTo("allow"));
+            Assert.That(SkillsSurfaceProfile.IsActionExcluded(skill, action), Is.False);
+        }
+
+        [TestCase("ui_create_button", "create", "type", "button")]
+        [TestCase("UI_CREATE_INPUTFIELD", "create", "type", "inputfield")]
+        [TestCase("shadergraph_list_templates", "inspect", "mode", "templates")]
+        [TestCase("shadergraph_disconnect_nodes", "edge", "operation", "disconnect")]
+        [TestCase("animator_set_parameter", "parameter", "mode", "set")]
+        public void RetryIncludesDiscriminatorFromLegacyName(string name, string action, string parameter, string value)
+        {
+            var fix = JObject.Parse(SkillRouter.ResolveSkillNotFound(name))["suggestedFixes"][0];
+            Assert.That((string)fix["args"]["action"], Is.EqualTo(action));
+            Assert.That((string)fix["args"][parameter], Is.EqualTo(value));
         }
 
         [Test]

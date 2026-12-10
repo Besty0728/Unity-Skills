@@ -35,11 +35,9 @@ namespace UnitySkills
     /// at all". The only way to lift it is for the user to switch back to
     /// <see cref="SurfaceProfileKind.Full"/> in the UnitySkills panel.
     ///
-    /// Exclusion decisions are derived from skill metadata (category + ReadOnly) and never rely
-    /// on a hardcoded skill name list, so a newly added skill is automatically covered as long as
-    /// it carries a category. Two kinds of entry points have write operations determined by their
-    /// payload rather than their own metadata (<c>batch_execute</c>, the workflow undo/redo
-    /// skills); they enforce the same policy against themselves at execute time, and their
+    /// Exclusion decisions use skill metadata. A small set of non-authoring actions retained their
+    /// visibility when they moved into authoring categories. Batch execution and workflow undo/redo
+    /// determine their write operations from the payload. They enforce the same policy at execution and their
     /// previews declare it ahead of time via <see cref="CarriedWritePreviewGate"/> — see the
     /// "carried writes" section below.
     /// </summary>
@@ -140,11 +138,31 @@ namespace UnitySkills
             if (IsAlwaysHiddenSkill(policy.PermissionKey) || IsAlwaysHiddenSkill(policy.SkillName))
                 return true;
 
+            // These actions moved from Workflow or Perception into authoring categories during consolidation.
+            // Their operations still affect only editor navigation, named bookmarks, or an exported report.
+            if (!policy.MutatesScene && IsNonAuthoringAction(policy.PermissionKey))
+                return false;
+
             var hidden = HiddenCategories(Current);
             if (hidden != null && hidden.Contains(policy.Category))
                 return true;
 
             return Current == SurfaceProfileKind.NoSceneAuthoring && policy.MutatesScene;
+        }
+
+        private static bool IsNonAuthoringAction(string permissionKey)
+        {
+            switch (permissionKey)
+            {
+                case "camera:bookmark":
+                case "camera:bookmark_set":
+                case "camera:bookmark_goto":
+                case "camera:bookmark_delete":
+                case "scene:report":
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         /// <summary>

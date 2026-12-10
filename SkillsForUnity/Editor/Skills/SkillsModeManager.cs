@@ -79,7 +79,7 @@ namespace UnitySkills
         private const string PrefKeyMode = "UnitySkills_OperatingMode";
         private const string PrefKeyPanelApproval = "UnitySkills_PanelApprovalRequired";
 
-        /// <summary>Allowlist persistence key (user-managed).</summary>
+        private const string PrefKeyActionAllowlist = "UnitySkills_AllowlistActionPermissions";
         private const string PrefKeyAllowlist = "UnitySkills_AllowlistSkills";
         /// <summary>Marks that the first-run migration has completed, to avoid re-running it.</summary>
         private const string PrefKeyMigrationDone = "UnitySkills_AllowlistMigratedFromGranted";
@@ -98,6 +98,8 @@ namespace UnitySkills
         private const string TestRecoveryPanelApprovalValueKey = "UnitySkills.Tests.PreferenceRecovery.PanelApproval.Value";
         private const string TestRecoveryAllowlistExistsKey = "UnitySkills.Tests.PreferenceRecovery.Allowlist.Exists";
         private const string TestRecoveryAllowlistValueKey = "UnitySkills.Tests.PreferenceRecovery.Allowlist.Value";
+        private const string TestRecoveryActionAllowlistExistsKey = "UnitySkills.Tests.PreferenceRecovery.ActionAllowlist.Exists";
+        private const string TestRecoveryActionAllowlistValueKey = "UnitySkills.Tests.PreferenceRecovery.ActionAllowlist.Value";
         private const string TestRecoveryMigrationExistsKey = "UnitySkills.Tests.PreferenceRecovery.Migration.Exists";
         private const string TestRecoveryMigrationValueKey = "UnitySkills.Tests.PreferenceRecovery.Migration.Value";
         private const string TestRecoveryLegacyGrantedExistsKey = "UnitySkills.Tests.PreferenceRecovery.LegacyGranted.Exists";
@@ -133,6 +135,7 @@ namespace UnitySkills
 
         private static readonly object _allowlistLock = new object();
         private static HashSet<string> _allowlist;
+        private static HashSet<string> _allowlistEntriesNeedingReview;
         internal static bool? ExistingInstallOverrideForTests;
 
         /// <summary>Machine-wide verdict of the install-era probe: "existing" or "fresh", decided once.</summary>
@@ -228,6 +231,18 @@ namespace UnitySkills
                 lock (_allowlistLock)
                 {
                     return _allowlist.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToArray();
+                }
+            }
+        }
+
+        internal static IReadOnlyCollection<string> AllowlistEntriesNeedingReview
+        {
+            get
+            {
+                EnsureAllowlistLoaded();
+                lock (_allowlistLock)
+                {
+                    return _allowlistEntriesNeedingReview.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToArray();
                 }
             }
         }
@@ -355,7 +370,9 @@ namespace UnitySkills
             bool removed;
             lock (_allowlistLock)
             {
-                removed = _allowlist.Remove(skillName);
+                bool removedCurrent = _allowlist.Remove(skillName);
+                bool removedLegacy = _allowlistEntriesNeedingReview.Remove(skillName);
+                removed = removedCurrent || removedLegacy;
                 if (removed) SaveAllowlistUnlocked();
             }
             if (removed)
@@ -388,8 +405,9 @@ namespace UnitySkills
             int count;
             lock (_allowlistLock)
             {
-                count = _allowlist.Count;
+                count = _allowlist.Count + _allowlistEntriesNeedingReview.Count;
                 _allowlist.Clear();
+                _allowlistEntriesNeedingReview.Clear();
                 if (count > 0) SaveAllowlistUnlocked();
             }
             if (count > 0)
@@ -780,13 +798,14 @@ namespace UnitySkills
             _grants.Clear();
             lock (_allowlistLock)
             {
+                _allowlistEntriesNeedingReview = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 _allowlist = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                SaveAllowlistUnlocked();
             }
             ClearOneShotBypass();
             ProjectPrefs.DeleteKey(PrefKeyMode);
             ProjectPrefs.DeleteKey(PrefKeyPanelApproval);
             ProjectPrefs.DeleteKey(PrefKeyAllowlist);
+            ProjectPrefs.DeleteKey(PrefKeyActionAllowlist);
             ProjectPrefs.DeleteKey(PrefKeyMigrationDone);
             ProjectPrefs.DeleteKey(PrefKeyLegacyGranted);
             RaiseChanged();
@@ -824,6 +843,8 @@ namespace UnitySkills
                     TestRecoveryPanelApprovalValueKey);
                 RestoreStringPreference(PrefKeyAllowlist, TestRecoveryAllowlistExistsKey,
                     TestRecoveryAllowlistValueKey);
+                RestoreStringPreference(PrefKeyActionAllowlist, TestRecoveryActionAllowlistExistsKey,
+                    TestRecoveryActionAllowlistValueKey);
                 RestoreBoolPreference(PrefKeyMigrationDone, TestRecoveryMigrationExistsKey,
                     TestRecoveryMigrationValueKey);
                 RestoreStringPreference(PrefKeyLegacyGranted, TestRecoveryLegacyGrantedExistsKey,
@@ -878,27 +899,26 @@ namespace UnitySkills
             lock (_allowlistLock)
             {
                 if (_allowlist != null) return;
-                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var raw = ProjectPrefs.GetString(PrefKeyAllowlist, string.Empty);
-                if (!string.IsNullOrWhiteSpace(raw))
+                _allowlistEntriesNeedingReview = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                _allowlist = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (ProjectPrefs.HasKey(PrefKeyActionAllowlist))
                 {
                     try
                     {
-                        var arr = JArray.Parse(raw);
-                        foreach (var t in arr)
-                        {
-                            var s = t?.ToString();
-                            if (!string.IsNullOrWhiteSpace(s)) set.Add(s);
-                        }
+                        var state = JObject.Parse(ProjectPrefs.GetString(PrefKeyActionAllowlist));
+                        _allowlist.UnionWith(ReadEntries(state["active"] as JArray));
+                        _allowlistEntriesNeedingReview.UnionWith(ReadEntries(state["needsReview"] as JArray));
                     }
-                    catch
+                    catch (JsonException)
                     {
-                        // Malformed JSON is treated as empty — a corrupted pref must never take down the editor.
+                        // A corrupt new-format preference must not reactivate previously revoked legacy grants.
                     }
+                    return;
                 }
-                _allowlist = set;
-                // Attempt migration immediately after first initialization; idempotency is enforced via the PrefKeyMigrationDone marker.
+
+                _allowlist.UnionWith(ReadLegacyEntries(PrefKeyAllowlist));
                 MigrateLegacyGrantedToAllowlist();
+                MigrateActionPermissions();
             }
         }
 
@@ -913,36 +933,69 @@ namespace UnitySkills
         {
             if (ProjectPrefs.GetBool(PrefKeyMigrationDone, false)) return;
 
-            int migrated = 0;
-            var legacy = ProjectPrefs.GetString(PrefKeyLegacyGranted, string.Empty);
-            if (!string.IsNullOrWhiteSpace(legacy))
-            {
-                try
-                {
-                    var arr = JArray.Parse(legacy);
-                    foreach (var t in arr)
-                    {
-                        var s = t?.ToString();
-                        if (!string.IsNullOrWhiteSpace(s) && _allowlist.Add(s))
-                            migrated++;
-                    }
-                }
-                catch
-                {
-                    // Corrupt legacy data should not block the migration; just mark it complete, equivalent to "nothing to migrate".
-                }
-            }
-            if (migrated > 0) SaveAllowlistUnlocked();
+            int previouslyAllowed = _allowlist.Count;
+            _allowlist.UnionWith(ReadLegacyEntries(PrefKeyLegacyGranted));
+            int migrated = _allowlist.Count - previouslyAllowed;
+            if (migrated > 0)
+                ProjectPrefs.SetString(PrefKeyAllowlist, WriteEntries(_allowlist).ToString(Formatting.None));
             ProjectPrefs.SetBool(PrefKeyMigrationDone, true);
             SkillsAuditLog.Append("allowlist_migrated", new { count = migrated, source = "v1.9_granted" });
         }
 
+        private static void MigrateActionPermissions()
+        {
+            int restored = 0;
+            foreach (var legacyName in _allowlist.ToArray())
+            {
+                if (SkillMisnomers.EquivalentPermissionKeys.TryGetValue(legacyName, out var permissionKey))
+                {
+                    _allowlist.Remove(legacyName);
+                    _allowlist.Add(permissionKey);
+                    restored++;
+                }
+                else if (SkillMisnomers.TryGetCorrection(legacyName, out _))
+                {
+                    _allowlist.Remove(legacyName);
+                    _allowlistEntriesNeedingReview.Add(legacyName);
+                }
+            }
+
+            // Save active permissions and review entries together. The preference also distinguishes future,
+            // explicit resource grants from legacy standalone names even after a domain reload.
+            SaveAllowlistUnlocked();
+            if (restored > 0 || _allowlistEntriesNeedingReview.Count > 0)
+                SkillsAuditLog.Append("allowlist_migrated", new
+                {
+                    count = restored,
+                    needsReview = _allowlistEntriesNeedingReview.Count,
+                    source = "action_permissions"
+                });
+        }
+
+        private static IEnumerable<string> ReadLegacyEntries(string key)
+        {
+            var raw = ProjectPrefs.GetString(key, string.Empty);
+            if (string.IsNullOrWhiteSpace(raw)) return Array.Empty<string>();
+            try { return ReadEntries(JArray.Parse(raw)); }
+            catch (JsonException) { return Array.Empty<string>(); }
+        }
+
+        private static IEnumerable<string> ReadEntries(JArray entries) => entries == null
+            ? Enumerable.Empty<string>()
+            : entries.Where(entry => entry.Type == JTokenType.String).Select(entry => entry.Value<string>())
+                .Where(value => !string.IsNullOrWhiteSpace(value));
+
+        private static JArray WriteEntries(IEnumerable<string> entries) =>
+            new JArray(entries.OrderBy(entry => entry, StringComparer.OrdinalIgnoreCase));
+
         private static void SaveAllowlistUnlocked()
         {
-            var arr = new JArray();
-            foreach (var s in _allowlist.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-                arr.Add(s);
-            ProjectPrefs.SetString(PrefKeyAllowlist, arr.ToString(Formatting.None));
+            var state = new JObject
+            {
+                ["active"] = WriteEntries(_allowlist),
+                ["needsReview"] = WriteEntries(_allowlistEntriesNeedingReview)
+            };
+            ProjectPrefs.SetString(PrefKeyActionAllowlist, state.ToString(Formatting.None));
         }
 
         private static void CleanupExpired()
@@ -1001,6 +1054,8 @@ namespace UnitySkills
                 TestRecoveryPanelApprovalValueKey);
             StoreStringPreference(PrefKeyAllowlist, TestRecoveryAllowlistExistsKey,
                 TestRecoveryAllowlistValueKey);
+            StoreStringPreference(PrefKeyActionAllowlist, TestRecoveryActionAllowlistExistsKey,
+                TestRecoveryActionAllowlistValueKey);
             StoreBoolPreference(PrefKeyMigrationDone, TestRecoveryMigrationExistsKey,
                 TestRecoveryMigrationValueKey);
             StoreStringPreference(PrefKeyLegacyGranted, TestRecoveryLegacyGrantedExistsKey,
@@ -1049,6 +1104,8 @@ namespace UnitySkills
             SessionState.EraseBool(TestRecoveryPanelApprovalValueKey);
             SessionState.EraseBool(TestRecoveryAllowlistExistsKey);
             SessionState.EraseString(TestRecoveryAllowlistValueKey);
+            SessionState.EraseBool(TestRecoveryActionAllowlistExistsKey);
+            SessionState.EraseString(TestRecoveryActionAllowlistValueKey);
             SessionState.EraseBool(TestRecoveryMigrationExistsKey);
             SessionState.EraseBool(TestRecoveryMigrationValueKey);
             SessionState.EraseBool(TestRecoveryLegacyGrantedExistsKey);

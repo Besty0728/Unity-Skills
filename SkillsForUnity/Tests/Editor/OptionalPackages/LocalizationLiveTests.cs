@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections;
+using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -15,16 +17,21 @@ namespace UnitySkills.Tests.OptionalPackages
         private const string Collection = "UnitySkills Translation Probe";
         private const string First = "x-unityskills-1";
         private const string Second = "x-unityskills-2";
+        private const string AddressablesConfig = "com.unity.addressableassets";
+        private const string AddressablesFolder = "Assets/AddressableAssetsData";
+        private const string UnrelatedAsset = AddressablesFolder + "/Unrelated.anim";
         private Type Settings => PackageType("UnityEditor.Localization.LocalizationEditorSettings");
 
-        private JObject AddLocale(string code)
+        private static JObject CallAddLocale(string code)
         {
             EnsureProbeFolder();
-            return Ok(Run("localization:locales", new JObject
+            return Run("localization:locales", new JObject
             {
                 ["mode"] = "add", ["locale"] = code, ["assetPath"] = $"{ProbeFolder}/{code}.asset"
-            }));
+            });
         }
+
+        private static JObject AddLocale(string code) => Ok(CallAddLocale(code));
 
         private Object PrepareCollection()
         {
@@ -52,6 +59,178 @@ namespace UnitySkills.Tests.OptionalPackages
             var result = AddLocale(First);
             var locale = result["locales"].Single(entry => (string)entry["code"] == First);
             Assert.That((string)locale["assetPath"], Is.EqualTo($"{ProbeFolder}/{First}.asset"));
+        }
+
+        [TestCase(false), TestCase(true), Order(0)]
+        public void UndoAndRedoFirstLocaleRestoresAddressablesBootstrap(bool existingFolder)
+        {
+            RequireAddressablesNotConfigured();
+            WithIsolatedWorkflow(root =>
+            {
+                try
+                {
+                    if (existingFolder)
+                    {
+                        AssetDatabase.CreateFolder("Assets", "AddressableAssetsData");
+                        AssetDatabase.CreateAsset(new AnimationClip { frameRate = 37f }, UnrelatedAsset);
+                    }
+                    var original = existingFolder ? AddressablesAssets() : Array.Empty<string>();
+                    AddLocale(First);
+                    var step = WorkflowManager.History.tasks.Last();
+                    var paths = AddressablesAssets();
+                    var files = Directory.EnumerateFiles(AddressablesFolder, "*.asset", SearchOption.AllDirectories)
+                        .ToDictionary(path => path, File.ReadAllBytes);
+                    var localePath = $"{ProbeFolder}/{First}.asset";
+                    string localeId = AssetDatabase.AssetPathToGUID(localePath);
+                    Assert.That(paths.Length, Is.GreaterThan(3));
+                    Assert.That(NativeLocaleCodes(), Does.Contain(First));
+
+                    WorkflowManager.OverrideRootForTests(root);
+                    AssertRestored(WorkflowManager.UndoTask(step.id));
+                    Assert.That(AssetDatabase.LoadMainAssetAtPath(localePath), Is.Null);
+                    Assert.That(Directory.Exists(AddressablesFolder), Is.EqualTo(existingFolder));
+                    if (existingFolder)
+                    {
+                        Assert.That(AddressablesAssets(), Is.EquivalentTo(original));
+                        Assert.That(AssetDatabase.LoadAssetAtPath<AnimationClip>(UnrelatedAsset).frameRate, Is.EqualTo(37f));
+                    }
+                    Assert.That(EditorBuildSettings.TryGetConfigObject(AddressablesConfig, out Object _), Is.False);
+                    Assert.That(NativeLocaleCodes(), Does.Not.Contain(First));
+
+                    WorkflowManager.OverrideRootForTests(root);
+                    AssertRestored(WorkflowManager.RedoTask(step.id));
+                    Assert.That(AddressablesAssets(), Is.EquivalentTo(paths));
+                    foreach (var file in files)
+                        Assert.That(File.ReadAllBytes(file.Key), Is.EqualTo(file.Value), file.Key);
+                    if (existingFolder)
+                        Assert.That(AssetDatabase.LoadAssetAtPath<AnimationClip>(UnrelatedAsset).frameRate, Is.EqualTo(37f));
+                    Assert.That(AssetDatabase.AssetPathToGUID(localePath), Is.EqualTo(localeId));
+                    Assert.That(EditorBuildSettings.TryGetConfigObject(AddressablesConfig, out Object _), Is.True);
+                    Assert.That(NativeLocaleCodes(), Does.Contain(First));
+                    AssertRestored(WorkflowManager.UndoTask(step.id));
+                }
+                finally { RemoveBootstrap(); }
+            });
+        }
+
+        [TestCase(false), TestCase(true), Order(1)]
+        public void FailedLocaleRestoresAssetsAndConfig(bool initialized)
+        {
+            RequireAddressablesNotConfigured();
+            WithIsolatedWorkflow(root =>
+            {
+                if (initialized)
+                    AddLocale(First);
+                string requested = initialized ? Second : First;
+                var paths = initialized ? AddressablesAssets() : Array.Empty<string>();
+                var originalLocales = NativeLocaleCodes();
+                EditorBuildSettings.TryGetConfigObject(AddressablesConfig, out Object originalConfig);
+                var current = PackageType("UnityEditor.AddressableAssets.AddressableAssetSettingsDefaultObject")
+                    .GetProperty("Settings").GetValue(null);
+                var getLabels = current?.GetType().GetMethod("GetLabels");
+                var originalLabels = (getLabels?.Invoke(current, null) as IEnumerable)?.Cast<string>().ToArray();
+                var addLabel = current?.GetType().GetMethod("AddLabel", new[] { typeof(string), typeof(bool) });
+                var events = Settings.GetProperty("EditorEvents").GetValue(null);
+                var added = events.GetType().GetEvent("LocaleAdded");
+                var remove = Settings.GetMethod("RemoveLocale", new[] { PackageType("UnityEngine.Localization.Locale"), typeof(bool) });
+                // Unity 2022's Locale importer can register the asset before the skill calls AddLocale explicitly.
+                // Cancel either registration so the project's native read-back cannot report success.
+                Action<Object> reject = locale =>
+                {
+                    addLabel?.Invoke(current, new object[] { "UnitySkillsFailedRegistration", false });
+                    remove.Invoke(null, new object[] { locale, false });
+                };
+                var callback = Delegate.CreateDelegate(added.EventHandlerType, reject.Target, reject.Method);
+                added.AddEventHandler(events, callback);
+                try
+                {
+                    var response = CallAddLocale(requested);
+                    AssertError(response);
+                    Assert.That((string)response["error"], Does.Contain("could not register Locale"));
+                    Assert.That(AssetDatabase.LoadMainAssetAtPath($"{ProbeFolder}/{requested}.asset"), Is.Null);
+                    Assert.That(Directory.Exists(AddressablesFolder), Is.EqualTo(initialized));
+                    EditorBuildSettings.TryGetConfigObject(AddressablesConfig, out Object restoredConfig);
+                    Assert.That(restoredConfig, Is.EqualTo(originalConfig));
+                    Assert.That(NativeLocaleCodes(), Is.EquivalentTo(originalLocales));
+                    Assert.That(WorkflowManager.History.tasks.Count, Is.EqualTo(initialized ? 1 : 0));
+                    if (initialized)
+                    {
+                        Assert.That(AddressablesAssets(), Is.EquivalentTo(paths));
+                        Assert.That((IEnumerable)getLabels.Invoke(current, null), Is.EquivalentTo(originalLabels));
+                    }
+                }
+                finally
+                {
+                    added.RemoveEventHandler(events, callback);
+                    RemoveBootstrap();
+                }
+            });
+        }
+
+        [Test]
+        public void UndoAndRedoWithExistingLocaleGroupKeepsItsOtherEntries()
+        {
+            WithIsolatedWorkflow(root =>
+            {
+                AddLocale(First);
+                var existing = NativeLocaleCodes();
+                AddLocale(Second);
+                var step = WorkflowManager.History.tasks.Last();
+                Assert.That(step.snapshots.Count(snapshot => snapshot.typeName == "AddressableAssetGroup"), Is.EqualTo(1));
+                Assert.That(step.snapshots.Any(snapshot => snapshot.type == SnapshotType.Setting), Is.False);
+                Assert.That(NativeLocaleCodes(), Is.EquivalentTo(existing.Append(Second)));
+
+                WorkflowManager.OverrideRootForTests(root);
+                AssertRestored(WorkflowManager.UndoTask(step.id));
+                Assert.That(NativeLocaleCodes(), Is.EquivalentTo(existing));
+
+                WorkflowManager.OverrideRootForTests(root);
+                AssertRestored(WorkflowManager.RedoTask(step.id));
+                Assert.That(NativeLocaleCodes(), Is.EquivalentTo(existing.Append(Second)));
+            });
+        }
+
+        private string[] NativeLocaleCodes() =>
+            ((IEnumerable)Settings.GetMethod("GetLocales").Invoke(null, null)).Cast<Object>()
+                .Select(locale => (string)Member(Member(locale, "Identifier"), "Code")).ToArray();
+
+        private static string[] AddressablesAssets()
+        {
+            var paths = AssetDatabase.FindAssets("", new[] { AddressablesFolder }).Select(AssetDatabase.GUIDToAssetPath);
+            var folders = Directory.EnumerateDirectories(AddressablesFolder, "*", SearchOption.AllDirectories)
+                .Select(path => path.Replace('\\', '/')).Append(AddressablesFolder);
+            return paths.Concat(folders).Distinct().Select(path => AssetDatabase.AssetPathToGUID(path) + " " + path).ToArray();
+        }
+
+        private static void AssertRestored(TaskUndoResult result) =>
+            Assert.That(result.success, Is.True, result.error ?? string.Join("\n", result.details.Select(detail => detail.error)));
+
+        private static void RequireAddressablesNotConfigured()
+        {
+            if (Directory.Exists(AddressablesFolder) ||
+                EditorBuildSettings.TryGetConfigObject(AddressablesConfig, out Object _) ||
+                EditorBuildSettings.TryGetConfigObject("AddressableAssetSettings", out Object _))
+                Assert.Ignore("This test requires a project without Addressables settings.");
+        }
+
+        private void RemoveBootstrap()
+        {
+            RemoveTestLocales();
+            EditorBuildSettings.RemoveConfigObject(AddressablesConfig);
+            if (AssetDatabase.IsValidFolder(AddressablesFolder))
+                AssetDatabase.DeleteAsset(AddressablesFolder);
+        }
+
+        private static void WithIsolatedWorkflow(Action<string> run)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "UnitySkillsLocalization_" + Guid.NewGuid().ToString("N"));
+            WorkflowManager.OverrideRootForTests(root);
+            try { run(root); }
+            finally
+            {
+                WorkflowManager.OverrideRootForTests(null);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
         }
 
         [Test]

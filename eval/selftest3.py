@@ -17,6 +17,8 @@ A gate vouches for the plugin build that ran the cases: /health must report this
 loaded package (--allow-other-package records it anyway, marked) and no .cs/.asmdef in it may be newer than the
 editor's assembliesLoadedAtUtc, at the start and when each task is recorded. Each entry records packageRoot,
 assembliesLoadedAtUtc and buildIdentity (verified, override, or unavailable when the editor predates those fields).
+Verified green entries record the Unity-imported packageTreeHash observed in every attempt. gate3 --candidate
+requires that hash to match the package in the current checkout.
 
 The gate record (default eval/runs/selftest/gate.json) is keyed by canonical_digest of
 {taskId, caseVersion, unityMajor, pluginVersion, pipeline, gateInputsHash}. `pipeline` is the render pipeline the runs
@@ -172,7 +174,8 @@ def gate_key(task_id, case_version, unity_version, plugin_version, pipeline, inp
                                    "pipeline": pipeline, "gateInputsHash": inputs_hash})
 
 
-def gate_status(gate, packs, task_id, unity_version, plugin_version, pipeline, gate_inputs, repo_root=None):
+def gate_status(gate, packs, task_id, unity_version, plugin_version, pipeline, gate_inputs, repo_root=None,
+                candidate_hash=None):
     """{green, key, entry, hash, reason} of a task for the current inputs; green needs a green record under the key."""
     inputs = gate_inputs_hash(packs, task_id, gate_inputs, repo_root)
     key = gate_key(task_id, packs.meta(task_id)["caseVersion"], unity_version, plugin_version, pipeline, inputs)
@@ -181,9 +184,13 @@ def gate_status(gate, packs, task_id, unity_version, plugin_version, pipeline, g
         reason = "no gate recorded for the current inputs"
     elif not entry.get("green"):
         reason = "recorded red: %s" % ", ".join(entry.get("failing") or ["?"])
+    elif candidate_hash is not None and (entry.get("buildIdentity") != "verified" or
+                                         entry.get("packageTreeHash") != candidate_hash):
+        reason = "requires a verified run on candidate package tree %s (recorded %s)" % (
+            candidate_hash, entry.get("packageTreeHash") or "unknown")
     else:
         reason = "green"
-    return {"green": bool(entry and entry.get("green")), "key": key, "entry": entry, "hash": inputs,
+    return {"green": reason == "green", "key": key, "entry": entry, "hash": inputs,
             "reason": reason}
 
 
@@ -210,6 +217,15 @@ def record_gate(gate, task_id, case_version, unity_version, plugin_version, pipe
 # ---------------------------------------------------------------- the plugin build behind a gate
 
 UNAVAILABLE_BUILD = {"buildIdentity": "unavailable", "packageRoot": None, "assembliesLoadedAtUtc": None}
+
+
+def package_hash(root):
+    try:
+        if not os.path.isfile(os.path.join(root, "package.json")):
+            raise SelftestError("package.json missing in %s" % root)
+        return runner_environment.package_tree(root)["hash"]
+    except OSError as exc:
+        raise SelftestError("cannot read the package tree in %s: %s" % (root, exc))
 
 
 def same_folder(left, right):
@@ -487,6 +503,12 @@ class Selftest(object):
         state = self.agent.state.state(row["session"], row["attempt"])
         row["fingerprint"] = (state or {}).get("fingerprint")
         row["pipeline"] = (((state or {}).get("env") or {}).get("atIssue") or {}).get("pipelineType")
+        if self.build["buildIdentity"] == "verified":
+            tree = (state or {}).get("packageTree") or {}
+            issue, submit = tree.get("atIssue") or {}, tree.get("atSubmit")
+            if (issue.get("root") and same_folder(issue["root"], self.build["packageRoot"]) and
+                    (submit is None or (submit.get("unchanged") and submit.get("hash") == issue.get("hash")))):
+                row["packageTreeHash"] = issue.get("hash")
         if run.solver_error:
             row["status"] = "solver_error"
             row["note"] = run.solver_error.strip().splitlines()[-1][:300]
@@ -605,10 +627,19 @@ class Selftest(object):
             return
         meta = self.packs.meta(task_id)
         failing = [row["case"] for row in rows if not row["ok"]]
+        build = dict(self.build)
+        if not failing and build["buildIdentity"] == "verified":
+            expected = package_hash(build["packageRoot"])
+            observed = {row.get("packageTreeHash") for row in rows if row.get("attempt")}
+            if observed != {expected}:
+                self.unrecorded.append(task_id)
+                self.say("gate %s not recorded: attempts do not identify the same imported package tree" % task_id)
+                return
+            build["packageTreeHash"] = expected
         with gate_lock(self.gate_file):
             gate = load_gate(self.gate_file)
             key = record_gate(gate, task_id, meta["caseVersion"], self.unity_version, self.plugin_version,
-                              self.pipeline, inputs, not failing, len(rows), failing, build=self.build)
+                              self.pipeline, inputs, not failing, len(rows), failing, build=build)
             save_gate(self.gate_file, gate)
         self.say("gate %s %s (Unity %s, %s, %s)" % (task_id, "GREEN" if not failing else "RED", self.unity_version,
                                                     self.pipeline, key[:12]))
@@ -760,6 +791,7 @@ def gate_from_args(args, gate_inputs, out=echo, environ=None, inproc=False):
         if not pipeline:
             raise SelftestError("the render pipeline is unknown; pass --pipeline")
         gate = load_gate(os.path.abspath(args.gate_file) if args.gate_file else DEFAULT_GATE_FILE)
+        candidate_hash = package_hash(PACKAGE_DIR) if getattr(args, "candidate", False) else None
     except SelftestError as exc:
         out("gate3: %s" % exc)
         return ENVIRONMENT_EXIT
@@ -768,7 +800,8 @@ def gate_from_args(args, gate_inputs, out=echo, environ=None, inproc=False):
         return ENVIRONMENT_EXIT
     red = 0
     for task_id in tasks:
-        status = gate_status(gate, packs, task_id, unity_version, plugin_version, pipeline, gate_inputs)
+        status = gate_status(gate, packs, task_id, unity_version, plugin_version, pipeline, gate_inputs,
+                             candidate_hash=candidate_hash)
         red += 0 if status["green"] else 1
         out("[%s] %-5s caseVersion %s, Unity %s, %s: %s" % ("ok" if status["green"] else "!!", task_id,
                                                              packs.meta(task_id)["caseVersion"],

@@ -4,18 +4,22 @@
 
 ## Default: one recommend call
 
-`GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2` returns scored candidates with their parameter schemas.
+`GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2` returns scored candidates with exact signatures for their matched actions.
 
-- `topN` caps the candidates (default `10`, clamped `1`–`50`). Measured over 8 intents, `topN=3` cuts the answer by about 68% against the default, `wire=v2` by about 14%, both together by about 72%; a `topN=3&wire=v2` answer is typically 1–4 KB.
+- `topN` caps the candidates per intent (default `10`, clamped `1`–`50`). Start with up to three results.
 - Query strings split on `&` and on any `?` after the first, so a literal `?` (or `&`) inside a value, such as an intent, must be written `%3F` (`%26`).
-- Several needs in one task: repeat `intent=` (`?intent=move+object&intent=light+color&includeSchema=true&topN=3&wire=v2`). Each intent is ranked on its own with the same `topN` / `includeSchema` / `wire`, and the answer becomes `{topN, includeSchema, …, intents:[{intent, expandedKeywords, totalMatches, results}]}`. A single distinct intent keeps the single-intent shape `{intent, expandedKeywords, topN, includeSchema, totalMatches, results}`.
-- A result carries `name`, `description`, `category`, `score`, `semanticScore`, `confidence`, `matchedOn`, optional `telemetry` / `warnings`, and `schema` when `includeSchema=true`. `unavailable` (with `missingPackages`) marks a skill whose optional package is not installed: calling it answers `MISSING_PACKAGE`, so the marker already settles availability (while the package list is still loading, nothing is marked).
+- For several needs, repeat `intent=` and add `schemaScope=shared` (`?intent=move+object&intent=light+color&includeSchema=true&topN=3&wire=v2&schemaScope=shared`). Each intent is ranked independently under `intents`. Read a result's inline `schema` when present, or use `schemas[result.schemaRef]` with its `matchedActions`. Shared scope sends each matched action signature once per skill across those intents. One distinct intent keeps its usual inline shape.
+- With `includeSchema=true`, v2 uses `schemaScope=matched` by default. Grouped schemas retain `sharedParams` and the complete signatures of the `matchedActions`, in rank order. If the intent matches the group but yields no specific action, look up its actions by name. Set `schemaScope=full` to request all visible actions in each recommended group, or use a named schema query below.
+- A result carries `name`, `description`, `category`, `score`, `semanticScore`, `confidence`, `matchedOn`, and optional `telemetry` / `warnings`. `unavailable: "missing_package"` and `missingPackages` describe a missing dependency of the top matched action or the skill itself. For groups, `unavailableActions` maps each affected matched action to its missing packages. A package status probe may still answer. The scorer marks only packages confirmed missing.
 - Skills hidden by the surface profile are left out of the ranking. Under a profile other than `full` the envelope adds `surfaceProfile` and `surfaceProfileHint`: a skill missing from the results may be hidden rather than nonexistent.
 - Some skills use `module_verb` names; multi-action skills such as `gameobject` and `component` use a required `action` body field and may accept batch `items`. The [module index](../skills/INDEX.md) lists every module, including the docs-only ones (`manual-*`, `*-design`, `unity-cli`).
 
 ## Exact signatures by name
 
-`GET /skills/schema?names=a,b&wire=v2` returns only the named skills (~4–7 KB for two or three). The answer says `filtered:true`; a server that predates the filter ignores `names=` and returns the whole schema, so check it. For a multi-action skill, add `&action=<action>` to select one action. Its v2 schema groups `sharedParams` and `actions`; send the skill name in the URL and the action in the JSON body. Selector-like keys the filter grammar does not have (`skill`, `skills`, `name`, `id`, …) answer 400 `UNKNOWN_PARAM` pointing at `names=` / `q=`.
+- Query a known action with `GET /skills/schema?names=component&action=set&wire=v2`. The response contains `sharedParams` and the single action descriptor. Use the skill name in the URL and `action` in the JSON body.
+- Get a known skill's action names with `GET /skills/schema?names=component&summary=true&wire=v2`. For all signatures within known skills use `GET /skills/schema?names=a,b&wire=v2`. Check `filtered:true` to confirm the server applied the selector.
+- When reading a schema in a script, print only the action names or the signatures your next steps need. When inspecting a large skill result, read its `result` field and print counts, selected fields, or a few samples. A `batch_job:query_objects` call returns its sample as `result.objects`.
+- Unsupported selector keys such as `skill`, `skills`, `name`, or `id` answer 400 `UNKNOWN_PARAM` pointing to `names=` / `q=`.
 
 ## Wider layers
 
@@ -43,7 +47,7 @@ All layers are server-cached with ETag / `304`; send `Accept-Encoding: gzip`. Th
 
 ### Full v2 schema
 
-The unfiltered `GET /skills/schema?wire=v2` adds `actionPolicies` at the top level. Each grouped action's `policy` indexes that array for its mode, flags, requirements and approval behavior. Its `params` indexes the skill's `actionParameters` array. Each row is `[name, type]` or `[name, type, default]`. `sharedParams` still applies to every action. `required` and `outputs` stay on the action, and the top-level `batchOutputs` applies when its policy has the `batchItems` flag.
+The unfiltered `GET /skills/schema?wire=v2` adds `actionPolicies` at the top level. Each grouped action's `policy` indexes that array for its mode, flags, requirements and approval behavior. Its `params` indexes the skill's `actionParameters` array. Each row is `[name, type]` or `[name, type, default]`. `sharedParams` still applies to every action. `required` and `outputs` stay on the action. When its policy has the `batchItems` flag, use the action's `batchOutputs` if present, otherwise use the top-level `batchOutputs`.
 
 Use `names=` or `category=` for inline action policies and parameter descriptions. Add `action=` when you need just one action.
 

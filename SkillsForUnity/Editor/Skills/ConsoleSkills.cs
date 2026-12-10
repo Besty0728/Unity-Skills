@@ -62,10 +62,10 @@ namespace UnitySkills
         [SkillAction("get_logs", "Get continuously captured Unity Console logs. Filter type/content/time, use stable cursors for fixed snapshots, and collapse duplicate full type/message/stack groups by default. Follow nextCursor until hasMore is false; complete false means the result is incomplete evidence.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Params = new[] { "type", "filter", "limit", "collapse", "fromUtc", "toUtc", "groupId", "cursor", "includeStackTrace" },
-            Outputs = new[] { "count", "logs", "cursor", "nextCursor", "totalMatched", "hasMore", "complete", "dropped", "coverage" })]
+            Outputs = new[] { "count", "logs", "cursor", "nextCursor", "totalMatched", "hasMore", "complete", "dropped", "coverage", "suggestedDocs" })]
         [SkillAction("get_errors", "Get only errors and exceptions from Unity Console logs. Reads existing console history directly (no setup needed). For all log types use console:get_logs.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "limit" },
-            Outputs = new[] { "count", "logs" })]
+            Outputs = new[] { "count", "logs", "suggestedDocs" })]
         [SkillAction("get_stack_trace", "Get stack trace for a log entry by index",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Params = new[] { "entryIndex" },
             RequiredParams = new[] { "entryIndex" }, Outputs = new[] { "index", "message", "stackTrace" })]
@@ -109,7 +109,7 @@ namespace UnitySkills
                         type ?? "All", filter, limit ?? 100, collapse, fromUtc, toUtc, groupId, cursor,
                         includeStackTrace);
                 case "get_errors":
-                    return DebugSkills.DebugGetErrors(limit ?? 50);
+                    return ConsoleGetErrors(limit ?? 50);
                 case "get_stack_trace":
                     return DebugSkills.DebugGetStackTrace(entryIndex.GetValueOrDefault());
                 case "stats":
@@ -197,6 +197,15 @@ namespace UnitySkills
             return new { page.count, page.logs, source = capturing ? "capture_session" : "history", page.cursor, page.nextCursor, page.totalMatched, page.hasMore, page.complete, page.dropped, page.coverage };
         }
 
+        private static object ConsoleGetErrors(int limit)
+        {
+            var logs = DebugSkills.ReadLogEntries(DebugSkills.ErrorModeMask, null, limit);
+            var suggestedDocs = SuggestDocsForLogs(logs);
+            if (suggestedDocs.Count > 0)
+                return new { count = logs.Count, logs, suggestedDocs };
+            return new { count = logs.Count, logs };
+        }
+
         internal static IReadOnlyList<AdvisoryRouter.RecommendedDoc> SuggestDocsForLogs(IEnumerable<object> logs)
         {
             if (logs == null)
@@ -214,6 +223,11 @@ namespace UnitySkills
                 {
                     entryType = rec.type;
                     message = rec.message;
+                }
+                else if (entry is DebugSkills.LogEntryInfo native)
+                {
+                    entryType = native.type;
+                    message = native.message;
                 }
                 else
                 {

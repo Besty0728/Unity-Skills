@@ -4,7 +4,7 @@ All notable changes to **UnitySkills** will be documented in this file.
 
 ## [3.5.0] - 2026-12-07
 
-> **重整 REST API，加入视觉验证、真实运行时交互和性能诊断** — 71 个 REST Skills 提供 717 个动作，编辑器可按项目实际安装的依赖推荐设计文档。评测题包 2.0.0 覆盖 49 道题。
+> **重整 REST API，加入视觉验证、真实运行时交互和性能诊断** — 71 个 REST Skills 提供 734 个动作，编辑器可按项目实际安装的依赖推荐设计文档。评测题包 2.0.0 覆盖 49 道题。
 
 ### Added
 
@@ -32,8 +32,11 @@ All notable changes to **UnitySkills** will be documented in this file.
 
 - **Unity 6000.5 的组件预检** — 组件批量预检以对象的 Entity ID 跟踪数组大小，兼容 Unity 6000.5 并区分不同组件上的数组。
 - **并发编辑器的实例发现** — 多个 Unity 进程通过独立锁文件协调写入，并原子替换共享注册表。可从旧写入留下的尾部残留或完整暂存文件恢复。
+- **保留受限模式下的操作** — Animator、画质、音源和动画等查询有独立的只读动作。普通 Prefab 编辑与删除分别校验权限。升级会恢复等价的动作白名单，`GET /permission/allowlist` 的 `needsReview` 列出需要重新选择范围的旧授权。
+- **减少发现开销** — v2 推荐默认返回匹配动作的签名。多意图可用 `schemaScope=shared` 共享签名，`schemaScope=full` 可读取全部可见动作。推荐排序会考虑每个动作的包依赖。
+- **运行时与批量调用** — 修复了 UI Toolkit 跨面板遮挡、PlayerInput 默认 Action Map 重命名、指定相机的大尺寸文件截图、Python 创建脚本，以及事务预检和批量返回字段的校验。
 
-### 配对 A/B 评测
+### 修复前开发快照的配对 A/B 评测
 
 两边均使用 `gpt-6.2-sol`（medium），在相同 URP 配置下对冻结的 1.2.0 题包运行相同种子。每个 Unity 版本各取三道运维题（`S01`、`T3`、`OC4`）和三道开发题（`DB6`、`DS2`、`DC4`）。旧题包通过 `suite3 --force` 运行。因端口迁移或并发包导入受干扰的尝试用相同模型和种子重跑。
 

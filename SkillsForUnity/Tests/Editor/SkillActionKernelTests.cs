@@ -988,13 +988,36 @@ namespace UnitySkills.Tests
                 Assert.That(matchedActions[0], Is.EqualTo("wipe"));
                 var schemaActions = (hit["schema"]?["actions"] as JObject)?.Properties().Select(p => p.Name).ToArray();
                 Assert.That(schemaActions, Is.Not.Null);
-                Assert.That(schemaActions[0], Is.EqualTo("wipe"), "Top matched action should be ordered first in v2 recommend schema.");
+                Assert.That(schemaActions, Is.EqualTo(matchedActions), "The v2 recommend schema should contain precisely the matched actions in rank order.");
 
                 // AdvisoryRouter Trigger point 2: recommendedDocs populated when intent matches an advisory/design doc
                 var docRec = JObject.Parse(SkillRouter.GetRecommendations("intent=yooasset+asset+bundle+loading&wire=v2"));
                 var docs = docRec["recommendedDocs"] as JArray;
                 Assert.That(docs, Is.Not.Null.And.Not.Empty);
                 Assert.That(docs.Any(d => d["id"]?.ToString() == "yooasset-design"), Is.True);
+            }
+        }
+
+        [Test]
+        public void Recommend_PrefersAvailableMatchedActionWithinAMixedSkill()
+        {
+            using (RegisterMultiProbe(SkillCategory.Debug))
+            {
+                const string packageName = "com.unityskills.nonexistent.testpkg";
+                var cache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [packageName] = false };
+                string query = $"?intent={ProbeSkillName}+modify+pkg_write+set&includeSchema=true&topN=50&wire=v2";
+                var response = JObject.Parse(SkillRouter.GetRecommendationsWithPackageCacheForTests(query, cache));
+                var hit = response["results"].First(r => (string)r["name"] == ProbeSkillName);
+
+                Assert.That((string)hit["matchedActions"].First, Is.EqualTo("modify"));
+                Assert.That(hit["unavailable"], Is.Null);
+                Assert.That(hit["unavailableActions"]["pkg_write"].Values<string>(), Is.EqualTo(new[] { packageName }));
+
+                cache[packageName] = true;
+                response = JObject.Parse(SkillRouter.GetRecommendationsWithPackageCacheForTests(query, cache));
+                hit = response["results"].First(r => (string)r["name"] == ProbeSkillName);
+                Assert.That((string)hit["matchedActions"].First, Is.EqualTo("pkg_write"));
+                Assert.That(hit["unavailableActions"], Is.Null);
             }
         }
 

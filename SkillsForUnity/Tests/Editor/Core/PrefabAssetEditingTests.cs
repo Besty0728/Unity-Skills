@@ -14,7 +14,7 @@ using Object = UnityEngine.Object;
 namespace UnitySkills.Tests.Core
 {
     /// <summary>
-    /// Comprehensive tests for consolidated <c>prefab</c> (12 actions) and <c>prefab_edit</c>
+    /// Comprehensive tests for consolidated <c>prefab</c> and <c>prefab_edit</c>
     /// (atomic transactional asset ops, variant/nested preservation, Undo/Workflow rollback, multi-asset items, dryRun/plan, entityId).
     /// </summary>
     [TestFixture]
@@ -332,21 +332,61 @@ namespace UnitySkills.Tests.Core
             Assert.That(Asset(other).GetComponent<Rigidbody>(), Is.Not.Null);
         }
 
-        [Test]
-        public void CrossAssetItemsBatch_ThroughRouterKeepsSuccessfulWorkflowAndUndo()
+        [TestCase("prefab_edit")]
+        [TestCase("prefab:edit")]
+        public void CrossAssetItemsBatch_ThroughRouterKeepsSuccessfulWorkflowAndUndo(string permissionKey)
         {
             var other = Create("RouterOther");
             var items = new JArray(
                 new JObject { ["prefabPath"] = _path, ["ops"] = new JArray(Op("add_component", new { componentType = "Rigidbody" })) },
                 new JObject { ["prefabPath"] = other, ["ops"] = new JArray(Op("add_component", new { componentType = "MissingType" })) });
 
-            var result = JObject.Parse(SkillRouter.Execute("prefab_edit", JsonConvert.SerializeObject(new { items })));
+            var result = JObject.Parse(SkillActionTestCall.Execute(permissionKey, JsonConvert.SerializeObject(new { items })));
             Assert.That(result.Value<string>("status"), Is.EqualTo("success"), result.ToString());
             Assert.That(Asset(_path).GetComponent<Rigidbody>(), Is.Not.Null);
             Undo.PerformUndo();
             Assert.That(Asset(_path).GetComponent<Rigidbody>(), Is.Null);
             Undo.PerformRedo();
             Assert.That(Asset(_path).GetComponent<Rigidbody>(), Is.Not.Null);
+        }
+
+        [Test]
+        public void PrefabAssetEdit_RegularOperationRunsInAuto()
+        {
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Auto;
+            var args = JsonConvert.SerializeObject(new
+            {
+                prefabPath = _path,
+                ops = new JArray(Op("set_active", new { gameObjectPath = "Child", active = false }))
+            });
+            var result = JObject.Parse(SkillActionTestCall.Execute("prefab:edit", args));
+            Assert.That(result.Value<string>("status"), Is.EqualTo("success"), result.ToString());
+            Assert.That(Asset(_path).transform.Find("Child").gameObject.activeSelf, Is.False);
+        }
+
+        [TestCase("delete_gameobject")]
+        [TestCase("remove_component")]
+        public void PrefabAssetEdit_RejectsDeletionInLaterAssetGroupBeforeMakingAnyChange(string op)
+        {
+            var other = Create("DeleteGuardSecond");
+            var before = File.ReadAllBytes(_path);
+            var otherBefore = File.ReadAllBytes(other);
+            var remove = op == "remove_component"
+                ? Op(op, new { gameObjectPath = "Child", componentType = "BoxCollider" })
+                : Op(op, new { gameObjectPath = "Child" });
+            var items = new JArray(
+                new JObject { ["prefabPath"] = _path, ["ops"] = new JArray(Op("set_active", new { active = false })) },
+                new JObject { ["prefabPath"] = other, ["ops"] = new JArray(remove) });
+            var args = JsonConvert.SerializeObject(new { items });
+            var dry = JObject.Parse(SkillActionTestCall.DryRun("prefab:edit", args));
+            Assert.That(dry.Value<bool>("valid"), Is.False, dry.ToString());
+            Assert.That(dry.ToString(), Does.Contain($"'{op}' requires prefab_edit"));
+
+            // Exercise the asset executor directly so a working dryRun cannot mask a failed write guard.
+            var direct = Failure(PrefabSkills.Prefab("edit", items: items.ToString(Formatting.None)));
+            Assert.That(direct.Value<string>("error"), Does.Contain($"'{op}' requires prefab_edit"));
+            Assert.That(File.ReadAllBytes(_path), Is.EqualTo(before));
+            Assert.That(File.ReadAllBytes(other), Is.EqualTo(otherBefore));
         }
 
         [Test]
@@ -480,6 +520,8 @@ namespace UnitySkills.Tests.Core
             Assert.That(SkillsModeManager.IsForbiddenInSemi(skills["prefab_edit"]), Is.True);
 
             var prefabSkill = skills["prefab"];
+            Assert.That(prefabSkill.TryGetAction("edit", out var edit), Is.True);
+            Assert.That(SkillsModeManager.ApprovalBehaviorForAction(edit), Is.EqualTo("grant"));
             Assert.That(prefabSkill.TryGetAction("get_hierarchy", out var getHierarchy), Is.True);
             Assert.That(getHierarchy.ReadOnly, Is.True);
             Assert.That(getHierarchy.Mode, Is.EqualTo(SkillMode.SemiAuto));

@@ -25,7 +25,7 @@ namespace UnitySkills
         #region Consolidated Skill Entry Point
 
         [UnitySkill("scriptable_object",
-            "Create, find, inspect, edit, serialize, and delete ScriptableObject assets via action (create, find, get, set, set_serialized, export_json, import_json, delete). Supports reflection and Inspector SerializedProperty editing plus items batching.",
+            "Create, find, inspect, edit, serialize, and delete ScriptableObject assets via action (create, find, get, set, set_serialized, get_json, export_json, import_json, delete). Supports reflection and Inspector SerializedProperty editing plus items batching.",
             Category = SkillCategory.ScriptableObject,
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete,
             Tags = new[] { "scriptableobject", "asset", "data", "serialized", "json", "inspector" },
@@ -67,14 +67,18 @@ namespace UnitySkills
             RequiredParams = new[] { "assetPath", "propertyPath" },
             RequiresInput = new[] { "assetPath" },
             Outputs = new[] { "assetPath" })]
+        [SkillAction("get_json", "Serialize a ScriptableObject to EditorJsonUtility JSON and return the string.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetPath" }, RequiredParams = new[] { "assetPath" }, RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "json" })]
         [SkillAction("export_json",
-            "Export a ScriptableObject to EditorJsonUtility JSON (inline or written to savePath).",
-            Operation = SkillOperation.Query, Mode = SkillMode.FullAuto,
-            ReadOnly = false, MutatesAssets = true, RiskLevel = "low",
+            "Export a ScriptableObject to a JSON file at savePath. Use get_json to return the JSON in the response.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            MutatesAssets = true, RiskLevel = "low",
             Params = new[] { "assetPath", "savePath" },
-            RequiredParams = new[] { "assetPath" },
+            RequiredParams = new[] { "assetPath", "savePath" },
             RequiresInput = new[] { "assetPath" },
-            Outputs = new[] { "assetPath" })]
+            Outputs = new[] { "assetPath", "path" })]
         [SkillAction("import_json",
             "Import JSON into a ScriptableObject (accepts bare {\"field\":value} auto-wrapped or {\"MonoBehaviour\":{...}} from export_json). Warns when no serialized field changed.",
             Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -92,7 +96,7 @@ namespace UnitySkills
             RequiresInput = new[] { "assetPath" },
             Outputs = new[] { "deleted" })]
         public static object ManageScriptableObject(
-            [SkillParam("Action to perform: create, find, get, set, set_serialized, export_json, import_json, or delete.")]
+            [SkillParam("Action to perform: create, find, get, set, set_serialized, get_json, export_json, import_json, or delete.")]
             string action,
             [SkillParam("Project path to the ScriptableObject asset (e.g. Assets/Data/Config.asset).")]
             string assetPath = null,
@@ -159,7 +163,10 @@ namespace UnitySkills
                     return !string.IsNullOrEmpty(items)
                         ? SetSerializedBatch(assetPath, items)
                         : SetSerializedSingle(assetPath, propertyPath, value, valueAssetPath, valueObjectType);
+                case "get_json":
+                    return ExportJson(assetPath, null);
                 case "export_json":
+                    if (Validate.Required(savePath, "savePath") is object saveErr) return saveErr;
                     return ExportJson(assetPath, savePath);
                 case "import_json":
                     return ImportJson(assetPath, json, jsonFilePath);

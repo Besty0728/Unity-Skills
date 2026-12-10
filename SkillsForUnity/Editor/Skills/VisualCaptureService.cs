@@ -177,6 +177,9 @@ namespace UnitySkills
             Texture2D texture = null;
             try
             {
+                if (target == null || target.width != width || target.height != height ||
+                    (!target.IsCreated() && !target.Create()))
+                    throw new InvalidOperationException($"Unity could not allocate a {width}x{height} camera render texture.");
                 camera.targetTexture = target;
                 camera.Render();
                 RenderTexture.active = target;
@@ -195,15 +198,15 @@ namespace UnitySkills
             {
                 camera.targetTexture = oldTarget;
                 RenderTexture.active = oldActive;
-                RenderTexture.ReleaseTemporary(target);
+                if (target != null) RenderTexture.ReleaseTemporary(target);
             }
         }
 
         internal static object CameraImage(Camera camera, string savePath, int width, int height,
             CaptureAnnotation annotation, bool returnImage, int maxDimension, Dictionary<string, object> fields = null)
         {
-            if (ValidSize(width, height) is object sizeError) return sizeError;
             if (!HasGraphics) return GraphicsUnavailable();
+            if (ValidSize(width, height, SystemInfo.maxTextureSize) is object sizeError) return sizeError;
 
             Texture2D image = null;
             CapturePixels pixels = null;
@@ -453,9 +456,9 @@ namespace UnitySkills
             return fields;
         }
 
-        private static object ValidSize(int width, int height) =>
-            Validate.InRange(width, 1, MaxPngDimension, "width") ??
-            Validate.InRange(height, 1, MaxPngDimension, "height");
+        private static object ValidSize(int width, int height, int dimensionLimit = MaxPngDimension) =>
+            Validate.InRange(width, 1, dimensionLimit, "width") ??
+            Validate.InRange(height, 1, dimensionLimit, "height");
 
         internal static bool HasGraphics => SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
 

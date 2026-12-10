@@ -16,7 +16,7 @@ Create, read, edit, move, rename, delete, search, and diagnose C# scripts via th
 - **Naming & path rules**: `scriptName` is the file and class name without `.cs` or path separators (`name` is accepted as a fallback alias on `create`). Folders (`folder`, `newFolder`) and `scriptPath` must be under `Assets/` or `Packages/`; missing folders are created automatically. Existing files are never overwritten.
 - **Template vs verbatim `content` on `create`**:
   - When `content` is supplied, it is written verbatim (`template` and `namespaceName` are ignored with a warning).
-  - Without `content`, `template` selects one of `MonoBehaviour` (default), `ScriptableObject`, `Editor`, or `EditorWindow` (`Editor`/`EditorWindow` switch the default folder from `Assets/Scripts` to `Assets/Editor`), optionally wrapped in `namespaceName`. Any other bare word is rejected with `validValues`.
+  - Without `content`, `template` selects one of `MonoBehaviour` (default), `ScriptableObject`, `Editor`, or `EditorWindow` (`Editor`/`EditorWindow` switch the default folder from `Assets/Scripts` to `Assets/Editor`), optionally wrapped in `namespaceName` (`namespace` is a legacy alias). Any other bare word is rejected with `validValues`.
   - A `MonoBehaviour` or `ScriptableObject` binds to its `.cs` file in Unity only when the declared class name matches the filename; verbatim content that does not declare a matching type produces a warning.
 - **Namespace-aware `append`**: Omitting `atLine` inserts members inside the class or namespace block automatically (reporting `insertedAtLine` and `insertionScope`); pass `atLine` for exact 0-based line insertion.
 
@@ -34,7 +34,7 @@ Unified C# script authoring, editing, refactoring, search, and compile-diagnosti
 
 | Action | Mode | Batch `items` | Purpose |
 |---|---|---|---|
-| `create` | FullAuto (Reload/High) | Yes | Create script(s) from template or verbatim `content` (`scriptName\|name`, `folder?`, `template?`, `namespaceName?`, `content?`, `checkCompile?`, `diagnosticLimit?`) |
+| `create` | FullAuto (Reload/High) | Yes | Create script(s) from template or verbatim `content` (`scriptName\|name`, `folder?`, `template?`, `namespaceName?` (alias `namespace`), `content?`, `checkCompile?`, `diagnosticLimit?`) |
 | `read` | SemiAuto (RO) | No | Read UTF-8 source and line count (`scriptPath`) |
 | `replace` | FullAuto (Reload/High) | Yes | Find/replace literal or regex text (`scriptPath`, `find`, `replace?`, `isRegex?`, `checkCompile?`) |
 | `append` | FullAuto (Reload/High) | Yes | Insert C# code with namespace-aware placement or `atLine` (`scriptPath`, `content`, `atLine?`, `checkCompile?`) |

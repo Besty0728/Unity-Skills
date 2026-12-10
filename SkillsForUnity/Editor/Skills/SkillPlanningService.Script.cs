@@ -55,7 +55,7 @@ namespace UnitySkills
             // Same template rules and default-folder switch as script:create itself.
             if (fromTemplate)
             {
-                if (!ScriptSkills.TryResolveTemplate(template, GetStringArg(args, "namespaceName"), out _, out var templateErr))
+                if (!ScriptSkills.TryResolveTemplate(template, GetStringArg(args, "namespaceName", "namespace"), out _, out var templateErr))
                     AddSemanticError(validation, "template", ExtractError(templateErr));
                 else if (ScriptSkills.IsEditorOnlyTemplate(template) && string.Equals(folder, "Assets/Scripts", StringComparison.OrdinalIgnoreCase))
                     folder = "Assets/Editor";
@@ -508,6 +508,7 @@ namespace UnitySkills
             AddErrorFromValidation(validation, Validate.Required(assetPath, "assetPath"), "assetPath");
             if (!string.IsNullOrEmpty(assetPath) && AssetDatabase.LoadAssetAtPath<ScriptableObject>(assetPath) == null)
                 AddSemanticError(validation, "assetPath", $"ScriptableObject not found: {assetPath}");
+            AddErrorFromValidation(validation, Validate.Required(savePath, "savePath"), "savePath");
             if (!string.IsNullOrEmpty(savePath) && Validate.SafePath(savePath, "savePath") is object pathErr)
                 AddSemanticError(validation, "savePath", ExtractError(pathErr));
 

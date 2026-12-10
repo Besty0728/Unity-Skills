@@ -196,7 +196,13 @@ namespace UnitySkills
         [SkillAction("build_settings", "Get build settings (platform, scenes)",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Outputs = new[] { "activeBuildTarget", "buildTargetGroup", "sceneCount", "scenes" })]
-        [SkillAction("build_profile", "On Unity 6, list, read, activate or build a Build Profile. Activation may switch platform and reload the Editor.",
+        [SkillAction("build_profile_list", "On Unity 6, list Build Profile assets and identify the active profile.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "profiles", "activeProfilePath" })]
+        [SkillAction("build_profile_get", "On Unity 6, read a Build Profile by profilePath or inspect the active profile.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "profilePath" }, Outputs = new[] { "profile" })]
+        [SkillAction("build_profile", "On Unity 6, activate or build a Build Profile. Activation may switch platform and reload the Editor. Use build_profile_list and build_profile_get for queries.",
             Operation = SkillOperation.Query | SkillOperation.Execute, MutatesAssets = true, MayTriggerReload = true,
             SupportsDryRun = false, RiskLevel = "high", LongRunning = true,
             Params = new[] { "mode", "profilePath", "outputPath", "overwrite" },
@@ -240,6 +246,10 @@ namespace UnitySkills
                     return ProjectListShaders(filter, limit);
                 case "build_settings":
                     return ProjectGetBuildSettings();
+                case "build_profile_list":
+                    return BuildProfileService.Dispatch("list", null, null, false);
+                case "build_profile_get":
+                    return BuildProfileService.Dispatch("get", profilePath, null, false);
                 case "build_profile":
                     return BuildProfileService.Dispatch(mode, profilePath, outputPath, overwrite);
                 case "build_player":

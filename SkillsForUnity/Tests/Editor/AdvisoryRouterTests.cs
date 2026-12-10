@@ -7,6 +7,8 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine;
+using UnityEngine.TestTools;
 using UnitySkills.Internal;
 
 namespace UnitySkills.Tests
@@ -504,6 +506,46 @@ public class Plain : MonoBehaviour { }
 
                 var suggested = ConsoleSkills.SuggestDocsForLogs(entries);
                 Assert.That(suggested.Select(d => d.Id), Is.EqualTo(new[] { "addressables-design" }));
+            }
+        }
+
+        [Test]
+        public void ConsoleGetErrors_SuggestsDocsOnlyForMatchingNativeEntries()
+        {
+            const string run = "{\"action\":\"get_errors\",\"limit\":1}";
+            const string diagnostic = "Assets/Test.cs(1,1): error CS0246: The type or namespace name 'NetworkBehaviour' could not be found";
+            const string runtimeError = "UnitySkills advisory test runtime error";
+            var previousLogLevel = SkillsLogger.Level;
+            using (AdvisoryRouter.BeginTestScope(new AdvisoryRouter.ProjectDetectionInput
+            {
+                DocExistsPredicate = _ => true
+            }))
+            {
+                try
+                {
+                    if (previousLogLevel == LogLevel.Off)
+                        SkillsLogger.Level = LogLevel.Error;
+                    LogAssert.Expect(LogType.Error, $"[UnitySkills] {diagnostic}");
+                    SkillsLogger.LogError(diagnostic);
+
+                    var matched = JObject.Parse(SkillRouter.Execute("console", run));
+                    Assert.That(matched.Value<int>("count"), Is.EqualTo(1));
+                    Assert.That(matched["logs"]?[0]?.Value<string>("message"), Does.Contain(diagnostic));
+                    Assert.That(matched["suggestedDocs"]?.Select(doc => doc.Value<string>("id")), Is.EqualTo(new[] { "netcode-design" }));
+
+                    LogAssert.Expect(LogType.Error, $"[UnitySkills] {runtimeError}");
+                    SkillsLogger.LogError(runtimeError);
+
+                    var ordinary = JObject.Parse(SkillRouter.Execute("console", run));
+                    Assert.That(ordinary.Value<int>("count"), Is.EqualTo(1));
+                    Assert.That(ordinary["logs"]?[0]?.Value<string>("message"), Does.Contain(runtimeError));
+                    Assert.That(ordinary.ContainsKey("suggestedDocs"), Is.False);
+                }
+                finally
+                {
+                    if (previousLogLevel == LogLevel.Off)
+                        SkillsLogger.Level = previousLogLevel;
+                }
             }
         }
 

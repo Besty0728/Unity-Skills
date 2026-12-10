@@ -6,6 +6,7 @@ from usk_eval.task_api import PublicTask
 
 class OV2(PublicTask):
     id = "OV2"
+    case_version = 2
     tier = "standard"
     minutes = 12
     requires = {"pipeline": "URP", "mode": "bypass", "dedicated": True, "packages": []}

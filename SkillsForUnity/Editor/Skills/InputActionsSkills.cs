@@ -353,7 +353,8 @@ namespace UnitySkills
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 return Bad("Configure PlayerInput in Edit Mode.");
             var document = ReadAsset(asset);
-            var map = Find(ArrayAt(document, "maps"), mapName);
+            var maps = ArrayAt(document, "maps");
+            var map = Find(maps, mapName);
             var scheme = Find(ArrayAt(document, "controlSchemes"), schemeName);
             if (!string.IsNullOrEmpty(mapName) && map == null) return Bad($"Action map '{mapName}' was not found.");
             if (!string.IsNullOrEmpty(schemeName) && scheme == null) return Bad($"Control scheme '{schemeName}' was not found.");
@@ -375,14 +376,27 @@ namespace UnitySkills
                 Undo.RecordObject(component, "Configure Player Input");
             }
             var config = new SerializedObject(component);
-            config.FindProperty("m_Actions").objectReferenceValue = asset;
-            if (mapName != null) config.FindProperty("m_DefaultActionMap").stringValue = map?.Value<string>("name") ?? "";
+            var actions = config.FindProperty("m_Actions");
+            var defaultMap = config.FindProperty("m_DefaultActionMap");
+            if (mapName == null && !string.IsNullOrEmpty(defaultMap.stringValue))
+            {
+                map = FindConfiguredMap(maps, defaultMap.stringValue);
+                var previousAsset = actions.objectReferenceValue;
+                if (map == null && previousAsset != null && previousAsset != asset)
+                {
+                    var previousMap = FindConfiguredMap(ArrayAt(ReadAsset(previousAsset), "maps"), defaultMap.stringValue);
+                    if (previousMap != null) map = Find(maps, previousMap.Value<string>("name"));
+                }
+            }
+            actions.objectReferenceValue = asset;
+            // Use the same stable map identifier as the PlayerInput Inspector.
+            if (mapName != null || map != null) defaultMap.stringValue = map?.Value<string>("id") ?? "";
             if (schemeName != null) config.FindProperty("m_DefaultControlScheme").stringValue = scheme?.Value<string>("name") ?? "";
             config.ApplyModifiedProperties();
             return new
             {
                 assetPath = AssetDatabase.GetAssetPath(asset), gameObject = go.name,
-                mapName = config.FindProperty("m_DefaultActionMap").stringValue,
+                mapName = map?.Value<string>("name") ?? defaultMap.stringValue,
                 schemeName = config.FindProperty("m_DefaultControlScheme").stringValue
             };
         }
@@ -459,6 +473,10 @@ namespace UnitySkills
         private static bool MatchesAction(JObject binding, JObject input) =>
             EqualsName(binding.Value<string>("action"), input.Value<string>("name")) ||
             EqualsName(binding.Value<string>("action")?.Trim('{', '}'), input.Value<string>("id"));
+
+        private static JObject FindConfiguredMap(JArray maps, string storedValue) =>
+            maps.OfType<JObject>().FirstOrDefault(map => EqualsName(map.Value<string>("id"), storedValue.Trim('{', '}'))) ??
+            Find(maps, storedValue);
 
         private static JObject Find(JArray array, string name) => array.OfType<JObject>().FirstOrDefault(row => EqualsName(row.Value<string>("name"), name));
         private static JArray ArrayAt(JObject source, string name)

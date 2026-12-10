@@ -505,7 +505,7 @@ namespace UnitySkills
         /// <item>absent, for a skill that writes -> <see cref="ParameterValidationResult.MissingPackages"/> (invalid);</item>
         /// <item>absent, for a ReadOnly skill -> a warning only: status probes must keep answering "not installed" themselves;</item>
         /// <item>unconfirmed while the async package list is still loading -> a warning, and the refresh is kicked off.
-        /// Same guard as recommend (<see cref="HasUninstalledPackage"/>): "don't know yet" must never read as "not installed".</item>
+        /// Same guard as recommend: "don't know yet" must never read as "not installed".</item>
         /// </list>
         /// </summary>
         private static void ApplyRequiredPackages(SkillInfo skill, EffectiveSkillPolicy policy, ParameterValidationResult validation)

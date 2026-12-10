@@ -16,7 +16,7 @@ namespace UnitySkills
     {
         private static readonly string[] ValidActions =
         {
-            "create_controller", "get_info", "parameter", "state", "transition", "assign", "play",
+            "create_controller", "get_info", "get_parameters", "list_states", "parameter", "state", "transition", "assign", "play",
             "clip_curve", "clip_event", "blend_tree"
         };
 
@@ -47,14 +47,22 @@ namespace UnitySkills
             Params = new string[0],
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "gameObject", "entityId", "instanceId", "hasController", "controllerPath", "speed", "applyRootMotion", "updateMode", "cullingMode", "layerCount", "parameterCount" })]
+        [SkillAction("get_parameters", "List an AnimatorController's parameters, types and default values.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            RequiredParams = new[] { "controllerPath" }, RequiresInput = new[] { "controllerPath" },
+            Outputs = new[] { "controller", "parameters" })]
+        [SkillAction("list_states", "List the states in an AnimatorController layer (default layer 0).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "layer" }, RequiredParams = new[] { "controllerPath" }, RequiresInput = new[] { "controllerPath" },
+            Outputs = new[] { "controller", "layer", "layerName", "stateCount", "states" })]
         [SkillAction("parameter",
-            "Manage Animator parameters: mode='add' adds a parameter to a controller asset, mode='get' lists controller parameters, mode='set' sets a parameter value on a GameObject's Animator (auto-inferred when omitted).",
+            "Manage Animator parameters: mode='add' adds a parameter to a controller asset, mode='get' lists controller parameters, mode='set' sets a parameter value on a GameObject's Animator (auto-inferred when omitted). Use get_parameters for read-only access.",
             Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesScene = true, MutatesAssets = true, RiskLevel = "low",
             Params = new[] { "mode", "paramName", "paramType", "defaultFloat", "defaultInt", "defaultBool", "floatValue", "intValue", "boolValue" },
             Outputs = new[] { "controller", "parameters", "parameter", "gameObject" })]
         [SkillAction("state",
-            "List (mode='list') or add (mode='add') states in an AnimatorController layer (auto-inferred: 'add' when stateName is given, else 'list').",
+            "List (mode='list') or add (mode='add') states in an AnimatorController layer (auto-inferred: 'add' when stateName is given, else 'list'). Use list_states for read-only access.",
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
             Params = new[] { "mode", "stateName", "clipPath", "layer" },
@@ -154,6 +162,12 @@ namespace UnitySkills
 
                 case "get_info":
                     return AnimatorGetInfo(name, instanceId, path, entityId);
+
+                case "get_parameters":
+                    return AnimatorGetParameters(controllerPath);
+
+                case "list_states":
+                    return AnimatorListStates(controllerPath, layer);
 
                 case "parameter":
                     return DispatchParameter(mode, controllerPath, name, instanceId, path, entityId,

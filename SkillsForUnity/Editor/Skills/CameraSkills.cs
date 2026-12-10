@@ -137,7 +137,7 @@ namespace UnitySkills
         private static readonly string[] ValidCameraActions =
         {
             "create", "get_info", "list", "configure", "delete",
-            "sceneview_control", "sceneview_shading", "bookmark", "bookmark_list", "bookmark_delete"
+            "sceneview_control", "sceneview_shading", "bookmark", "bookmark_set", "bookmark_goto", "bookmark_list", "bookmark_delete"
         };
         private static readonly string[] ValidVisualCaptureActions =
             { "screenshot", "sceneview_screenshot", "contact_sheet", "diff", "filmstrip" };
@@ -189,7 +189,7 @@ namespace UnitySkills
         }
 
         [UnitySkill("camera",
-            "Manage Game Cameras, Scene View navigation/shading, and Scene View bookmarks via action (create, get_info, list, configure, delete, sceneview_control, sceneview_shading, bookmark). Locates Game Cameras by entityId > instanceId > path > name.",
+            "Manage Game Cameras, Scene View navigation/shading, and Scene View bookmarks via action (create, get_info, list, configure, delete, sceneview_control, sceneview_shading, bookmark_set, bookmark_goto, bookmark_list, bookmark_delete). Locates Game Cameras by entityId > instanceId > path > name.",
             Category = SkillCategory.Camera,
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
             Tags = new[] { "camera", "scene-view", "fov", "projection", "culling-mask", "shading", "bookmark" },
@@ -244,6 +244,13 @@ namespace UnitySkills
             Mode = SkillMode.FullAuto, RiskLevel = "low",
             Params = new[] { "operation", "bookmarkName", "note" },
             Outputs = new[] { "bookmark", "selectedCount", "hasSceneView", "restoredSelection", "count", "bookmarks" })]
+        [SkillAction("bookmark_set", "Save the current Scene View and selection as a persistent bookmark.",
+            Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
+            Params = new[] { "bookmarkName", "note" }, RequiredParams = new[] { "bookmarkName" },
+            Outputs = new[] { "bookmark", "selectedCount", "hasSceneView", "note" })]
+        [SkillAction("bookmark_goto", "Restore the Scene View and selection recorded in a persistent bookmark.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            RequiredParams = new[] { "bookmarkName" }, Outputs = new[] { "bookmark", "restoredSelection", "note" })]
         [SkillAction("bookmark_delete",
             "Delete a persistent Scene View bookmark (NeverInSemi).",
             Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto, RiskLevel = "low",
@@ -254,7 +261,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Outputs = new[] { "count", "bookmarks" })]
         public static object ManageCamera(
-            [SkillParam("Action: create, get_info, list, configure, delete, sceneview_control, sceneview_shading, bookmark, bookmark_list, or bookmark_delete.")]
+            [SkillParam("Action: create, get_info, list, configure, delete, sceneview_control, sceneview_shading, bookmark_set, bookmark_goto, bookmark_list, bookmark_delete, or bookmark.")]
             string action,
             string name = null,
             int instanceId = 0,
@@ -348,8 +355,14 @@ namespace UnitySkills
                             }, retryStrategy: SkillErrorResponse.RetryFixAndRetry));
                     return ManageBookmark(operation, bookmarkName, note);
 
+                case "bookmark_set":
+                    return ManageBookmark("set", bookmarkName, note);
+
+                case "bookmark_goto":
+                    return ManageBookmark("goto", bookmarkName, null);
+
                 case "bookmark_delete":
-                    return ManageBookmark("delete", bookmarkName, note);
+                    return ManageBookmark("delete", bookmarkName, null);
 
                 case "bookmark_list":
                     return ManageBookmark("list", null, null);

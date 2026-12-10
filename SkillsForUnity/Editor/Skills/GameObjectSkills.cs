@@ -38,7 +38,7 @@ namespace UnitySkills
             MutatesScene = true,
             RiskLevel = "medium")]
         [SkillAction("create",
-            "Create a GameObject (primitive or empty; supports atomic items batch where later items may parent to earlier ones). x/y/z and rotX/Y/Z are local unless space='world' (applied after parenting); scale is always localScale.",
+            "Create an empty GameObject or a primitive (Cube, Sphere, Capsule, Cylinder, Plane, Quad). Supports atomic items batches where later items may parent to earlier ones. x/y/z and rotX/Y/Z are local unless space='world' (applied after parenting). Scale is always localScale.",
             Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "medium",
             Params = new[] { "primitiveType", "x", "y", "z", "parentName", "parentInstanceId", "parentPath", "parentEntityId", "rotX", "rotY", "rotZ", "scaleX", "scaleY", "scaleZ", "space", "items" },

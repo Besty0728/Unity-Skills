@@ -34,6 +34,19 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
             raise VerificationInterrupted("Total verification deadline expired.")
         return budget
 
+    def wait_for_active_job():
+        nonlocal active_pending
+        result = client.wait_for_job(active_job, timeout=remaining())
+        status = result.get("status")
+        active_pending = status not in ("completed", "failed", "cancelled")
+        if (result.get("timedOut") or status in ("cancelled", "interrupted")
+                or result.get("currentStage") in ("interrupted", "timeout")
+                or (result.get("details") or {}).get("executionUncertain")):
+            raise VerificationInterrupted(str(result))
+        if active_pending:
+            raise VerificationInterrupted("Job completion uncertain: " + str(result))
+        return result
+
     def execute(skill, **arguments):
         nonlocal active_job, active_pending
         preview = client.dry_run_skill(skill, timeout=max(1, min(30, remaining())),
@@ -45,16 +58,8 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
         if not result.get("success"):
             raise VerificationInterrupted("Call refused or execution uncertain: " + str(result))
         active_job = result.get("jobId")
-        if not active_job:
-            return result
-        active_pending = True
-        result = client.wait_for_job(active_job, timeout=remaining())
-        active_pending = result.get("status") not in ("completed", "failed", "cancelled")
-        if result.get("timedOut") or result.get("status") in ("cancelled", "interrupted") or result.get("currentStage") in ("interrupted", "timeout") or (result.get("details") or {}).get("executionUncertain"):
-            raise VerificationInterrupted(str(result))
-        if result.get("status") not in ("completed", "failed"):
-            raise VerificationInterrupted("Job completion uncertain: " + str(result))
-        return result
+        active_pending = bool(active_job)
+        return wait_for_active_job() if active_pending else result
 
     def validate_steps(value):
         if not isinstance(value, list) or not any(
@@ -63,13 +68,15 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
 
     def prepare_supplied_compilation(job_id):
         nonlocal active_job, active_pending, original_play
-        active_job, active_pending = job_id, True
+        active_job, active_pending = job_id, False
         while True:
             snapshot = client.get_job(job_id, _timeout=min(5, remaining()))
             if snapshot.get("jobId") == job_id:
                 if snapshot.get("kind") != "compile" or snapshot.get("startedAt", 0) < evidence_not_before:
                     raise VerificationInterrupted("Supplied compilation job is stale or is not a compile job.")
-                if snapshot.get("terminal") or snapshot.get("status") in ("completed", "failed", "cancelled"):
+                active_pending = not (snapshot.get("terminal") or
+                                      snapshot.get("status") in ("completed", "failed", "cancelled"))
+                if not active_pending:
                     return
                 if snapshot.get("currentStage") == "waiting_play_mode_exit":
                     state = client.call("editor", action="get_state", _retries=0,
@@ -108,14 +115,10 @@ def run_verified_scenario(client, steps, repair_callback=None, max_repairs=3,
                 execute("editor", action="stop")
             if compilation_job_id:
                 active_job = compilation_job_id
-                active_pending = True
-                compilation = client.wait_for_job(active_job, timeout=remaining())
-                active_pending = compilation.get("status") not in ("completed", "failed", "cancelled")
+                compilation = wait_for_active_job()
                 snapshot = compilation.get("snapshot") or {}
                 if snapshot.get("kind") != "compile" or snapshot.get("startedAt", 0) < evidence_not_before:
                     raise VerificationInterrupted("Supplied compilation job is stale or is not a compile job.")
-                if compilation.get("timedOut") or active_pending:
-                    raise VerificationInterrupted("Compilation job completion is uncertain: " + str(compilation))
                 compilation_job_id = None
             else:
                 compilation = execute("debug", action="force_recompile")

@@ -24,7 +24,7 @@ During a domain reload the port answers 503 or refuses for seconds while its `~/
 
 ## Quick reference
 
-Every skill is `POST /skill/<name>` with JSON args:
+Every skill is `POST /skill/<name>` with JSON args. Read the response's `result`. Print selected fields or samples for large results.
 `curl -s "http://localhost:<port>/skill/gameobject?expectProject=<project>" -d '{"action":"set_transform","name":"Crate","posX":4,"posY":1.5,"posZ":-2}'`
 
 Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, `childPath`); skip lookup calls: a wrong name fails and returns candidates.
@@ -45,7 +45,7 @@ Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, 
 
 ## Everything else: one discovery call
 
-`GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2` → top 3 skills with exact schemas; several needs → one more `&intent=<words>` each, same call. Name known → `GET /skills/schema?names=a,b&wire=v2`; for one action add `&action=<action>`. Multi-action skills require `action` in the JSON body and may accept `items` for batching. Wider layers, v2 fields, constants → [discovery](references/protocol-discovery.md).
+`GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2` → exact schemas for matched actions. For several needs, repeat `intent=` with `schemaScope=shared`. Known action → `GET /skills/schema?names=a&action=b&wire=v2`. Send `action` in the JSON body. Shared schemas, wider queries and constants → [discovery](references/protocol-discovery.md).
 
 ## Execute
 

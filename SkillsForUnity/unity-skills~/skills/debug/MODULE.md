@@ -41,9 +41,11 @@ Get console logs filtered by type and content.
 - `limit` (int, optional): Max entries. Default: 50.
 
 #### console:get_errors
-Get only active errors and exceptions from console.
+Read the newest errors and exceptions from the native Unity Console.
 **Parameters:**
 - `limit` (int, optional): Max entries. Default: 50.
+
+**Returns:** `{count, logs, suggestedDocs?}`. The response includes `suggestedDocs` when a returned compiler diagnostic matches a shipped design document.
 
 #### debug:compile_check
 Whether Unity is compiling right now, and whether the last finished compilation succeeded.

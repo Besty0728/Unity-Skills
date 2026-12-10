@@ -43,7 +43,7 @@ Unified UGUI management skill dispatched by required `action` (`create`, `add_la
 
 ### ui_runtime
 
-During Play Mode, `inspect_live` returns UGUI and UI Toolkit controls with top-left screen rectangles and center-point raycast blockers. For `interact`, pass a UGUI locator or `uiDocument` + `elementName` for UI Toolkit. Use an element name, `#name`, or a unique `.class`.
+During Play Mode, `inspect_live` returns UGUI and UI Toolkit controls with top-left screen rectangles and center-point raycast blockers. In a UI Toolkit project without an EventSystem, inspection and interaction follow the runtime order of the visible screen panels. For `interact`, pass a UGUI locator or `uiDocument` + `elementName` for UI Toolkit. Use an element name, `#name`, or a unique `.class`.
 
 Use `operation` of `click`, `pointer_down`, `pointer_up`, `drag`, `scroll`, `set_text`, `set_slider`, `set_toggle`, or `select_dropdown`. UGUI pointer events require an active EventSystem with a raycaster. Drag and scroll take `deltaX`/`deltaY` with positive y upwards. Value operations invoke the control's change notification.
 

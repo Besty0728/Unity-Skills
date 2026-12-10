@@ -53,6 +53,28 @@ namespace UnitySkills.Tests.Core
                 $"意图 '{intent}' 应把 {expected} 排进前三，实际 top-10: {string.Join(", ", results)}");
         }
 
+        [Test]
+        public void Recommend_CreateACube_PrefersBuiltInPrimitiveWithMissingOptionalPackages()
+        {
+            var packages = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["com.unity.probuilder"] = false,
+                ["com.unity.addressables"] = false
+            };
+            var response = JObject.Parse(SkillRouter.GetRecommendationsWithPackageCacheForTests(
+                "?intent=create+a+cube&topN=50&includeSchema=true&wire=v2", packages));
+            var entries = (JArray)response["results"];
+            Assert.That((string)entries[0]["name"], Is.EqualTo("gameobject"));
+            Assert.That((string)entries[0]["matchedActions"].First, Is.EqualTo("create"));
+            Assert.That(entries[0]["schema"]["actions"]["create"]["params"]["primitiveType"], Is.Not.Null);
+
+            var proBuilder = entries.First(e => (string)e["name"] == "probuilder");
+            Assert.That((string)proBuilder["unavailable"], Is.EqualTo("missing_package"));
+            Assert.That(proBuilder["missingPackages"].Values<string>(), Does.Contain("com.unity.probuilder"));
+            Assert.That(proBuilder["unavailableActions"]["create_shape"].Values<string>(), Does.Contain("com.unity.probuilder"));
+            Assert.That(proBuilder["matchedOn"].Values<string>(), Does.Contain("demoted:packageMissing-5"));
+        }
+
         /// <summary>
         /// A golden case for read/write alignment. This exact intent originally drove the scoring adjustment: <c>camera_set_properties</c> completely dominated
         /// <c>camera_get_properties</c>, because a setter's description inevitably mentions the properties the reader returns, and this

@@ -9,7 +9,7 @@ Project information and configuration. Parameters come from the schema (`GET /sk
 - Adding a custom tag or layer, or starting a player build
 
 ## Rules
-- Eight query skills are `SemiAuto` read-only and run in every mode.
+- Read-only query actions are `SemiAuto` and run in every operating mode.
 - `project:add_tag` and `project:add_layer` are `FullAuto`: under Approval they need a grant.
 - `project:build_player` and `project:build_profile` run in Bypass or when allowlisted. Player builds return a `waitUrl` for the BuildReport summary. Output must stay inside the project directory.
 - Player Settings and Build Settings are read-only here. To edit them, open the window with `editor:execute_menu` (`Edit/Project Settings...` or `File/Build Settings...`). That skill is refused under Approval and Auto, so under those modes tell the user to open the window.
@@ -47,7 +47,13 @@ Build settings: platform and scenes.
 **Returns:** `{ success, activeBuildTarget, buildTargetGroup, sceneCount, scenes }`
 
 #### project:build_profile
-Unity 6 only. Use `mode:"list"` to find profile paths, `get` to inspect an asset or the active profile, `activate` to switch to a profile, and `build` to queue a build with that profile's enabled scenes and settings. Pass `profilePath` for activation or building. The build job activates the requested profile when needed and waits for Unity to apply it. Poll the returned `waitUrl` through any reload. On Unity 2022.3 use `build_settings` to inspect the active platform and scenes.
+Unity 6 only. Use `mode:"activate"` to switch to a profile or `mode:"build"` to queue a build with that profile's enabled scenes and settings. Pass `profilePath` for activation or building. The build job activates the requested profile when needed and waits for Unity to apply it. Poll the returned `waitUrl` through any reload. Existing `list` and `get` calls to this action retain its build permissions.
+
+#### project:build_profile_list
+Unity 6 only. List Build Profile assets and the path of the active profile. On Unity 2022.3, use `build_settings` for platform and scenes.
+
+#### project:build_profile_get
+Unity 6 only. Pass `profilePath` to inspect a specific asset, or omit it to read the active profile. The result includes its target, build scenes and scripting defines. On Unity 2022.3, use `build_settings` for platform and scenes.
 
 #### project:build_player
 Build a player through `BuildPipeline.BuildPlayer`; returns at once with an async job.

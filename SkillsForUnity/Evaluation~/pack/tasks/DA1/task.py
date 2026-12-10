@@ -6,6 +6,7 @@ from usk_eval.task_api import PublicTask
 
 class DA1(PublicTask):
     id = "DA1"
+    case_version = 2
     track = "dev"
     tier = "standard"
     minutes = 12

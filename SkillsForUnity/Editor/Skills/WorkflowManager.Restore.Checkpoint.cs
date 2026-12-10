@@ -392,9 +392,7 @@ namespace UnitySkills
                 // One capture for all asset work, so the whole restore triggers at most one compile.
                 using (var capture = ScriptDomainImportCapture.Begin())
                 {
-                    bool assetWork = RunRestoreWorks(works, restoreTask, outcome);
-                    if (assetWork)
-                        AssetDatabase.Refresh();
+                    RunRestoreWorks(works, restoreTask, outcome);
                     outcome.scriptChanges = capture.Paths;
                 }
                 aliasPairs.AddRange(RecreatedObjectAliases(restoredObjects));
@@ -595,6 +593,8 @@ namespace UnitySkills
             public List<RestoreItem> Chain;
             // The asset path the target is at before the restore, when it is not the path its snapshot names.
             public string PathOverride;
+            // Before any asset deletion, whose postprocessors can mutate another file in the restore.
+            public (string fileHash, string metaHash)? CreatedAssetBackup;
             // A Deleted item that only brings its object back so an earlier Modified item can apply; skipped when it already resolves.
             public bool RecreateOnly;
             // The keys of the components and child objects of a GameObject the work removes; a change to any of them is a change to it.
@@ -834,14 +834,37 @@ namespace UnitySkills
 
         #region Execution
 
-        /// <summary>Runs the planned work in order, and returns whether any of it touched an asset.</summary>
-        private static bool RunRestoreWorks(List<RestoreWork> works, WorkflowTask restoreTask, RestoreOutcome outcome)
+        internal static event Action<IReadOnlyList<ObjectSnapshot>> AssetRestoreStarting;
+        internal static event Action<IReadOnlyList<ObjectSnapshot>> AssetRestoreCompleted;
+
+        /// <summary>Applies settings after assets are available, but reads their current values before any asset can disappear.</summary>
+        private static void RunRestoreWorks(List<RestoreWork> works, WorkflowTask restoreTask, RestoreOutcome outcome)
         {
+            var settings = works.Where(work => work.Item.Snapshot.type == SnapshotType.Setting)
+                .Select(work => (work, currentValue: work.Mode == RestoreWorkMode.Already ? null
+                    : WorkflowSettingRestorerRegistry.TryGetCurrentValue(work.Item.Snapshot.settingKey))).ToArray();
+            foreach (var work in works)
+            {
+                string path = work.PathOverride ?? work.Item.Snapshot.assetPath;
+                if (work.Mode == RestoreWorkMode.Already || work.Item.Snapshot.type != SnapshotType.Created ||
+                    string.IsNullOrEmpty(path) || !WorkflowFileStore.TryGetSafeAssetFullPath(path, out string fullPath) || !File.Exists(fullPath))
+                    continue;
+                string fileHash = WorkflowFileStore.StoreFile(path, move: false, out string metaHash);
+                work.CreatedAssetBackup = (fileHash, metaHash);
+            }
+            try
+            {
+                AssetRestoreStarting?.Invoke(works.Where(work => work.Mode != RestoreWorkMode.Already &&
+                    !string.IsNullOrEmpty(work.Item.Snapshot.assetPath)).Select(work => work.Item.Snapshot).ToArray());
+            }
+            catch (Exception ex) { SkillsLogger.LogVerbose($"Asset restore callback failed: {ex.Message}"); }
             var doomed = DoomedGameObjects(works);
             bool assetWork = false;
             foreach (var work in works)
             {
                 var snapshot = work.Item.Snapshot;
+                if (snapshot.type == SnapshotType.Setting)
+                    continue;
                 _sessionIdFallbackAllowed = IsCapturedInCurrentSession(work.Item);
                 if (IsSceneWork(snapshot) && TryGetClosedScene(snapshot.globalObjectId, out string scenePath))
                 {
@@ -867,7 +890,21 @@ namespace UnitySkills
                     assetWork = true;
                 RunRestoreWork(work, restoreTask, outcome);
             }
-            return assetWork;
+
+            if (assetWork)
+                AssetDatabase.Refresh();
+            foreach (var (work, currentValue) in settings)
+            {
+                if (work.Mode == RestoreWorkMode.Already)
+                    outcome.skipped++;
+                else
+                    RunRestoreWork(work, restoreTask, outcome, currentValue);
+            }
+
+            if (!assetWork)
+                return;
+            try { AssetRestoreCompleted?.Invoke(restoreTask.snapshots); }
+            catch (Exception ex) { SkillsLogger.LogVerbose($"Asset restore callback failed: {ex.Message}"); }
         }
 
         /// <summary>
@@ -903,7 +940,8 @@ namespace UnitySkills
                    (IsAlreadyAbsent(snapshot) || IsCoveredByDoomedAncestor(snapshot, doomed));
         }
 
-        private static void RunRestoreWork(RestoreWork work, WorkflowTask restoreTask, RestoreOutcome outcome)
+        private static void RunRestoreWork(RestoreWork work, WorkflowTask restoreTask, RestoreOutcome outcome,
+            string currentSettingValue = null)
         {
             if (work.Mode == RestoreWorkMode.Merge)
             {
@@ -924,17 +962,12 @@ namespace UnitySkills
                 item = new RestoreItem { Step = item.Step, Snapshot = copy, Index = item.Index };
             }
 
-            var result = UndoRestoreItem(item, restoreTask);
+            _sessionIdFallbackAllowed = IsCapturedInCurrentSession(item);
+            var result = UndoSnapshot(item.Snapshot, restoreTask, currentSettingValue, work.CreatedAssetBackup);
             if (result.success)
                 Tally(outcome, item.Snapshot.type);
             else
                 RecordRestoreFailure(outcome, item.Snapshot, result.error);
-        }
-
-        private static SnapshotUndoResult UndoRestoreItem(RestoreItem item, WorkflowTask restoreTask)
-        {
-            _sessionIdFallbackAllowed = IsCapturedInCurrentSession(item);
-            return UndoSnapshot(item.Snapshot, restoreTask);
         }
 
         private static bool IsSceneWork(ObjectSnapshot snapshot) =>

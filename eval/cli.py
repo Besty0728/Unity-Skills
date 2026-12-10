@@ -476,6 +476,7 @@ def main(argv=None):
     p.add_argument("--pipeline", help="render pipeline of the gated run (BuiltIn, URP, HDRP, Custom); default: ask the "
                                       "editor")
     p.add_argument("--plugin-version", help="default: the editor's, or SkillsForUnity/package.json with --unity-major")
+    p.add_argument("--candidate", action="store_true", help="require verified attempts on this checkout's imported package tree")
     p.set_defaults(func=cmd_gate3)
     p = sub.add_parser("suite3", help="v3 batch: headless agents take the evaluation through the runner")
     _add_v3_pack_options(p)

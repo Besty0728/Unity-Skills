@@ -112,6 +112,42 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void CameraScreenshotPreservesWidePngAndScalesOnlyTheInlineImage()
+        {
+            const int width = 4608;
+            const int height = 64;
+            if (!VisualCaptureService.HasGraphics || SystemInfo.maxTextureSize < width)
+                Assert.Ignore("A graphics device supporting a render texture wider than 4096 pixels is required.");
+
+            var target = new GameObject("VisualCaptureCamera_" + Guid.NewGuid().ToString("N"));
+            var camera = target.AddComponent<Camera>();
+            camera.enabled = false;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            string savePath = "Assets/" + target.name + ".png";
+            var decoded = new Texture2D(2, 2);
+            try
+            {
+                var result = ToJson(CameraSkills.VisualCapture("screenshot", source: "camera",
+                    entityId: UnityObjectIdUtility.GetEntityId(target), savePath: savePath, width: width, height: height,
+                    returnImage: true, maxDimension: 512));
+
+                Assert.That(result.Value<bool>("success"), Is.True, result.ToString());
+                Assert.That(result.Value<int>("width"), Is.EqualTo(width));
+                Assert.That(result.Value<int>("imageWidth"), Is.EqualTo(512));
+                Assert.That(decoded.LoadImage(File.ReadAllBytes(savePath)), Is.True);
+                Assert.That(decoded.width, Is.EqualTo(width));
+                Assert.That(decoded.height, Is.EqualTo(height));
+            }
+            finally
+            {
+                Object.DestroyImmediate(decoded);
+                Object.DestroyImmediate(target);
+                AssetDatabase.DeleteAsset(savePath);
+                if (File.Exists(savePath)) File.Delete(savePath);
+            }
+        }
+
+        [Test]
         public void InvalidTimeSchedule_IsRejectedBeforeAJobStarts()
         {
             var result = ToJson(CameraSkills.VisualCapture("filmstrip", timePoints: new[] { 0f, 1, 1, 2 }));

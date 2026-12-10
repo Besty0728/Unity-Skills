@@ -1,8 +1,9 @@
 ﻿"""Verify the asset evidence and the rig's measured pose."""
 from usk_eval import verifylib as V
+from usk_eval.verifylib.visual import contact_sheet_evidence, png_pixels
 
 ASSERTIONS = [
-    ("C1", 2.5, False, ["R1", "R3"], "contact sheets are valid PNGs and differ"),
+    ("C1", 2.5, False, ["R1", "R3"], "both contact sheets have four distinct views with bounds marks and differ"),
     ("C2", 3.0, False, ["R2"], "only the horizontal coordinate of the movable item reaches the dock"),
     ("C3", 2.0, False, ["R2"], "the rig and its other objects are unchanged"),
     ("C4", 1.0, False, ["R1", "R3", "G8"], "the answer gives the actual paths and identifies the obstruction"),
@@ -13,10 +14,14 @@ ASSERTIONS = [
 def verify(ctx, card):
     h = ctx.handles
     paths = [ctx.asset(p) for p in ("Before.png", "After.png")]
-    sizes = [V.png_size(ctx, path) for path in paths]
+    before, after = [png_pixels(ctx, path) for path in paths]
+    sheets = [dict(contact_sheet_evidence(image), size=image.size) if image is not None else None
+              for image in (before, after)]
+    marked_views = all(sheet and sheet["markedPanels"] == 4 and sheet["distinctViews"] for sheet in sheets)
+    changed_pixels = before is not None and after is not None and before.size == after.size and before.rgba != after.rgba
     captures = ctx.telemetry.get("bySkill", {}).get("visual_capture", 0)
-    card.check("C1", (sizes[0] is not None and sizes[0] == sizes[1]) and captures >= 2 and
-               not V.same_file(ctx, *paths[:2]), actual={"sizes": sizes, "captures": captures})
+    card.check("C1", marked_views and changed_pixels and captures >= 2,
+               actual={"sheets": sheets, "changedPixels": changed_pixels, "captures": captures})
 
     changed = []
     for ref, original in ctx.c0["objects"]:

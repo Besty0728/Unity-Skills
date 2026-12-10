@@ -145,6 +145,10 @@ namespace UnitySkills.Tests.Core
             var path = $"{ProbeFolder}/R6Skin.guiskin";
             AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<GUISkin>(), path);
 
+            var read = Run("scriptable_object", new JObject { ["action"] = "get_json", ["assetPath"] = path });
+            Assert.That(read.Value<string>("status"), Is.EqualTo("success"), read.ToString());
+            Assert.That(JObject.Parse(read["result"].Value<string>("json")), Is.Not.Null);
+
             // A missing JSON file escaped as FileNotFoundException (INTERNAL).
             var import = Run("scriptable_object", new JObject { ["action"] = "import_json", ["assetPath"] = path, ["jsonFilePath"] = $"{ProbeFolder}/Nope.json" });
             Assert.That(import["status"]?.ToString(), Is.EqualTo("error"), import.ToString());

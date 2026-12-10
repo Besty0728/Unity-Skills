@@ -18,13 +18,13 @@ namespace UnitySkills
     {
         private static readonly string[] ValidActions =
         {
-            "source", "clip_info", "mixer_create", "mixer_configure", "play_preview", "import_settings"
+            "source", "find_sources", "get_source_info", "clip_info", "mixer_create", "mixer_configure", "play_preview", "import_settings"
         };
 
         #region Consolidated Skill Entry Point
 
         [UnitySkill("audio",
-            "Manage Unity audio via action (source, clip_info, mixer_create, mixer_configure, play_preview, import_settings). Locates scene AudioSource targets by entityId > instanceId > path > name and supports items batching on source and import_settings.",
+            "Manage Unity audio via action (source, find_sources, get_source_info, clip_info, mixer_create, mixer_configure, play_preview, import_settings). Locates scene AudioSource targets by entityId > instanceId > path > name and supports items batching on source and import_settings.",
             Category = SkillCategory.Audio,
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Execute,
             Tags = new[] { "audio", "source", "clip", "mixer", "preview", "import", "sound" },
@@ -39,6 +39,13 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
             Params = new[] { "operation", "name", "entityId", "instanceId", "path", "clipPath", "volume", "pitch", "loop", "playOnAwake", "mute", "spatialBlend", "minDistance", "maxDistance", "priority", "limit", "items" },
             Outputs = new[] { "gameObject", "entityId", "instanceId" })]
+        [SkillAction("find_sources", "List individual AudioSource components in the scene with their clip, volume, loop and enabled state.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "limit" }, Outputs = new[] { "totalFound", "showing", "sources" })]
+        [SkillAction("get_source_info", "Read the AudioSource settings on one GameObject (locate by name, path or object ID).",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "name", "entityId", "instanceId", "path" }, RequiresInput = new[] { "gameObject" },
+            Outputs = new[] { "gameObject", "entityId", "instanceId", "clip", "clipPath", "volume", "pitch", "loop", "playOnAwake", "mute", "spatialBlend", "minDistance", "maxDistance", "priority" })]
         [SkillAction("clip_info",
             "Inspect one AudioClip asset (assetPath) or search AudioClip assets in the project (filter, limit).",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
@@ -144,6 +151,10 @@ namespace UnitySkills
 
             switch (action.Trim().ToLowerInvariant())
             {
+                case "find_sources":
+                    return FindSources(limit);
+                case "get_source_info":
+                    return GetSourceInfo(name, instanceId, path, entityId);
                 case "source":
                     return !string.IsNullOrEmpty(items)
                         ? SourceBatch(items, operation)
@@ -176,6 +187,47 @@ namespace UnitySkills
 
         #region Action: source
 
+        private static object FindSources(int limit)
+        {
+            var sources = FindHelper.FindAll<AudioSource>();
+            var results = sources.Take(limit).Select(s => new
+            {
+                gameObject = s.gameObject.name,
+                entityId = UnityObjectIdUtility.GetEntityId(s.gameObject),
+                instanceId = UnityObjectIdUtility.GetObjectId(s.gameObject),
+                path = GameObjectFinder.GetPath(s.gameObject),
+                clip = s.clip != null ? s.clip.name : "null",
+                volume = s.volume,
+                loop = s.loop,
+                enabled = s.enabled
+            }).ToArray();
+            return new { success = true, totalFound = sources.Length, showing = results.Length, sources = results };
+        }
+
+        private static object GetSourceInfo(string name, int instanceId, string path, string entityId)
+        {
+            var (source, error) = GameObjectFinder.FindComponentOrError<AudioSource>(name, instanceId, path, entityId: entityId);
+            if (error != null) return error;
+            return new
+            {
+                success = true,
+                gameObject = source.gameObject.name,
+                entityId = UnityObjectIdUtility.GetEntityId(source.gameObject),
+                instanceId = UnityObjectIdUtility.GetObjectId(source.gameObject),
+                clip = source.clip != null ? source.clip.name : "null",
+                clipPath = source.clip != null ? AssetDatabase.GetAssetPath(source.clip) : null,
+                volume = source.volume,
+                pitch = source.pitch,
+                loop = source.loop,
+                playOnAwake = source.playOnAwake,
+                mute = source.mute,
+                spatialBlend = source.spatialBlend,
+                minDistance = source.minDistance,
+                maxDistance = source.maxDistance,
+                priority = source.priority
+            };
+        }
+
         private static object SourceSingle(
             string operation, string name, int instanceId, string path, string entityId,
             string clipPath, float? volume, float? pitch, bool? loop, bool? playOnAwake, bool? mute,
@@ -193,45 +245,10 @@ namespace UnitySkills
             switch (op)
             {
                 case "find":
-                {
-                    var sources = FindHelper.FindAll<AudioSource>();
-                    var results = sources.Take(Math.Max(1, limit)).Select(s => new
-                    {
-                        gameObject = s.gameObject.name,
-                        entityId = UnityObjectIdUtility.GetEntityId(s.gameObject),
-                        instanceId = UnityObjectIdUtility.GetObjectId(s.gameObject),
-                        path = GameObjectFinder.GetPath(s.gameObject),
-                        clip = s.clip != null ? s.clip.name : "null",
-                        volume = s.volume,
-                        loop = s.loop,
-                        enabled = s.enabled
-                    }).ToArray();
-                    return new { success = true, totalFound = sources.Length, showing = results.Length, sources = results };
-                }
+                    return FindSources(Math.Max(1, limit));
 
                 case "get":
-                {
-                    var (source, error) = GameObjectFinder.FindComponentOrError<AudioSource>(name, instanceId, path, entityId: entityId);
-                    if (error != null) return error;
-                    return new
-                    {
-                        success = true,
-                        gameObject = source.gameObject.name,
-                        entityId = UnityObjectIdUtility.GetEntityId(source.gameObject),
-                        instanceId = UnityObjectIdUtility.GetObjectId(source.gameObject),
-                        clip = source.clip != null ? source.clip.name : "null",
-                        clipPath = source.clip != null ? AssetDatabase.GetAssetPath(source.clip) : null,
-                        volume = source.volume,
-                        pitch = source.pitch,
-                        loop = source.loop,
-                        playOnAwake = source.playOnAwake,
-                        mute = source.mute,
-                        spatialBlend = source.spatialBlend,
-                        minDistance = source.minDistance,
-                        maxDistance = source.maxDistance,
-                        priority = source.priority
-                    };
-                }
+                    return GetSourceInfo(name, instanceId, path, entityId);
 
                 case "add":
                 {

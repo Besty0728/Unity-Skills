@@ -126,6 +126,14 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void DryRun_CreateBatchAcceptsNamespaceAlias()
+        {
+            var dry = JObject.Parse(SkillRouter.DryRun("script",
+                "{\"action\":\"create\",\"items\":[{\"scriptName\":\"RB_NamespaceAliasProbe\",\"namespace\":\"Legacy.Probe\"}]}"));
+            Assert.That(dry.Value<bool>("valid"), Is.True, dry.ToString(Formatting.None));
+        }
+
+        [Test]
         public void DryRun_WithContent_IgnoresTheTemplate()
         {
             var dry = JObject.Parse(SkillRouter.DryRun("script",

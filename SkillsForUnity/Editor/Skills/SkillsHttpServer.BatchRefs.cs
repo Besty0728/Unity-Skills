@@ -330,7 +330,7 @@ namespace UnitySkills
         /// in range and points to an earlier step, the referenced skill is known, and the path's first segment
         /// appears among the referenced skill's declared Outputs. Findings are only warnings — Outputs metadata may be incomplete, and a dry-run batch never halts.
         /// </summary>
-        private static void ValidateBatchRefStructural(string refString, int currentIndex, JArray steps, List<string> warnings)
+        private static void ValidateBatchRefStructural(string refString, int currentIndex, JArray steps, JObject batchParams, List<string> warnings)
         {
             string label = $"$ref '{refString ?? "(non-string)"}'";
             if (!TryParseBatchRef(refString, out var refStep, out var selectPath, out var parseError))
@@ -358,7 +358,11 @@ namespace UnitySkills
 
             if (selectPath == null)
                 return;
-            var outputs = SkillRouter.GetEffectiveOutputs(refSkill);
+            var args = StaticBatchValue(GetBatchStepArgs(steps[refStep]), batchParams) as JObject;
+            var policy = refSkill.ResolvePolicy(BatchAction(args, batchParams));
+            var outputs = policy.SupportsBatchItems && SkillPlanningService.HasBatchItemsArg(args)
+                ? SkillRouter.ActionBatchOutputNames(policy.ActionInfo)
+                : SkillRouter.GetEffectiveOutputs(policy);
             if (outputs == null || outputs.Length == 0)
                 return; // No declared Outputs to compare against
             string firstSegment = FirstSelectTokenSegment(selectPath);

@@ -212,6 +212,7 @@ namespace UnitySkills
                         SupportsDryRun = actAttr.SupportsDryRun,
                         LongRunning = actAttr.LongRunning,
                         SupportsBatchItems = actAttr.SupportsBatchItems,
+                        BatchOutputs = actAttr.BatchOutputs,
                         RiskLevel = actAttr.RiskLevel ?? "low",
                         Params = actAttr.Params,
                         RequiredParams = actAttr.RequiredParams,
@@ -422,7 +423,7 @@ namespace UnitySkills
             Initialize();
         }
 
-        internal static string ResolveSkillNotFound(string name)
+        internal static string ResolveSkillNotFound(string name, string json = null)
         {
             // A client helper function's name can never fuzzy-match any skill -- before falling back to nearest-name search,
             // answer with its corresponding REST usage first.
@@ -449,6 +450,7 @@ namespace UnitySkills
             // Edit distance cannot reach the right skill for a known misnomer (or retired legacy skill), so it leads the list when visible.
             if (SkillMisnomers.TryGetCorrection(name, out var correct, out var correctAction))
             {
+                correctAction = ResolveLegacyExportAction(name, correctAction, json);
                 var matchedSkill = VisibleSkills().FirstOrDefault(s => s.Name == correct);
                 bool actionVisible = matchedSkill != null &&
                     (string.IsNullOrEmpty(correctAction) ||
@@ -465,7 +467,7 @@ namespace UnitySkills
                             {
                                 action = "retry",
                                 skill = correct,
-                                args = new Dictionary<string, string> { ["action"] = correctAction },
+                                args = SkillMisnomers.RetryArguments(name, correctAction),
                                 reason = $"Known wrong or retired name; use '{correct}' with action='{correctAction}' instead"
                             }
                         };
@@ -498,6 +500,44 @@ namespace UnitySkills
             }
 
             return SkillErrorResponse.SkillNotFound(name, nearest);
+        }
+
+        private static string ResolveLegacyExportAction(string legacyName, string defaultAction, string json)
+        {
+            string exportAction;
+            if (string.Equals(legacyName, "scriptableobject_export_json", StringComparison.OrdinalIgnoreCase))
+                exportAction = "export_json";
+            else if (string.Equals(legacyName, "scene_dependency_analyze", StringComparison.OrdinalIgnoreCase))
+                exportAction = "export_dependencies";
+            else
+                return defaultAction;
+
+            if (string.IsNullOrWhiteSpace(json)) return defaultAction;
+            try
+            {
+                var args = SkillsCommon.ParseObjectKeepingStrings(json);
+                return args.TryGetValue("savePath", StringComparison.OrdinalIgnoreCase, out var path) &&
+                       path.Type == JTokenType.String && !string.IsNullOrWhiteSpace(path.Value<string>())
+                    ? exportAction
+                    : defaultAction;
+            }
+            catch (JsonException) { return defaultAction; }
+        }
+
+        private static string ResolveLegacyAssetImportRequest(string name, ParameterValidationResult validation)
+        {
+            if (!string.Equals(name, "asset_import", StringComparison.OrdinalIgnoreCase) ||
+                !validation.MissingParams.Contains("action") ||
+                !(validation.Args.TryGetValue("sourcePath", StringComparison.OrdinalIgnoreCase, out _) ||
+                  validation.Args.TryGetValue("destinationPath", StringComparison.OrdinalIgnoreCase, out _)))
+                return null;
+
+            return SkillErrorResponse.Build(SkillErrorCode.MissingParam,
+                "To import external files, use the 'asset' skill with action='import' and the same sourcePath and destinationPath.",
+                skill: name,
+                details: new { suggestedSkill = "asset", suggestedAction = "import" },
+                suggestedFixes: new[] { new SuggestedFix { action = "retry", skill = "asset", args = new { action = "import" } } },
+                retryStrategy: SkillErrorResponse.RetryFixAndRetry);
         }
 
         private static bool k_ContainsCi(string haystack, string needle) =>

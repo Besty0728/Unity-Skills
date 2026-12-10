@@ -11,14 +11,14 @@ namespace UnitySkills
 {
     /// <summary>
     /// Consolidated Prefab skills (v3.5.0):
-    /// - <c>prefab</c>: 12 actions for scene instances, variants, and read-only prefab asset inspection.
+    /// - <c>prefab</c>: Actions for scene instances, variants, and non-deleting prefab asset edits or inspection.
     /// - <c>prefab_edit</c>: atomic transactional asset editor via <c>ops: [...]</c> (and multi-asset <c>items</c>).
     /// </summary>
     public static class PrefabSkills
     {
         #region Consolidated Skill: prefab
 
-        [UnitySkill("prefab", "Manage prefab instances, variants, and read-only prefab asset inspection (create, instantiate, apply, revert, unpack, create_variant, get_overrides, find_instances, get_info, get_hierarchy, list_components, get_serialized). Instance actions accept name/entityId/instanceId/path; write actions support items batch.",
+        [UnitySkill("prefab", "Manage prefab instances, variants, and prefab asset inspection or non-deleting edits (create, instantiate, apply, revert, unpack, create_variant, edit, get_overrides, find_instances, get_info, get_hierarchy, list_components, get_serialized). Instance actions accept name/entityId/instanceId/path; write actions support items batch.",
             Category = SkillCategory.Prefab,
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify,
             Tags = new[] { "prefab", "instance", "variant", "overrides", "asset", "hierarchy" },
@@ -67,6 +67,14 @@ namespace UnitySkills
             Params = new[] { "sourcePrefabPath", "variantPath" },
             RequiredParams = new[] { "sourcePrefabPath", "variantPath" },
             Outputs = new[] { "sourcePath", "variantPath", "name", "isVariant" })]
+        [SkillAction("edit", "Atomically edit a prefab asset with ordered ops, or edit several assets with items. Use prefab_edit for delete_gameobject or remove_component.",
+            Operation = SkillOperation.Modify,
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, SupportsBatchItems = true,
+            RiskLevel = "medium",
+            Params = new[] { "prefabPath", "ops" },
+            RequiredParams = new[] { "prefabPath", "ops" },
+            Outputs = new[] { "prefabPath", "count", "results" },
+            BatchOutputs = new[] { "totalItems", "successCount", "failCount", "results", "completed", "assetCount", "countsUnit" })]
         [SkillAction("get_overrides", "Count overrides on a prefab instance (property overrides, added/removed components, added GameObjects); includeDetails=true also lists each override.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Params = new[] { "name", "entityId", "instanceId", "path", "includeDetails", "limit" },
@@ -98,7 +106,7 @@ namespace UnitySkills
             RequiredParams = new[] { "prefabPath", "componentType" },
             Outputs = new[] { "prefabPath", "gameObjectPath", "componentType", "componentIndex", "properties" })]
         public static object Prefab(
-            [SkillParam("Action: create, instantiate, apply, revert, unpack, create_variant, get_overrides, find_instances, get_info, get_hierarchy, list_components, get_serialized.")]
+            [SkillParam("Action: create, instantiate, apply, revert, unpack, create_variant, edit, get_overrides, find_instances, get_info, get_hierarchy, list_components, get_serialized.")]
             string action,
             [SkillParam("Target GameObject name (create/apply/revert/unpack/get_overrides) or custom instance name (instantiate).")]
             string name = null,
@@ -109,7 +117,7 @@ namespace UnitySkills
             string path = null,
             [SkillParam("Asset path under Assets/ (or writable package) for create; '.prefab' is appended when missing.")]
             string savePath = null,
-            [SkillParam("Exact .prefab asset path (instantiate, find_instances, get_info, get_hierarchy, list_components, get_serialized).")]
+            [SkillParam("Exact .prefab asset path (instantiate, find_instances, get_info, get_hierarchy, list_components, get_serialized, edit).")]
             string prefabPath = null,
             [SkillParam("x/y/z: localPosition relative to parent* locator; with no parent, equals world position at scene root.")]
             float x = 0, float y = 0, float z = 0,
@@ -143,8 +151,10 @@ namespace UnitySkills
             bool includeHidden = false,
             [SkillParam("Max entries returned (default 50 for get_overrides/find_instances; default 200 for get_hierarchy/get_serialized).")]
             int? limit = null,
-            [SkillParam("JSON array of per-item objects for batch execution on write actions (create, instantiate, apply, revert, unpack).")]
-            string items = null)
+            [SkillParam("Per-item objects for create, instantiate, apply, revert, unpack or edit. For edit, pass [{prefabPath, ops}] with at most 50 ops across all assets.")]
+            string items = null,
+            [SkillParam("For edit: 1-50 ordered operations, each {op, ...}. Supported ops: create_gameobject, duplicate_gameobject, rename_gameobject, set_transform, set_parent, set_active, set_sibling_index, add_component, set_component_enabled, set_serialized_property.")]
+            string ops = null)
         {
             if (Validate.Required(action, "action") is object actionErr) return actionErr;
 
@@ -172,6 +182,8 @@ namespace UnitySkills
                         : UnpackSingle(name, instanceId, path, completely, entityId);
                 case "create_variant":
                     return CreateVariant(sourcePrefabPath, variantPath);
+                case "edit":
+                    return EditPrefabAssets(prefabPath, ops, items, allowDeletion: false);
                 case "get_overrides":
                     return GetOverrides(name, instanceId, path, includeDetails, limit ?? 50, entityId);
                 case "find_instances":
@@ -187,11 +199,11 @@ namespace UnitySkills
                 default:
                     return new
                     {
-                        error = $"Unknown prefab action '{action}'. Valid actions: create, instantiate, apply, revert, unpack, create_variant, get_overrides, find_instances, get_info, get_hierarchy, list_components, get_serialized.",
+                        error = $"Unknown prefab action '{action}'. Valid actions: create, instantiate, apply, revert, unpack, create_variant, edit, get_overrides, find_instances, get_info, get_hierarchy, list_components, get_serialized.",
                         errorCode = SkillParamUtil.SemanticInvalidCode,
                         retryStrategy = SkillErrorResponse.RetryFixAndRetry,
                         parameter = "action",
-                        validValues = new[] { "create", "instantiate", "apply", "revert", "unpack", "create_variant", "get_overrides", "find_instances", "get_info", "get_hierarchy", "list_components", "get_serialized" }
+                        validValues = new[] { "create", "instantiate", "apply", "revert", "unpack", "create_variant", "edit", "get_overrides", "find_instances", "get_info", "get_hierarchy", "list_components", "get_serialized" }
                     };
             }
         }
@@ -214,13 +226,18 @@ namespace UnitySkills
             [SkillParam("Multi-asset batch: JSON array of {prefabPath, ops} (at most 50 total ops). Each asset is saved atomically; successful assets remain saved if another asset fails.")]
             string items = null)
         {
+            return EditPrefabAssets(prefabPath, ops, items, allowDeletion: true);
+        }
+
+        private static object EditPrefabAssets(string prefabPath, string ops, string items, bool allowDeletion)
+        {
             if (!string.IsNullOrEmpty(items))
-                return PrefabAssetEditor.EditAssetsBatch(items);
+                return PrefabAssetEditor.EditAssetsBatch(items, allowDeletion);
 
             if (Validate.Required(prefabPath, "prefabPath") is object pathErr) return pathErr;
             if (Validate.Required(ops, "ops") is object opsErr) return opsErr;
 
-            return PrefabAssetEditor.EditOps(prefabPath, ops);
+            return PrefabAssetEditor.EditOps(prefabPath, ops, allowDeletion);
         }
 
         #endregion

@@ -2,7 +2,7 @@
 
 Create controllers, states, transitions and parameters, assign controllers, and drive Animator playback.
 
-- Create the controller and states before assigning or playing them. `parameter` uses `mode` `add`, `get`, or `set`; `state` uses `list` or `add`.
+- Create the controller and states before assigning or playing them. Use `get_parameters` and `list_states` to inspect the controller. Use `parameter` with `mode` `add` or `set` and `state` with `mode` `add` to edit.
 - Parameters and playback on a scene object target its Animator; Editor preview outside Play Mode does not reproduce runtime progression. Trigger parameters reset after firing.
 - Create or edit float curves and events on editable `.anim` assets. Use [component](../component/MODULE.md) for Animator component properties.
 
@@ -16,6 +16,8 @@ Use `GET /skills/schema?names=animator&wire=v2` for the exact action parameters 
 |--------|------|---------|
 | `create_controller` | FullAuto | Create a new AnimatorController asset at '<folder>/<name>.controller'. |
 | `get_info` | SemiAuto (read-only) | Get Animator component information on a scene GameObject (supports name/entityId/instanceId/path). |
+| `get_parameters` | SemiAuto (read-only) | List controller parameters, types and default values. |
+| `list_states` | SemiAuto (read-only) | List states in a controller layer (`layer`, default 0). |
 | `parameter` | FullAuto | Manage Animator parameters: mode='add' adds a parameter to a controller asset, mode='get' lists controller parameters, mode='set' sets a parameter value on a GameObject's Animator (auto-inferred when omitted). |
 | `state` | FullAuto | List (mode='list') or add (mode='add') states in an AnimatorController layer (auto-inferred: 'add' when stateName is given, else 'list'). |
 | `transition` | FullAuto | Add a transition between two states in an AnimatorController layer. |

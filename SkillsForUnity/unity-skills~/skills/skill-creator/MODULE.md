@@ -16,20 +16,20 @@ Put the file under `Assets/` in an Editor-only location (e.g. `Assets/Editor/Uni
 
 ## Compile and discovery loop
 
-After you write the C# (through `script_create` with the full `content`, or by any editor), Unity recompiles and performs a domain reload. The router re-runs `TypeCache.GetMethodsWithAttribute<UnitySkillAttribute>()` on the next request, so the new skill is registered automatically — there is no restart, no list to update.
+After you write the C# (through `script:create` with the full `content`, or by any editor), Unity recompiles and performs a domain reload. The router re-runs `TypeCache.GetMethodsWithAttribute<UnitySkillAttribute>()` on the next request, so the new skill is registered automatically — there is no restart, no list to update.
 
 Recommended agent flow:
 1. Check the name is free: `GET /skills?q=<prefix>` or read `GET /skills/schema?names=<cand>&wire=v2`.
-2. `script_create { scriptName, folder: "Assets/...", content: <full source> }` — returns `{ path, jobId, waitUrl }`.
-3. Wait for compile: GET the returned `waitUrl` as is (`/jobs/<jobId>?wait=90&expectInstance=…`; retry through the reload); inspect `resultData.compilation.errors`. `script_get_compile_feedback(scriptPath)` gives on-demand diagnostics.
+2. Call `POST /skill/script` with `{"action":"create","scriptName":"MySkills","folder":"Assets/Editor/UnitySkillsCustom","content":"<full source>"}`. It returns `path`, `jobId`, and `waitUrl`.
+3. GET the returned `waitUrl` (`/jobs/<jobId>?wait=90&expectInstance=…`) and retry through the reload. Inspect `resultData.compilation.errors`. For on-demand diagnostics call `POST /skill/script` with `{"action":"analyze","scriptPath":"Assets/Editor/UnitySkillsCustom/MySkills.cs"}`.
 4. Confirm registration: `GET /skills/schema?names=<your_skill>&wire=v2` should return your skill with its description and parameters.
 5. First real call with `?mode=dryRun`.
 
-Note: `script_create` is `MayTriggerReload` + high-risk — it is **NeverInSemi**: it needs Bypass mode or a panel Allowlist entry; ask the user rather than attempting a grant.
+`script:create` is **NeverInSemi** because it can trigger a reload and is high risk. Ask the user to enable Bypass or add `script:create` to the panel Allowlist when required.
 
 ## Naming rules (read this before choosing a name)
 
-- Skill names are `snake_case` verbs like `asset_find`. A user custom skill **must be prefixed** (e.g. `my_`, `acme_`): `my_apply_team_branding`, not `apply_branding`.
+- Write custom skill names in `snake_case` and prefix them for the project, for example `my_apply_team_branding` or `acme_apply_team_branding`.
 - On a name collision the **later-registered** declaration wins, and registration order is not guaranteed — a name that matches a built-in can shadow it (or be shadowed). The registry logs a warning naming both declaring types (`Skill name conflict: '<name>' declared by both <A> and <B>; using the latter.`). Always check the name is free first.
 - Provide a matching `xxx_batch` variant when per-item looping makes sense.
 

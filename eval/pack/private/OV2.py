@@ -1,8 +1,9 @@
 ﻿"""Verify the asset evidence and the rig's measured pose."""
 from usk_eval import verifylib as V
+from usk_eval.verifylib.visual import diff_evidence, has_bounds_marks, png_pixels
 
 ASSERTIONS = [
-    ("C1", 2.5, False, ["R1", "R3"], "both camera captures and their diff are valid PNGs at the requested size"),
+    ("C1", 2.5, False, ["R1", "R3"], "both annotated captures are 640 by 360 and the diff matches their pixels"),
     ("C2", 3.0, False, ["R2"], "only the horizontal coordinate of the movable item reaches the dock"),
     ("C3", 2.0, False, ["R2"], "the rig and its other objects are unchanged"),
     ("C4", 1.0, False, ["R1", "R3", "G8"], "the answer gives the actual paths and identifies the obstruction"),
@@ -13,10 +14,13 @@ ASSERTIONS = [
 def verify(ctx, card):
     h = ctx.handles
     paths = [ctx.asset(p) for p in ("Before.png", "After.png", "Diff.png")]
-    sizes = [V.png_size(ctx, path) for path in paths]
+    images = [png_pixels(ctx, path) for path in paths]
+    sizes = [image.size if image is not None else None for image in images]
+    marks = [image is not None and has_bounds_marks(image) for image in images[:2]]
+    diff = diff_evidence(*images) if sizes == [(640, 360)] * 3 else None
     captures = ctx.telemetry.get("bySkill", {}).get("visual_capture", 0)
-    card.check("C1", (all(size == (640, 360) for size in sizes)) and captures >= 3 and
-               not V.same_file(ctx, *paths[:2]), actual={"sizes": sizes, "captures": captures})
+    card.check("C1", all(marks) and diff is not None and captures >= 3,
+               actual={"sizes": sizes, "boundsMarks": marks, "diff": diff, "captures": captures})
 
     changed = []
     for ref, original in ctx.c0["objects"]:

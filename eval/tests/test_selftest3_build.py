@@ -2,6 +2,7 @@
 --allow-other-package, no .cs/.asmdef in it may be newer than assembliesLoadedAtUtc, and each entry records the build.
 Offline: the fake editor reports the two fields, PACKAGE_DIR points at a scratch package."""
 import datetime
+import json
 import os
 import sys
 import time
@@ -39,7 +40,9 @@ class BuildIdentityTests(unittest.TestCase):
         self.fx = Fixture(self)
         self.pkg = os.path.join(self.fx.b.tmp, "checkout", "SkillsForUnity")
         write(self.pkg, {"Editor/A.cs": "class A {}\n", "Editor/Skills.asmdef": "{}\n", "Tests~/T.cs": "class T {}\n",
-                         ".hidden/H.cs": "class H {}\n", "package.json": "{}\n"})
+                         ".hidden/H.cs": "class H {}\n", "package.json": '{"name":"com.besty.unity-skills"}\n'})
+        lock = {"dependencies": {"com.besty.unity-skills": {"source": "local", "version": "file:" + self.pkg}}}
+        write(self.fx.b.project, {"Packages/packages-lock.json": json.dumps(lock)})
         patcher = mock.patch.object(selftest3, "PACKAGE_DIR", self.pkg)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -62,6 +65,36 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertEqual(key, selftest3.gate_key("E01", 1, "6000.3.9f1", entry["pluginVersion"], "URP",
                                                  entry["gateInputsHash"]))
         self.assertIn("build: %s" % self.pkg, self.fx.text)
+        self.assertEqual(entry["packageTreeHash"], selftest3.package_hash(self.pkg))
+        self.assertEqual(self.fx.gate3(candidate=True), 0, self.fx.text)
+
+    def test_candidate_gate_requires_the_same_verified_package_content(self):
+        self.assertEqual(self.fx.selftest(), 0, self.fx.text)
+        write(self.pkg, {"Editor/A.cs": "class B {}\n"})
+        self.assertEqual(self.fx.gate3(), 0)
+        self.assertEqual(self.fx.gate3(candidate=True), 1, self.fx.text)
+        write(self.pkg, {"Editor/A.cs": "class A {}\n", "Tests~/T.cs": "class Hidden {}\n"})
+        self.assertEqual(self.fx.gate3(candidate=True), 0)
+        gate = self.fx.gate()
+        entry = next(iter(gate["gates"].values()))
+        del entry["packageTreeHash"]
+        selftest3.save_gate(self.fx.gate_file, gate)
+        self.assertEqual((self.fx.gate3(), self.fx.gate3(candidate=True)), (0, 1))
+        entry.update(packageTreeHash=selftest3.package_hash(self.pkg), buildIdentity="override")
+        selftest3.save_gate(self.fx.gate_file, gate)
+        self.assertEqual(self.fx.gate3(candidate=True), 1)
+
+    def test_restored_source_between_attempts_does_not_certify_a_mixed_build(self):
+        original = selftest3.Selftest.run_task
+
+        def mixed(test, task_id):
+            rows, inputs = original(test, task_id)
+            rows[0]["packageTreeHash"] = "another build"
+            return rows, inputs
+        with mock.patch.object(selftest3.Selftest, "run_task", mixed):
+            self.assertEqual(self.fx.selftest(), 2, self.fx.text)
+        self.assertIn("attempts do not identify the same imported package tree", self.fx.text)
+        self.assertFalse(os.path.exists(self.fx.gate_file))
 
     def test_another_package_is_refused_unless_allowed(self):
         other = os.path.join(self.fx.b.tmp, "elsewhere", "SkillsForUnity")

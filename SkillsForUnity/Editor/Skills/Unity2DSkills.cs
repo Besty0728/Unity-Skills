@@ -47,7 +47,7 @@ namespace UnitySkills
             Operation = SkillOperation.Modify, MutatesScene = true, TracksWorkflow = true, SupportsBatchItems = true,
             RequiresPackages = new[] { TilemapPackage },
             Params = new[] { "name", "path", "instanceId", "entityId", "x", "y", "z", "width", "height", "tilePath", "items" },
-            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "changed", "painted" })]
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "changed", "painted" }, BatchOutputs = new[] { "changed", "painted" })]
         [SkillAction("tilemap_clear", "Clear all tiles from a Tilemap. The Tilemap and its components are kept.",
             Operation = SkillOperation.Delete, MutatesScene = true, TracksWorkflow = true,
             RequiresPackages = new[] { TilemapPackage },

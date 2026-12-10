@@ -14,10 +14,10 @@ Create, find, inspect, edit (via reflection or Inspector `SerializedProperty`), 
   - Use `set` for top-level public simple fields/properties (reflection, single `fieldName`+`value`, multi-field `fields` JSON object, or `items` batch).
   - Use `set_serialized` for nested paths (`stats.maxHp`), arrays/lists (`items.Array.size` then `items.Array.data[0]`), private `[SerializeField]` fields, `UnityEngine.Object` references (`valueAssetPath` + optional `valueObjectType`), `Gradient`, `AnimationCurve`, and `[Flags]` enums. Inspect exact `propertyPath` strings first via `get(serialized=true)`.
 - **Batch via `items`**: `create`, `set`, `set_serialized`, and `delete` accept an `items` JSON array string.
-- **Operating mode**: `find` and `get` are read-only (`SemiAuto`). `create`, `set`, `set_serialized`, `export_json`, `import_json` are `FullAuto`. `delete` carries `Operation.Delete` / `high` risk (`NeverInSemi`).
+- **Operating mode**: `find`, `get`, and `get_json` are read-only (`SemiAuto`). `create`, `set`, `set_serialized`, `export_json`, `import_json` are `FullAuto`. `delete` carries `Operation.Delete` / `high` risk (`NeverInSemi`).
 
 ## Pitfalls
-- **`export_json` return shapes are mutually exclusive**: Passing `savePath` writes a file on disk (`MutatesAssets = true`, returns `{success, path}` without echoing the JSON). Omit `savePath` to get `{success, json}` inline.
+- **JSON output**. `get_json` returns `{success, assetPath, json}`. `export_json` writes to `savePath` and returns `{success, assetPath, path}`.
 - **`import_json` no-op warning**: Accepts either a bare field object `{"hp":100}` (auto-wrapped into `{"MonoBehaviour":{...}}`) or the envelope produced by `export_json`. If no serialized field changed, it returns `success: true` with a `warning` — treat that as "nothing was written" and check field names against `export_json`.
 - **ObjectReference `referenceState`**: `get(serialized=true)` reports `referenceState` (`none`, `missing`, or `assigned`) on object references so a deleted asset (`missing`) is distinguishable from an unassigned slot (`none`).
 - **Enum / Flags parsing in `set_serialized`**: Pass enum names (or comma/`|`-separated names for `[Flags]`), or member index `0..n-1`. Undeclared bitmask values are rejected before writing; unknown `propertyPath` returns `availableProperties` (first 60) for self-correction.
@@ -35,7 +35,8 @@ Unified ScriptableObject asset management skill (`action` selects the operation)
 | `get` | SemiAuto (RO) | No | Read reflection fields (`serialized=false`) or Inspector `SerializedProperty` list (`serialized=true`, `includeChildren?`, `includeHidden?`, `limit?`) |
 | `set` | FullAuto | Yes | Set reflection field(s) (`assetPath`, `fieldName`+`value` or `fields` JSON object) |
 | `set_serialized` | FullAuto | Yes | Set Inspector `SerializedProperty` (`assetPath`, `propertyPath`, `value?`, `valueAssetPath?`, `valueObjectType?`) |
-| `export_json` | FullAuto | No | Export `EditorJsonUtility` JSON inline (omit `savePath`) or write to `savePath` (`assetPath`, `savePath?`) |
+| `get_json` | SemiAuto (RO) | No | Return `EditorJsonUtility` JSON inline (`assetPath`) |
+| `export_json` | FullAuto | No | Write `EditorJsonUtility` JSON to a file (`assetPath`, `savePath`) |
 | `import_json` | FullAuto | No | Apply JSON string (`json`) or JSON file (`jsonFilePath`) to `assetPath` |
 | `delete` | NeverInSemi | Yes | Delete ScriptableObject asset(s) to trash with workflow rollback (`assetPath`) |
 

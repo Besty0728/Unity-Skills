@@ -333,7 +333,7 @@ class PublicSurfaceTests(unittest.TestCase):
 
     def test_sources_only_use_the_standard_library_and_the_runner_core(self):
         import re
-        allowed = {"json", "math", "os", "pathlib", "re", "struct", "usk_eval"}
+        allowed = {"itertools", "json", "math", "os", "pathlib", "re", "struct", "typing", "usk_eval", "zlib"}
         for path in sorted(support.VERIFYLIB_SOURCES.glob("*.py")):
             text = path.read_text(encoding="utf-8-sig")
             for match in re.finditer(r"^(?:from|import)\s+([A-Za-z_][\w.]*|\.+[\w.]*)", text, re.M):

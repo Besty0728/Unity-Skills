@@ -224,6 +224,10 @@ class CodeParserTests(unittest.TestCase):
         self.assertEqual(params, [("name", "string", True), ("instanceId", "int", True),
                                   ("map", "Dictionary<string, int>", True)])
 
+    def test_verbatim_method_parameter_uses_the_reflected_name(self):
+        params = inv.parse_params("string @namespace = null", "string @namespace = null")
+        self.assertEqual([(p.name, p.type, p.optional) for p in params], [("namespace", "string", True)])
+
     def test_batch_item_class_with_multi_declarators_and_verbatim_names(self):
         self.assertEqual(set(self.skills["foo_batch"].item_props), {"name", "x", "y", "namespace"})
 

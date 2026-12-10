@@ -1,15 +1,15 @@
 # Unity Prefab Skills
 
-Manage scene prefab instances, variants and read-only prefab asset queries with `prefab`, and execute atomic multi-step prefab asset edits with `prefab_edit`. Fetch schemas with `GET /skills/schema?names=prefab,prefab_edit&wire=v2` (or `&action=<act>`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
+Manage scene prefab instances, variants, asset queries and edits with `prefab`. Use `prefab_edit` for transactions that delete a node or remove a component. Fetch schemas with `GET /skills/schema?names=prefab,prefab_edit&wire=v2` (or `&action=<act>`); execution and dryRun rules: root [SKILL.md](../../SKILL.md).
 
 ## Rules
-- **Batch via `items`**: `prefab` write actions (`create`, `instantiate`, `apply`, `revert`, `unpack`) support an `items` JSON array (`instantiate`, `revert`, `unpack` batches are atomic). `prefab_edit` supports `items: [{"prefabPath": "...", "ops": [...]}]` across multiple assets (each asset is atomic; successful assets remain saved if another fails).
+- **Batch via `items`**: `prefab` write actions (`create`, `instantiate`, `apply`, `revert`, `unpack`) support an `items` JSON array (`instantiate`, `revert`, `unpack` batches are atomic). `prefab:edit` and `prefab_edit` support `items: [{"prefabPath": "...", "ops": [...]}]` across multiple assets (each asset is atomic; successful assets remain saved if another fails).
 - **Instance targeting**: Scene instance actions locate by `entityId` (preferred), `name`, `instanceId` or `path` (root or any child). Instance edits remain local until `prefab(action="apply")`.
-- **Asset paths**: Asset queries and `prefab_edit` take `prefabPath` (`Assets/.../*.prefab`) and root-relative `gameObjectPath` (empty/omitted = root), saving only that asset. Variant and nested edits stay overrides and never mutate the base prefab.
+- **Asset paths**: Asset queries and edits take `prefabPath` (`Assets/.../*.prefab`) and root-relative `gameObjectPath` (empty/omitted = root), saving only that asset. Variant and nested edits stay overrides and never mutate the base prefab.
 - **Disambiguation**: Duplicate sibling names are rejected with candidate paths and `siblingIndex`. `componentIndex` is zero-based among components of the exact requested type (`prefab(action="list_components")`).
-- **Atomic `prefab_edit`**: `ops` holds 1-50 ordered operations executed on isolated prefab contents, saved all-or-nothing with native Undo and Workflow snapshot. Earlier-created/renamed paths are visible to later ops.
+- **Atomic asset editing**: `ops` holds 1-50 ordered operations executed on isolated prefab contents, saved all-or-nothing with native Undo and Workflow snapshot. Earlier-created/renamed paths are visible to later ops.
 - **Object references**: `set_serialized_property` takes a project `assetPath`, an internal `referenceGameObjectPath` (with optional `referenceComponentType`/`referenceComponentIndex`), or `clearReference: true` — never a scene object.
-- **Operating mode**: `prefab` reads (`get_overrides`, `find_instances`, `get_info`, `get_hierarchy`, `list_components`, `get_serialized`) are `SemiAuto` (`ReadOnly`); `prefab` writes are `FullAuto`; `prefab_edit` carries `Modify|Delete` + `high` risk (`NeverInSemi`).
+- **Operating mode**: `prefab` reads (`get_overrides`, `find_instances`, `get_info`, `get_hierarchy`, `list_components`, `get_serialized`) are `SemiAuto` (`ReadOnly`); `prefab` writes are `FullAuto`; Use `prefab_edit` for `delete_gameobject` or `remove_component`. It carries `Modify|Delete` and requires Bypass or its own Allowlist entry.
 - **DryRun**: Does not load prefab contents; ops depending on earlier ops are validated at execution time.
 
 ## Pitfalls
@@ -18,7 +18,7 @@ Manage scene prefab instances, variants and read-only prefab asset queries with 
 
 ### prefab
 
-Scene prefab instance management, variant creation and read-only asset queries (`action` selects the operation).
+Scene prefab instance management, variant creation, prefab asset queries and edits (`action` selects the operation).
 
 ## Prefab Actions
 
@@ -29,6 +29,7 @@ Scene prefab instance management, variant creation and read-only asset queries (
 | `apply` | FullAuto | Yes | Apply instance overrides to its source `.prefab` (`name\|entityId\|instanceId\|path`) |
 | `revert` | FullAuto | Yes | Revert instance overrides to source values (`name\|entityId\|instanceId\|path`) |
 | `unpack` | FullAuto | Yes | Disconnect prefab instance (`name\|entityId\|instanceId\|path`, `completely?`) |
+| `edit` | FullAuto | Yes | Apply ordered operations to a prefab asset (`prefabPath`, `ops`) or multiple assets (`items`). See operations below. |
 | `create_variant` | FullAuto | No | Create a prefab variant asset (`sourcePrefabPath`, `variantPath`) |
 | `get_overrides` | SemiAuto (RO) | No | Count/list genuine instance overrides (`name\|entityId\|instanceId\|path`, `includeDetails?`, `limit?`) |
 | `find_instances` | SemiAuto (RO) | No | Find instance roots in scene (`prefabPath`, `limit?`, `includeInactive?`) |
@@ -46,7 +47,7 @@ Atomic transactional editor for a `.prefab` asset (`prefabPath` + `ops`, or mult
 | Op | Required | Optional |
 |---|---|---|
 | `create_gameobject` | `name` | `parentPath`, `rectTransform` |
-| `delete_gameobject` | `gameObjectPath` | — |
+| `delete_gameobject` (`prefab_edit`) | `gameObjectPath` | — |
 | `duplicate_gameobject` | `gameObjectPath` | `newName` |
 | `rename_gameobject` | `newName` | `gameObjectPath` |
 | `set_transform` | — | `gameObjectPath`, `posX/Y/Z`, `rotX/Y/Z`, `scaleX/Y/Z`, `anchoredPosX/Y`, `anchorMinX/Y`, `anchorMaxX/Y`, `pivotX/Y`, `sizeDeltaX/Y` |
@@ -54,7 +55,7 @@ Atomic transactional editor for a `.prefab` asset (`prefabPath` + `ops`, or mult
 | `set_active` | `active` | `gameObjectPath` |
 | `set_sibling_index` | `gameObjectPath`, `index` | — |
 | `add_component` | `componentType` | `gameObjectPath` |
-| `remove_component` | `componentType` | `gameObjectPath`, `componentIndex` |
+| `remove_component` (`prefab_edit`) | `componentType` | `gameObjectPath`, `componentIndex` |
 | `set_component_enabled` | `componentType`, `enabled` | `gameObjectPath`, `componentIndex` |
 | `set_serialized_property` | `componentType`, `propertyPath` | `gameObjectPath`, `componentIndex`, `value`, `assetPath`, `referenceGameObjectPath`, `referenceComponentType`, `referenceComponentIndex`, `clearReference` |
 

@@ -114,14 +114,32 @@ namespace UnitySkills
             if (WorkflowTask.ShouldDeduplicate(type) && _currentTask.HasEntitySnapshot(entityId, type))
                 return;
 
-            // Cap the number of snapshots per task, to avoid unbounded memory growth
+            if (CanAddObjectSnapshot(obj.name))
+                AddSnapshot(CaptureObjectSnapshot(obj, type, entityId));
+        }
+
+        internal static void AddCapturedObjectSnapshot(ObjectSnapshot snapshot)
+        {
+            if (_currentTask != null && snapshot != null && CanAddObjectSnapshot(snapshot.objectName))
+                AddSnapshot(snapshot);
+        }
+
+        private static bool CanAddObjectSnapshot(string objectName)
+        {
             const int MaxSnapshotsPerTask = 500;
-            if (_currentTask.snapshots.Count >= MaxSnapshotsPerTask)
-            {
-                _currentTask.snapshotsSkipped++;
-                SkillsLogger.LogVerbose($"Snapshot limit reached ({MaxSnapshotsPerTask}), skipping: {obj.name}");
-                return;
-            }
+            if (_currentTask.snapshots.Count < MaxSnapshotsPerTask)
+                return true;
+
+            _currentTask.snapshotsSkipped++;
+            SkillsLogger.LogVerbose($"Snapshot limit reached ({MaxSnapshotsPerTask}), skipping: {objectName}");
+            return false;
+        }
+
+        internal static ObjectSnapshot CaptureObjectSnapshot(UnityEngine.Object obj, SnapshotType type = SnapshotType.Modified,
+            string entityId = null)
+        {
+            if (obj == null || IsReadOnlyPackageAsset(obj))
+                return null;
 
             string gid = GetGlobalObjectIdString(obj);
 
@@ -148,11 +166,11 @@ namespace UnitySkills
             catch (Exception ex) { SkillsLogger.LogVerbose($"Snapshot serialization failed for {obj.name}: {ex.Message}"); }
 
             var objectReferences = CaptureObjectReferences(obj, out bool objectReferencesCaptured);
-            AddSnapshot(new ObjectSnapshot
+            return new ObjectSnapshot
             {
                 globalObjectId = gid,
                 objectInstanceId = UnityObjectIdUtility.GetLegacyInstanceId(obj),
-                entityId = entityId,
+                entityId = entityId ?? UnityObjectIdUtility.GetEntityId(obj),
                 originalJson = json,
                 objectReferencesCaptured = objectReferencesCaptured,
                 objectReferences = objectReferences,
@@ -163,7 +181,7 @@ namespace UnitySkills
                 fileHash = fileHash,
                 metaFileHash = metaFileHash,
                 liveTarget = type == SnapshotType.Modified ? obj : null
-            });
+            };
         }
 
         /// <summary>

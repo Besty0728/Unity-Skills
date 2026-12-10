@@ -244,12 +244,12 @@ namespace UnitySkills.Internal
         private static object JsonError(object error) => error is string text ? JObject.Parse(text) : error;
 
         /// <summary>Executes 1-50 ordered operations atomically on a single prefab asset.</summary>
-        internal static object EditOps(string prefabPath, string opsJson)
+        internal static object EditOps(string prefabPath, string opsJson, bool allowDeletion = true)
         {
             if (Validate.RequiredJsonArray(opsJson, "ops") is object error) return JsonError(error);
             try
             {
-                return Run(prefabPath, JArray.Parse(opsJson));
+                return Run(prefabPath, JArray.Parse(opsJson), allowDeletion);
             }
             catch (JsonException ex)
             {
@@ -261,7 +261,7 @@ namespace UnitySkills.Internal
         /// Executes atomic edits across multiple prefab assets. Each asset group is atomic (all-or-nothing);
         /// successful assets remain saved when another asset group fails.
         /// </summary>
-        internal static object EditAssetsBatch(string itemsJson)
+        internal static object EditAssetsBatch(string itemsJson, bool allowDeletion = true)
         {
             if (Validate.RequiredJsonArray(itemsJson, "items") is object error) return JsonError(error);
             try
@@ -297,6 +297,16 @@ namespace UnitySkills.Internal
                     if (itemOps.Count == 0)
                         throw new EditFailure($"ops must be non-empty for '{path}'");
 
+                    // Reject deletion anywhere in the request before any asset group can be saved.
+                    if (!allowDeletion)
+                    {
+                        foreach (var op in itemOps.OfType<JObject>())
+                        {
+                            if (op["op"]?.Type == JTokenType.String)
+                                RequireAllowedOperation(op.Value<string>("op"), allowDeletion);
+                        }
+                    }
+
                     totalOps += itemOps.Count;
                     if (totalOps > 50)
                         throw new EditFailure("A prefab_edit batch accepts at most 50 total operations across all assets");
@@ -313,7 +323,7 @@ namespace UnitySkills.Internal
 
                 var result = Json(BatchExecutor.Execute<AssetEditGroup>(
                     JsonConvert.SerializeObject(groups, SkillsCommon.JsonSettings),
-                    g => Run(g.prefabPath, g.ops),
+                    g => Run(g.prefabPath, g.ops, allowDeletion),
                     g => g.prefabPath));
 
                 // Partial asset success is intentional: do not expose a top-level error that would make the router unwind successful assets.
@@ -331,7 +341,7 @@ namespace UnitySkills.Internal
             }
         }
 
-        private static object Run(string prefabPath, JArray rawOps)
+        private static object Run(string prefabPath, JArray rawOps, bool allowDeletion)
         {
             GameObject contents = null;
             byte[] before = null;
@@ -340,8 +350,8 @@ namespace UnitySkills.Internal
             var workflowCount = WorkflowManager.CurrentTask?.snapshots?.Count ?? 0;
             try
             {
+                var normalizedOps = NormalizeAndValidateOps(rawOps, allowDeletion);
                 var asset = RequireAsset(prefabPath, true);
-                var normalizedOps = NormalizeAndValidateOps(rawOps);
                 before = File.ReadAllBytes(prefabPath);
                 metaBefore = File.Exists(prefabPath + ".meta") ? File.ReadAllBytes(prefabPath + ".meta") : null;
                 contents = PrefabUtility.LoadPrefabContents(prefabPath);
@@ -399,7 +409,7 @@ namespace UnitySkills.Internal
         /// Normalizes and validates an ops array. Supports both flat <c>{op, ...fields}</c> (canonical) and
         /// nested <c>{op, args: {...}}</c>. Rejects unknown op names and unknown parameters.
         /// </summary>
-        internal static List<(string op, JObject args)> NormalizeAndValidateOps(JArray rawOps)
+        internal static List<(string op, JObject args)> NormalizeAndValidateOps(JArray rawOps, bool allowDeletion)
         {
             if (rawOps == null || rawOps.Count == 0 || rawOps.Count > 50)
                 throw new EditFailure("ops must contain 1 to 50 operations");
@@ -414,6 +424,7 @@ namespace UnitySkills.Internal
                 if (string.IsNullOrWhiteSpace(opName))
                     throw new EditFailure("Each op must contain an 'op' field", SkillErrorCode.MissingParam);
 
+                RequireAllowedOperation(opName, allowDeletion);
                 if (!OperationFields.TryGetValue(opName, out var allowedFields))
                 {
                     throw new EditFailure(
@@ -454,6 +465,12 @@ namespace UnitySkills.Internal
             }
 
             return normalized;
+        }
+
+        private static void RequireAllowedOperation(string op, bool allowDeletion)
+        {
+            if (!allowDeletion && (op == "delete_gameobject" || op == "remove_component"))
+                throw new EditFailure($"Prefab operation '{op}' requires prefab_edit.");
         }
 
         private static string Required(JObject args, string name)

@@ -18,7 +18,8 @@ namespace UnitySkills
             RegisterPlanner("prefab", "revert", AnalyzePrefabRevertAction);
             RegisterPlanner("prefab", "unpack", AnalyzePrefabUnpackAction);
             RegisterPlanner("prefab", "create_variant", AnalyzePrefabCreateVariant);
-            RegisterPlanner("prefab_edit", AnalyzePrefabEdit);
+            RegisterPlanner("prefab", "edit", (validation, plan) => AnalyzePrefabEdit(validation, plan, allowDeletion: false));
+            RegisterPlanner("prefab_edit", (validation, plan) => AnalyzePrefabEdit(validation, plan, allowDeletion: true));
         }
 
         private static void AnalyzePrefabCreateAction(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
@@ -61,7 +62,7 @@ namespace UnitySkills
                 AnalyzePrefabUnpack(validation, plan);
         }
 
-        private static void AnalyzePrefabEdit(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
+        private static void AnalyzePrefabEdit(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan, bool allowDeletion)
         {
             var args = validation?.Args;
             if (args == null) return;
@@ -94,11 +95,11 @@ namespace UnitySkills
                         else if (item["ops"] != null && item["ops"].Type == JTokenType.String) rawOps = JArray.Parse(item["ops"].Value<string>());
                         else { AddSemanticError(validation, "items", $"ops array is required for '{path}'"); return; }
 
-                        var parsed = UnitySkills.Internal.PrefabAssetEditor.NormalizeAndValidateOps(rawOps);
+                        var parsed = UnitySkills.Internal.PrefabAssetEditor.NormalizeAndValidateOps(rawOps, allowDeletion);
                         totalOps += parsed.Count;
                         if (totalOps > 50)
                         {
-                            AddSemanticError(validation, "items", "At most 50 total operations are allowed across a prefab_edit batch");
+                            AddSemanticError(validation, "items", "At most 50 total operations are allowed across a prefab edit batch");
                             return;
                         }
                         groups.Add((path, parsed));
@@ -119,7 +120,7 @@ namespace UnitySkills
                         return;
                     }
                     var rawOps = JArray.Parse(opsJson);
-                    var parsed = UnitySkills.Internal.PrefabAssetEditor.NormalizeAndValidateOps(rawOps);
+                    var parsed = UnitySkills.Internal.PrefabAssetEditor.NormalizeAndValidateOps(rawOps, allowDeletion);
                     groups.Add((prefabPath, parsed));
                 }
 

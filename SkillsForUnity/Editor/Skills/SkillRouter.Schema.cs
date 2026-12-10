@@ -1143,7 +1143,9 @@ namespace UnitySkills
             return dict.Count > 0 ? dict : null;
         }
 
-        private static Dictionary<string, object> BuildActionsSchemaV2(SkillInfo s, string actionFilter = null, string[] preferredOrder = null, bool includeBatchOutputs = true)
+        private static Dictionary<string, object> BuildActionsSchemaV2(
+            SkillInfo s, string actionFilter = null, string[] preferredOrder = null,
+            bool includeBatchOutputs = true, bool onlyPreferred = false)
         {
             var visible = SkillsSurfaceProfile.VisibleActions(s);
             IEnumerable<SkillActionInfo> selected = visible;
@@ -1159,9 +1161,14 @@ namespace UnitySkills
                         orderRank[preferredOrder[i]] = i;
                 selected = visible
                     .Select((a, idx) => (action: a, rank: orderRank.TryGetValue(a.Action, out var r) ? r : int.MaxValue, idx))
+                    .Where(x => !onlyPreferred || x.rank != int.MaxValue)
                     .OrderBy(x => x.rank)
                     .ThenBy(x => x.idx)
                     .Select(x => x.action);
+            }
+            else if (onlyPreferred)
+            {
+                selected = Array.Empty<SkillActionInfo>();
             }
 
             var sharedSet = SharedActionParameters(s);
@@ -1188,7 +1195,7 @@ namespace UnitySkills
                 if (parameters.Count > 0)
                     actionSchema["params"] = JObject.FromObject(parameters, serializer);
                 if (includeBatchOutputs && a.SupportsBatchItems)
-                    actionSchema["batchOutputs"] = JArray.FromObject(ActionBatchOutputNames(), serializer);
+                    actionSchema["batchOutputs"] = JArray.FromObject(ActionBatchOutputNames(a), serializer);
                 actions[a.Action] = actionSchema;
             }
             return actions;
@@ -1208,7 +1215,8 @@ namespace UnitySkills
             }, serializer);
         }
 
-        private static string[] ActionBatchOutputNames() => new[] { "totalItems", "successCount", "failCount", "results" };
+        internal static string[] ActionBatchOutputNames(SkillActionInfo action = null) =>
+            action?.BatchOutputs ?? new[] { "totalItems", "successCount", "failCount", "results" };
 
         private static HashSet<string> SharedActionParameters(SkillInfo skill) =>
             new HashSet<string>(skill.SharedParams ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
@@ -1279,6 +1287,7 @@ namespace UnitySkills
                     policy = policies.GetIndex(action),
                     required = action.RequiredParams?.Length > 0 ? action.RequiredParams : null,
                     outputs = GetEffectiveOutputs(action.Outputs),
+                    batchOutputs = action.BatchOutputs,
                     @params = references.Count > 0 ? references : null
                 };
             }

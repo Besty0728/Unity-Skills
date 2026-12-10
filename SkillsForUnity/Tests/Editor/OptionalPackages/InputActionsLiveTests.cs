@@ -64,8 +64,9 @@ namespace UnitySkills.Tests.OptionalPackages
             Assert.That((JArray)after["asset"]["maps"][0]["bindings"], Is.Empty);
         }
 
-        [Test]
-        public void PlayerInputStoresAssetAndDefaults()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PlayerInputDefaultMapSurvivesRename(bool migrateLegacyName)
         {
             CreateAsset();
             Edit("control_scheme", new JObject
@@ -73,12 +74,29 @@ namespace UnitySkills.Tests.OptionalPackages
                 ["schemeName"] = "Keyboard", ["devices"] = new JArray(new JObject { ["devicePath"] = "<Keyboard>" })
             });
             var go = new GameObject("Input Probe Player");
-            Edit("player_input", new JObject { ["name"] = go.name, ["mapName"] = "Gameplay", ["schemeName"] = "Keyboard" });
+            var configured = Edit("player_input", new JObject { ["name"] = go.name, ["mapName"] = "Gameplay", ["schemeName"] = "Keyboard" });
+            Assert.That(configured.Value<string>("mapName"), Is.EqualTo("Gameplay"));
             var component = ComponentNamed(go, "PlayerInput");
             Assert.That(component, Is.Not.Null);
             Assert.That(AssetDatabase.GetAssetPath((Object)Member(component, "actions")), Is.EqualTo(Asset));
-            Assert.That(Member(component, "defaultActionMap"), Is.EqualTo("Gameplay"));
+            var mapId = (string)Edit("get_asset", new JObject())["asset"]["maps"][0]["id"];
+            if (migrateLegacyName)
+            {
+                var serialized = new SerializedObject(component);
+                serialized.FindProperty("m_DefaultActionMap").stringValue = "Gameplay";
+                serialized.ApplyModifiedProperties();
+                var migrated = Edit("player_input", new JObject { ["name"] = go.name });
+                Assert.That(migrated.Value<string>("mapName"), Is.EqualTo("Gameplay"));
+            }
+            Assert.That(Member(component, "defaultActionMap"), Is.EqualTo(mapId));
             Assert.That(Member(component, "defaultControlScheme"), Is.EqualTo("Keyboard"));
+
+            Edit("action_map", new JObject { ["mode"] = "set", ["mapName"] = "Gameplay", ["newName"] = "Movement" });
+            var asset = (Object)Member(component, "actions");
+            var current = asset.GetType().GetMethod("FindActionMap", new[] { typeof(string), typeof(bool) })
+                .Invoke(asset, new[] { Member(component, "defaultActionMap"), (object)true });
+            Assert.That(Member(current, "name"), Is.EqualTo("Movement"));
+            Assert.That(Edit("player_input", new JObject { ["name"] = go.name }).Value<string>("mapName"), Is.EqualTo("Movement"));
         }
     }
 }

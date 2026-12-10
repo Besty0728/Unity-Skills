@@ -42,7 +42,7 @@ namespace UnitySkills
             "Create a C# script (supports items batch). content writes complete source verbatim (template/namespaceName ignored); without content, template fills MonoBehaviour (default), ScriptableObject, Editor, or EditorWindow. GET waitUrl (/jobs/<jobId>?wait=90) for compile diagnostics.",
             Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, SupportsBatchItems = true, RiskLevel = "high",
-            Params = new[] { "scriptName", "name", "folder", "template", "namespaceName", "checkCompile", "diagnosticLimit", "content", "items" },
+            Params = new[] { "scriptName", "name", "folder", "template", "namespaceName", "namespace", "checkCompile", "diagnosticLimit", "content", "items" },
             Outputs = new[] { "path", "className", "namespaceName", "jobId", "waitUrl" })]
         [SkillAction("read",
             "Read the full UTF-8 contents and line count of a C# script file.",
@@ -149,7 +149,9 @@ namespace UnitySkills
             [SkillParam("Max results returned (default 100 for list, 50 for analyze search, 20 for analyze compile feedback).")]
             int? limit = null,
             [SkillParam("JSON array of per-item objects for batch execution on create, replace, append, or delete.")]
-            string items = null)
+            string items = null,
+            [SkillParam("Legacy alias of namespaceName. namespaceName takes precedence if both are supplied.")]
+            string @namespace = null)
         {
             if (Validate.Required(action, "action") is object actionErr) return actionErr;
 
@@ -158,7 +160,8 @@ namespace UnitySkills
                 case "create":
                     return !string.IsNullOrEmpty(items)
                         ? CreateBatch(items)
-                        : CreateSingle(scriptName, name, string.IsNullOrEmpty(folder) ? "Assets/Scripts" : folder, template, namespaceName, checkCompile, diagnosticLimit, content);
+                        : CreateSingle(scriptName, name, string.IsNullOrEmpty(folder) ? "Assets/Scripts" : folder,
+                            template, namespaceName ?? @namespace, checkCompile, diagnosticLimit, content);
                 case "read":
                     return ReadScript(scriptPath);
                 case "replace":

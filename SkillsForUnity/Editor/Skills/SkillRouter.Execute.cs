@@ -37,7 +37,7 @@ namespace UnitySkills
             Initialize();
             if (!_skills.TryGetValue(name, out var skill))
             {
-                return ResolveSkillNotFound(name);
+                return ResolveSkillNotFound(name, json);
             }
 
             bool autoStartedWorkflow = false;
@@ -54,6 +54,8 @@ namespace UnitySkills
                 // Discards notes a previous call left behind, so everything drained below belongs to this call.
                 GameObjectFinder.DrainResolutionNotes();
                 var validation = ValidateParameters(skill, json);
+                var legacyImport = ResolveLegacyAssetImportRequest(name, validation);
+                if (legacyImport != null) return legacyImport;
                 resolutionNotes = MergeResolutionNotes(resolutionNotes);
                 var resolvedAction = validation.ResolvedAction;
                 var policy = validation.EffectivePolicy ?? skill.ResolvePolicy();
@@ -618,12 +620,14 @@ namespace UnitySkills
         {
             Initialize();
             if (!_skills.TryGetValue(name, out var skill))
-                return ResolveSkillNotFound(name);
+                return ResolveSkillNotFound(name, json);
 
             try
             {
                 GameObjectFinder.DrainResolutionNotes();
                 var validation = ValidateParameters(skill, json);
+                var legacyImport = ResolveLegacyAssetImportRequest(name, validation);
+                if (legacyImport != null) return legacyImport;
                 var policy = validation.EffectivePolicy ?? skill.ResolvePolicy();
                 var planData = SkillPlanningService.BuildPlanData(skill, validation);
                 // Inside a /skills/batch dry run, what this step would create becomes nameable by the steps after it.
@@ -801,12 +805,14 @@ namespace UnitySkills
         {
             Initialize();
             if (!_skills.TryGetValue(name, out var skill))
-                return ResolveSkillNotFound(name);
+                return ResolveSkillNotFound(name, json);
 
             try
             {
                 GameObjectFinder.DrainResolutionNotes();
                 var validation = ValidateParameters(skill, json);
+                var legacyImport = ResolveLegacyAssetImportRequest(name, validation);
+                if (legacyImport != null) return legacyImport;
                 var policy = validation.EffectivePolicy ?? skill.ResolvePolicy();
                 var plan = SkillPlanningService.BuildPlan(skill, validation);
                 SkillPlanningService.RegisterPendingCreates(skill, validation, plan);

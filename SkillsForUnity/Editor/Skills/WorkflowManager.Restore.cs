@@ -236,7 +236,8 @@ namespace UnitySkills
         /// <summary>
         /// Undoes a single snapshot, recording its inverse operation into redoTask.
         /// </summary>
-        private static SnapshotUndoResult UndoSnapshot(ObjectSnapshot snapshot, WorkflowTask redoTask)
+        private static SnapshotUndoResult UndoSnapshot(ObjectSnapshot snapshot, WorkflowTask redoTask, string currentSettingValue,
+            (string fileHash, string metaHash)? createdAssetBackup)
         {
             var result = new SnapshotUndoResult
             {
@@ -259,7 +260,7 @@ namespace UnitySkills
                         result.success = UndoModifiedSnapshot(snapshot, redoTask);
                         break;
                     case SnapshotType.Created:
-                        result.success = UndoCreatedSnapshot(snapshot, redoTask);
+                        result.success = UndoCreatedSnapshot(snapshot, redoTask, createdAssetBackup);
                         break;
                     case SnapshotType.Deleted:
                         result.success = UndoDeletedSnapshot(snapshot, redoTask);
@@ -268,7 +269,7 @@ namespace UnitySkills
                         result.success = UndoMovedSnapshot(snapshot, redoTask);
                         break;
                     case SnapshotType.Setting:
-                        result.success = UndoSettingSnapshot(snapshot, redoTask, out string undoSettingError);
+                        result.success = UndoSettingSnapshot(snapshot, redoTask, currentSettingValue, out string undoSettingError);
                         if (!result.success && !string.IsNullOrEmpty(undoSettingError))
                             result.error = undoSettingError;
                         break;
@@ -358,7 +359,8 @@ namespace UnitySkills
             return RestoreModifiedSnapshot(snapshot, newTask, removeFromStore: false, undoLabel: "Redo Workflow Modification");
         }
 
-        private static bool UndoCreatedSnapshot(ObjectSnapshot snapshot, WorkflowTask redoTask)
+        private static bool UndoCreatedSnapshot(ObjectSnapshot snapshot, WorkflowTask redoTask,
+            (string fileHash, string metaHash)? assetBackup = null)
         {
             // Undo "create component"
             if (!string.IsNullOrEmpty(snapshot.componentTypeName) &&
@@ -447,7 +449,7 @@ namespace UnitySkills
 
                 if (File.Exists(fullPath))
                 {
-                    return DeleteExistingAssetToInverse(snapshot, redoTask);
+                    return DeleteExistingAssetToInverse(snapshot, redoTask, assetBackup);
                 }
 
                 return false;
@@ -539,7 +541,8 @@ namespace UnitySkills
             return false;
         }
 
-        private static bool DeleteExistingAssetToInverse(ObjectSnapshot snapshot, WorkflowTask inverseTask)
+        private static bool DeleteExistingAssetToInverse(ObjectSnapshot snapshot, WorkflowTask inverseTask,
+            (string fileHash, string metaHash)? assetBackup = null)
         {
             if (!WorkflowFileStore.TryGetSafeAssetFullPath(snapshot.assetPath, out string fullPath))
                 return false;
@@ -555,7 +558,10 @@ namespace UnitySkills
             }
             else
             {
-                fileHash = WorkflowFileStore.StoreFile(snapshot.assetPath, move: false, out metaHash);
+                if (assetBackup.HasValue)
+                    (fileHash, metaHash) = assetBackup.Value;
+                else
+                    fileHash = WorkflowFileStore.StoreFile(snapshot.assetPath, move: false, out metaHash);
                 if (string.IsNullOrEmpty(fileHash)) return false;
             }
 
@@ -722,10 +728,9 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Undoes a setting change: first captures the current (post-change) value into the redo
-        /// snapshot, then restores the recorded old value via the setting restorer registry.
+        /// Restores the recorded old setting and keeps the value read before the restore for redo.
         /// </summary>
-        private static bool UndoSettingSnapshot(ObjectSnapshot snapshot, WorkflowTask redoTask, out string error)
+        private static bool UndoSettingSnapshot(ObjectSnapshot snapshot, WorkflowTask redoTask, string redoValueJson, out string error)
         {
             error = null;
             if (string.IsNullOrEmpty(snapshot.settingKey))
@@ -740,9 +745,6 @@ namespace UnitySkills
                         "The owning skill's registration runs on domain load; re-run the skill or reload if this persists.";
                 return false;
             }
-
-            // Capture the current value (the one that change set it to), for reapplying on redo.
-            string redoValueJson = WorkflowSettingRestorerRegistry.TryGetCurrentValue(snapshot.settingKey);
 
             if (!WorkflowSettingRestorerRegistry.TryRestore(snapshot.settingKey, snapshot.settingOldValueJson))
             {

@@ -156,12 +156,12 @@ namespace UnitySkills
             if (body.TryGetValue("params", StringComparison.OrdinalIgnoreCase, out var paramsToken) && paramsToken is JObject paramsObj)
                 batchParams = paramsObj;
 
-            if (transactional && RejectTransactionalPrecheck(job, steps, continueOnError))
+            if (transactional && RejectTransactionalPrecheck(job, steps, batchParams, continueOnError))
                 return;
 
             // The dryRun policy: one token per batch, bound to the body as submitted ($ref values do not exist during a dryRun,
             // so per-step tokens could never match). Steps inside the batch are not gated individually.
-            var gatedSteps = DryRunPolicyService.Current == DryRunPolicy.Off ? null : FindDryRunGatedSteps(steps);
+            var gatedSteps = DryRunPolicyService.Current == DryRunPolicy.Off ? null : FindDryRunGatedSteps(steps, batchParams);
             var batchHash = gatedSteps != null ? DryRunPolicyService.HashBatch(steps, batchParams, continueOnError) : null;
             if (gatedSteps != null && !dryRun &&
                 RejectWithoutBatchDryRunToken(job, qs, steps, batchParams, continueOnError, gatedSteps, batchHash))
@@ -202,7 +202,7 @@ namespace UnitySkills
         }
 
         /// <summary>Indices of the steps the dryRun policy gates right now (unknown skill names never count); null when none.</summary>
-        private static int[] FindDryRunGatedSteps(JArray steps)
+        private static int[] FindDryRunGatedSteps(JArray steps, JObject batchParams)
         {
             List<int> gated = null;
             for (int i = 0; i < steps.Count; i++)
@@ -210,7 +210,7 @@ namespace UnitySkills
                 var name = GetBatchStepSkillName(steps[i]);
                 if (!string.IsNullOrWhiteSpace(name) && SkillRouter.TryGetSkill(name, out var skill))
                 {
-                    var policy = ResolveBatchStepPolicy(skill, steps[i]);
+                    var policy = ResolveBatchStepPolicy(skill, steps[i], batchParams);
                     if (SkillRouter.DryRunGateApplies(skill, policy))
                         (gated ??= new List<int>()).Add(i);
                 }
@@ -218,33 +218,32 @@ namespace UnitySkills
             return gated?.ToArray();
         }
 
-        private static string GetBatchStepAction(JToken stepToken)
+        private static JToken GetBatchStepArgs(JToken stepToken)
         {
-            if (!(stepToken is JObject step)) return null;
-            if (!step.TryGetValue("args", StringComparison.OrdinalIgnoreCase, out var argsToken) ||
-                argsToken == null || argsToken.Type == JTokenType.Null)
-                return null;
-            if (argsToken is JObject argsObj)
-                return argsObj.GetValue("action", StringComparison.OrdinalIgnoreCase)?.ToString();
-            if (argsToken.Type == JTokenType.String)
-            {
-                try
-                {
-                    var parsed = JObject.Parse(argsToken.ToString());
-                    return parsed.GetValue("action", StringComparison.OrdinalIgnoreCase)?.ToString();
-                }
-                catch { return null; }
-            }
-            return null;
+            var args = (stepToken as JObject)?.GetValue("args", StringComparison.OrdinalIgnoreCase);
+            if (args?.Type != JTokenType.String) return args;
+            try { return JObject.Parse((string)args); }
+            catch (JsonReaderException) { return args; }
         }
 
-        private static EffectiveSkillPolicy ResolveBatchStepPolicy(SkillRouter.SkillInfo skill, JToken stepToken)
+        private static JToken StaticBatchValue(JToken token, JObject batchParams)
         {
-            if (skill == null) return null;
-            var action = GetBatchStepAction(stepToken);
-            if (skill.HasActions && !string.IsNullOrWhiteSpace(action) && skill.TryGetAction(action, out var actInfo))
-                return skill.ResolvePolicy(actInfo);
-            return skill.ResolvePolicy();
+            if (!(token is JObject obj) || !IsBatchParamNode(obj, out var name, out var hasDefault, out var fallback))
+                return token;
+            var slot = new BatchParamNode { ParamName = name, HasDefault = hasDefault, DefaultValue = fallback };
+            return TryResolveBatchParam(slot, batchParams, out var value, out _) ? value : null;
+        }
+
+        private static string BatchAction(JObject args, JObject batchParams)
+        {
+            var action = StaticBatchValue(args?.GetValue("action", StringComparison.OrdinalIgnoreCase), batchParams);
+            return action?.Type == JTokenType.String ? ((string)action).Trim() : null;
+        }
+
+        private static EffectiveSkillPolicy ResolveBatchStepPolicy(SkillRouter.SkillInfo skill, JToken step, JObject batchParams)
+        {
+            var args = StaticBatchValue(GetBatchStepArgs(step), batchParams) as JObject;
+            return skill.ResolvePolicy(BatchAction(args, batchParams));
         }
 
         /// <summary>
@@ -390,14 +389,10 @@ namespace UnitySkills
                 }
 
                 string argsJson = "{}";
-                JToken argsToken = null;
-                if (step.TryGetValue("args", StringComparison.OrdinalIgnoreCase, out var rawArgs) &&
-                    rawArgs != null && rawArgs.Type != JTokenType.Null)
+                JToken argsToken = GetBatchStepArgs(step);
+                if (argsToken != null && argsToken.Type != JTokenType.Null)
                 {
-                    argsToken = rawArgs;
-                    argsJson = rawArgs.Type == JTokenType.String
-                        ? rawArgs.ToString()
-                        : rawArgs.ToString(Formatting.None);
+                    argsJson = argsToken.Type == JTokenType.String ? (string)argsToken : argsToken.ToString(Formatting.None);
                 }
 
                 // ---- Static $param substitution (resolved before $ref) ----
@@ -478,7 +473,7 @@ namespace UnitySkills
                         {
                             refWarnings = new List<string>();
                             foreach (var refNode in refNodes)
-                                ValidateBatchRefStructural(refNode.RefString, i, steps, refWarnings);
+                                ValidateBatchRefStructural(refNode.RefString, i, steps, batchParams, refWarnings);
 
                             // References carry no real value during a dry run. A parameter holding a $ref is
                             // removed from the validation body — leaving the placeholder object in would just
@@ -546,6 +541,7 @@ namespace UnitySkills
                                 RecordBatchStep(stepSkillName, effectiveAgentId, dryRun, false, "SEMANTIC_INVALID", stepSw.ElapsedMilliseconds, remotePort, agentIdIsExplicit, argsJson, stepFailure);
                                 continue;
                             }
+                            argsToken = argsClone;
                             argsJson = argsClone.ToString(Formatting.None);
                         }
                     }
@@ -561,7 +557,9 @@ namespace UnitySkills
                     }
                     else
                     {
-                        if (batchDiff != null && SkillRouter.TryGetSkill(stepSkillName, out var diffSkill) && !ResolveBatchStepPolicy(diffSkill, step).ReadOnly)
+                        bool readOnly = SkillRouter.TryGetSkill(stepSkillName, out var stepSkill) &&
+                            stepSkill.ResolvePolicy(BatchAction(argsToken as JObject, null)).ReadOnly;
+                        if (batchDiff != null && !readOnly)
                         {
                             try { SkillSceneDiff.CaptureBatchStepBefore(batchDiff, JObject.Parse(argsJson)); }
                             catch { batchDiff.HadWritableSteps = true; }
@@ -572,7 +570,7 @@ namespace UnitySkills
                         // between steps — without this line, a step couldn't find an object created earlier in the same batch.
                         // A ReadOnly step is side-effect-free by contract and can't stale the cache, so it's skipped; every other
                         // step — including one whose name doesn't resolve to a known skill — still triggers invalidation.
-                        if (!SkillRouter.TryGetSkill(stepSkillName, out var stepSkill) || !ResolveBatchStepPolicy(stepSkill, step).ReadOnly)
+                        if (!readOnly)
                             GameObjectFinder.InvalidateCache();
                         // Re-invoked right after Execute rather than reusing effectiveAgentId (computed before the
                         // step ran): same rationale as the single-skill console line -- this is a direct,
@@ -688,7 +686,7 @@ namespace UnitySkills
                     if (!string.IsNullOrEmpty(entrySkill) &&
                         SkillRouter.TryGetSkill(entrySkill, out var entryInfo) &&
                         (entryIndex >= 0 && entryIndex < steps.Count
-                            ? ResolveBatchStepPolicy(entryInfo, steps[entryIndex]).MutatesAssets
+                            ? ResolveBatchStepPolicy(entryInfo, steps[entryIndex], batchParams).MutatesAssets
                             : entryInfo.MutatesAssets))
                     {
                         entry["rollbackReliability"] = "partial";
@@ -1110,21 +1108,23 @@ namespace UnitySkills
         /// </summary>
         internal static bool IsRuntimeInvocationSkill(string name, string action = null)
         {
-            if (string.IsNullOrEmpty(name)) return false;
-            if (string.Equals(name, "component_invoke_method", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "component_invoke_method_batch", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "component:invoke", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "play_scenario:run", StringComparison.OrdinalIgnoreCase))
+            var key = string.IsNullOrWhiteSpace(action) ? name : name + ":" + action.Trim();
+            switch (key?.ToLowerInvariant())
             {
-                return true;
+                case "component_invoke_method":
+                case "component_invoke_method_batch":
+                case "component:invoke":
+                case "play_scenario:run":
+                case "play_scenario:input_simulate":
+                case "play_scenario:play_capture":
+                case "ui_runtime:interact":
+                    return true;
+                default:
+                    return false;
             }
-            return (string.Equals(name, "component", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(action?.Trim(), "invoke", StringComparison.OrdinalIgnoreCase)) ||
-                   (string.Equals(name, "play_scenario", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(action?.Trim(), "run", StringComparison.OrdinalIgnoreCase));
         }
 
-        private static bool RejectTransactionalPrecheck(RequestJob job, JArray steps, bool continueOnError)
+        private static bool RejectTransactionalPrecheck(RequestJob job, JArray steps, JObject batchParams, bool continueOnError)
         {
             if (continueOnError)
             {
@@ -1142,18 +1142,22 @@ namespace UnitySkills
             for (int i = 0; i < steps.Count; i++)
             {
                 string name = GetBatchStepSkillName(steps[i]);
-                string action = GetBatchStepAction(steps[i]);
                 string reason = null;
                 if (string.IsNullOrWhiteSpace(name))
                     reason = "step is not an object with a non-empty 'skill' field";
                 else if (!SkillRouter.TryGetSkill(name, out var info))
                     reason = "unknown skill";
-                else if (IsRuntimeInvocationSkill(name, action))
-                    reason = "runtime calls have arbitrary side effects and cannot promise transactional rollback";
-                else if (ParticleSkills.IsPlaybackSkill(name))
-                    reason = "particle playback (play, pause, stop, simulate, emit) is runtime state the undo stack does not record, so a rollback could not undo it; run it outside the transaction";
-                else if (ResolveBatchStepPolicy(info, steps[i]).MayTriggerReload)
-                    reason = "the skill declares MayTriggerReload — a domain reload wipes the editor undo stack, so the transactional rollback promise cannot be kept";
+                else
+                {
+                    var policy = ResolveBatchStepPolicy(info, steps[i], batchParams);
+                    if (IsRuntimeInvocationSkill(name, policy.Action) || (info.HasActions && policy.Action == null &&
+                        info.Actions.Values.Any(a => IsRuntimeInvocationSkill(name, a.Action))))
+                        reason = "runtime calls have side effects the undo stack cannot roll back; specify a transactional action or run this step outside the transaction";
+                    else if (ParticleSkills.IsPlaybackSkill(name))
+                        reason = "particle playback (play, pause, stop, simulate, emit) is runtime state the undo stack does not record, so a rollback could not undo it; run it outside the transaction";
+                    else if (policy.MayTriggerReload)
+                        reason = "the skill declares MayTriggerReload — a domain reload wipes the editor undo stack, so the transactional rollback promise cannot be kept";
+                }
 
                 if (reason != null)
                     violations.Add((i, name, reason));

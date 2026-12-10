@@ -34,6 +34,7 @@ namespace UnitySkills.Tests.Core
         private const string PrefKeyMode = "UnitySkills_OperatingMode";
         private const string PrefKeyPanelApproval = "UnitySkills_PanelApprovalRequired";
         private const string PrefKeyAllowlist = "UnitySkills_AllowlistSkills";
+        private const string PrefKeyActionAllowlist = "UnitySkills_AllowlistActionPermissions";
         private const string PrefKeyMigrationDone = "UnitySkills_AllowlistMigratedFromGranted";
         private const string PrefKeyLegacyGranted = "UnitySkills_GrantedSkills";
 
@@ -696,8 +697,8 @@ namespace UnitySkills.Tests.Core
                 "Legacy granted key must be preserved as rollback marker");
 
             // 5) The new allowlist has been persisted
-            Assert.IsTrue(ProjectPrefs.HasKey(PrefKeyAllowlist),
-                "Allowlist pref must be persisted after migration");
+            Assert.IsTrue(ProjectPrefs.HasKey(PrefKeyAllowlist), "Legacy allowlist must remain available for rollback");
+            Assert.IsTrue(ProjectPrefs.HasKey(PrefKeyActionAllowlist), "Action permissions must persist after both migrations");
 
             // 6) An audit event has been written
             SkillsAuditLog.FlushSync();
@@ -724,7 +725,7 @@ namespace UnitySkills.Tests.Core
             ForceAllowlistReload();
             var snapshotAfterReload = SkillsModeManager.AllowlistSkills;
 
-            // The content still comes from the persisted PrefKeyAllowlist; the legacy data isn't re-added
+            // The content comes from the persisted action permissions.
             CollectionAssert.AreEquivalent(new[] { "alpha" }, snapshotAfterReload);
 
             // Nor is the allowlist_migrated audit event fired again
@@ -751,6 +752,50 @@ namespace UnitySkills.Tests.Core
             CollectionAssert.IsEmpty(snapshot);
             Assert.IsTrue(ProjectPrefs.GetBool(PrefKeyMigrationDone, false),
                 "Done flag must still be set on fresh install so future reads skip migration");
+        }
+
+        [Test]
+        public void ActionPermissionsUpgrade_RestoresExactGrantsAndKeepsSharedActionsForReview()
+        {
+            ProjectPrefs.SetString(PrefKeyAllowlist,
+                new JArray("ASSET_IMPORT", "editor_redo", "bookmark_set", "asset_import:get_settings",
+                    "prefab_add_component", "scriptableobject_export_json").ToString());
+            ForceAllowlistReload();
+
+            CollectionAssert.AreEquivalent(new[] { "asset:import", "editor:redo", "camera:bookmark_set", "asset_import:get_settings" },
+                SkillsModeManager.AllowlistSkills);
+            Assert.That(SkillsModeManager.IsInAllowlist("asset_import", "set_settings"), Is.False);
+            Assert.That(SkillsModeManager.IsInAllowlist("camera", "bookmark_delete"), Is.False);
+            Assert.That(SkillsModeManager.IsInAllowlist("prefab", "edit"), Is.False);
+            Assert.That(SkillsModeManager.IsInAllowlist("scriptable_object", "export_json"), Is.False);
+            CollectionAssert.AreEquivalent(new[] { "prefab_add_component", "scriptableobject_export_json" },
+                SkillsModeManager.AllowlistEntriesNeedingReview);
+
+            Assert.That(SkillsModeManager.AddToAllowlist("asset_import"), Is.True);
+            ForceAllowlistReload();
+            Assert.That(SkillsModeManager.IsExactInAllowlist("asset_import"), Is.True);
+            Assert.That(SkillsModeManager.IsInAllowlist("asset_import", "set_settings"), Is.True);
+            Assert.That(SkillsModeManager.RemoveFromAllowlist("prefab_add_component"), Is.True);
+            ForceAllowlistReload();
+            CollectionAssert.AreEqual(new[] { "scriptableobject_export_json" }, SkillsModeManager.AllowlistEntriesNeedingReview);
+
+            SkillsModeManager.ClearAllowlist();
+            ForceAllowlistReload();
+            Assert.That(SkillsModeManager.AllowlistSkills, Is.Empty);
+            Assert.That(SkillsModeManager.AllowlistEntriesNeedingReview, Is.Empty);
+        }
+
+        [Test]
+        public void ResetForTests_DomainReloadRecovery_RestoresActionAllowlist()
+        {
+            SkillsModeManager.CompleteTestPreferenceRecovery();
+            Assert.That(SkillsModeManager.AddToAllowlist("asset_import"), Is.True);
+            SkillsModeManager.ResetForTests();
+            Assert.That(ProjectPrefs.HasKey(PrefKeyActionAllowlist), Is.False);
+
+            SkillsModeManager.RestorePreferencesAfterTestDomainReload();
+            ForceAllowlistReload();
+            Assert.That(SkillsModeManager.IsExactInAllowlist("asset_import"), Is.True);
         }
 
         [Test]

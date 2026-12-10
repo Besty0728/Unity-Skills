@@ -519,7 +519,10 @@ namespace UnitySkills.Tests.Core
                     foreach (string key in new[] { "required", "outputs" })
                         Assert.That(JToken.DeepEquals(action.Value[key], detail[key]), Is.True, $"{label}.{key}");
                     if (detail["batchOutputs"] != null)
-                        Assert.That(JToken.DeepEquals(full["batchOutputs"], detail["batchOutputs"]), Is.True, label);
+                    {
+                        var envelope = action.Value["batchOutputs"] ?? full["batchOutputs"];
+                        Assert.That(JToken.DeepEquals(envelope, detail["batchOutputs"]), Is.True, $"{label}.batchOutputs");
+                    }
 
                     var parameters = (JObject)detail["params"] ?? new JObject();
                     var indices = action.Value["params"]?.Values<int>() ?? Enumerable.Empty<int>();

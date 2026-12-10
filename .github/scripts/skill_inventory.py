@@ -367,7 +367,7 @@ def parse_params(nc_params: str, sk_params: str) -> list[Param]:
                 eq = k
                 break
         decl = (piece_sk if eq < 0 else piece_sk[:eq]).strip()
-        m = re.match(r"(?:(?:this|params|ref|out|in)\s+)*(.+?)\s+(\w+)$", decl, re.S)
+        m = re.match(r"(?:(?:this|params|ref|out|in)\s+)*(.+?)\s+@?(\w+)$", decl, re.S)
         if m:
             default = piece_nc[eq + 1:].strip() if eq >= 0 else None
             params.append(Param(m.group(2), re.sub(r"\s+", " ", m.group(1)), eq >= 0, default or None))

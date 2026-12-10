@@ -130,13 +130,31 @@ class RuntimeVerificationTests(unittest.TestCase):
         self.assertEqual(1, client.calls.count(("editor", "play")))
         self.assertTrue(playing[0])
 
-    def test_old_explicit_compile_job_is_rejected(self):
-        proof = compiled()
-        proof["snapshot"] = {"kind": "compile", "startedAt": 0}
+    def test_rejected_supplied_job_is_not_cancelled(self):
+        for kind, started_at in (("compile", 0), ("scenario", runtime.time.time())):
+            with self.subTest(kind=kind):
+                client = Client([])
+                client.get_job = lambda job, **kwargs: {
+                    "jobId": job, "kind": kind, "startedAt": started_at, "status": "running",
+                }
+                result = runtime.run_verified_scenario(client, self.steps, compilation_job_id="unrelated")
+                self.assertEqual("interrupted", result["status"])
+                self.assertEqual("unrelated", result["jobId"])
+                self.assertEqual([], client.calls)
+
+    def test_cancelled_supplied_compile_job_is_not_repaired(self):
+        snapshot = {"jobId": "cancelled", "kind": "compile", "startedAt": runtime.time.time(),
+                    "status": "cancelled", "currentStage": "cancelled", "terminal": True}
+        proof = {"success": False, "status": "cancelled", "currentStage": "cancelled", "snapshot": snapshot}
         client = Client([proof])
-        result = runtime.run_verified_scenario(client, self.steps, compilation_job_id="old")
+        client.get_job = lambda job, **kwargs: snapshot
+        repairs = []
+        result = runtime.run_verified_scenario(client, self.steps, lambda *args: repairs.append(True),
+                                               compilation_job_id="cancelled")
         self.assertEqual("interrupted", result["status"])
-        self.assertNotIn(("play_scenario", "run"), client.calls)
+        self.assertEqual("cancelled", result["jobId"])
+        self.assertEqual([], repairs)
+        self.assertTrue(all(call == ("editor", "get_state") for call in client.calls))
 
     def test_no_compilation_is_unverified_and_not_a_repair_trigger(self):
         proof = compiled(compiled=False)

@@ -9,7 +9,8 @@ Capture, query, write and export the Unity Console: retained timestamped logs, p
 - Configuring the console
 
 ## Rules
-- `console:get_logs` and `console:stats` are read-only and run under Approval. The other skills need a grant there.
+- `console:get_logs`, `console:get_errors`, `console:get_stack_trace`, and `console:stats` are read-only and run under Approval.
+- `console:get_logs` and `console:get_errors` include `suggestedDocs` for matching compiler diagnostics.
 - The managed log history is always collected. `console:start_capture` only records a cursor, and `console:clear` is the only skill that deletes retained history.
 - Start with collapsed error groups. Request `collapse:false` with a `groupId` or time range only when individual occurrences matter.
 - Follow `nextCursor` until `hasMore:false`. Reject a result with `complete:false` as incomplete evidence.

@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -16,6 +18,13 @@ namespace UnitySkills
     {
         private static readonly string[] Operations =
             { "click", "pointer_down", "pointer_up", "drag", "scroll", "set_text", "set_slider", "set_toggle", "select_dropdown" };
+
+        private const BindingFlags StaticMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+        private static readonly Type RuntimeUtility = typeof(VisualElement).Assembly.GetType("UnityEngine.UIElements.UIElementsRuntimeUtility");
+        private static readonly MethodInfo SortedRuntimePanels = RuntimeUtility?.GetMethod("GetSortedScreenOverlayPlayerPanels", StaticMembers) ??
+            RuntimeUtility?.GetMethod("GetSortedPlayerPanels", StaticMembers);
+        private static readonly PropertyInfo PanelOwner = typeof(VisualElement).Assembly
+            .GetType("UnityEngine.UIElements.BaseVisualElementPanel")?.GetProperty("ownerObject");
 
         [UnitySkill("ui_runtime", "Inspect live UI and interact with runtime UGUI and UI Toolkit controls during Play Mode.",
             Category = SkillCategory.UI, Operation = SkillOperation.Query | SkillOperation.Execute,
@@ -62,6 +71,7 @@ namespace UnitySkills
             var elements = CanvasControls().Concat(ToolkitControls())
                 .OrderBy(node => node.Path, StringComparer.Ordinal).ToArray();
             var hits = new List<RaycastResult>();
+            var screenPanels = PanelsForRaycast();
             var controls = elements.Take(limit).Select(node => new
             {
                 name = node.Name,
@@ -72,7 +82,7 @@ namespace UnitySkills
                 interactable = node.Interactable,
                 screenRect = new[] { node.Rect.x, node.Rect.y, node.Rect.width, node.Rect.height },
                 visible = node.Visible,
-                raycastBlockedBy = node.Visible ? FindBlocker(node, hits, out _) : null,
+                raycastBlockedBy = node.Visible ? FindBlocker(node, hits, screenPanels, out _) : null,
                 uiDocument = node.Document != null ? GameObjectFinder.GetPath(node.Target) : null,
                 elementName = !string.IsNullOrEmpty(node.Element?.name) ? node.Element.name : null
             }).ToArray();
@@ -82,6 +92,7 @@ namespace UnitySkills
         internal static IEnumerable<(GameObject target, string name, Rect viewportBounds, string blocker)> CaptureRects()
         {
             var hits = new List<RaycastResult>();
+            var screenPanels = PanelsForRaycast();
             foreach (var control in CanvasControls().Concat(ToolkitControls()).OrderBy(node => node.Path, StringComparer.Ordinal))
             {
                 var bounds = control.ViewportRect;
@@ -89,7 +100,7 @@ namespace UnitySkills
                     (control.Element != null && control.Element.resolvedStyle.visibility != Visibility.Visible))
                     continue;
                 yield return (control.Target, control.Name, bounds,
-                    control.Visible ? FindBlocker(control, hits, out _) : null);
+                    control.Visible ? FindBlocker(control, hits, screenPanels, out _) : null);
             }
         }
 
@@ -140,7 +151,7 @@ namespace UnitySkills
             if (error != null) return error;
             if (!node.Visible || !node.Interactable)
                 return Invalid("operation", "The control is disabled or its center is outside the Game View.");
-            var blocker = FindBlocker(node, new List<RaycastResult>(), out var hit);
+            var blocker = FindBlocker(node, new List<RaycastResult>(), PanelsForRaycast(), out var hit);
             if (blocker != null)
                 return new { error = "The control is blocked at the raycast point.", errorCode = SkillParamUtil.SemanticInvalidCode, raycastBlockedBy = blocker };
 
@@ -194,7 +205,7 @@ namespace UnitySkills
             return (new Node(document, elements[0]), null);
         }
 
-        private static string FindBlocker(Node node, List<RaycastResult> hits, out RaycastResult hit)
+        private static string FindBlocker(Node node, List<RaycastResult> hits, IPanel[] screenPanels, out RaycastResult hit)
         {
             hit = default;
             var system = EventSystem.current;
@@ -217,8 +228,35 @@ namespace UnitySkills
                 }
             }
             if (node.Element == null || node.Element.panel == null) return null;
-            var picked = node.Element.panel.Pick(node.PanelCenter);
-            if (Contains(node.Element, picked)) return null;
+            return FindToolkitBlocker(node.Element, node.Rect.center, screenPanels);
+        }
+
+        private static IPanel[] PanelsForRaycast() =>
+            EventSystem.current == null ? GetScreenPanels() : Array.Empty<IPanel>();
+
+        internal static IPanel[] GetScreenPanels()
+        {
+            // Follow the runtime event system's panel order, including its creation-order tie break.
+            if (PanelOwner == null || !(SortedRuntimePanels?.Invoke(null, null) is IEnumerable panels))
+                return null;
+            return panels.OfType<IPanel>().Where(panel => PanelOwner.GetValue(panel) is PanelSettings settings &&
+                settings != null && settings.targetDisplay == 0 && settings.targetTexture == null).Reverse().ToArray();
+        }
+
+        internal static string FindToolkitBlocker(VisualElement target, Vector2 topLeftScreenPoint, IPanel[] screenPanels)
+        {
+            if (screenPanels == null) return "Runtime UI Toolkit panel order is unavailable";
+            foreach (var panel in screenPanels)
+            {
+                if (ReferenceEquals(panel, target.panel)) break;
+                var panelPoint = RuntimePanelUtils.ScreenToPanel(panel, topLeftScreenPoint);
+                var obstruction = panel.Pick(panelPoint);
+                if (obstruction != null && panel.visualTree.layout.Contains(panelPoint))
+                    return ToolkitPath(obstruction);
+            }
+
+            var picked = target.panel.Pick(target.worldBound.center);
+            if (Contains(target, picked)) return null;
             return picked == null ? "No pickable element at the control center" : ToolkitPath(picked);
         }
 

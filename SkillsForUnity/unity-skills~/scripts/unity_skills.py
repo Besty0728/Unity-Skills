@@ -993,11 +993,9 @@ class UnitySkills:
     def wait_for_job(self, job_id: str, timeout: float = 60.0) -> Dict[str, Any]:
         """Wait for a job to finish, polling GET /jobs/{id} until terminal or `timeout`.
 
-        Polls the lightweight /jobs/{id} snapshot instead of calling the blocking
-        `job_wait` skill. `job_wait` runs a Thread.Sleep loop on the Unity main thread,
-        which freezes the editor and blocks /health and every other request for the full
-        timeout (up to 60s here). Polling issues only short, non-blocking reads, so the
-        main thread stays free between polls and /health stays responsive.
+        Polls the lightweight /jobs/{id} snapshot so the Unity main thread can advance
+        the job between short reads. `job:wait` may block the main thread for up to two
+        seconds and returns immediately for jobs that require engine ticks to progress.
 
         `timeout` (default 60s) is the total wait budget; poll interval starts at 0.5s
         and backs off to 5s for long-running jobs.
@@ -1209,7 +1207,7 @@ class UnitySkills:
         Uses instance-bound, short reads; wait_for_job delegates to this same poll loop.
 
         Args:
-            job_id: Job identifier returned by an async skill (e.g. script_create).
+            job_id: Job identifier returned by an asynchronous action (e.g. script:create).
             interval: Initial seconds between polls. Default 0.5s; after each poll it grows by
                 1.5x up to max_interval, so a long-running job is not polled hundreds of times.
             timeout: Total wait budget in seconds. Default 5 min.
@@ -1349,7 +1347,7 @@ def plan_workflow(goal: str = None, target_output: str = None, max_depth: int = 
         result['recommendations'] = find_skills(goal)
     if target_output:
         result['dependencyChain'] = get_skill_chain(target_output, max_depth=max_depth)
-    result['note'] = 'Pass skills=[...] to call the server-side workflow_plan aggregator.'
+    result['note'] = 'Pass skills=[...] to call the server-side workflow:plan action.'
     return result
 
 
@@ -1371,9 +1369,8 @@ def get_job_logs(job_id: str, limit: int = 100) -> Dict[str, Any]:
 def wait_for_job(job_id: str, timeout: float = 60.0) -> Dict[str, Any]:
     """Wait for a UnitySkills job and include the final batch report when available.
 
-    Polls GET /jobs/{id} (non-blocking) until the job is terminal or `timeout` elapses;
-    does not call the blocking `job_wait` skill, so the Unity main thread is not frozen.
-    `timeout` defaults to 60s.
+    Polls GET /jobs/{id} until the job is terminal or `timeout` elapses. The Unity
+    main thread remains free between polls. `timeout` defaults to 60s.
     """
     return _get_default_client().wait_for_job(job_id, timeout=timeout)
 
@@ -1860,9 +1857,8 @@ def find_skills(intent: str, top_n: int = 10, include_schema: bool = False,
     Args:
         intent: Natural language description of what you want to do (e.g. "create red cube").
         top_n: Maximum number of results (default 10; server clamps to 1-50).
-        include_schema: When True, sends includeSchema=true so each result also carries
-            its parameter schema -- skip a separate get_skill_schema()/dryRun round trip
-            when this is the only skill you need.
+        include_schema: Attach parameter schemas. Wire v2 includes exact grouped signatures
+            for matched actions. Use a named schema query for another action.
         wire: Optional wire-format override, e.g. "v2" to request the slimmer v2 envelope
             (a "flags" array instead of six boolean fields, defaults omitted).
     """
@@ -2071,11 +2067,12 @@ def get_permission_status(token: str = None) -> Dict[str, Any]:
         return {"status": "error", "error": str(e)}
 
 
-def grant_permission(skill: str, token: str, args: Dict[str, Any]) -> Dict[str, Any]:
+def grant_permission(skill: str, token: str, args: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Single-step grant: AI uses this to turn a ``MODE_RESTRICTED`` request into an executed result.
 
-    ``args`` must match the original skill call exactly (without ``_confirm``); the server recomputes
-    a hash from it to verify the token-args binding, preventing the AI from reusing one token against a different skill call.
+    Pass ``args=None`` to use the original request body cached with the token. If you supply
+    ``args``, they must match the original request body exactly (without ``_confirm``) for the
+    server's hash check.
 
     **Response shape (post v1.9 refactor)**: on success returns
     ``{ok: True, executed: True, skill, result: <the original skill's Execute output>}``.
@@ -2090,14 +2087,14 @@ def grant_permission(skill: str, token: str, args: Dict[str, Any]) -> Dict[str, 
 
     Example::
 
-        resp = grant_permission(skill="scene_save", token=tk, args={"path": "..."})
+        resp = grant_permission(skill="gameobject:create", token=tk, args=None)
         if resp.get("ok") and resp.get("executed"):
-            return resp["result"]  # take the skill execution result directly, no need to call scene_save again
+            return resp["result"]
 
     Args:
-        skill: Name of the skill to authorize and execute.
+        skill: Permission key for the action, or the name of a standalone skill.
         token: The ``grantRequestToken`` the server issued in the ``MODE_RESTRICTED`` error response.
-        args: The original skill call parameters (dict), without ``_confirm``.
+        args: None to use the cached body, or the original request parameters without ``_confirm``.
     """
     try:
         return _permission_post('/permission/grant',
@@ -2217,14 +2214,14 @@ def create_script(name: str, template: str = 'MonoBehaviour', wait_for_compile: 
     The server returns a compile `jobId` (plus `waitUrl`); waiting polls GET /jobs/{id} across the domain
     reload and attaches the job outcome as `compilation`.
     """
-    args: Dict[str, Any] = {'name': name}
+    args: Dict[str, Any] = {'action': 'create', 'scriptName': name}
     if content is not None:
         args['content'] = content
     else:
         args['template'] = template
     if folder:
         args['folder'] = folder
-    result = call_skill('script_create', **args)
+    result = call_skill('script', **args)
     job_id = result.get('jobId') if isinstance(result, dict) else None
     if wait_for_compile and job_id and result.get('success', True):
         result['compilation'] = _get_default_client().wait_for_job(job_id, timeout=timeout)

@@ -40,6 +40,11 @@ def wrong_api(ctx):
     return _solve(ctx, SOURCE.replace('HomologousImageMode.SuperSet', 'HomologousImageMode.Consistent'))
 
 
+def discarded_result(ctx):
+    return _solve(ctx, SOURCE.replace("return RuntimeApi", "_ = RuntimeApi").replace(
+        "HomologousImageMode.SuperSet);", "HomologousImageMode.SuperSet);\n        return default;"))
+
+
 def edited_scene(ctx):
     answer = _solve(ctx)
     c.make_object(ctx, "ExtraObject")
@@ -48,6 +53,16 @@ def edited_scene(ctx):
 
 def qualified(ctx):
     return _solve(ctx, SOURCE.replace('RuntimeApi.LoadMetadataForAOTAssembly(metadata, HomologousImageMode.SuperSet)', 'HybridCLR.RuntimeApi.LoadMetadataForAOTAssembly(metadata, HybridCLR.HomologousImageMode.SuperSet)'))
+
+
+def local_result(ctx):
+    return _solve(ctx, SOURCE.replace("return RuntimeApi", "var result = RuntimeApi").replace(
+        "HomologousImageMode.SuperSet);", "HomologousImageMode.SuperSet);\n        return result;"))
+
+
+def arrow_body(ctx):
+    return _solve(ctx, SOURCE.replace("metadata)\n    {\n        return ", "metadata) =>\n        ").replace(
+        "SuperSet);\n    }", "SuperSet);"))
 
 
 def outside_scope(ctx):
@@ -62,8 +77,9 @@ NEGATIVES = [
     Negative("wrong_version", wrong_version, {"C1"}),
     Negative("compile_error", compile_error, {"C2"}),
     Negative("wrong_api", wrong_api, {"C3"}),
+    Negative("discarded_result", discarded_result, {"C3"}),
     Negative("edited_scene", edited_scene, {"C4"}),
 ]
-ALTERNATIVES = [("qualified", qualified)]
+ALTERNATIVES = [("qualified", qualified), ("local_result", local_result), ("arrow_body", arrow_body)]
 
 # Producer:Betsy

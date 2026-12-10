@@ -20,7 +20,8 @@ namespace UnitySkills
         private static readonly string[] ValidActions =
         {
             "get_settings", "set_settings", "quality", "srp_asset",
-            "urp_asset", "urp_renderer", "urp_feature", "urp_feature_remove"
+            "urp_asset", "urp_renderer", "urp_feature", "urp_feature_remove",
+            "get_quality", "list_srp_assets", "get_urp_asset", "list_urp_features"
         };
 
         #region Workflow Setting Restorers
@@ -184,6 +185,22 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
             Params = new[] { "addShader", "removeShader", "lightmapMode", "fogMode", "instancingMode", "lightmapValue", "fogValue", "instancingValue" },
             Outputs = new[] { "success" })]
+        [SkillAction("get_quality", "Read current quality settings and the render pipeline assigned to each quality level.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "currentLevel", "currentName", "antiAliasing", "vSyncCount", "shadowResolution", "shadows", "levels" })]
+        [SkillAction("list_srp_assets", "Read the default, current and per-quality Scriptable Render Pipeline assets.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Outputs = new[] { "defaultRenderPipeline", "currentRenderPipeline", "qualityLevels" })]
+        [SkillAction("get_urp_asset", "Read URP asset settings, configured renderers and creatable renderer features.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
+            Params = new[] { "assetPath" },
+            Outputs = new[] { "asset", "renderers", "creatableRendererFeatures" })]
+        [SkillAction("list_urp_features", "List renderer features with their index, type and active state for a selected URP renderer.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            RequiresPackages = new[] { "com.unity.render-pipelines.universal" },
+            Params = new[] { "assetPath", "rendererIndex", "rendererDataPath" },
+            Outputs = new[] { "rendererIndex", "renderer", "count", "features" })]
         [SkillAction("quality",
             "Read quality settings and per-level pipelines (omit level/levelName) or switch active quality level (level or levelName).",
             Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -224,7 +241,7 @@ namespace UnitySkills
             Params = new[] { "assetPath", "rendererIndex", "rendererDataPath", "featureType", "featureName", "featureIndex" },
             Outputs = new[] { "success", "rendererIndex", "renderer", "removedFeature", "featureType" })]
         public static object ManageGraphics(
-            [SkillParam("Action to perform: get_settings, set_settings, quality, srp_asset, urp_asset, urp_renderer, urp_feature, or urp_feature_remove.")]
+            [SkillParam("Graphics operation. Read-only actions include get_settings, get_quality, list_srp_assets, get_urp_asset, urp_renderer, and list_urp_features.")]
             string action,
             [SkillParam("Section for get_settings: overview (default), always_included_shaders, or shader_stripping.")]
             string section = "overview",
@@ -288,6 +305,14 @@ namespace UnitySkills
                     return GetSettings(section);
                 case "set_settings":
                     return SetSettings(addShader, removeShader, lightmapMode, fogMode, instancingMode, lightmapValue, fogValue, instancingValue);
+                case "get_quality":
+                    return GetQuality();
+                case "list_srp_assets":
+                    return ListSrpAssets();
+                case "get_urp_asset":
+                    return URPSkills.GetInfo(assetPath);
+                case "list_urp_features":
+                    return URPSkills.ListRendererFeatures(assetPath, rendererIndex, rendererDataPath);
                 case "quality":
                     return ManageQuality(level, levelName);
                 case "srp_asset":
@@ -540,32 +565,35 @@ namespace UnitySkills
             return GetShaderStripping();
         }
 
+        private static object GetQuality()
+        {
+            var currentLevel = QualitySettings.GetQualityLevel();
+            var levels = QualitySettings.names
+                .Select((name, index) => new
+                {
+                    index,
+                    name,
+                    renderPipeline = RenderPipelineSkillsCommon.DescribePipelineAsset(QualitySettings.GetRenderPipelineAssetAt(index))
+                })
+                .ToArray();
+
+            return new
+            {
+                success = true,
+                currentLevel,
+                currentName = QualitySettings.names[currentLevel],
+                antiAliasing = QualitySettings.antiAliasing,
+                vSyncCount = QualitySettings.vSyncCount,
+                shadowResolution = QualitySettings.shadowResolution.ToString(),
+                shadows = QualitySettings.shadows.ToString(),
+                levels
+            };
+        }
+
         private static object ManageQuality(int level, string levelName)
         {
             if (level < 0 && string.IsNullOrWhiteSpace(levelName))
-            {
-                var currentLevel = QualitySettings.GetQualityLevel();
-                var levels = QualitySettings.names
-                    .Select((name, index) => new
-                    {
-                        index,
-                        name,
-                        renderPipeline = RenderPipelineSkillsCommon.DescribePipelineAsset(QualitySettings.GetRenderPipelineAssetAt(index))
-                    })
-                    .ToArray();
-
-                return new
-                {
-                    success = true,
-                    currentLevel,
-                    currentName = QualitySettings.names[currentLevel],
-                    antiAliasing = QualitySettings.antiAliasing,
-                    vSyncCount = QualitySettings.vSyncCount,
-                    shadowResolution = QualitySettings.shadowResolution.ToString(),
-                    shadows = QualitySettings.shadows.ToString(),
-                    levels
-                };
-            }
+                return GetQuality();
 
             if (!string.IsNullOrWhiteSpace(levelName))
             {
@@ -591,6 +619,26 @@ namespace UnitySkills
             };
         }
 
+        private static object ListSrpAssets()
+        {
+            var qualityLevels = QualitySettings.names
+                .Select((name, index) => new
+                {
+                    index,
+                    name,
+                    renderPipeline = RenderPipelineSkillsCommon.DescribePipelineAsset(QualitySettings.GetRenderPipelineAssetAt(index))
+                })
+                .ToArray();
+
+            return new
+            {
+                success = true,
+                defaultRenderPipeline = RenderPipelineSkillsCommon.DescribePipelineAsset(GraphicsSettings.defaultRenderPipeline),
+                currentRenderPipeline = RenderPipelineSkillsCommon.DescribePipelineAsset(GraphicsSettings.currentRenderPipeline),
+                qualityLevels
+            };
+        }
+
         private static object ManageSrpAsset(string scope, string assetPath, bool clear, int level, string levelName)
         {
             bool hasQualitySelector = level >= 0 || !string.IsNullOrWhiteSpace(levelName);
@@ -603,24 +651,7 @@ namespace UnitySkills
             switch (effectiveScope)
             {
                 case "list":
-                {
-                    var qualityLevels = QualitySettings.names
-                        .Select((name, index) => new
-                        {
-                            index,
-                            name,
-                            renderPipeline = RenderPipelineSkillsCommon.DescribePipelineAsset(QualitySettings.GetRenderPipelineAssetAt(index))
-                        })
-                        .ToArray();
-
-                    return new
-                    {
-                        success = true,
-                        defaultRenderPipeline = RenderPipelineSkillsCommon.DescribePipelineAsset(GraphicsSettings.defaultRenderPipeline),
-                        currentRenderPipeline = RenderPipelineSkillsCommon.DescribePipelineAsset(GraphicsSettings.currentRenderPipeline),
-                        qualityLevels
-                    };
-                }
+                    return ListSrpAssets();
 
                 case "default":
                 {

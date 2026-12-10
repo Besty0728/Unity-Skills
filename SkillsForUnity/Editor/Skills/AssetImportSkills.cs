@@ -18,13 +18,14 @@ namespace UnitySkills
         private static readonly string[] ValidActions =
         {
             "get_settings", "set_settings", "platform_settings", "sprite_settings",
-            "mesh_info", "material_mapping", "animation_clips", "skeleton", "reimport"
+            "mesh_info", "material_mapping", "animation_clips", "skeleton", "reimport",
+            "get_platform_settings", "get_animation_clips", "get_skeleton"
         };
 
         #region Consolidated Skill Entry Point
 
         [UnitySkill("asset_import",
-            "Inspect and configure Unity asset importers (Texture, Sprite, Model, Audio) via action (get_settings, set_settings, platform_settings, sprite_settings, mesh_info, material_mapping, animation_clips, skeleton, reimport). Auto-detects importer type by assetPath and supports items batching on write actions.",
+            "Inspect and configure Unity asset importers (Texture, Sprite, Model, Audio) by assetPath. Read platform texture settings, imported animation clips and rig data with get_platform_settings, get_animation_clips, and get_skeleton. Write actions support items batching.",
             Category = SkillCategory.AssetImport,
             Operation = SkillOperation.Query | SkillOperation.Modify | SkillOperation.Execute,
             Tags = new[] { "import", "importer", "texture", "sprite", "model", "fbx", "audio", "mesh", "rig", "animation", "reimport" },
@@ -59,6 +60,11 @@ namespace UnitySkills
             RequiredParams = new[] { "assetPath" },
             RequiresInput = new[] { "assetPath" },
             Outputs = new[] { "importerType", "assetPath", "path", "changesApplied", "changes" })]
+        [SkillAction("get_platform_settings", "Read TextureImporter settings for a specific target platform.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetPath", "platform" }, RequiredParams = new[] { "assetPath", "platform" },
+            RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "path", "platform", "overridden", "maxTextureSize", "maxSize", "format", "compressionQuality" })]
         [SkillAction("platform_settings",
             "Read or modify platform-specific TextureImporter settings (Standalone, iPhone, Android, WebGL, DefaultTexturePlatform, etc.). Omit write params to read; pass maxSize/format/compressionQuality/overridden to write (supports items batch).",
             Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -88,6 +94,14 @@ namespace UnitySkills
             RequiredParams = new[] { "assetPath" },
             RequiresInput = new[] { "assetPath" },
             Outputs = new[] { "assetPath", "materialCount", "materials", "meshCount", "meshes" })]
+        [SkillAction("get_animation_clips", "Read a model's imported animation clips and importer clip definitions.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetPath" }, RequiredParams = new[] { "assetPath" }, RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "path", "importAnimation", "clipCount", "clips", "clipDefinitions" })]
+        [SkillAction("get_skeleton", "Read a model's rig type, avatar setup and optimization settings.",
+            Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
+            Params = new[] { "assetPath" }, RequiredParams = new[] { "assetPath" }, RequiresInput = new[] { "assetPath" },
+            Outputs = new[] { "assetPath", "path", "animationType", "avatarSetup", "sourceAvatar", "optimizeGameObjects", "isHuman" })]
         [SkillAction("animation_clips",
             "Read animation clips from a model asset (omit clips) or configure clip splitting (clips: JSON array of {name, takeName?, firstFrame, lastFrame, loop}).",
             Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -111,7 +125,7 @@ namespace UnitySkills
             Params = new[] { "assetPath", "searchFilter", "folder", "limit", "items" },
             Outputs = new[] { "reimported", "count", "assets" })]
         public static object ManageAssetImport(
-            [SkillParam("Action to perform: get_settings, set_settings, platform_settings, sprite_settings, mesh_info, material_mapping, animation_clips, skeleton, or reimport.")]
+            [SkillParam("Importer operation. Read-only actions include get_settings, get_platform_settings, get_animation_clips, get_skeleton, mesh_info, and material_mapping.")]
             string action,
             [SkillParam("Project asset path under Assets/ (or Packages/ for read-only inspection).")]
             string assetPath = null,
@@ -250,6 +264,8 @@ namespace UnitySkills
                             meshCompression, optimizeMeshPolygons, optimizeMeshVertices, generateSecondaryUV, generateColliders,
                             keepQuads, weldVertices, importNormals, importTangents, animationType, importAnimation, materialImportMode, importMaterials,
                             forceToMono, loadInBackground, ambisonic, loadType, compressionFormat, quality, sampleRateSetting);
+                case "get_platform_settings":
+                    return TextureSkills.PlatformSettings(assetPath, platform);
                 case "platform_settings":
                     return !string.IsNullOrEmpty(items)
                         ? PlatformSettingsBatch(items)
@@ -262,6 +278,10 @@ namespace UnitySkills
                     return ModelSkills.GetMeshInfo(name, instanceId, path, assetPath, entityId);
                 case "material_mapping":
                     return ModelSkills.GetMaterialMapping(assetPath);
+                case "get_animation_clips":
+                    return ModelSkills.AnimationClips(assetPath);
+                case "get_skeleton":
+                    return ModelSkills.Skeleton(assetPath);
                 case "animation_clips":
                     return ModelSkills.AnimationClips(assetPath, clips);
                 case "skeleton":

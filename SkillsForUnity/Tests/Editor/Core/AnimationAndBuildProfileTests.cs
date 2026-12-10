@@ -86,6 +86,39 @@ namespace UnitySkills.Tests.Core
             Assert.That((string)error["suggestedFixes"][0]["args"]["action"], Is.EqualTo("build_settings"));
 #endif
         }
+
+        [TestCase(SkillsOperatingMode.Auto)]
+        [TestCase(SkillsOperatingMode.Approval)]
+        public void BuildProfileReadActionsRunWithoutAWriteGrant(SkillsOperatingMode mode)
+        {
+            string path = Folder + "/Probe.asset";
+#if UNITY_6000_0_OR_NEWER
+            AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<BuildProfile>(), path);
+#endif
+            var previousMode = SkillsModeManager.CurrentMode;
+            try
+            {
+                SkillsModeManager.CurrentMode = mode;
+                var list = JObject.Parse(SkillRouter.Execute("project", new JObject
+                {
+                    ["action"] = "build_profile_list"
+                }.ToString()));
+                var get = JObject.Parse(SkillRouter.Execute("project", new JObject
+                {
+                    ["action"] = "build_profile_get", ["profilePath"] = path
+                }.ToString()));
+#if UNITY_6000_0_OR_NEWER
+                Assert.That(list.Value<string>("status"), Is.EqualTo("success"), list.ToString());
+                Assert.That(get.Value<string>("status"), Is.EqualTo("success"), get.ToString());
+                Assert.That(list["result"]["profiles"].Any(row => (string)row["profilePath"] == path), Is.True);
+                Assert.That((string)get["result"]["profile"]["profilePath"], Is.EqualTo(path));
+#else
+                Assert.That(list.Value<string>("errorCode"), Is.EqualTo("UNSUPPORTED_UNITY_VERSION"), list.ToString());
+                Assert.That(get.Value<string>("errorCode"), Is.EqualTo("UNSUPPORTED_UNITY_VERSION"), get.ToString());
+#endif
+            }
+            finally { SkillsModeManager.CurrentMode = previousMode; }
+        }
     }
 }
 

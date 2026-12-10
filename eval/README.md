@@ -79,6 +79,8 @@ are URP only. `selftest3` reads the private verifiers from `pack/private` (`--pr
 A gate vouches for the plugin build that ran it: the editor must load this checkout's `SkillsForUnity` (`/health`
 `packageRoot`; `--allow-other-package` records anyway, marked `override`) and must have compiled every `.cs`/`.asmdef`
 in it (none newer than `assembliesLoadedAtUtc`), otherwise no gate is recorded. `--task` may be repeated.
+Use `gate3 --candidate` for a release candidate. Every selected green entry must identify the current
+checkout's imported package by content across all of its attempts. Ordinary `gate3` also reads older entries.
 
 A long gate run needs editor restarts. Every domain reload of an editor process makes the next one slower, whether or
 not the plugin is installed: on 2022.3 about 0.8 s fresh and 7 s after 250 reloads, on 6000.3 about 1.6 s fresh and 17 s
