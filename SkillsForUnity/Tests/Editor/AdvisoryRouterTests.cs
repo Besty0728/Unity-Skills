@@ -528,7 +528,8 @@ public class Plain : MonoBehaviour { }
                     LogAssert.Expect(LogType.Error, $"[UnitySkills] {diagnostic}");
                     SkillsLogger.LogError(diagnostic);
 
-                    var matched = JObject.Parse(SkillRouter.Execute("console", run));
+                    var matched = (JObject)JObject.Parse(SkillRouter.Execute("console", run))["result"];
+                    Assert.That(matched, Is.Not.Null);
                     Assert.That(matched.Value<int>("count"), Is.EqualTo(1));
                     Assert.That(matched["logs"]?[0]?.Value<string>("message"), Does.Contain(diagnostic));
                     Assert.That(matched["suggestedDocs"]?.Select(doc => doc.Value<string>("id")), Is.EqualTo(new[] { "netcode-design" }));
@@ -536,7 +537,8 @@ public class Plain : MonoBehaviour { }
                     LogAssert.Expect(LogType.Error, $"[UnitySkills] {runtimeError}");
                     SkillsLogger.LogError(runtimeError);
 
-                    var ordinary = JObject.Parse(SkillRouter.Execute("console", run));
+                    var ordinary = (JObject)JObject.Parse(SkillRouter.Execute("console", run))["result"];
+                    Assert.That(ordinary, Is.Not.Null);
                     Assert.That(ordinary.Value<int>("count"), Is.EqualTo(1));
                     Assert.That(ordinary["logs"]?[0]?.Value<string>("message"), Does.Contain(runtimeError));
                     Assert.That(ordinary.ContainsKey("suggestedDocs"), Is.False);

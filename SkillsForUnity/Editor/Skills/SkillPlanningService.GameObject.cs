@@ -286,11 +286,6 @@ namespace UnitySkills
             if (plan != null)
             {
                 MarkSemantic(plan);
-                var change = new Dictionary<string, object> { ["target"] = target.Path };
-                if (HasAnyArg(args, "posX", "posY", "posZ")) change["position"] = ReadVector(args, "posX", "posY", "posZ", 0f);
-                if (HasAnyArg(args, "localPosX", "localPosY", "localPosZ")) change["localPosition"] = ReadVector(args, "localPosX", "localPosY", "localPosZ", 0f);
-                if (HasAnyArg(args, "rotX", "rotY", "rotZ")) change["rotation"] = ReadVector(args, "rotX", "rotY", "rotZ", 0f);
-                if (HasAnyArg(args, "scaleX", "scaleY", "scaleZ")) change["scale"] = ReadVector(args, "scaleX", "scaleY", "scaleZ", 1f);
                 SetPlanDetails(
                     plan,
                     new List<object>
@@ -302,7 +297,46 @@ namespace UnitySkills
                             ["target"] = target.Path
                         }
                     },
-                    modify: new List<object> { change });
+                    modify: new List<object> { TransformChanges(target, args) });
+            }
+        }
+
+        private static Dictionary<string, object> TransformChanges(TargetResolution target, JObject args)
+        {
+            var change = new Dictionary<string, object> { ["target"] = target.Path };
+            AddAxes(change, "position", "pos", "XYZ");
+            AddAxes(change, "localPosition", "localPos", "XYZ");
+            AddAxes(change, "rotation", "rot", "XYZ");
+            AddAxes(change, "scale", "scale", "XYZ");
+
+            if (target.IsPending || target.LiveObject?.transform is RectTransform)
+            {
+                var rect = target.IsPending ? new Dictionary<string, object>() : change;
+                AddAxes(rect, "anchoredPosition", "anchoredPos", "XY");
+                AddAxes(rect, "anchorMin", "anchorMin", "XY");
+                AddAxes(rect, "anchorMax", "anchorMax", "XY");
+                AddAxes(rect, "pivot", "pivot", "XY");
+                AddAxes(rect, "sizeDelta", "sizeDelta", "XY");
+                foreach (var dimension in new[] { "width", "height" })
+                    if (HasAnyArg(args, dimension))
+                        rect[dimension] = GetFloatArg(args, dimension);
+                if (target.IsPending && rect.Count > 0) change["ifRectTransform"] = rect;
+            }
+            return change;
+
+            // Execution merges each supplied axis at that step, including after earlier items in a batch.
+            void AddAxes(Dictionary<string, object> output, string field, string prefix, string axes)
+            {
+                Dictionary<string, float> values = null;
+                foreach (char axis in axes)
+                {
+                    string key = prefix + axis;
+                    if (!args.TryGetValue(key, StringComparison.OrdinalIgnoreCase, out var token) || token.Type == JTokenType.Null)
+                        continue;
+                    values ??= new Dictionary<string, float>();
+                    values[char.ToLowerInvariant(axis).ToString()] = GetFloatArg(args, key);
+                }
+                if (values != null) output[field] = values;
             }
         }
 
@@ -328,8 +362,8 @@ namespace UnitySkills
                     errors.Count == 0,
                     errors.ToArray());
 
-                if (errors.Count == 0)
-                    modifies.Add(new Dictionary<string, object> { ["target"] = target.Path });
+                if (plan != null && errors.Count == 0)
+                    modifies.Add(TransformChanges(target, item));
             }
             ctx.EmitPlan("Set Transforms (batch)", modify: modifies);
         }

@@ -578,6 +578,30 @@ namespace UnitySkills.Tests.Core
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TransformPreviewShowsOnlyWrittenAxesAndRectFields(bool batch)
+        {
+            var go = new GameObject(_root, typeof(RectTransform));
+            try
+            {
+                go.transform.position = new Vector3(1, 2, 3);
+                var item = new JObject { ["name"] = _root, ["posX"] = 4, ["scaleZ"] = 2, ["anchorMinY"] = 0.5, ["width"] = 90 };
+                var body = batch ? new JObject { ["items"] = new JArray(item) } : item;
+                body["action"] = "set_transform";
+                var dry = DryRun("gameobject", body);
+                Assert.That((bool)dry["valid"], Is.True, dry.ToString());
+                var change = dry["changes"]["modify"][0];
+                Assert.That(change["position"].Children<JProperty>().Select(p => p.Name), Is.EqualTo(new[] { "x" }));
+                Assert.That((float)change["position"]["x"], Is.EqualTo(4));
+                Assert.That(change["scale"].Children<JProperty>().Select(p => p.Name), Is.EqualTo(new[] { "z" }));
+                Assert.That((float)change["anchorMin"]["y"], Is.EqualTo(0.5f));
+                Assert.That((float)change["width"], Is.EqualTo(90));
+                Assert.That(go.transform.position, Is.EqualTo(new Vector3(1, 2, 3)));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
         // ---------- helpers ----------
 
         private static JObject DryRun(string skill, JObject body)
