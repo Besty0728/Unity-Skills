@@ -132,6 +132,7 @@ namespace UnitySkills
 
             var options = ReadRecommendOptions(queryString);
             bool shareSchema = options.Wire == WireV2 && options.IncludeSchema && options.SchemaScope == RecommendSchemaScope.Shared;
+            bool topSchema = options.UseTopSchema;
             var perIntent = distinct.Select(intent =>
             {
                 var ranked = RankIntent(intent, options.TopN, context);
@@ -142,7 +143,7 @@ namespace UnitySkills
                     expandedKeywords = ranked.ExpandedKeywords,
                     totalMatches = ranked.TotalMatches,
                     recommendedDocs = docs != null && docs.Count > 0 ? docs : null,
-                    results = BuildRecommendationEntries(ranked, options, inlineSchema: !shareSchema)
+                    results = BuildRecommendationEntries(ranked, options, inlineSchema: !shareSchema && !topSchema)
                 };
             }).ToList();
 
@@ -161,7 +162,9 @@ namespace UnitySkills
                     surfaceProfile = SkillsSurfaceProfile.IsFull ? null : SkillsSurfaceProfile.CurrentWire,
                     surfaceProfileHint = SkillsSurfaceProfile.IsFull ? null : SurfaceProfilePrunedHint,
                     intents = perIntent,
-                    schemas = shareSchema ? ShareRecommendationSchemas(perIntent) : null
+                    schemas = topSchema
+                        ? ShareRecommendationSchemas(perIntent.SelectMany(entry => entry.results.Take(1)), firstActionOnly: true)
+                        : shareSchema ? ShareRecommendationSchemas(perIntent.SelectMany(entry => entry.results)) : null
                 }, _jsonSettingsV2);
             }
 
@@ -214,7 +217,7 @@ namespace UnitySkills
             var ranked = RankIntent(intent, options.TopN, context);
             var recommendedDocs = SafeRecommendDocs(intent, topN: 2);
             bool hasDocs = recommendedDocs != null && recommendedDocs.Count > 0;
-            var entries = BuildRecommendationEntries(ranked, options, inlineSchema: true);
+            var entries = BuildRecommendationEntries(ranked, options, inlineSchema: !options.UseTopSchema);
 
             if (options.Wire == WireV2)
             {
@@ -236,7 +239,8 @@ namespace UnitySkills
                     surfaceProfile = SkillsSurfaceProfile.IsFull ? null : SkillsSurfaceProfile.CurrentWire,
                     surfaceProfileHint = SkillsSurfaceProfile.IsFull ? null : SurfaceProfilePrunedHint,
                     recommendedDocs = hasDocs ? recommendedDocs : null,
-                    results = entries
+                    results = entries,
+                    schemas = options.UseTopSchema ? ShareRecommendationSchemas(entries.Take(1), firstActionOnly: true) : null
                 }, _jsonSettingsV2);
             }
 
@@ -302,7 +306,8 @@ namespace UnitySkills
         {
             Matched,
             Full,
-            Shared
+            Shared,
+            Top
         }
 
         private readonly struct RecommendOptions
@@ -311,6 +316,8 @@ namespace UnitySkills
             public readonly bool IncludeSchema;
             public readonly int Wire;
             public readonly RecommendSchemaScope SchemaScope;
+
+            public bool UseTopSchema => Wire == WireV2 && IncludeSchema && SchemaScope == RecommendSchemaScope.Top;
 
             public RecommendOptions(int topN, bool includeSchema, int wire, RecommendSchemaScope schemaScope)
             {
@@ -334,12 +341,14 @@ namespace UnitySkills
             {
                 if (scope.Equals("full", StringComparison.OrdinalIgnoreCase)) schemaScope = RecommendSchemaScope.Full;
                 else if (scope.Equals("shared", StringComparison.OrdinalIgnoreCase)) schemaScope = RecommendSchemaScope.Shared;
+                else if (scope.Equals("top", StringComparison.OrdinalIgnoreCase)) schemaScope = RecommendSchemaScope.Top;
             }
             return new RecommendOptions(topN, includeSchema, ResolveWireVersion(filters), schemaScope);
         }
 
         private static string RecommendSchemaScopeWire(RecommendOptions options, bool shareSchema) =>
             !options.IncludeSchema ? null
+                : options.UseTopSchema ? "top"
                 : shareSchema ? "shared"
                 : options.SchemaScope == RecommendSchemaScope.Full ? "full"
                 : "matched";
@@ -712,12 +721,12 @@ namespace UnitySkills
             }).ToList();
         }
 
-        private static Dictionary<string, object> ShareRecommendationSchemas(IReadOnlyList<MultiIntentRecommendationEntry> intents)
+        private static Dictionary<string, object> ShareRecommendationSchemas(IEnumerable<RecommendationEntry> entries, bool firstActionOnly = false)
         {
             var matchedBySkill = new Dictionary<string, (SkillInfo skill, List<string> actions)>(StringComparer.Ordinal);
-            foreach (var entry in intents.SelectMany(intent => intent.results))
+            foreach (var entry in entries)
             {
-                if (!TryGetSkill(entry.name, out var skill) || (skill.HasActions && entry.matchedActions == null))
+                if (!TryGetSkill(entry.name, out var skill) || (skill.HasActions && !(entry.matchedActions?.Length > 0)))
                     continue;
 
                 if (!matchedBySkill.TryGetValue(entry.name, out var match))
@@ -726,11 +735,11 @@ namespace UnitySkills
                     matchedBySkill.Add(entry.name, match);
                 }
                 if (entry.matchedActions != null)
-                    match.actions.AddRange(entry.matchedActions);
+                    match.actions.AddRange(firstActionOnly ? entry.matchedActions.Take(1) : entry.matchedActions);
                 entry.schemaRef = entry.name;
             }
 
-            return matchedBySkill.Count == 0 ? null : matchedBySkill.ToDictionary(
+            return matchedBySkill.Count == 0 && !firstActionOnly ? null : matchedBySkill.ToDictionary(
                 x => x.Key, x => BuildSkillSchemaForRecommendV2(x.Value.skill, x.Value.actions.Distinct().ToArray(), fullSchema: false),
                 StringComparer.Ordinal);
         }

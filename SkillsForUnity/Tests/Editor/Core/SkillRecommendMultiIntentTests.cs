@@ -138,6 +138,128 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void TopScope_SingleIntentReturnsOnlyTheFirstMatchedSignature()
+        {
+            const string query = "?intent=gameobject+create+cube&topN=3&includeSchema=true&wire=v2";
+            var matched = JObject.Parse(SkillRouter.GetRecommendations(query));
+            var top = JObject.Parse(SkillRouter.GetRecommendations(query + "&schemaScope=top"));
+            Assert.That(top["intents"], Is.Null);
+            Assert.That((string)top["schemaScope"], Is.EqualTo("top"));
+            Assert.That(JToken.DeepEquals(top["recommendedDocs"], matched["recommendedDocs"]), Is.True);
+            AssertTopRankingMatches(matched["results"], top["results"]);
+
+            var entries = (JArray)top["results"];
+            Assert.That(entries.Count, Is.EqualTo(3));
+            Assert.That((string)entries[0]["schemaRef"], Is.EqualTo("gameobject"));
+            Assert.That(entries.Skip(1).All(entry => entry["schemaRef"] == null), Is.True);
+
+            var schemas = (JObject)top["schemas"];
+            Assert.That(schemas.Properties().Select(p => p.Name), Is.EqualTo(new[] { "gameobject" }));
+            var actions = (JObject)schemas["gameobject"]["actions"];
+            Assert.That(actions.Properties().Select(p => p.Name), Is.EqualTo(new[] { "create" }));
+            var expected = matched["results"][0]["schema"];
+            Assert.That(JToken.DeepEquals(actions["create"], expected["actions"]["create"]), Is.True);
+            Assert.That(JToken.DeepEquals(schemas["gameobject"]["sharedParams"], expected["sharedParams"]), Is.True);
+        }
+
+        [Test]
+        public void TopScope_MultipleIntentsShareTheDistinctLeadingActions()
+        {
+            const string query = "?intent=gameobject+create+cube&intent=gameobject+create+primitive+cube" +
+                "&intent=gameobject+get+info&topN=3&includeSchema=true&wire=v2";
+            var matched = JObject.Parse(SkillRouter.GetRecommendations(query));
+            var top = JObject.Parse(SkillRouter.GetRecommendations(query + "&schemaScope=top"));
+            Assert.That((string)top["schemaScope"], Is.EqualTo("top"));
+            var intents = (JArray)top["intents"];
+            Assert.That(intents.Count, Is.EqualTo(3));
+
+            var expectedActions = new[] { "create", "create", "get_info" };
+            var schemas = (JObject)top["schemas"];
+            Assert.That(schemas.Properties().Select(p => p.Name), Is.EqualTo(new[] { "gameobject" }));
+            var actions = (JObject)schemas["gameobject"]["actions"];
+            Assert.That(actions.Properties().Select(p => p.Name), Is.EqualTo(expectedActions.Distinct()));
+            for (int i = 0; i < intents.Count; i++)
+            {
+                var expected = matched["intents"][i];
+                var entries = (JArray)intents[i]["results"];
+                AssertTopRankingMatches(expected["results"], entries);
+                Assert.That((string)entries[0]["schemaRef"], Is.EqualTo("gameobject"));
+                Assert.That(entries.Skip(1).All(entry => entry["schemaRef"] == null), Is.True);
+                var action = expectedActions[i];
+                Assert.That((string)entries[0]["matchedActions"].First, Is.EqualTo(action));
+                Assert.That(JToken.DeepEquals(actions[action], expected["results"][0]["schema"]["actions"][action]), Is.True);
+            }
+        }
+
+        [Test]
+        public void TopScope_KeepsTheSignatureOfAStandaloneSkill()
+        {
+            const string query = "?intent=prefab+edit+transaction+atomically&topN=3&includeSchema=true&wire=v2";
+            var matched = JObject.Parse(SkillRouter.GetRecommendations(query));
+            var top = JObject.Parse(SkillRouter.GetRecommendations(query + "&schemaScope=top"));
+            var result = top["results"][0];
+            Assert.That((string)result["name"], Is.EqualTo("prefab_edit"));
+            Assert.That(result["matchedActions"], Is.Null);
+            Assert.That((string)result["schemaRef"], Is.EqualTo("prefab_edit"));
+            var schema = top["schemas"]["prefab_edit"];
+            Assert.That(schema["parameters"].Select(parameter => (string)parameter["name"]), Does.Contain("ops"));
+            Assert.That(JToken.DeepEquals(schema, matched["results"][0]["schema"]), Is.True);
+        }
+
+        [Test]
+        public void TopScope_LeavesAnUnmatchedGroupWithoutASchema()
+        {
+            var top = JObject.Parse(SkillRouter.GetRecommendations(
+                "?intent=profiling&topN=3&includeSchema=true&wire=v2&schemaScope=top"));
+            var result = top["results"][0];
+            Assert.That((string)result["name"], Is.EqualTo("profiler"));
+            Assert.That(result["matchedActions"], Is.Null);
+            Assert.That(result["schemaRef"], Is.Null);
+            Assert.That((JObject)top["schemas"], Is.Empty);
+        }
+
+        [Test]
+        public void TopScope_OnlyReferencesActionsVisibleInTheCurrentProfile()
+        {
+            const string query = "?intent=gameobject+create+cube&intent=gameobject+get+info" +
+                "&topN=3&includeSchema=true&wire=v2&schemaScope=top";
+            var full = JObject.Parse(SkillRouter.GetRecommendations(query));
+            Assert.That(full["schemas"]["gameobject"]["actions"]["create"], Is.Not.Null);
+
+            SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
+            var guide = JObject.Parse(SkillRouter.GetRecommendations(query));
+            Assert.That((string)guide["surfaceProfile"], Is.EqualTo("guide"));
+            Assert.That(guide["surfaceProfileHint"], Is.Not.Null);
+            var actions = (JObject)guide["schemas"]["gameobject"]["actions"];
+            Assert.That(actions["create"], Is.Null);
+            Assert.That(actions["get_info"], Is.Not.Null);
+            foreach (var entry in guide["intents"].SelectMany(intent => intent["results"]))
+                if ((string)entry["name"] == "gameobject" && entry["matchedActions"] != null)
+                    Assert.That(entry["matchedActions"].Values<string>(), Does.Not.Contain("create"));
+        }
+
+        [TestCase("&includeSchema=true")]
+        [TestCase("&wire=v2")]
+        public void TopScope_IsOptInForV2Schemas(string options)
+        {
+            var query = "?intent=gameobject+create+cube&topN=3" + options;
+            Assert.That(SkillRouter.GetRecommendations(query + "&schemaScope=top"),
+                Is.EqualTo(SkillRouter.GetRecommendations(query)));
+        }
+
+        private static void AssertTopRankingMatches(JToken matched, JToken top)
+        {
+            var matchedEntries = matched.DeepClone();
+            var topEntries = top.DeepClone();
+            foreach (var entry in matchedEntries.Cast<JObject>())
+                entry.Remove("schema");
+            foreach (var entry in topEntries.Cast<JObject>())
+                entry.Remove("schemaRef");
+            Assert.That(JToken.DeepEquals(matchedEntries, topEntries), Is.True,
+                "Top scope changes signatures while preserving the ranking and result metadata.");
+        }
+
+        [Test]
         public void V2Recommend_RendererAuditReturnsASmallerSchemaThanFullScope()
         {
             const string query = "?intent=query+all+MeshRenderer+descendants+including+inactive" +

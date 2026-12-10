@@ -16,7 +16,7 @@ compatibility: Unity 2022.3+/6000.x with the UnitySkills package (REST on localh
 
 ## Target the right Editor
 
-Ports `8090`–`8100` go first come, first served: add `?expectProject=<project>` (productName or folder name) or the exact `?expectInstance=<instanceId>` to every write; a different Editor runs nothing (409 `INSTANCE_MISMATCH`).
+Use ports `8090`–`8100`. Add `?expectProject=<project>` (productName or folder name) or the exact `?expectInstance=<instanceId>` to every write; a different Editor runs nothing (409 `INSTANCE_MISMATCH`).
 
 `GET /health` has `currentMode`, `surfaceProfile`, `dryRunPolicy`, `instanceId`: probe it once in the same shell command as your first request (no extra call), then only after a refused write, 409, 503/refused connection or odd mode. `bypass` runs every write directly. Permission, not dryRun: `auto` and `approval` refuse skills whose schema has `approvalBehavior` `forbid` (deletes, reloads, play mode, high-risk writes such as `scene:save`) with `MODE_FORBIDDEN`; only the user lifts it (bypass or Allowlist). `auto` runs other writes directly, but confirm ≥5-object batches, prefab apply, scene-level, asset-overwriting or irreversible changes with the user first (probe alone before those); `approval` gates `FullAuto` writes behind single-shot grants (`MODE_RESTRICTED`; permanent: the user's Allowlist) → [operating mode](references/protocol-operating-mode.md).
 
@@ -24,7 +24,7 @@ During a domain reload the port answers 503 or refuses for seconds while its `~/
 
 ## Quick reference
 
-Every skill is `POST /skill/<name>` with JSON args. Read the response's `result`. Print selected fields or samples for large results.
+Skills take JSON at `POST /skill/<name>`. Save large responses locally and print just the needed `result` fields, counts or samples. Keep errors in full.
 `curl -s "http://localhost:<port>/skill/gameobject?expectProject=<project>" -d '{"action":"set_transform","name":"Crate","posX":4,"posY":1.5,"posZ":-2}'`
 
 Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, `childPath`); skip lookup calls: a wrong name fails and returns candidates.
@@ -45,22 +45,24 @@ Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, 
 
 ## Everything else: one discovery call
 
-Use the table above directly. For other actions, `GET /skills/recommend?intent=<words>&includeSchema=true&topN=3&wire=v2`. For several intents repeat `intent=` with `schemaScope=shared`. Known action → `GET /skills/schema?names=a&action=b&wire=v2`. Send `action` in the body. [Discovery options](references/protocol-discovery.md)
+Use the quick reference and signatures already seen. For a known action missing its signature, use `GET /skills/schema?names=a&action=b&wire=v2`. Otherwise use `GET /skills/recommend?intent=<words>&wire=v2&includeSchema=true&schemaScope=top&topN=3`. Repeat `intent=` for several needs. Read `schemas[result.schemaRef]` for each first match. For another ranked action, fetch just its named signature. Send `action` in the body. [Discovery](references/protocol-discovery.md)
 
 ## Execute
 
-`POST /skills/batch?expectProject=<project>` `{"steps":[{"skill":"gameobject","args":{"action":"create","name":"Rig"}},{"skill":"gameobject","args":{"action":"create","name":"Arm","parentName":"Rig"}}]}`. Up to 50 steps. Reference earlier objects by name or `{"$ref":"$0.entityId"}`. Success returns top-level `status:"completed"`, `executed`, `failed:0`, `results`. First failure skips later steps unless `continueOnError:true`. `?mode=transactional` rolls back on failure. [Batch](skills/batch/MODULE.md)
+`POST /skills/batch?expectProject=<project>` `{"steps":[{"skill":"gameobject","args":{"action":"create","name":"Rig"}},{"skill":"gameobject","args":{"action":"create","name":"Arm","parentName":"Rig"}}]}`. Up to 50 steps. Reference earlier objects by name or `{"$ref":"$0.entityId"}`. On success print top-level `status:"completed"`, `executed`, `failed:0` and needed read-backs from `results`. First failure skips later steps unless `continueOnError:true`. `?mode=transactional` rolls back on failure. [Batch](skills/batch/MODULE.md)
 
 **dryRun.** If this table, recommend or schema gave you the signature this session, execute directly: a failed validation runs nothing and returns the dryRun report. Script writes (`script:create`/`script:append`/`script:replace`) execute directly too. DryRun first (`?mode=dryRun&wire=v2`) only for deletes (`operation` has `Delete`: including `gameobject:delete` and `component:remove`, asset/folder cleanup), every other `mayTriggerReload` skill, non-transactional multi-step batches, approval mode or when unsure.
 
-Read `activeDesignDocs` from `/health` and `recommendedDocs` or `suggestedDocs` in responses when present. Never invent skill or parameter names. On failure read `suggestedFixes`; open a module doc only when a schema entry has `doc` or a response names one, or before writing C# against NGO, YooAsset, Addressables, UniTask, DOTween, PrimeTween, ShaderGraph, PICO or QFramework: read its `*-design` doc ([module index](skills/INDEX.md)) first, since its API may postdate your training.
+Read `activeDesignDocs` on `/health` and `recommendedDocs` or `suggestedDocs` in responses. Before writing C# against a dependency such as HybridCLR, YooAsset or Input System, open its applicable `*-design` doc ([index](skills/INDEX.md)). Use exact signatures and `suggestedFixes`. Open other module docs when a schema has `doc` or a response names one.
 
 **Undo**: `workflow {"action":"restore","to":"last"}` or an id/label from `workflow:list` → [workflow](skills/workflow/MODULE.md).
 
 ## Verify from the read-back
 
-A successful write returns the Editor's read-back (e.g. world `position`, `valueSet`): that is the verification. Never follow writes with per-object `*_get_info`/`*_get_properties`; re-read only async results or missing fields. `resolutionNotes` flags a guessed or ambiguous target. Script writes, and `asset:refresh` after writing a `.cs` yourself (`compileTriggered:true`), return `waitUrl` (already pinned): one GET waits out compile+reload. One command:
-`u=http://localhost:<port>; c="$u/skill/script?expectProject=<project>"; b='{"action":"create","scriptName":"Spin","content":"<source>"}'; s='{"steps":[{"skill":"component","args":{"action":"add","name":"Crate","componentType":"Spin"}},{"skill":"component","args":{"action":"set","name":"Crate","componentType":"Spin","propertyName":"speed","value":"9"}}]}'; J=$(curl -s "$c" -d "$b" | tee /dev/stderr | grep -o '/jobs/[^"]*') && curl -s --retry 20 --retry-all-errors --retry-delay 2 "$u$J" && curl -s "$u/skills/batch?expectProject=<project>&mode=transactional" -d "$s"`
+Writes return Editor read-backs such as `position` and `valueSet`. Re-read only missing fields and async results. `resolutionNotes` flags an ambiguous target. After a script write or `asset:refresh` with `compileTriggered:true`, GET the returned `result.waitUrl` on the same host. Retry that instance-bound GET across reloads and check the compile job succeeded before attaching components. With `base` set to the Editor URL and the response in `write.json`, run
+`waitUrl=$(jq -er '.result.waitUrl' write.json) && curl -fsS --retry 20 --retry-all-errors --retry-delay 2 "$base$waitUrl" | jq '{status,error,resultSummary}'`
+
+For runtime assertions in Play Mode, use one `play_scenario:run` job with `kind:"wait_condition"` or `kind:"assert"` and a field selector. Read its recorded values and log window. For synchronized samples or exact simulation timing, batch the reads in a bounded loop and print the measured fields. [Scenario steps](skills/editor/reference/play_scenario.md)
 
 ## Surface profile and errors
 

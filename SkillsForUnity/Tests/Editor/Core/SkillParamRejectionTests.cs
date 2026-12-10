@@ -9,6 +9,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace UnitySkills.Tests.Core
 {
@@ -371,37 +372,65 @@ namespace UnitySkills.Tests.Core
         /// Create-category skills: rejection must happen before the GameObject is created, otherwise a bad
         /// value leaves behind a half-configured object for the caller to clean up.
         /// </summary>
-        [Test]
-        public void LightCreate_BadEnum_CreatesNoObject()
+        [TestCase("lightType", null)]
+        [TestCase("lightType", "")]
+        [TestCase("lightType", " \t ")]
+        [TestCase("lightType", "Sunshine")]
+        [TestCase("shadows", null)]
+        [TestCase("shadows", "")]
+        [TestCase("shadows", " \t ")]
+        [TestCase("shadows", "Sunshine")]
+        public void LightCreate_InvalidExplicitEnum_IsRejectedBeforeCreation(string parameter, string value)
         {
             const string probe = "__rej_light__";
-            var response = JObject.Parse(SkillRouter.Execute("light",
-                "{\"action\":\"create\",\"name\":\"" + probe + "\",\"lightType\":\"Sunshine\"}"));
+            var json = new JObject { ["action"] = "create", ["name"] = probe, [parameter] = value }.ToString(Formatting.None);
+            var scene = SceneManager.GetActiveScene();
+            var rootCountBefore = scene.rootCount;
+            try
+            {
+                var plan = JObject.Parse(SkillRouter.Plan("light", json));
+                var rootCountAfterPlan = scene.rootCount;
+                var response = JObject.Parse(SkillRouter.Execute("light", json));
 
-            Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("SEMANTIC_INVALID"),
-                response.ToString(Formatting.None));
-
-            GameObjectFinder.InvalidateCache();
-            Assert.That(GameObject.Find(probe), Is.Null,
-                "A rejected light_create must not leave a half-configured GameObject in the scene.");
+                Assert.That(rootCountAfterPlan, Is.EqualTo(rootCountBefore), "Planning must not create a GameObject.");
+                Assert.That(scene.rootCount, Is.EqualTo(rootCountBefore), "Invalid input must not create a GameObject.");
+                Assert.That(plan.Value<bool?>("valid"), Is.False, plan.ToString(Formatting.None));
+                Assert.That(plan["validation"]?["semanticErrors"]?.FirstOrDefault()?.Value<string>("parameter"),
+                    Is.EqualTo(parameter));
+                Assert.That(response.Value<string>("errorCode"), Is.EqualTo("SEMANTIC_INVALID"),
+                    response.ToString(Formatting.None));
+            }
+            finally
+            {
+                foreach (var root in scene.GetRootGameObjects().Where(root => root.name == probe))
+                    UnityEngine.Object.DestroyImmediate(root);
+                GameObjectFinder.InvalidateCache();
+            }
         }
 
-        [Test]
-        public void LightCreate_ValidEnum_CreatesTheLight()
+        [TestCase("{\"name\":\"__acc_light__\"}", LightType.Point, LightShadows.Soft)]
+        [TestCase("{\"name\":\"__acc_light__\",\"lightType\":\"Spot\",\"shadows\":\"Hard\"}", LightType.Spot, LightShadows.Hard)]
+        [TestCase("{\"items\":[{\"name\":\"__acc_light__\",\"lightType\":null,\"shadows\":\" \"}]}", LightType.Point, LightShadows.Soft)]
+        public void LightCreate_ValidInput_CreatesTheLight(string createArgs, LightType expectedType, LightShadows expectedShadows)
         {
             const string probe = "__acc_light__";
             try
             {
-                var response = JObject.Parse(SkillRouter.Execute("light",
-                    "{\"action\":\"create\",\"name\":\"" + probe + "\",\"lightType\":\"Spot\",\"shadows\":\"Hard\"}"));
+                var args = JObject.Parse(createArgs);
+                args["action"] = "create";
+                var json = args.ToString(Formatting.None);
+                var plan = JObject.Parse(SkillRouter.Plan("light", json));
+                Assert.That(plan.Value<bool?>("valid"), Is.True, plan.ToString(Formatting.None));
 
+                var response = JObject.Parse(SkillRouter.Execute("light", json));
                 Assert.That(response["errorCode"], Is.Null, response.ToString(Formatting.None));
                 GameObjectFinder.InvalidateCache();
 
                 var created = GameObject.Find(probe);
                 Assert.That(created, Is.Not.Null);
-                Assert.That(created.GetComponent<Light>().type, Is.EqualTo(LightType.Spot));
-                Assert.That(created.GetComponent<Light>().shadows, Is.EqualTo(LightShadows.Hard));
+                var light = created.GetComponent<Light>();
+                Assert.That(light.type, Is.EqualTo(expectedType));
+                Assert.That(light.shadows, Is.EqualTo(expectedShadows));
             }
             finally
             {

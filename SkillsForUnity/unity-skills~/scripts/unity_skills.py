@@ -21,7 +21,7 @@ import re
 import subprocess
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlencode
 
 __version__ = "3.5.0"
@@ -1842,25 +1842,26 @@ def get_skill_schema(force_refresh: bool = False) -> Dict[str, Any]:
         return {"status": "error", "error": str(e)}
 
 
-def find_skills(intent: str, top_n: int = 10, include_schema: bool = False,
-                 wire: Optional[str] = None) -> Dict[str, Any]:
+def find_skills(intent: Union[str, List[str]], top_n: int = 10, include_schema: bool = False,
+                 wire: Optional[str] = None, schema_scope: Optional[str] = None) -> Dict[str, Any]:
     """Server-side intent-based skill recommendation (GET /skills/recommend).
 
     The documented discovery call when the root SKILL.md quick reference does not cover the
     edit -- its "Everything else: one discovery call" section uses
-    `GET /skills/recommend?intent=...&includeSchema=true&topN=3&wire=v2`: one call that both
+    `GET /skills/recommend?intent=...&includeSchema=true&topN=3&wire=v2&schemaScope=top`: one call that both
     finds and describes the candidate skills (repeat `intent` for several needs).
 
     Uses keyword scoring: name match (3pts), tag match (2pts), description match (1pt).
     Returns top-N ranked skills with relevance scores.
 
     Args:
-        intent: Natural language description of what you want to do (e.g. "create red cube").
+        intent: Natural language description of what you want to do, or a list of distinct intents.
         top_n: Maximum number of results (default 10; server clamps to 1-50).
         include_schema: Attach parameter schemas. Wire v2 includes exact grouped signatures
             for matched actions. Use a named schema query for another action.
         wire: Optional wire-format override, e.g. "v2" to request the slimmer v2 envelope
             (a "flags" array instead of six boolean fields, defaults omitted).
+        schema_scope: Optional v2 schema scope (top, matched, shared or full).
     """
     try:
         client = _get_default_client()
@@ -1869,7 +1870,9 @@ def find_skills(intent: str, top_n: int = 10, include_schema: bool = False,
             params["includeSchema"] = "true"
         if wire:
             params["wire"] = wire
-        return _get_with_retries(client, f"/skills/recommend?{urlencode(params)}").json()
+        if schema_scope:
+            params["schemaScope"] = schema_scope
+        return _get_with_retries(client, f"/skills/recommend?{urlencode(params, doseq=True)}").json()
     except Exception as e:
         return {"status": "error", "error": str(e)}
 

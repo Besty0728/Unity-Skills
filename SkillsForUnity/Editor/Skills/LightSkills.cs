@@ -109,13 +109,13 @@ namespace UnitySkills
                         ? LightCreateBatch(items)
                         : LightCreate(
                             string.IsNullOrWhiteSpace(name) ? "New Light" : name,
-                            string.IsNullOrWhiteSpace(lightType) ? "Point" : lightType,
+                            lightType ?? "Point",
                             x, y, z,
                             r ?? 1f, g ?? 1f, b ?? 1f,
                             intensity ?? 1f,
                             range ?? 10f,
                             spotAngle ?? 30f,
-                            string.IsNullOrWhiteSpace(shadows) ? "Soft" : shadows);
+                            shadows ?? "Soft");
 
                 case "get_info":
                     return ReadLight(name, instanceId, path, entityId);

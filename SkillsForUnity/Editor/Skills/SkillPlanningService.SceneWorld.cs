@@ -294,8 +294,8 @@ namespace UnitySkills
                 return;
             }
 
-            AnalyzeEnumSetterParameter<LightType>(validation, "lightType");
-            AnalyzeEnumSetterParameter<LightShadows>(validation, "shadows");
+            AnalyzeRequiredEnumParameter<LightType>(validation, "lightType");
+            AnalyzeRequiredEnumParameter<LightShadows>(validation, "shadows");
         }
 
         private static void AnalyzeLightConfigureOrBatch(SkillRouter.ParameterValidationResult validation, IDictionary<string, object> plan)
