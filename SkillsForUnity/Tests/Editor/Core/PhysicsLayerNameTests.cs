@@ -53,12 +53,20 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void Set_ByName_IsReadBackByIndex()
         {
-            var set = ToJson(PhysicsSkills.PhysicsSetLayerCollision(layer1Name: DefaultName, layer2Name: IgnoreRaycastName, enableCollision: false));
-            Assert.That(set["success"]?.Value<bool>(), Is.True, set.ToString(Formatting.None));
+            foreach (bool enableCollision in new[] { false, true })
+            {
+                Physics.IgnoreLayerCollision(DefaultLayer, IgnoreRaycastLayer, enableCollision);
+                var set = ToJson(PhysicsSkills.PhysicsSetLayerCollision(
+                    layer1Name: DefaultName, layer2Name: IgnoreRaycastName, enableCollision: enableCollision));
+                Assert.That(set["success"]?.Value<bool>(), Is.True, set.ToString(Formatting.None));
+                Assert.That(set.Value<string>("persistence"), Does.Contain("Save Project").And.Contain("other dirty assets"));
 
-            var readBack = ToJson(PhysicsSkills.PhysicsGetLayerCollision(DefaultLayer, IgnoreRaycastLayer));
-            Assert.That((bool)readBack["collisionEnabled"], Is.False, readBack.ToString(Formatting.None));
-            Assert.That(Physics.GetIgnoreLayerCollision(DefaultLayer, IgnoreRaycastLayer), Is.True);
+                var readBack = ToJson(PhysicsSkills.PhysicsGetLayerCollision(DefaultLayer, IgnoreRaycastLayer));
+                bool collisionEnabled = !Physics.GetIgnoreLayerCollision(DefaultLayer, IgnoreRaycastLayer);
+                Assert.That(collisionEnabled, Is.EqualTo(enableCollision));
+                Assert.That((bool)set["collisionEnabled"], Is.EqualTo(collisionEnabled), set.ToString(Formatting.None));
+                Assert.That((bool)readBack["collisionEnabled"], Is.EqualTo(collisionEnabled), readBack.ToString(Formatting.None));
+            }
         }
 
         [Test]

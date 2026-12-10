@@ -1013,6 +1013,7 @@ namespace UnitySkills
 
                 return (null, new {
                     error = $"GameObject not found: {identifier}",
+                    sceneObjectMissing = !string.IsNullOrWhiteSpace(name) || NormalizePathKey(path) != null,
                     suggestions = suggestions.Any() ? suggestions : null,
                     errorCode = SkillErrorCode.TargetNotFound.ToWireString(),
                     retryStrategy = SkillErrorResponse.RetryFindAndRetry,

@@ -6,25 +6,25 @@ compatibility: Unity 2022.3+/6000.x with the UnitySkills package (REST on localh
 
 # Unity Skills
 
-> Docs are English-only: match requests by meaning in any language; reply in the user's language.
+> Match requests by meaning and reply in the user's language. Docs are in English.
 
 ## Route first
 
-- **Automate** — the user asked you to act, or it needs traversal, search, batch, exact numbers or many objects: drive the Editor via REST.
-- **Guide** — the user wants to do it themselves, or `surfaceProfile` is `guide`: name menus and Inspector fields per [SKILL_GUIDE.md](SKILL_GUIDE.md).
-- **Advise** — a design question that changes nothing: answer from its advisory doc ([scriptdesign](skills/scriptdesign/MODULE.md), [architecture](skills/architecture/MODULE.md), [patterns](skills/patterns/MODULE.md), all in the [module index](skills/INDEX.md)), no REST calls.
+- **Automate** via REST when asked to act or when traversal, search, batch, exact counts or many objects matter.
+- **Guide** with menus and Inspector fields if the user wants to act or `surfaceProfile` is `guide`. [SKILL_GUIDE.md](SKILL_GUIDE.md)
+- **Advise** on design questions from the [module index](skills/INDEX.md) without REST. [Script design](skills/scriptdesign/MODULE.md) · [Architecture](skills/architecture/MODULE.md) · [Patterns](skills/patterns/MODULE.md)
 
 ## Target the right Editor
 
 Use ports `8090`–`8100`. Add `?expectProject=<project>` (productName or folder name) or the exact `?expectInstance=<instanceId>` to every write; a different Editor runs nothing (409 `INSTANCE_MISMATCH`).
 
-`GET /health` has `currentMode`, `surfaceProfile`, `dryRunPolicy`, `instanceId`: probe it once in the same shell command as your first request (no extra call), then only after a refused write, 409, 503/refused connection or odd mode. `bypass` runs every write directly. Permission, not dryRun: `auto` and `approval` refuse skills whose schema has `approvalBehavior` `forbid` (deletes, reloads, play mode, high-risk writes such as `scene:save`) with `MODE_FORBIDDEN`; only the user lifts it (bypass or Allowlist). `auto` runs other writes directly, but confirm ≥5-object batches, prefab apply, scene-level, asset-overwriting or irreversible changes with the user first (probe alone before those); `approval` gates `FullAuto` writes behind single-shot grants (`MODE_RESTRICTED`; permanent: the user's Allowlist) → [operating mode](references/protocol-operating-mode.md).
+Probe `GET /health` in your first tool command for `currentMode`, `surfaceProfile`, `dryRunPolicy` and `instanceId`. Recheck after a refused write, 409, 503/refused connection or odd mode. `bypass` runs writes directly. `auto` and `approval` refuse actions with `approvalBehavior:forbid` (`MODE_FORBIDDEN`, e.g. deletes, reloads, play mode, `scene:save`); the user can lift this via bypass or Allowlist. `auto` runs other writes directly. Probe separately and ask first for ≥5-object batches, prefab apply, scene-level, asset-overwriting or irreversible changes in `auto`. In `approval`, `FullAuto` writes need single-use grants (`MODE_RESTRICTED`) or the user's Allowlist. [Operating mode](references/protocol-operating-mode.md)
 
 During a domain reload the port answers 503 or refuses for seconds while its `~/.unity_skills/registry.json` entry reads `reloading`: retry it, never another instance.
 
 ## Quick reference
 
-Skills take JSON at `POST /skill/<name>`. Save large responses locally and print just the needed `result` fields, counts or samples. Keep errors in full.
+Send JSON to `POST /skill/<name>` with `action` for groups. Save large responses locally. Print needed `result` fields, counts or samples and full errors.
 `curl -s "http://localhost:<port>/skill/gameobject?expectProject=<project>" -d '{"action":"set_transform","name":"Crate","posX":4,"posY":1.5,"posZ":-2}'`
 
 Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, `childPath`); skip lookup calls: a wrong name fails and returns candidates.
@@ -39,13 +39,13 @@ Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, 
 | `gameobject {action:"delete", name}` · `asset {action:"delete", assetPath}` (dryRun first) |
 | `component {action:"add", name, componentType}` |
 | `component {action:"set", name, componentType, propertyName, value}` — vectors, colours `"1,2,3"`; references `referenceName`/`referencePath`/`assetPath` |
-| `component {action:"get", name, componentType, propertyName/propertyPath}` up to 50 per batch |
+| `component {action:"get", name, componentType, propertyName/propertyPath}` — public C# member / Inspector field (including private `[SerializeField]`). Use `includeHidden:true` for hidden Inspector fields. |
 | `material {action:"assign", name, materialPath}` · `scene {action:"save"}` |
 | `script {action:"create", scriptName, folder, content}` — full source; wait below |
 
-## Everything else: one discovery call
+## Discover signatures
 
-Use the quick reference and signatures already seen. For a known action missing its signature, use `GET /skills/schema?names=a&action=b&wire=v2`. Otherwise use `GET /skills/recommend?intent=<words>&wire=v2&includeSchema=true&schemaScope=top&topN=3`. Repeat `intent=` for several needs. Read `schemas[result.schemaRef]` for each first match. For another ranked action, fetch just its named signature. Send `action` in the body. [Discovery](references/protocol-discovery.md)
+Reuse the quick reference and signatures already seen. For one known action use `GET /skills/schema?names=a&action=b&wire=v2`. For several use `python3 scripts/unity_skills.py --port PORT --signatures component:get scene:get_info` with the script under this skill's directory. To find actions use `GET /skills/recommend?intent=<words>&wire=v2&includeSchema=true&schemaScope=top&topN=3`. Repeat `intent=` for multiple needs and read `schemas[result.schemaRef]` for each first match. Fetch other actions by name. [Discovery](references/protocol-discovery.md)
 
 ## Execute
 
@@ -53,14 +53,14 @@ Use the quick reference and signatures already seen. For a known action missing 
 
 **dryRun.** If this table, recommend or schema gave you the signature this session, execute directly: a failed validation runs nothing and returns the dryRun report. Script writes (`script:create`/`script:append`/`script:replace`) execute directly too. DryRun first (`?mode=dryRun&wire=v2`) only for deletes (`operation` has `Delete`: including `gameobject:delete` and `component:remove`, asset/folder cleanup), every other `mayTriggerReload` skill, non-transactional multi-step batches, approval mode or when unsure.
 
-Read `activeDesignDocs` on `/health` and `recommendedDocs` or `suggestedDocs` in responses. Before writing C# against a dependency such as HybridCLR, YooAsset or Input System, open its applicable `*-design` doc ([index](skills/INDEX.md)). Use exact signatures and `suggestedFixes`. Open other module docs when a schema has `doc` or a response names one.
+Read `activeDesignDocs` on `/health` and `recommendedDocs` or `suggestedDocs` in responses. Open the applicable `*-design` doc before writing C# against a dependency ([index](skills/INDEX.md)). When schema `doc` or a response names a module or reference, read the section for the workflow you need. Find headings with `rg -n '^#{1,4} ' FILE` and read the relevant lines. Follow `suggestedFixes`.
 
 **Undo**: `workflow {"action":"restore","to":"last"}` or an id/label from `workflow:list` → [workflow](skills/workflow/MODULE.md).
 
 ## Verify from the read-back
 
-Use write read-backs (`position`, `valueSet`, `material` from `material:assign`). Re-read only missing fields and async results. `resolutionNotes` flags an ambiguous target. After a script write or `asset:refresh` with `compileTriggered:true`, GET the returned `result.waitUrl` on the same host. Retry that instance-bound GET across reloads and check the compile job succeeded before attaching components. With `base` set to the Editor URL and the response in `write.json`, run
-`waitUrl=$(jq -er '.result.waitUrl' write.json) && curl -fsS --retry 20 --retry-all-errors --retry-delay 2 "$base$waitUrl" | jq '{status,error,resultSummary}'`
+Use write read-backs (`position`, `valueSet`, `material`); re-read only missing fields and async results. `resolutionNotes` flags an ambiguous target. After a script write or `asset:refresh` with `compileTriggered:true`, GET `result.waitUrl` on the same host through reloads. Repeat while the job is nonterminal (including `waitTimedOut:true`). Require `completed` before attaching or running the new script. With `base` set to the Editor URL and `write.json` holding the response, run
+`waitUrl=$(jq -er '.result.waitUrl' write.json) && curl -fsS --retry 20 --retry-all-errors --retry-delay 2 "$base$waitUrl" | jq '{status,waitTimedOut,error,resultSummary}'`
 
 In Play Mode, use `play_scenario:run` with `kind:"wait_condition"` or `kind:"assert"` and a field selector. Use `json.dumps` for nested JSON strings. Read recorded values and log coverage. For synchronized samples or exact timing, batch reads in a bounded loop and print measured fields. [Scenario example](skills/editor/reference/play_scenario.md)
 

@@ -1,6 +1,6 @@
 # Protocol: Discovery and Wire Format
 
-> The root `SKILL.md` "Everything else: one discovery call" is the condensed version of this page. Most tasks need one recommend call, or none when the root quick reference already has the skill.
+> If the root quick reference already covers the action, use it directly. [Discover signatures](../SKILL.md#discover-signatures)
 
 ## Default: one recommend call
 
@@ -16,6 +16,7 @@
 ## Exact signatures by name
 
 - Query a known action with `GET /skills/schema?names=component&action=set&wire=v2`. The response contains `sharedParams` and the single action descriptor. Use the skill name in the URL and `action` in the JSON body.
+- `GET /skills/schema?names=asset,scene&action=get_info&wire=v2` applies one action filter to both resources. For different action names, the Python client's `--signatures` option issues those scoped GETs concurrently.
 - Get a known skill's action names with `GET /skills/schema?names=component&summary=true&wire=v2`. For all signatures within known skills use `GET /skills/schema?names=a,b&wire=v2`. Check `filtered:true` to confirm the server applied the selector.
 - When reading a schema in a script, print only the action names or the signatures your next steps need. When inspecting a large skill result, read its `result` field and print counts, selected fields, or a few samples. A `batch_job:query_objects` call returns its sample as `result.objects`.
 - Unsupported selector keys such as `skill`, `skills`, `name`, or `id` answer 400 `UNKNOWN_PARAM` pointing to `names=` / `q=`.
@@ -55,5 +56,11 @@ Use `names=` or `category=` for inline action policies and parameter description
 `GET /skills/meta?wire=v2` (~1 KB) holds the constants every skill shares: `categories`, `operationTypes`, `reservedBodyParameters` (`verbose`, `offset`, `limit`, `pageOffset`, `pageLimit`, `_confirm`, accepted by every skill), `schemaVersion` and `defaults`. The v1 answer (~11 KB) also inlines `workflowTrackedSkills`, which v2 leaves to each entry's `tracksWorkflow` flag. Fetch it when you need these lists; nothing requires it before other calls.
 
 ## Python client
+
+```sh
+python3 scripts/unity_skills.py --port 8090 --signatures component:get component:set scene:get_info
+```
+
+Use the installed script's path and the selected Editor port. The command and `unity_skills.get_skill_signatures([...])` return v2 `skills` entries in compact JSON. Each resource includes its shared parameters, and each requested action keeps its required fields, optional parameters and notes, outputs, policies and batch constraints. Pass a bare name for a standalone skill or all visible actions of a group. Use `--full-signatures` or `full=True` to read the original scoped response envelopes. A partial answer includes per-selector `errors` and the CLI exits nonzero.
 
 `unity_skills.find_skills(intent, top_n=3, include_schema=True, wire="v2", schema_scope="top")` is the root doc's default call (the function's own defaults are `top_n=10`, `include_schema=False`, v1). `unity_skills.get_skill_schema()` fetches the **full** schema; prefer recommend or a scoped `GET /skills/schema`. `unity_skills.get_meta()` caches `/skills/meta` for the session. `unity_skills.search_skills("keyword")` greps the cached summary locally and returns only the matching `{name, category, description}` entries, so the ~180 KB summary stays out of your context. These are client functions, not skills: sending a helper name to `POST /skill/<name>` answers `SKILL_NOT_FOUND`.

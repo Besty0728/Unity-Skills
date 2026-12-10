@@ -17,6 +17,8 @@ namespace UnitySkills.Tests.Core
     public class ExecuteCorrectionReportTests
     {
         private const string NeverInstalledPackage = "com.unityskills.tests.never-installed";
+        private const string MissingPackageResource = "correction_package_probe";
+        private const string MissingPackageWrite = "{\"action\":\"write\"}";
 
         private const string PaintTerrain = "terrain";
         private const string PaintAction = "paint_texture";
@@ -150,15 +152,11 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void MissingPackage_Execute_AnswersBeforeThePermissionGate()
         {
-            var candidate = FindMissingPackageCandidate();
-            // Ignore rather than Assume: an inconclusive test makes Unity -runTests exit 2 in a project with every package installed.
-            if (candidate == null)
-                Assert.Ignore("No write skill here declares a package that is missing (or the package list is not loaded); nothing to probe.");
-
+            using var registration = RegisterMissingPackageWrite();
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Approval;
             int pendingBefore = SkillsModeManager.PendingGrantRequests.Count;
 
-            var response = Execute(candidate.Name, "{}");
+            var response = Execute(MissingPackageResource, MissingPackageWrite);
 
             Assert.That(response["errorCode"]?.ToString(), Is.EqualTo("MISSING_PACKAGE"), response.ToString(Formatting.None));
             Assert.That(response["retryStrategy"]?.ToString(), Is.EqualTo(SkillErrorResponse.RetryInstallAndRetry));
@@ -166,7 +164,7 @@ namespace UnitySkills.Tests.Core
                 "The user must never be asked to approve a call that can only fail.");
 
             var missing = StringArray(response["details"]?["missingPackages"]);
-            Assert.That(missing, Is.Not.Empty);
+            Assert.That(missing, Is.EqualTo(new[] { NeverInstalledPackage }));
             Assert.That(StringArray(response["details"]?["validation"]?["missingPackages"]), Is.EqualTo(missing));
             var install = ((JArray)response["suggestedFixes"]).FirstOrDefault(fix => (string)fix["skill"] == "package" && (string)fix["args"]?["action"] == "install");
             Assert.That(install?["args"]?["packageId"]?.ToString(), Is.EqualTo(missing[0]));
@@ -177,19 +175,15 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void MissingPackage_DryRunAndPlan_ReportIt()
         {
-            var candidate = FindMissingPackageCandidate();
-            // Ignore rather than Assume: an inconclusive test makes Unity -runTests exit 2 in a project with every package installed.
-            if (candidate == null)
-                Assert.Ignore("No write skill here declares a package that is missing (or the package list is not loaded); nothing to probe.");
-
-            var dry = JObject.Parse(SkillRouter.DryRun(candidate.Name, "{}"));
+            using var registration = RegisterMissingPackageWrite();
+            var dry = JObject.Parse(SkillRouter.DryRun(MissingPackageResource, MissingPackageWrite));
             Assert.That(dry["valid"]?.Value<bool>(), Is.False, dry.ToString(Formatting.None));
             Assert.That(StringArray(dry["validation"]?["missingPackages"]), Is.Not.Empty);
 
-            var dryV2 = JObject.Parse(SkillRouter.DryRun(candidate.Name, "{}", 2));
+            var dryV2 = JObject.Parse(SkillRouter.DryRun(MissingPackageResource, MissingPackageWrite, 2));
             Assert.That(StringArray(dryV2["validation"]?["missingPackages"]), Is.Not.Empty);
 
-            var plan = JObject.Parse(SkillRouter.Plan(candidate.Name, "{}"));
+            var plan = JObject.Parse(SkillRouter.Plan(MissingPackageResource, MissingPackageWrite));
             Assert.That(plan["valid"]?.Value<bool>(), Is.False);
             Assert.That(StringArray(plan["validation"]?["missingPackages"]), Is.Not.Empty);
         }
@@ -256,25 +250,19 @@ namespace UnitySkills.Tests.Core
             });
         }
 
-        /// <summary>A write skill whose declared package is absent and whose empty body is otherwise valid, if this project has one.</summary>
-        private static SkillRouter.SkillInfo FindMissingPackageCandidate()
+        [SkillAction("write", "Exercise the declared package gate.",
+            Operation = SkillOperation.Modify, RequiresPackages = new[] { NeverInstalledPackage })]
+        private static object PackageWriteProbe(string action) =>
+            throw new InvalidOperationException("A write with an unmet package dependency reached its implementation.");
+
+        private static IDisposable RegisterMissingPackageWrite()
         {
             if (PackageManagerHelper.InstalledPackages == null)
-                return null;
-
-            foreach (var skill in SkillRouter.GetAllSkillsSnapshotUnfiltered().OrderBy(s => s.Name, StringComparer.Ordinal))
-            {
-                if (skill.ReadOnly || skill.RequiresPackages == null || skill.RequiresPackages.Length == 0 ||
-                    SkillsSurfaceProfile.IsExcluded(skill))
-                    continue;
-
-                var validation = SkillRouter.ValidateParameters(skill, "{}");
-                if (validation.MissingPackages.Count > 0 && validation.MissingParams.Count == 0 &&
-                    validation.UnknownParams.Count == 0 && validation.TypeErrors.Count == 0 &&
-                    validation.SemanticErrors.Count == 0)
-                    return skill;
-            }
-            return null;
+                Assert.Ignore("Unity has not resolved the installed package list.");
+            var method = typeof(ExecuteCorrectionReportTests).GetMethod(nameof(PackageWriteProbe),
+                BindingFlags.NonPublic | BindingFlags.Static);
+            return SkillRouter.RegisterSkillForTests(method, new UnitySkillAttribute(MissingPackageResource,
+                "Transient resource for the package gate.") { Category = SkillCategory.Debug, Operation = SkillOperation.Modify });
         }
     }
 }

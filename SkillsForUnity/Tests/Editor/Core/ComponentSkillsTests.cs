@@ -223,7 +223,9 @@ namespace UnitySkills.Tests.Core
             SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
             var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(ComponentReadProbe),
                 ["propertyName"] = "PrivateScore" };
-            AssertReadError(args, "SEMANTIC_INVALID");
+            var fix = AssertReadError(args, "SEMANTIC_INVALID")["suggestedFixes"][0];
+            Assert.That(fix.Value<string>("skill"), Is.EqualTo("component"));
+            Assert.That(fix.Value<string>("reason"), Does.Contain("propertyPath").And.Contain("includePrivate:true"));
             args["includePrivate"] = true;
             Assert.That(Exec(args)["result"]["properties"][0].Value<string>("value"), Is.EqualTo("56"));
             args["propertyName"] = "Item";
@@ -233,13 +235,24 @@ namespace UnitySkills.Tests.Core
             args.Remove("includePrivate");
             args["componentType"] = nameof(HingeJoint);
             args["propertyPath"] = "m_ConnectedBody";
-            AssertReadError(args, "SEMANTIC_INVALID");
+            var hidden = AssertReadError(args, "SEMANTIC_INVALID");
+            Assert.That(hidden["suggestedFixes"][0].Value<string>("reason"), Does.Contain("includeHidden:true"));
             args["includeHidden"] = true;
             var selected = Exec(args);
             Assert.That(selected.Value<string>("status"), Is.EqualTo("success"), selected.ToString());
             var properties = (JArray)selected["result"]["properties"];
             Assert.That(properties, Has.Count.EqualTo(1));
             Assert.That(properties[0].Value<string>("referenceState"), Is.EqualTo("assigned"));
+        }
+
+        [Test]
+        public void GetMissingArrayElement_IdentifiesTheCorrespondingSizePath()
+        {
+            var go = new GameObject("COMP_SelectArray", typeof(PrefabAssetProbe));
+            var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(PrefabAssetProbe),
+                ["propertyPath"] = "values.Array.data[10]" };
+            var response = AssertReadError(args, "SEMANTIC_INVALID");
+            Assert.That(response["suggestedFixes"][0].Value<string>("reason"), Does.Contain("values.Array.size"));
         }
 
         [Test]
@@ -554,13 +567,14 @@ namespace UnitySkills.Tests.Core
             Assert.That(actionsObj.Properties().Select(p => p.Name).ToArray(), Is.EqualTo(new[] { "set" }));
         }
 
-        private static void AssertReadError(JObject args, string code)
+        private static JObject AssertReadError(JObject args, string code)
         {
             var response = Exec(args);
             Assert.That(response.Value<string>("status"), Is.EqualTo("error"), response.ToString());
             Assert.That(response.Value<string>("errorCode"), Is.EqualTo(code), response.ToString());
             Assert.That(response.Value<string>("retryStrategy"), Is.EqualTo(SkillErrorResponse.RetryFixAndRetry));
             Assert.That((JArray)response["suggestedFixes"], Is.Not.Empty);
+            return response;
         }
 
         private static string Id(Object obj) => UnityObjectIdUtility.GetEntityId(obj);

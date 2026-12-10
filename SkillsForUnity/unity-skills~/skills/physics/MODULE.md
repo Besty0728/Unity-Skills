@@ -4,6 +4,7 @@ Query scene physics and configure gravity, physics materials and the layer colli
 
 - Queries use world-space coordinates and do not advance physics simulation. Cast directions must be nonzero; radii and half-extents must be non-negative.
 - Query `layerMask` is a bit mask (`-1` selects all layers), while `layer1` and `layer2` for `layer_collision` are indices 0-31; a supplied layer name overrides its corresponding index.
+- In Edit Mode, `layer_collision` updates the current collision matrix and reads back `collisionEnabled`. To persist the change, use **File > Save Project**, which also saves other dirty project assets. In Play Mode, writes apply to the running session.
 - `raycast` with `all=true` returns multiple hits. A hit reports `collider` and `objectName`; it does not use `hitObjectName`.
 - `material` creates a material or assigns one to a Collider. Read-only or unowned package folders are rejected before creation. Add Rigidbody and Collider components through [component](../component/MODULE.md).
 

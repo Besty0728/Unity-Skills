@@ -30,7 +30,19 @@ namespace UnitySkills
         private static void SetPlaying(bool value) { if (SetPlayingForTests != null) SetPlayingForTests(value); else EditorApplication.isPlaying = value; }
         private static void SetBackground(bool value) { if (SetBackgroundForTests != null) SetBackgroundForTests(value); else Application.runInBackground = value; }
         private static int Frame => FrameForTests?.Invoke() ?? Time.frameCount;
-        private static string Execute(string skill, string args) => ExecuteForTests?.Invoke(skill, args) ?? SkillRouter.Execute(skill, args);
+        private static string Execute(string skill, string args)
+        {
+            // Async jobs and gameplay can change the scene between dispatches, outside the HTTP request lifecycle.
+            GameObjectFinder.InvalidateCache();
+            try
+            {
+                return ExecuteForTests?.Invoke(skill, args) ?? SkillRouter.Execute(skill, args);
+            }
+            finally
+            {
+                GameObjectFinder.InvalidateCache();
+            }
+        }
         private static bool Flag(BatchJobRecord job, string key) => ComponentInvocationService.Bool(job, key);
         private static long Number(BatchJobRecord job, string key) => ComponentInvocationService.Long(job, key);
         private static void Save(BatchJobRecord job) => ComponentInvocationService.Persist(job);
@@ -319,7 +331,19 @@ namespace UnitySkills
                     actual = JToken.Parse(Execute(skillName, args.ToString(Formatting.None)));
                 job.metadata["stepExecuting"] = false;
                 if (actual["error"] != null || actual.Value<string>("status") == "error")
-                { Record(job, step, actual, false); Finish(job, false, "Step refused or failed; inspect its actual response."); return; }
+                {
+                    if (kind == "wait_condition" &&
+                        actual.Value<string>("errorCode") == SkillErrorCode.TargetNotFound.ToWireString() &&
+                        actual.Value<bool?>("sceneObjectMissing") == true)
+                    {
+                        job.resultData["lastConditionActual"] = actual;
+                        Track(job);
+                        return;
+                    }
+                    Record(job, step, actual, false);
+                    Finish(job, false, "Step refused or failed; inspect its actual response.");
+                    return;
+                }
                 actual = actual["result"] ?? actual["data"] ?? actual;
                 if (kind == "capture_frame" && actual is JObject image)
                 {

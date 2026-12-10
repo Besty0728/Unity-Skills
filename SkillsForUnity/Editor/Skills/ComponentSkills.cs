@@ -853,7 +853,15 @@ namespace UnitySkills
             {
                 var property = SerializedPropertySkillUtility.ReadProperty(comp, propertyPath, includeHidden);
                 if (property == null)
-                    return MissingReadMember($"Serialized property not found: {propertyPath}");
+                {
+                    int arrayIndex = propertyPath.LastIndexOf(".Array.data[", StringComparison.Ordinal);
+                    string hint = arrayIndex >= 0
+                        ? $"Read {propertyPath.Substring(0, arrayIndex)}.Array.size and check the element index and path."
+                        : "Get the Inspector paths with serialized:true and no propertyPath.";
+                    if (!includeHidden)
+                        hint += " Set includeHidden:true to read a hidden Inspector field.";
+                    return MissingReadMember($"Serialized property not found: {propertyPath}", hint);
+                }
                 properties = new[] { property };
             }
 
@@ -1053,7 +1061,12 @@ namespace UnitySkills
                 var selected = members.FirstOrDefault(m => m.Name == propertyName) ??
                     members.FirstOrDefault(m => m.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase));
                 if (selected == null)
-                    return MissingReadMember($"Property/field not found: {propertyName}");
+                {
+                    string hint = includePrivate
+                        ? "Check the C# member name or use propertyPath for an Inspector field."
+                        : "propertyName reads public C# members. Use propertyPath for an Inspector field, including private [SerializeField] fields, or includePrivate:true for non-public C# members.";
+                    return MissingReadMember($"Property/field not found: {propertyName}", hint);
+                }
                 properties = selected is PropertyInfo property ? new[] { property } : Array.Empty<PropertyInfo>();
                 fields = selected is FieldInfo field ? new[] { field } : Array.Empty<FieldInfo>();
             }
@@ -1106,12 +1119,11 @@ namespace UnitySkills
             };
         }
 
-        private static JObject MissingReadMember(string message)
+        private static JObject MissingReadMember(string message, string hint)
         {
-            var guidance = SkillErrorClassifier.Classify(message);
-            return JObject.Parse(SkillErrorResponse.Build(SkillErrorCode.SemanticInvalid, message,
-                suggestedFixes: guidance.SuggestedFixes, relatedSkills: guidance.RelatedSkills,
-                retryStrategy: SkillErrorResponse.RetryFixAndRetry));
+            return JObject.Parse(SkillErrorResponse.Build(SkillErrorCode.SemanticInvalid, message, "component",
+                suggestedFixes: new[] { new SuggestedFix { action = "fix_param", skill = "component", reason = hint } },
+                relatedSkills: new[] { "component" }, retryStrategy: SkillErrorResponse.RetryFixAndRetry));
         }
 
         private static object ReadPropertyValueSafely(Component comp, PropertyInfo property)

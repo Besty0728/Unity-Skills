@@ -110,11 +110,11 @@ namespace UnitySkills
             Params = new[] { "layer1", "layer2", "layer1Name", "layer2Name" },
             Outputs = new[] { "layer1", "layer2", "collisionEnabled" })]
         [SkillAction("layer_collision",
-            "Get (mode='get') or set (mode='set') whether two layers collide in the Physics layer collision matrix (supports layer1/layer2 indices 0-31 or layer1Name/layer2Name; auto-inferred from enableCollision when mode omitted).",
+            "Get (mode='get') or set (mode='set') whether two physics layers collide by index 0-31 or name. When mode is omitted, supplying enableCollision selects set. Edit Mode writes update the current matrix. To persist them, use File > Save Project, which also saves other dirty project assets. Play Mode writes apply to the running session.",
             Operation = SkillOperation.Query | SkillOperation.Modify, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesAssets = true, RiskLevel = "low",
             Params = new[] { "mode", "layer1", "layer2", "layer1Name", "layer2Name", "enableCollision" },
-            Outputs = new[] { "success", "layer1", "layer2", "collisionEnabled" })]
+            Outputs = new[] { "success", "layer1", "layer2", "collisionEnabled", "persistence" })]
         public static object ManagePhysics(
             [SkillParam("Action: raycast, spherecast, boxcast, overlap, get_gravity, gravity, material, get_layer_collision, or layer_collision.")]
             string action,
@@ -631,7 +631,11 @@ namespace UnitySkills
             }
 
             Physics.IgnoreLayerCollision(resolved1, resolved2, !enableCollision);
-            return new { success = true, layer1 = resolved1, layer2 = resolved2, collisionEnabled = enableCollision };
+            bool collisionEnabled = !Physics.GetIgnoreLayerCollision(resolved1, resolved2);
+            string persistence = Application.isPlaying
+                ? "Applies to the running Play Mode session."
+                : "Live in this Editor. To persist the final matrix, use File > Save Project, which also saves other dirty assets.";
+            return new { success = true, layer1 = resolved1, layer2 = resolved2, collisionEnabled, persistence };
         }
     }
 }

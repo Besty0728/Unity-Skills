@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlencode
@@ -1842,12 +1843,100 @@ def get_skill_schema(force_refresh: bool = False) -> Dict[str, Any]:
         return {"status": "error", "error": str(e)}
 
 
+def _read_signature_schema(client: UnitySkills, action: str, names: List[str]):
+    query = {"names": ",".join(names), "wire": "v2"}
+    if action:
+        query["action"] = action
+    # Each concurrent read owns its HTTP session; keep the same Editor and retry behavior.
+    reader = UnitySkills(url=client.url, agent_id=client.agent_id, timeout=client.timeout)
+    reader._pin_instance({"id": client._expected_instance_id})
+    try:
+        with reader._session:
+            response = _get_with_retries(reader, f"/skills/schema?{urlencode(query)}")
+            data = response.json()
+    except (requests.exceptions.RequestException, ValueError) as exc:
+        return None, {"error": str(exc)}
+    if not response.ok and isinstance(data, dict):
+        return None, data
+    if (not response.ok or not isinstance(data, dict) or data.get("wire") != "v2"
+            or data.get("manifestType") != "schema" or data.get("filtered") is not True
+            or data.get("summary") or not isinstance(data.get("skills"), list)):
+        return None, {"error": "Editor did not return a scoped v2 schema", "httpStatus": response.status_code}
+    return data, None
+
+
+def get_skill_signatures(selectors: Union[str, List[str]], *, full: bool = False,
+                         client: Optional[UnitySkills] = None) -> Dict[str, Any]:
+    """Read exact v2 signatures for NAME or RESOURCE:ACTION selectors from one Editor.
+
+    Same-action queries share a GET. Other queries run concurrently. The compact
+    view echoes the v2 skill entries, merging actions of each resource. Set
+    full=True for the original scoped schema responses. Missing or hidden
+    selectors and server errors are reported per selector.
+    """
+    keys = [selectors] if isinstance(selectors, str) else selectors
+    if not keys or any(not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_]+(?::[a-zA-Z0-9_]+)?", key.strip())
+                       for key in keys):
+        return {"status": "error", "error": "Use NAME or RESOURCE:ACTION selectors"}
+
+    selected = {}
+    for key in keys:
+        selector = key.strip().lower()
+        name, _, action = selector.partition(":")
+        selected[selector] = (name, action)
+    unscoped = {name for name, action in selected.values() if not action}
+    groups = {}
+    for name, action in selected.values():
+        groups.setdefault("" if name in unscoped else action, set()).add(name)
+    try:
+        client = client or _get_default_client()
+    except (ValueError, OSError) as exc:
+        return {"status": "error", "error": str(exc)}
+
+    with ThreadPoolExecutor(max_workers=min(4, len(groups))) as pool:
+        pending = {action: pool.submit(_read_signature_schema, client, action, sorted(names))
+                   for action, names in groups.items()}
+        responses = {action: request.result() for action, request in pending.items()}
+
+    entries = {action: {entry["name"].lower(): entry for entry in data["skills"]
+                        if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
+               for action, (data, _) in responses.items() if data is not None}
+    merged, errors = {}, {}
+    for key, (name, action) in selected.items():
+        group = "" if name in unscoped else action
+        _, error = responses[group]
+        entry = entries.get(group, {}).get(name)
+        actions = entry.get("actions") if entry else None
+        if error is not None:
+            errors[key] = error
+        elif entry is None or (action and (not isinstance(actions, dict) or action not in actions)):
+            errors[key] = {"error": f"No visible signature for '{key}'"}
+        elif group:
+            skill = merged.setdefault(name, {**entry, "actions": {}})
+            skill["actions"][action] = actions[action]
+        else:
+            merged[name] = entry
+
+    payloads = [data for data, _ in responses.values() if data is not None]
+    result = {"status": ("partial" if merged else "error") if errors else "success"}
+    if full:
+        result["responses"] = payloads
+    else:
+        if payloads:
+            for key in ("wire", "schemaVersion", "defaults", "version", "unityVersion", "metaUrl"):
+                if key in payloads[0]:
+                    result[key] = payloads[0][key]
+        result["skills"] = list(merged.values())
+    if errors:
+        result["errors"] = errors
+    return result
+
+
 def find_skills(intent: Union[str, List[str]], top_n: int = 10, include_schema: bool = False,
                  wire: Optional[str] = None, schema_scope: Optional[str] = None) -> Dict[str, Any]:
     """Server-side intent-based skill recommendation (GET /skills/recommend).
 
-    The documented discovery call when the root SKILL.md quick reference does not cover the
-    edit -- its "Everything else: one discovery call" section uses
+    The root SKILL.md suggests this when you need to find an action. It uses
     `GET /skills/recommend?intent=...&includeSchema=true&topN=3&wire=v2&schemaScope=top`: one call that both
     finds and describes the candidate skills (repeat `intent` for several needs).
 
@@ -2297,6 +2386,10 @@ def main():
                         help='List all skill names grouped by category (the brief directory)')
     parser.add_argument('--search', type=str, default=None, metavar='QUERY',
                         help='Search skills by keyword against the cached summary, e.g. --search "gradient scriptableobject"')
+    parser.add_argument('--signatures', nargs='+', metavar='NAME[:ACTION]',
+                        help='Read exact v2 signatures for multiple names or resource:action selectors')
+    parser.add_argument('--full-signatures', action='store_true',
+                        help='With --signatures: print the original scoped schema responses')
     parser.add_argument('--list-instances', action='store_true', help='List active Unity instances')
     parser.add_argument('--meta', action='store_true', help='Print the GET /skills/meta session-constants payload')
     parser.add_argument('--batch', type=str, default=None, metavar='STEPS_JSON_FILE',
@@ -2315,10 +2408,19 @@ def main():
     parser.add_argument('params', nargs='*', help='Skill parameters as key=value pairs')
 
     args = parser.parse_args()
+    if args.full_signatures and not args.signatures:
+        parser.error('--full-signatures requires --signatures')
 
     if args.port or args.unity_version:
         global _default_client
         _default_client = UnitySkills(port=args.port, version=args.unity_version)
+
+    if args.signatures:
+        result = get_skill_signatures(args.signatures, full=args.full_signatures)
+        print(json.dumps(result, ensure_ascii=False, separators=(',', ':')))
+        if result['status'] != 'success':
+            sys.exit(1)
+        return
 
     if args.search is not None:
         results = search_skills(args.search)
