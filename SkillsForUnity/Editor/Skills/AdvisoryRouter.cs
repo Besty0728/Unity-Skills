@@ -1843,14 +1843,14 @@ namespace UnitySkills
                 new AdvisoryDocEntry(
                     id: "hybridclr-design",
                     docPath: "skills/hybridclr-design/MODULE.md",
-                    summary: "Design rules for HybridCLR 8.12+/9.1.0: AOT metadata loading, PatchedAOTAssemblyList, link.xml stripping, hot-update DLL flow.",
+                    summary: "HybridCLR 8.12–9.2 design rules for AOT metadata, link.xml, hot-update DLL loading and interpreter profiling.",
                     isDesignDoc: true,
                     packageIds: new[] { "com.code-philosophy.hybridclr" },
                     assemblyNames: new[] { "HybridCLR.Runtime", "HybridCLR.Editor" },
                     anchorTypes: new[] { "HybridCLR.RuntimeApi", "HybridCLR.SettingsUtil", "HybridCLR.Editor.SettingsUtil" },
                     namespacePrefixes: new[] { "HybridCLR" },
                     errorTypeHints: new[] { "RuntimeApi", "LoadMetadataForAOTAssembly", "HomologousImageMode", "HybridCLRSettings", "SettingsUtil" },
-                    anchoredVersion: "9.1.0",
+                    anchoredVersion: "9.2.0",
                     supportedRange: "[8.12.0,10.0.0-0)",
                     intentKeywords: new[] { "hybridclr", "hotupdate", "hot-update", "il2cpp", "loadmetadataforaotassembly", "aot", "热更新", "热更" }),
 

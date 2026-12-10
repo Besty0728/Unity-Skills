@@ -159,6 +159,7 @@ namespace UnitySkills
                 case "camera:bookmark_goto":
                 case "camera:bookmark_delete":
                 case "scene:report":
+                case "scene:export_dependencies":
                     return true;
                 default:
                     return false;

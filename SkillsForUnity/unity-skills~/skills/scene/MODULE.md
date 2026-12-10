@@ -13,7 +13,7 @@ Manage Unity scenes (create, load, unload, save, activate, inspect, hierarchy, l
 - `save` undo restores the on-disk `.unity` file when closed; while open, undo marks the scene dirty until saved again.
 - `save` and `unload` fail with `SEMANTIC_INVALID` during Play Mode (suggested retry: `editor:stop`). Exit Play Mode first.
 - `create`, `load`, and `save` carry `RiskLevel="high"` (NeverInSemi); read actions (`get_info`, `get_hierarchy`, `list`, `diff`) are `ReadOnly` / `SemiAuto`.
-- `dependencies` is read-only; supply `scriptName` to run N-hop script dependency closure instead of scene object dependency analysis. Use `export_dependencies` with `savePath` to write a markdown asset.
+- `dependencies` is read-only; supply `scriptName` to run N-hop script dependency closure instead of scene object dependency analysis. Use `export_dependencies` with `savePath` to write a markdown asset. All surface profiles support the export and apply the operating mode’s write permission.
 - `DontDestroyOnLoad` objects appear in Play Mode as a pseudo-scene in `list` and `get_hierarchy`, but cannot be unloaded or activated.
 - `get_hierarchy` always reports the real `childCount`: `children: null` with `childCount > 0` means clipped by `maxDepth`, not empty.
 

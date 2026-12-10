@@ -43,7 +43,7 @@ namespace UnitySkills.Tests.Core
         private static readonly string[] AlwaysHiddenSkillNames = { "editor:execute_menu" };
         private static readonly string[] NonAuthoringActionKeys =
         {
-            "camera:bookmark", "camera:bookmark_set", "camera:bookmark_goto", "camera:bookmark_delete", "scene:report",
+            "camera:bookmark", "camera:bookmark_set", "camera:bookmark_goto", "camera:bookmark_delete", "scene:report", "scene:export_dependencies",
         };
 
         /// <summary>

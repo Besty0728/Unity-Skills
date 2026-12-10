@@ -162,9 +162,12 @@ namespace UnitySkills.Tests
             Assert.That(result.ToString(), Does.Contain(deleteAction));
         }
 
-        [Test]
-        public void SceneDependencyReport_RequiresTheWriteAction()
+        [TestCase(SurfaceProfileKind.Full)]
+        [TestCase(SurfaceProfileKind.Guide)]
+        [TestCase(SurfaceProfileKind.NoSceneAuthoring)]
+        public void SceneDependencyReport_RequiresTheWriteAction(SurfaceProfileKind profile)
         {
+            SkillsSurfaceProfile.Current = profile;
             Assert.That(SkillRouter.TryGetSkill("scene", out var skill), Is.True);
             Assert.That(skill.TryGetAction("dependencies", out var read), Is.True);
             Assert.That(skill.TryGetAction("export_dependencies", out var write), Is.True);
@@ -189,9 +192,12 @@ namespace UnitySkills.Tests
             Assert.That(File.Exists(path), Is.False);
         }
 
-        [Test]
-        public void SceneDependencyReport_WriteActionStillExports()
+        [TestCase(SurfaceProfileKind.Full)]
+        [TestCase(SurfaceProfileKind.Guide)]
+        [TestCase(SurfaceProfileKind.NoSceneAuthoring)]
+        public void SceneDependencyReport_WriteActionStillExports(SurfaceProfileKind profile)
         {
+            SkillsSurfaceProfile.Current = profile;
             var path = "Assets/UnitySkillsDependencyReport_" + Guid.NewGuid().ToString("N") + ".md";
             SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
             try

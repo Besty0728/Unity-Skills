@@ -1,10 +1,10 @@
 # HybridCLR - Design Rules
 
-<!-- version-anchor: pkg=com.code-philosophy.hybridclr ver=9.1.0 source=github-tag repo=focus-creative-games/hybridclr_unity -->
+<!-- version-anchor: pkg=com.code-philosophy.hybridclr ver=9.2.0 source=github-tag repo=focus-creative-games/hybridclr_unity -->
 
-**Version scope:** HybridCLR **`9.1.0`** (`9.x` line, Unity 2022.3 LTS + Unity 6 LTS) and **`8.12.0`–`8.15.0`** (`8.x` line). Verify the installed package version and `apiLine` (`"8.x"` vs `"9.x"`) via the `hybridclr` status skill or `Packages/manifest.json` before editing settings or build scripts.
+**Version scope:** HybridCLR **8.12–8.15** and **9.0–9.2**. For 9.2, the installer lists Unity 2022.3, 6000.0 and 6000.3. Check the installed version and `apiLine` with `hybridclr:status` before editing settings or build scripts.
 
-Advisory module. Distilled from `focus-creative-games/hybridclr_unity` (`v8.12.0` vs `v9.0.0`–`v9.1.0` source diff and `RELEASELOG.md`).
+[Upstream 9.2 source and release notes](https://github.com/focus-creative-games/hybridclr_unity/tree/v9.2.0)
 
 ## When to use
 
@@ -15,9 +15,9 @@ Load before writing or reviewing any of:
 - Hot-update `MonoBehaviour` / ScriptableObject asset loading with YooAsset or Addressables
 - `[MonoPInvokeCallback]` / ReversePInvoke wrappers or Obfuz v4 integration (`obfuz4hybridclr`)
 
-## Version Difference Matrix (8.12–8.15 vs 9.0–9.1)
+## Version Difference Matrix (8.12–8.15 and 9.0–9.2)
 
-| Area | HybridCLR 8.12.0 – 8.15.0 | HybridCLR 9.0.0 – 9.1.0 |
+| Area | HybridCLR 8.12.0 – 8.15.0 | HybridCLR 9.0.0 – 9.2.0 |
 |------|---------------------------|-------------------------|
 | Supported Unity baseline | Unity 2019.4 – Unity 6 (incl. 6000.5) | **Unity 2022.3 LTS+ & Unity 6 LTS** (dropped 2019/2020/2021 and non-LTS 6000.5) |
 | Editor root namespace | `HybridCLR.Editor.*` (`HybridCLR.Editor.Settings`, `HybridCLR.Editor.Commands`) | **`HybridCLR.*`** (`HybridCLR.Settings`, `HybridCLR.Commands`, `HybridCLR.SettingsUtil`) |
@@ -27,6 +27,8 @@ Load before writing or reviewing any of:
 | Default generated output paths | `Assets/HybridCLRGenerate/link.xml` & `AOTGenericReferences.cs` | **`Assets/HybridCLR/Generate/link.xml`** & **`AOTGenericReferences.cs`** |
 | `extern` methods in hot-update DLLs | Supported | **Removed in 9.0.0** — move P/Invoke `extern` declarations into AOT assemblies |
 | `9.1.0` highlights | — | Exported type support, arm64 MonoHook ±128 MB jump fix (`#71`), DLL parser bounds checks, multicast delegate buffer reuse |
+| Interpreter profiling | — | Since 9.2, `HybridCLRSettings.instance.enableInterpreterProfiler` defaults to false. Enabling it sets `HYBRIDCLR_ENABLE_INTERPRETER_PROFILER` to 1 in generated IL2CPP code. |
+| macOS Unity 6000.3 installer | — | Since 9.2, uses the Editor’s shared `Resources/Scripting/il2cpp` toolchain. |
 
 ## Critical Rule Summary
 

@@ -311,6 +311,9 @@ namespace UnitySkills.Tests
 
         [TestCase("com.unity.addressables", "addressables-design", "1.29.0", "5.0.0")]
         [TestCase("com.unity.addressables", "addressables-design", "5.0.0", "5.0.0")]
+        [TestCase("com.code-philosophy.hybridclr", "hybridclr-design", "8.12.0", "9.2.0")]
+        [TestCase("com.code-philosophy.hybridclr", "hybridclr-design", "9.1.0", "9.2.0")]
+        [TestCase("com.code-philosophy.hybridclr", "hybridclr-design", "9.2.0", "9.2.0")]
         [TestCase("com.focus-creative-games.luban", "luban-design", "5.1.0", "5.1.0")]
         public void AnalyzeProject_RefreshedVersionRangesAcceptDocumentedVersions(
             string packageId, string docId, string version, string anchor)
