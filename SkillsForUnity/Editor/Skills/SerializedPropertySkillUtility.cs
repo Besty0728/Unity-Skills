@@ -57,37 +57,62 @@ namespace UnitySkills
                 var copy = iterator.Copy();
                 // Next, unlike NextVisible, also steps into a string's character array and a reference's m_FileID / m_PathID.
                 enterChildren = includeChildren && !(includeHidden && IsLeafValue(copy));
-                if (copy.propertyType == SerializedPropertyType.ObjectReference)
-                {
-                    results.Add(new
-                    {
-                        propertyPath = copy.propertyPath,
-                        name = copy.name,
-                        displayName = copy.displayName,
-                        propertyType = copy.propertyType.ToString(),
-                        type = copy.type,
-                        isArray = copy.isArray,
-                        editable = copy.editable,
-                        value = DescribeValue(copy),
-                        referenceState = DescribeReferenceState(copy)
-                    });
-                    continue;
-                }
-
-                results.Add(new
-                {
-                    propertyPath = copy.propertyPath,
-                    name = copy.name,
-                    displayName = copy.displayName,
-                    propertyType = copy.propertyType.ToString(),
-                    type = copy.type,
-                    isArray = copy.isArray,
-                    editable = copy.editable,
-                    value = DescribeValue(copy)
-                });
+                results.Add(DescribeProperty(copy));
             }
 
             return results.ToArray();
+        }
+
+        internal static object ReadProperty(UnityEngine.Object target, string propertyPath, bool includeHidden)
+        {
+            using var serializedObject = new SerializedObject(target);
+            serializedObject.Update();
+            using var property = FindProperty(serializedObject, propertyPath);
+            if (property == null) return null;
+
+            // FindProperty also returns hidden fields. Use the same visibility rules as the list and skip unrelated subtrees.
+            string resolvedPath = property.propertyPath;
+            using var iterator = serializedObject.GetIterator();
+            bool enterChildren = true;
+            while (includeHidden ? iterator.Next(enterChildren) : iterator.NextVisible(enterChildren))
+            {
+                string path = iterator.propertyPath;
+                if (path == resolvedPath)
+                    return DescribeProperty(iterator);
+                enterChildren = resolvedPath.StartsWith(path + ".", StringComparison.Ordinal) &&
+                    !(includeHidden && IsLeafValue(iterator));
+            }
+            return null;
+        }
+
+        private static object DescribeProperty(SerializedProperty property)
+        {
+            if (property.propertyType == SerializedPropertyType.ObjectReference)
+            {
+                return new
+                {
+                    propertyPath = property.propertyPath,
+                    name = property.name,
+                    displayName = property.displayName,
+                    propertyType = property.propertyType.ToString(),
+                    type = property.type,
+                    isArray = property.isArray,
+                    editable = property.editable,
+                    value = DescribeValue(property),
+                    referenceState = DescribeReferenceState(property)
+                };
+            }
+            return new
+            {
+                propertyPath = property.propertyPath,
+                name = property.name,
+                displayName = property.displayName,
+                propertyType = property.propertyType.ToString(),
+                type = property.type,
+                isArray = property.isArray,
+                editable = property.editable,
+                value = DescribeValue(property)
+            };
         }
 
         private static bool IsLeafValue(SerializedProperty property) =>

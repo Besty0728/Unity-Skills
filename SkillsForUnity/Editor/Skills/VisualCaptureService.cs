@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -15,6 +16,11 @@ namespace UnitySkills
         private const int MaxPngDimension = ScreenshotImageEncoder.MaxMaxDimension;
         private const int MaxPngBytes = 80 * 1024 * 1024;
         private static readonly byte[] PngSignature = { 137, 80, 78, 71, 13, 10, 26, 10 };
+        private static readonly Type PlayModeView = typeof(EditorWindow).Assembly.GetType("UnityEditor.PlayModeView");
+        private static readonly MethodInfo MainPlayModeView = PlayModeView?.GetMethod("GetMainPlayModeView",
+            BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly FieldInfo GameViewTarget = PlayModeView?.GetField("m_TargetTexture",
+            BindingFlags.Instance | BindingFlags.NonPublic);
 
         internal static Camera GameViewCamera() => Camera.allCameras
             .Where(camera => camera.targetTexture == null && camera.targetDisplay == 0)
@@ -237,7 +243,7 @@ namespace UnitySkills
             var camera = GameViewCamera();
             if (camera == null && annotation != CaptureAnnotation.UiRects && annotation != CaptureAnnotation.None)
                 return Invalid("annotate", "Game View annotations for scene geometry require a camera rendering to the main display.");
-            Texture2D image = ScreenCapture.CaptureScreenshotAsTexture();
+            Texture2D image = ReadGameViewFrame();
             try
             {
                 if (image == null || image.width <= 0 || image.height <= 0)
@@ -251,6 +257,55 @@ namespace UnitySkills
             finally
             {
                 if (image != null) Object.DestroyImmediate(image);
+            }
+        }
+
+        internal static RenderTexture CompositedGameView()
+        {
+            // The current backbuffer during an Editor update can belong to any editor window.
+            // PlayModeView owns the composited Game View texture, including screen-space overlays.
+            var view = MainPlayModeView?.Invoke(null, null) as EditorWindow;
+            return view != null ? GameViewTarget?.GetValue(view) as RenderTexture : null;
+        }
+
+        internal static Texture2D ReadGameViewFrame() => ReadGameViewFrame(CompositedGameView());
+
+        internal static Texture2D ReadGameViewFrame(RenderTexture source, int superSize = 1, int? maxDimension = null)
+        {
+            if (source == null || !source.IsCreated())
+                return null;
+
+            float scale = superSize;
+            if (maxDimension.HasValue)
+                scale = Mathf.Min(scale, (float)ScreenshotImageEncoder.ClampMaxDimension(maxDimension.Value) /
+                    Mathf.Max(source.width, source.height));
+            int width = Mathf.Max(1, Mathf.RoundToInt(source.width * scale));
+            int height = Mathf.Max(1, Mathf.RoundToInt(source.height * scale));
+            var previous = RenderTexture.active;
+            var copy = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            Texture2D image = null;
+            try
+            {
+                // GameView flips its target when displaying it on top-origin graphics devices.
+                if (SystemInfo.graphicsUVStartsAtTop)
+                    Graphics.Blit(source, copy, new Vector2(1, -1), Vector2.up);
+                else
+                    Graphics.Blit(source, copy);
+                RenderTexture.active = copy;
+                image = new Texture2D(copy.width, copy.height, TextureFormat.RGB24, false);
+                image.ReadPixels(new Rect(0, 0, copy.width, copy.height), 0, 0, false);
+                image.Apply(false);
+                return image;
+            }
+            catch
+            {
+                if (image != null) Object.DestroyImmediate(image);
+                throw;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(copy);
             }
         }
 

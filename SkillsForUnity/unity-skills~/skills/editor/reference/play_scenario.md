@@ -21,6 +21,40 @@ A scenario started from Edit Mode enters Play Mode and exits afterward. A scenar
 
 Poll the job until terminal. `resultData.passed` is true only after assertion success, no runtime Error/Exception/Assert logs and complete log coverage. `steps` includes `actual`, `expected`, `tolerance` and `passed`; `logWindow` and `compilation` retain evidence (`stackTrace` only on Error/Exception/Assert entries). Error/Exception/Assert rows are searched across the whole window, so the number of ordinary logs does not matter; `failureLogWindow` holds those rows. Runtime errors, missing log coverage, pending compilation, exceptions, missing targets and timeouts fail verification. Cancellation or timeout does not guarantee arbitrary user code has stopped. Fix source outside the scenario, wait for compile+reload, then explicitly submit a new verification job; never silently replay a failed invocation.
 
+### Build a request and read its evidence
+
+This request waits for three direct children under a known parent. Replace `Demo/Output` with its exact hierarchy path. Build both JSON-string parameters with `json.dumps` so each string is escaped once at its own level.
+
+```bash
+python3 - 'Demo/Output' > scenario.json <<'PY'
+import json
+import sys
+
+query = {"parentPath": sys.argv[1], "includeInactive": True}
+steps = [{
+    "kind": "wait_condition",
+    "skill": "batch_job",
+    "args": {
+        "action": "query_objects",
+        "queryJson": json.dumps(query),
+        "sampleLimit": 1,
+    },
+    "select": "totalMatched",
+    "expected": 3,
+}]
+print(json.dumps({"action": "run", "timeoutSeconds": 15, "steps": json.dumps(steps)}))
+PY
+```
+
+Send `scenario.json` to the pinned `POST /skill/play_scenario` endpoint using the applicable dry-run and permission rules. Follow `result.waitUrl` on the same Editor and save the terminal response as `scenario-result.json`. This projection preserves the complete response on failure.
+
+```bash
+jq 'if .resultData.passed == true then
+      {status, passed: .resultData.passed, logCoverage: .resultData.logWindow.complete,
+       steps: [.resultData.steps[] | {index, actual, passed}]}
+    else . end' scenario-result.json
+```
+
 For the AI client's finite compile → scenario → repair → rerun loop, use [Runtime verification and bounded repair](../../../references/protocol-runtime-verification.md). The shipped helper accepts a caller-supplied repair callback and enforces at most three repairs and a thirty-minute budget.
 
 ## play_scenario:input_simulate

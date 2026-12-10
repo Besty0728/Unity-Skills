@@ -19,7 +19,7 @@ namespace UnitySkills
     {
         // Also used by BatchSkills' set_property preview, which resolves members and values through the same helpers.
         internal const string PropertyValueNote = "Parsed per member type: vectors '1,2,3' or {\"x\":1,...}; Color 'r,g,b[,a]' (0-1), #RRGGBB or a name; enums by name; Quaternion 'x,y,z' = Euler degrees or 'x,y,z,w'; Rect 'x,y,w,h'; Bounds 'cx,cy,cz,sx,sy,sz' (center, size); LayerMask a layer name or integer bit mask; bool true/false/1/0/yes/no/on/off; AnimationCurve preset (linear, easeIn, easeOut, easeInOut, constant) or JSON {keys:[...]}. Omitted or 'null' = type default.";
-        internal const string PropertyNameNote = "C# property/field name (e.g. mass, isTrigger, a script field), exact then case-insensitive; list valid names with component (action='get', includePrivate=true for non-public fields). Serialized m_* paths or nested paths auto-route to SerializedProperty (or pass serialized=true / propertyPath).";
+        internal const string PropertyNameNote = "C# property/field name, exact then case-insensitive. On get, selects one member; includePrivate enables non-public members. On set, serialized m_* or nested paths auto-route to SerializedProperty (or use serialized=true / propertyPath).";
         internal const string AssetReferenceNote = "Project asset path for an object-reference member (Material, Prefab, ScriptableObject...); takes precedence over referencePath/referenceName and value.";
         private const string BatchItemsNote = "JSON array of per-action item objects. add/remove/set/copy/set_enabled run as all-or-nothing atomic batches; get_methods runs read-only per item; invoke starts non-atomic async jobs.";
 
@@ -101,9 +101,9 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "gameObject", "entityId", "instanceId", "path", "componentCount", "components" })]
         [SkillAction("get",
-            "Read public/private C# properties and fields or Inspector data (serialized=true, includeHidden/includeChildren/limit). Omit componentType to list components. For many targets, send up to 50 reads per /skills/batch.",
+            "Read component members. With componentType, use propertyName for one C# member or propertyPath for one Inspector entry. Omit selectors for a member list, or omit componentType to list components. Batch up to 50 reads at /skills/batch.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
-            Params = new[] { "componentType", "serialized", "includePrivate", "includeChildren", "limit", "includeHidden", "includeProperties" },
+            Params = new[] { "componentType", "propertyName", "propertyPath", "serialized", "includePrivate", "includeChildren", "limit", "includeHidden", "includeProperties" },
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "gameObject", "component", "fullTypeName", "properties" })]
         [SkillAction("set",
@@ -158,19 +158,20 @@ namespace UnitySkills
             int componentIndex = 0,
             // list / get params
             bool includeProperties = false,
-            [SkillParam("When true on get/set, operate via Unity SerializedObject/SerializedProperty (m_* paths, nested structs, arrays). On set, serialized paths are also auto-detected when omitted.")]
+            [SkillParam("On get without a selector, list Inspector data. On set, use SerializedProperty; serialized paths are also auto-detected.")]
             bool serialized = false,
             [SkillParam("Include non-public members (defaults to false on get, true on get_methods).")]
             bool? includePrivate = null,
             bool includeChildren = true,
-            [SkillParam("Max serialized properties listed by get(serialized=true), counted over every entry including nested children.")]
+            [SkillParam("Max entries when listing serialized properties, counting nested children.")]
             int limit = 200,
             [SkillParam(SerializedPropertySkillUtility.IncludeHiddenNote)]
             bool includeHidden = false,
-            // set params
+            // get / set selectors
             [SkillParam(PropertyNameNote)] string propertyName = null,
-            [SkillParam("SerializedProperty path, e.g. m_Mass or m_Materials.Array.data[0]; a bare name also tries m_<Name>, _<name> and m_<name>.")]
+            [SkillParam("Inspector SerializedProperty path, e.g. m_Mass or m_Materials.Array.data[0]. On get, selects one entry and respects includeHidden. A bare name also tries m_<Name>, _<name>, and m_<name>.")]
             string propertyPath = null,
+            // set params
             [SkillParam(PropertyValueNote)] string value = null,
             [SkillParam("Hierarchy path of a scene object for a GameObject/Transform/Component reference; overrides value.")]
             string referencePath = null,
@@ -226,11 +227,14 @@ namespace UnitySkills
                     return ComponentList(name, instanceId, path, includeProperties, entityId);
 
                 case "get":
-                    if (string.IsNullOrEmpty(componentType))
+                    if (propertyName != null && propertyPath != null)
+                        return JObject.Parse(SkillErrorResponse.Build(SkillErrorCode.SemanticInvalid,
+                            "Pass one of propertyName or propertyPath.", retryStrategy: SkillErrorResponse.RetryFixAndRetry));
+                    if (string.IsNullOrEmpty(componentType) && propertyName == null && propertyPath == null)
                         return ComponentList(name, instanceId, path, includeProperties, entityId);
-                    return serialized
-                        ? ComponentGetSerializedProperties(name, instanceId, path, componentType, includeChildren, limit, includeHidden, entityId)
-                        : ComponentGetProperties(name, instanceId, path, componentType, includePrivate ?? false, entityId);
+                    return propertyPath != null || (propertyName == null && serialized)
+                        ? ComponentGetSerializedProperties(name, instanceId, path, componentType, includeChildren, limit, includeHidden, entityId, propertyPath)
+                        : ComponentGetProperties(name, instanceId, path, componentType, includePrivate ?? false, entityId, propertyName);
 
                 case "set":
                     return hasItems
@@ -824,9 +828,14 @@ namespace UnitySkills
         public static object ComponentGetSerializedProperties(
             string name = null, int instanceId = 0, string path = null,
             string componentType = null, bool includeChildren = true,
-            int limit = 200, bool includeHidden = false, string entityId = null)
+            int limit = 200, bool includeHidden = false, string entityId = null) =>
+            ComponentGetSerializedProperties(name, instanceId, path, componentType, includeChildren, limit, includeHidden, entityId, null);
+
+        private static object ComponentGetSerializedProperties(string name, int instanceId, string path, string componentType,
+            bool includeChildren, int limit, bool includeHidden, string entityId, string propertyPath)
         {
             if (Validate.Required(componentType, "componentType") is object reqErr) return reqErr;
+            if (propertyPath != null && Validate.Required(propertyPath.Trim(), "propertyPath") is object selectorErr) return selectorErr;
 
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
@@ -837,13 +846,24 @@ namespace UnitySkills
             var comp = go.GetComponent(type);
             if (comp == null) return new { error = $"Component not found: {componentType}" };
 
+            object[] properties;
+            if (propertyPath == null)
+                properties = SerializedPropertySkillUtility.ListProperties(comp, includeChildren, limit, includeHidden);
+            else
+            {
+                var property = SerializedPropertySkillUtility.ReadProperty(comp, propertyPath, includeHidden);
+                if (property == null)
+                    return MissingReadMember($"Serialized property not found: {propertyPath}");
+                properties = new[] { property };
+            }
+
             return new
             {
                 success = true,
                 gameObject = go.name,
                 component = componentType,
                 fullTypeName = type.FullName,
-                properties = SerializedPropertySkillUtility.ListProperties(comp, includeChildren, limit, includeHidden)
+                properties
             };
         }
 
@@ -1001,9 +1021,14 @@ namespace UnitySkills
         }
 
         public static object ComponentGetProperties(string name = null, int instanceId = 0, string path = null,
-            string componentType = null, bool includePrivate = false, string entityId = null)
+            string componentType = null, bool includePrivate = false, string entityId = null) =>
+            ComponentGetProperties(name, instanceId, path, componentType, includePrivate, entityId, null);
+
+        private static object ComponentGetProperties(string name, int instanceId, string path, string componentType,
+            bool includePrivate, string entityId, string propertyName)
         {
             if (Validate.Required(componentType, "componentType") is object err) return err;
+            if (propertyName != null && Validate.Required(propertyName.Trim(), "propertyName") is object selectorErr) return selectorErr;
 
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
@@ -1020,8 +1045,20 @@ namespace UnitySkills
             if (includePrivate)
                 bindingFlags |= BindingFlags.NonPublic;
 
-            var props = type.GetProperties(bindingFlags)
-                .Where(p => p.CanRead && !p.GetIndexParameters().Any())
+            var properties = type.GetProperties(bindingFlags).Where(p => p.CanRead && !p.GetIndexParameters().Any());
+            IEnumerable<FieldInfo> fields = type.GetFields(bindingFlags);
+            if (propertyName != null)
+            {
+                var members = properties.Cast<MemberInfo>().Concat(fields);
+                var selected = members.FirstOrDefault(m => m.Name == propertyName) ??
+                    members.FirstOrDefault(m => m.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase));
+                if (selected == null)
+                    return MissingReadMember($"Property/field not found: {propertyName}");
+                properties = selected is PropertyInfo property ? new[] { property } : Array.Empty<PropertyInfo>();
+                fields = selected is FieldInfo field ? new[] { field } : Array.Empty<FieldInfo>();
+            }
+
+            var props = properties
                 .Select(p =>
                 {
                     try
@@ -1040,7 +1077,7 @@ namespace UnitySkills
                 })
                 .ToArray();
 
-            var fields = type.GetFields(bindingFlags)
+            var fieldValues = fields
                 .Select(f =>
                 {
                     try
@@ -1065,8 +1102,16 @@ namespace UnitySkills
                 component = componentType,
                 fullTypeName = type.FullName,
                 properties = props,
-                fields = fields
+                fields = fieldValues
             };
+        }
+
+        private static JObject MissingReadMember(string message)
+        {
+            var guidance = SkillErrorClassifier.Classify(message);
+            return JObject.Parse(SkillErrorResponse.Build(SkillErrorCode.SemanticInvalid, message,
+                suggestedFixes: guidance.SuggestedFixes, relatedSkills: guidance.RelatedSkills,
+                retryStrategy: SkillErrorResponse.RetryFixAndRetry));
         }
 
         private static object ReadPropertyValueSafely(Component comp, PropertyInfo property)

@@ -16,6 +16,17 @@ namespace UnitySkills.Tests.Core
     [DisallowMultipleComponent]
     public sealed class SingleInstanceProbeComponent : MonoBehaviour { }
 
+    public sealed class ComponentReadProbe : MonoBehaviour
+    {
+        public int sample = 12;
+        public int Score => 34;
+        private int PrivateScore => 56;
+
+        public int UnrelatedReads;
+        public int Unrelated => ++UnrelatedReads;
+        public int this[int index] => index;
+    }
+
     [TestFixture]
     public class ComponentSkillsTests
     {
@@ -147,6 +158,120 @@ namespace UnitySkills.Tests.Core
             Assert.That(getSer["status"]?.ToString(), Is.EqualTo("success"), getSer.ToString(Formatting.None));
             var serProps = (JArray)getSer["result"]?["properties"];
             Assert.That(serProps.Any(p => p["propertyPath"]?.ToString() == "m_Mass"), Is.True);
+        }
+
+        [TestCase("score", "Score", "properties", "fields", "34")]
+        [TestCase("sample", "sample", "fields", "properties", "12")]
+        public void GetPropertyName_ReadsOneMemberWithoutCallingUnrelatedGetters(
+            string selector, string member, string collection, string emptyCollection, string expected)
+        {
+            var go = new GameObject("COMP_SelectReflect");
+            var probe = go.AddComponent<ComponentReadProbe>();
+            GameObjectFinder.InvalidateCache();
+            var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(ComponentReadProbe) };
+            var entireList = (JArray)Exec(args)["result"][collection];
+            var expectedEntry = entireList.Single(p => p.Value<string>("name") == member);
+            Assert.That(probe.UnrelatedReads, Is.EqualTo(1));
+
+            args["propertyName"] = selector;
+            var selected = Exec(args);
+            Assert.That(selected.Value<string>("status"), Is.EqualTo("success"), selected.ToString());
+            var result = selected["result"];
+            Assert.That((JArray)result[emptyCollection], Is.Empty);
+            Assert.That((JArray)result[collection], Has.Count.EqualTo(1));
+            Assert.That(JToken.DeepEquals(result[collection][0], expectedEntry), Is.True, selected.ToString());
+            Assert.That(result[collection][0].Value<string>("value"), Is.EqualTo(expected));
+            Assert.That(probe.UnrelatedReads, Is.EqualTo(1));
+        }
+
+        [TestCase("settings.speed", "2")]
+        [TestCase("values.Array.data[1]", "2")]
+        [TestCase("target", null)]
+        public void GetPropertyPath_UsesTheMatchingInspectorEntry(string selector, string expectedValue)
+        {
+            var go = new GameObject("COMP_SelectSerialized");
+            go.AddComponent<PrefabAssetProbe>().target = go;
+            GameObjectFinder.InvalidateCache();
+            var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(PrefabAssetProbe),
+                ["serialized"] = true };
+            var entireList = (JArray)Exec(args)["result"]["properties"];
+            var expectedEntry = entireList.Single(p => p.Value<string>("propertyPath") == selector);
+
+            args.Remove("serialized");
+            args["propertyPath"] = selector;
+            args["limit"] = 1;
+            args["includeChildren"] = false;
+            var selected = Exec(args);
+            Assert.That(selected.Value<string>("status"), Is.EqualTo("success"), selected.ToString());
+            var properties = (JArray)selected["result"]["properties"];
+            Assert.That(properties, Has.Count.EqualTo(1));
+            Assert.That(JToken.DeepEquals(properties[0], expectedEntry), Is.True, selected.ToString());
+            if (expectedValue == null)
+                Assert.That(properties[0].Value<string>("referenceState"), Is.EqualTo("assigned"));
+            else
+                Assert.That(properties[0].Value<string>("value"), Is.EqualTo(expectedValue));
+        }
+
+        [Test]
+        public void GetSelectors_RespectVisibilityAndReadOnlyPermissions()
+        {
+            var go = new GameObject("COMP_SelectVisibility", typeof(Rigidbody), typeof(HingeJoint), typeof(ComponentReadProbe));
+            var connected = new GameObject("COMP_SelectConnected", typeof(Rigidbody));
+            go.GetComponent<HingeJoint>().connectedBody = connected.GetComponent<Rigidbody>();
+            GameObjectFinder.InvalidateCache();
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Approval;
+            SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
+            var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(ComponentReadProbe),
+                ["propertyName"] = "PrivateScore" };
+            AssertReadError(args, "SEMANTIC_INVALID");
+            args["includePrivate"] = true;
+            Assert.That(Exec(args)["result"]["properties"][0].Value<string>("value"), Is.EqualTo("56"));
+            args["propertyName"] = "Item";
+            AssertReadError(args, "SEMANTIC_INVALID");
+
+            args.Remove("propertyName");
+            args.Remove("includePrivate");
+            args["componentType"] = nameof(HingeJoint);
+            args["propertyPath"] = "m_ConnectedBody";
+            AssertReadError(args, "SEMANTIC_INVALID");
+            args["includeHidden"] = true;
+            var selected = Exec(args);
+            Assert.That(selected.Value<string>("status"), Is.EqualTo("success"), selected.ToString());
+            var properties = (JArray)selected["result"]["properties"];
+            Assert.That(properties, Has.Count.EqualTo(1));
+            Assert.That(properties[0].Value<string>("referenceState"), Is.EqualTo("assigned"));
+        }
+
+        [Test]
+        public void GetSelectors_ArePublishedAndRequireAComponentAndTarget()
+        {
+            var schema = JObject.Parse(SkillRouter.GetFilteredSchema("?names=component&action=get&wire=v2"));
+            var get = schema["skills"][0]["actions"]["get"];
+            Assert.That(get["params"]["propertyName"], Is.Not.Null, schema.ToString());
+            Assert.That(get["params"]["propertyPath"], Is.Not.Null, schema.ToString());
+            Assert.That(get.Value<string>("mode"), Is.EqualTo("SemiAuto"));
+
+            var go = new GameObject("COMP_SelectError");
+            GameObjectFinder.InvalidateCache();
+            var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["propertyName"] = "localPosition" };
+            AssertReadError(args, "MISSING_PARAM");
+            args["componentType"] = nameof(Transform);
+            args["propertyPath"] = "m_LocalPosition";
+            AssertReadError(args, "SEMANTIC_INVALID");
+            args.Remove("propertyName");
+            args["propertyPath"] = "";
+            AssertReadError(args, "MISSING_PARAM");
+            args.Remove("propertyPath");
+            args["propertyName"] = "";
+            AssertReadError(args, "MISSING_PARAM");
+            args.Remove("propertyName");
+            args["propertyPath"] = "m_LocalPosition";
+            args["componentType"] = nameof(Camera);
+            Assert.That(Exec(args).Value<string>("errorCode"), Is.EqualTo("TARGET_NOT_FOUND"));
+            args["componentType"] = nameof(Transform);
+            args.Remove("entityId");
+            args["name"] = "COMP_SelectDoesNotExist";
+            Assert.That(Exec(args).Value<string>("errorCode"), Is.EqualTo("TARGET_NOT_FOUND"));
         }
 
         [Test]
@@ -427,6 +552,15 @@ namespace UnitySkills.Tests.Core
             var actionsObj = schema["skills"]?[0]?["actions"] as JObject;
             Assert.That(actionsObj, Is.Not.Null);
             Assert.That(actionsObj.Properties().Select(p => p.Name).ToArray(), Is.EqualTo(new[] { "set" }));
+        }
+
+        private static void AssertReadError(JObject args, string code)
+        {
+            var response = Exec(args);
+            Assert.That(response.Value<string>("status"), Is.EqualTo("error"), response.ToString());
+            Assert.That(response.Value<string>("errorCode"), Is.EqualTo(code), response.ToString());
+            Assert.That(response.Value<string>("retryStrategy"), Is.EqualTo(SkillErrorResponse.RetryFixAndRetry));
+            Assert.That((JArray)response["suggestedFixes"], Is.Not.Empty);
         }
 
         private static string Id(Object obj) => UnityObjectIdUtility.GetEntityId(obj);

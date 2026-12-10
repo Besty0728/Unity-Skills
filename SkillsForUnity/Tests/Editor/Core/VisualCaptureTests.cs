@@ -148,6 +148,42 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void GameViewPreviewUsesTheCompositedTextureAndNativeDisplayOrientation()
+        {
+            if (!VisualCaptureService.HasGraphics) Assert.Ignore("Requires a graphics device.");
+            var previous = RenderTexture.active;
+            var target = RenderTexture.GetTemporary(32, 16, 0, RenderTextureFormat.ARGB32);
+            var pattern = new Texture2D(1, 2) { filterMode = FilterMode.Point };
+            var raw = new Texture2D(32, 16);
+            Texture2D preview = null;
+            try
+            {
+                pattern.SetPixels(new[] { Color.red, Color.blue });
+                pattern.Apply();
+                Graphics.Blit(pattern, target);
+                RenderTexture.active = target;
+                raw.ReadPixels(new Rect(0, 0, 32, 16), 0, 0, false);
+                Color bottom = raw.GetPixel(16, 2);
+                Color top = raw.GetPixel(16, 13);
+                Assert.That(Mathf.Abs(bottom.r - top.r), Is.GreaterThan(0.9f));
+
+                preview = VisualCaptureService.ReadGameViewFrame(target, superSize: 2, maxDimension: 256);
+                Assert.That(RenderTexture.active, Is.SameAs(target));
+                Assert.That(new Vector2Int(preview.width, preview.height), Is.EqualTo(new Vector2Int(64, 32)));
+                Assert.That(preview.GetPixel(32, 4), Is.EqualTo(SystemInfo.graphicsUVStartsAtTop ? top : bottom));
+                Assert.That(preview.GetPixel(32, 27), Is.EqualTo(SystemInfo.graphicsUVStartsAtTop ? bottom : top));
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (preview != null) Object.DestroyImmediate(preview);
+                Object.DestroyImmediate(raw);
+                Object.DestroyImmediate(pattern);
+                RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
+        [Test]
         public void InvalidTimeSchedule_IsRejectedBeforeAJobStarts()
         {
             var result = ToJson(CameraSkills.VisualCapture("filmstrip", timePoints: new[] { 0f, 1, 1, 2 }));

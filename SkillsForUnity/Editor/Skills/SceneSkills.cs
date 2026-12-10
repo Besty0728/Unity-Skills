@@ -360,7 +360,9 @@ namespace UnitySkills
             var dir = Path.GetDirectoryName(path);
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
-            int superSize = Mathf.Max(1, width / Screen.width);
+            var gameView = VisualCaptureService.CompositedGameView();
+            int viewWidth = gameView != null ? gameView.width : Mathf.RoundToInt(Handles.GetMainGameViewSize().x);
+            int superSize = viewWidth > 0 ? Mathf.Max(1, width / viewWidth) : 1;
             // ScreenCapture.CaptureScreenshot captures the final composited Game View frame, and writes the PNG only on the *next frame*
             // (not synchronous). At this point the file isn't on disk yet, so an immediate Refresh would be a no-op; hence the asset import is deferred to
             // the next editor tick.
@@ -375,12 +377,12 @@ namespace UnitySkills
             var result = new Dictionary<string, object> { ["success"] = true, ["path"] = path, ["width"] = width, ["height"] = height, ["isPlaying"] = isPlaying, ["note"] = note };
             if (returnImage)
             {
-                // The PNG on disk can't be read yet at this point (written about a frame later, see above), so returnImage takes a different path:
-                // synchronously capturing the Game View's current backbuffer in memory, rather than reading back `path`.
+                // The file is rendered at the requested supersize on the next frame. The immediate
+                // preview samples the already composited Game View, bounded by the inline image limit.
                 Texture2D liveTex = null;
                 try
                 {
-                    liveTex = ScreenCapture.CaptureScreenshotAsTexture(superSize);
+                    liveTex = VisualCaptureService.ReadGameViewFrame(gameView, superSize, maxDimension);
                     if (liveTex == null || liveTex.width <= 0 || liveTex.height <= 0)
                     {
                         result["note"] = note + " returnImage capture unavailable (no Game View pixels to read); read the saved PNG at 'path' instead.";
@@ -391,6 +393,8 @@ namespace UnitySkills
                         var imageFields = ScreenshotImageEncoder.Encode(pngBytes, liveTex.width, liveTex.height, maxDimension, out var imageError);
                         if (imageError != null) return imageError;
                         foreach (var kv in imageFields) result[kv.Key] = kv.Value;
+                        if (superSize > 1)
+                            result["note"] = note + " The inline preview is scaled from the current Game View. The saved PNG uses native supersampling.";
                     }
                 }
                 finally

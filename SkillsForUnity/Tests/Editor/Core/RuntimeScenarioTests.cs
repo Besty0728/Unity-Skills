@@ -111,6 +111,57 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void RealRouterScenarioInvokesWithNativeArgumentsAndAssertsReturnValue()
+        {
+            using var prefs = ProjectPrefsTestScope.InMemory();
+            SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
+            RuntimeScenarioService.ExecuteForTests = null;
+            _playing = true;
+            var previousPlaying = ComponentInvocationService.PlayingOverrideForTests;
+            ComponentInvocationService.PlayingOverrideForTests = true;
+            try
+            {
+                var steps = new JArray(
+                    new JObject
+                    {
+                        ["kind"] = "invoke", ["skill"] = "component",
+                        ["args"] = new JObject
+                        {
+                            ["action"] = "invoke", ["componentType"] = "System.Math", ["methodName"] = "Abs",
+                            ["isStatic"] = true, ["executionMode"] = "play", ["parameterTypes"] = "[\"System.Int32\"]",
+                            ["arguments"] = new JArray(-7)
+                        }
+                    },
+                    new JObject { ["kind"] = "assert", ["select"] = "returnValue", ["expected"] = 7 });
+                var args = new JObject { ["action"] = "run", ["steps"] = steps, ["executionMode"] = "play" };
+                var preview = JObject.Parse(SkillRouter.DryRun("play_scenario", args.ToString()));
+                Assert.That(preview.Value<bool>("valid"), Is.True, preview.ToString());
+
+                var response = JObject.Parse(SkillRouter.Execute("play_scenario", args.ToString()));
+                Assert.That(response.Value<string>("status"), Is.EqualTo("success"), response.ToString());
+                string id = response["result"].Value<string>("jobId");
+                Assert.That(id, Is.Not.Empty, response.ToString());
+                _jobs.Add(id);
+                var job = AsyncJobService.Get(id);
+                AsyncJobService.Pump(id);
+                Assert.That(job.metadata.TryGetValue("childJobId", out var childId), Is.True, job.resultData["steps"].ToString());
+                _jobs.Add((string)childId);
+                AsyncJobService.Pump((string)childId);
+                for (int i = 0; i < 3; i++)
+                    AsyncJobService.Pump(id);
+
+                Assert.That(job.status, Is.EqualTo("completed"), job.resultData["steps"].ToString());
+                var results = (JArray)job.resultData["steps"];
+                Assert.That(results[1].Value<int>("actual"), Is.EqualTo(7));
+                Assert.That(job.resultData["passed"], Is.True);
+            }
+            finally
+            {
+                ComponentInvocationService.PlayingOverrideForTests = previousPlaying;
+            }
+        }
+
+        [Test]
         public void RuntimeStepsUseTheirFixedSkillsAndFrameCaptureIsSynchronous()
         {
             var steps = new JArray(

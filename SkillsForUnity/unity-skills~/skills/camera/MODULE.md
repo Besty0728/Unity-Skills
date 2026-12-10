@@ -13,6 +13,7 @@ Manage Game Cameras, Scene View navigation/shading, and persistent Scene View bo
 - `camera:sceneview_control` positions the Scene View `pivot` (the framed world point), not the eye position; `instant=true` (default) applies synchronously and returns `cameraPosition`.
 - `camera:bookmark_set` persists selection + Scene View camera state in `EditorPrefs` (`UnitySkills_Bookmarks`), surviving domain reloads.
 - `visual_capture:screenshot` renders a specific Game Camera offscreen when `source="camera"` (or when a camera locator is passed), or captures the composited Game View when `source="game_view"` (default when no locator is passed). Local agents should read the saved file at `path` instead of setting `returnImage=true`.
+- For asynchronous Game View screenshots, Unity writes the PNG on the next frame at the requested integer supersampling factor. The immediate `returnImage` preview scales the current composited Game View, including overlay UI, up to `maxDimension`.
 - Cinemachine virtual cameras live in [cinemachine](../cinemachine/MODULE.md); Timeline camera tracks live in [timeline](../timeline/MODULE.md).
 
 ### camera

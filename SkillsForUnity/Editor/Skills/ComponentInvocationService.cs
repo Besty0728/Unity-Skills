@@ -16,11 +16,29 @@ namespace UnitySkills
     {
         internal sealed class Request
         {
-            public string name, path, entityId, componentType, assembly, methodName, parameterTypes, genericTypeArguments, arguments;
+            public string name, path, entityId, componentType, assembly, methodName;
+            [JsonConverter(typeof(InvocationJsonConverter))] public string parameterTypes;
+            [JsonConverter(typeof(InvocationJsonConverter))] public string genericTypeArguments;
+            [JsonConverter(typeof(InvocationJsonConverter))] public string arguments;
             public int instanceId, componentIndex;
             public bool isStatic;
             public string executionMode = "play";
             public int timeoutSeconds = 30;
+        }
+
+        private sealed class InvocationJsonConverter : JsonConverter<string>
+        {
+            // Keep the persisted request format and accept native JSON the same way as the router's string parameters.
+            public override bool CanWrite => false;
+
+            public override string ReadJson(JsonReader reader, Type objectType, string existingValue, bool hasExistingValue, JsonSerializer serializer)
+            {
+                var token = JToken.ReadFrom(reader);
+                return token is JArray || token is JObject ? token.ToString(Formatting.None) : token.ToObject<string>();
+            }
+
+            public override void WriteJson(JsonWriter writer, string value, JsonSerializer serializer) =>
+                throw new NotSupportedException();
         }
 
         internal sealed class AmbiguousCallException : ArgumentException

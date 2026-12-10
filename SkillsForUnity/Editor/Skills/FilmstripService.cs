@@ -106,7 +106,7 @@ namespace UnitySkills
                         currentFrame - Math.Max(_lastFrame, _firstFrame) < (_sheet.Count == 0 ? 1 : _interval)))
                     return;
 
-                var image = ScreenCapture.CaptureScreenshotAsTexture();
+                var image = VisualCaptureService.ReadGameViewFrame();
                 if (image == null)
                 {
                     AsyncJobService.FailJob(job.jobId, "Game View pixels are unavailable. Open the Game View during Play Mode.");
