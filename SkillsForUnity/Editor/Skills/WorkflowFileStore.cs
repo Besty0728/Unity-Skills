@@ -615,6 +615,7 @@ namespace UnitySkills
         {
             public Func<string> Getter;          // Reads the current value as a JSON string (null if not provided).
             public Func<string, bool> Restorer;  // Applies a JSON-encoded value; returns true on success.
+            public string DependentAssetType;    // Importing an asset of this type uses the restored setting.
         }
 
         private static readonly Dictionary<string, Handlers> _handlers =
@@ -635,14 +636,19 @@ namespace UnitySkills
         /// <summary>
         /// Registers a getter/setter pair for a setting key. The getter returns the current value as a JSON string
         /// (used to capture the redo value on undo); the setter applies a JSON-encoded value and returns true on success.
+        /// The optional asset type names which assets in the same step require the setting before they can be imported.
         /// </summary>
-        public static void Register(string key, Func<string> getter, Func<string, bool> setter)
+        public static void Register(string key, Func<string> getter, Func<string, bool> setter,
+            string dependentAssetType = null)
         {
             if (string.IsNullOrEmpty(key) || setter == null)
                 return;
 
-            _handlers[key] = new Handlers { Getter = getter, Restorer = setter };
+            _handlers[key] = new Handlers { Getter = getter, Restorer = setter, DependentAssetType = dependentAssetType };
         }
+
+        internal static string GetDependentAssetType(string key) =>
+            !string.IsNullOrEmpty(key) && _handlers.TryGetValue(key, out var handlers) ? handlers.DependentAssetType : null;
 
         /// <summary>
         /// Unregisters a setting handler.

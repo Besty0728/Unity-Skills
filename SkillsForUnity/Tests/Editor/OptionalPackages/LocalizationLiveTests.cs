@@ -7,6 +7,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Events;
+using UnitySkills.Internal;
 using Object = UnityEngine.Object;
 
 namespace UnitySkills.Tests.OptionalPackages
@@ -82,6 +83,8 @@ namespace UnitySkills.Tests.OptionalPackages
                         .ToDictionary(path => path, File.ReadAllBytes);
                     var localePath = $"{ProbeFolder}/{First}.asset";
                     string localeId = AssetDatabase.AssetPathToGUID(localePath);
+                    Assert.That(EditorBuildSettings.TryGetConfigObject(AddressablesConfig, out Object originalConfig), Is.True);
+                    string configId = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(originalConfig));
                     Assert.That(paths.Length, Is.GreaterThan(3));
                     Assert.That(NativeLocaleCodes(), Does.Contain(First));
 
@@ -98,7 +101,13 @@ namespace UnitySkills.Tests.OptionalPackages
                     Assert.That(NativeLocaleCodes(), Does.Not.Contain(First));
 
                     WorkflowManager.OverrideRootForTests(root);
-                    AssertRestored(WorkflowManager.RedoTask(step.id));
+                    LocaleRestoreObserver.LocalePath = localePath;
+                    LocaleRestoreObserver.ConfigGuidAtImport = null;
+                    try
+                    {
+                        AssertRestored(WorkflowManager.RedoTask(step.id));
+                    }
+                    finally { LocaleRestoreObserver.LocalePath = null; }
                     Assert.That(AddressablesAssets(), Is.EquivalentTo(paths));
                     foreach (var file in files)
                         Assert.That(File.ReadAllBytes(file.Key), Is.EqualTo(file.Value), file.Key);
@@ -106,11 +115,30 @@ namespace UnitySkills.Tests.OptionalPackages
                         Assert.That(AssetDatabase.LoadAssetAtPath<AnimationClip>(UnrelatedAsset).frameRate, Is.EqualTo(37f));
                     Assert.That(AssetDatabase.AssetPathToGUID(localePath), Is.EqualTo(localeId));
                     Assert.That(EditorBuildSettings.TryGetConfigObject(AddressablesConfig, out Object _), Is.True);
+                    Assert.That(LocaleRestoreObserver.ConfigGuidAtImport, Is.EqualTo(configId));
                     Assert.That(NativeLocaleCodes(), Does.Contain(First));
                     AssertRestored(WorkflowManager.UndoTask(step.id));
                 }
                 finally { RemoveBootstrap(); }
             });
+        }
+
+        private sealed class LocaleRestoreObserver : AssetPostprocessor
+        {
+            public static string LocalePath;
+            public static string ConfigGuidAtImport;
+
+            [UnityEditor.Callbacks.RunBeforePackage("com.unity.localization")]
+            private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets,
+                string[] movedAssets, string[] movedFromAssetPaths)
+            {
+                if (ImportWorkerGate.IsWorkerProcess) return;
+                if (LocalePath == null || ConfigGuidAtImport != null || !importedAssets.Contains(LocalePath))
+                    return;
+                ConfigGuidAtImport = EditorBuildSettings.TryGetConfigObject(AddressablesConfig, out Object config)
+                    ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(config))
+                    : "";
+            }
         }
 
         [TestCase(false), TestCase(true), Order(1)]

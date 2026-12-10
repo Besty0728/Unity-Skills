@@ -837,12 +837,20 @@ namespace UnitySkills
         internal static event Action<IReadOnlyList<ObjectSnapshot>> AssetRestoreStarting;
         internal static event Action<IReadOnlyList<ObjectSnapshot>> AssetRestoreCompleted;
 
-        /// <summary>Applies settings after assets are available, but reads their current values before any asset can disappear.</summary>
+        /// <summary>Reads settings before asset deletion and restores them before importing assets that depend on them.</summary>
         private static void RunRestoreWorks(List<RestoreWork> works, WorkflowTask restoreTask, RestoreOutcome outcome)
         {
             var settings = works.Where(work => work.Item.Snapshot.type == SnapshotType.Setting)
                 .Select(work => (work, currentValue: work.Mode == RestoreWorkMode.Already ? null
-                    : WorkflowSettingRestorerRegistry.TryGetCurrentValue(work.Item.Snapshot.settingKey))).ToArray();
+                    : WorkflowSettingRestorerRegistry.TryGetCurrentValue(work.Item.Snapshot.settingKey),
+                    dependentType: work.Mode == RestoreWorkMode.Already || work.Item.Snapshot.settingOldValueJson == "null"
+                        ? null : WorkflowSettingRestorerRegistry.GetDependentAssetType(work.Item.Snapshot.settingKey))).ToArray();
+            var prerequisites = new HashSet<(WorkflowTask step, string assetType)>(settings.Where(item => item.dependentType != null)
+                .Select(item => (item.work.Item.Step, item.dependentType)));
+            var prerequisiteSteps = new HashSet<WorkflowTask>(prerequisites.Select(item => item.step));
+            var prerequisiteFiles = new List<RestoreWork>();
+            var failedPrerequisiteSteps = new HashSet<WorkflowTask>();
+            var dependentAssets = new List<RestoreWork>();
             foreach (var work in works)
             {
                 string path = work.PathOverride ?? work.Item.Snapshot.assetPath;
@@ -863,6 +871,23 @@ namespace UnitySkills
             foreach (var work in works)
             {
                 var snapshot = work.Item.Snapshot;
+                if (work.Mode != RestoreWorkMode.Already && snapshot.type == SnapshotType.Deleted &&
+                    !string.IsNullOrEmpty(snapshot.assetPath) && prerequisiteSteps.Contains(work.Item.Step))
+                {
+                    if (prerequisites.Contains((work.Item.Step, snapshot.typeName)))
+                    {
+                        dependentAssets.Add(work);
+                        continue;
+                    }
+                    if (!string.IsNullOrEmpty(snapshot.fileHash))
+                    {
+                        prerequisiteFiles.Add(work);
+                        assetWork = true;
+                        continue;
+                    }
+                }
+
+                RunPrerequisiteFileRestores(prerequisiteFiles, restoreTask, outcome, failedPrerequisiteSteps);
                 if (snapshot.type == SnapshotType.Setting)
                     continue;
                 _sessionIdFallbackAllowed = IsCapturedInCurrentSession(work.Item);
@@ -891,20 +916,70 @@ namespace UnitySkills
                 RunRestoreWork(work, restoreTask, outcome);
             }
 
+            RunPrerequisiteFileRestores(prerequisiteFiles, restoreTask, outcome, failedPrerequisiteSteps);
             if (assetWork)
                 AssetDatabase.Refresh();
-            foreach (var (work, currentValue) in settings)
+            foreach (var (work, currentValue, dependentType) in settings)
             {
                 if (work.Mode == RestoreWorkMode.Already)
+                {
                     outcome.skipped++;
-                else
-                    RunRestoreWork(work, restoreTask, outcome, currentValue);
+                    continue;
+                }
+                if (dependentType != null && failedPrerequisiteSteps.Contains(work.Item.Step))
+                {
+                    RecordRestoreFailure(outcome, work.Item.Snapshot, "A file required by this setting could not be restored.");
+                    prerequisites.Remove((work.Item.Step, dependentType));
+                    continue;
+                }
+                int failuresBefore = outcome.failed;
+                RunRestoreWork(work, restoreTask, outcome, currentValue);
+                if (dependentType != null && outcome.failed > failuresBefore)
+                    prerequisites.Remove((work.Item.Step, dependentType));
             }
 
-            if (!assetWork)
+            bool importedDependentAssets = false;
+            foreach (var work in dependentAssets)
+            {
+                if (!prerequisites.Contains((work.Item.Step, work.Item.Snapshot.typeName)))
+                {
+                    RecordRestoreFailure(outcome, work.Item.Snapshot, "The setting required by this asset could not be restored.");
+                    continue;
+                }
+                RunRestoreWork(work, restoreTask, outcome);
+                importedDependentAssets = true;
+            }
+
+            if (importedDependentAssets)
+                AssetDatabase.Refresh();
+            if (!assetWork && !importedDependentAssets)
                 return;
             try { AssetRestoreCompleted?.Invoke(restoreTask.snapshots); }
             catch (Exception ex) { SkillsLogger.LogVerbose($"Asset restore callback failed: {ex.Message}"); }
+        }
+
+        private static void RunPrerequisiteFileRestores(List<RestoreWork> files, WorkflowTask restoreTask, RestoreOutcome outcome,
+            HashSet<WorkflowTask> failedSteps)
+        {
+            if (files.Count == 0) return;
+
+            // The imported files may reference each other. Let postprocessors see the whole set at once.
+            AssetDatabase.StartAssetEditing();
+            try
+            {
+                foreach (var work in files)
+                {
+                    int failuresBefore = outcome.failed;
+                    RunRestoreWork(work, restoreTask, outcome);
+                    if (outcome.failed > failuresBefore)
+                        failedSteps.Add(work.Item.Step);
+                }
+            }
+            finally
+            {
+                AssetDatabase.StopAssetEditing();
+                files.Clear();
+            }
         }
 
         /// <summary>

@@ -31,7 +31,7 @@ namespace UnitySkills
             if (ImportWorkerGate.IsWorkerProcess) return;
             foreach (string key in AddressablesConfigKeys)
                 WorkflowSettingRestorerRegistry.Register(ConfigSnapshotKey(key),
-                    () => CaptureConfig(key), value => RestoreConfig(key, value));
+                    () => CaptureConfig(key), value => RestoreConfig(key, value), dependentAssetType: "Locale");
             WorkflowManager.AssetRestoreStarting += DetachRestoredAddressables;
             WorkflowManager.AssetRestoreCompleted += InvalidateRestoredLocales;
         }
