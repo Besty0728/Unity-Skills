@@ -571,24 +571,16 @@ namespace UnitySkills
                         a.ActionLower.Contains(kw) || a.DescriptionLower.Contains(kw)))));
             }
 
-            // ?names=a,b -- exact skill names, the cheapest way to fetch a known signature (no sibling entries, unlike q=).
+            // A shared action filter intersects each exact NAME or RESOURCE:ACTION selector.
+            filters.TryGetValue("action", out var actionValue);
+            string actionFilter = string.IsNullOrWhiteSpace(actionValue) ? null : actionValue.Trim();
+            Dictionary<SkillInfo, SkillActionInfo[]> scopedActions = null;
             if (filters.TryGetValue("names", out var namesValue))
+                filtered = FilterByNames(filtered, namesValue, actionFilter, out scopedActions);
+            if (actionFilter != null)
             {
-                var wanted = new HashSet<string>(
-                    namesValue.Split(',').Select(n => n.Trim()).Where(n => n.Length > 0),
-                    StringComparer.OrdinalIgnoreCase);
-                filtered = filtered.Where(s => wanted.Contains(s.Name));
-            }
-
-            // ?action=<act> -- single-action schema pruning for multi-action skills.
-            string actionFilter = null;
-            if (filters.TryGetValue("action", out var actionVal) && !string.IsNullOrWhiteSpace(actionVal))
-            {
-                actionFilter = actionVal.Trim();
-                filtered = filtered.Where(s =>
-                    s.HasActions &&
-                    s.TryGetAction(actionFilter, out var act) &&
-                    !SkillsSurfaceProfile.IsActionExcluded(s, act));
+                filtered = filtered.Where(s => s.HasActions && s.TryGetAction(actionFilter, out var action) &&
+                    !SkillsSurfaceProfile.IsActionExcluded(s, action));
             }
 
             var results = filtered.ToList();
@@ -608,11 +600,39 @@ namespace UnitySkills
             bool isFiltered = narrowingFilters.Count > 0;
             int wire = ResolveWireVersion(filters);
 
-            var manifest = BuildManifest(results, isFiltered, isFiltered ? narrowingFilters : null, manifestType, summary, wire, actionFilter);
+            var manifest = BuildManifest(results, isFiltered, isFiltered ? narrowingFilters : null,
+                manifestType, summary, wire, actionFilter, scopedActions);
             var json = JsonConvert.SerializeObject(manifest, wire == WireV2 ? _jsonSettingsV2 : _jsonSettings);
             if (_filteredOutputCache.Count >= MaxCacheEntries) _filteredOutputCache.Clear();
             _filteredOutputCache[cacheKey] = json;
             return json;
+        }
+
+        private static List<SkillInfo> FilterByNames(IEnumerable<SkillInfo> skills, string names,
+            string actionFilter, out Dictionary<SkillInfo, SkillActionInfo[]> scopedActions)
+        {
+            var selectors = names.Split(',').Select(name => name.Trim().Split(new[] { ':' }, 2))
+                .ToLookup(parts => parts[0].Trim(), parts => parts.Length == 1 ? null : parts[1].Trim(),
+                    StringComparer.OrdinalIgnoreCase);
+            var matches = new List<SkillInfo>();
+            scopedActions = new Dictionary<SkillInfo, SkillActionInfo[]>();
+            foreach (var skill in skills)
+            {
+                if (!selectors.Contains(skill.Name)) continue;
+                var requested = new HashSet<string>(selectors[skill.Name], StringComparer.OrdinalIgnoreCase);
+                // A bare resource includes every visible action even when also named with a suffix.
+                if (!requested.Contains(null))
+                {
+                    var actions = SkillsSurfaceProfile.VisibleActions(skill)
+                        .Where(a => requested.Contains(a.Action) &&
+                            (actionFilter == null || string.Equals(a.Action, actionFilter, StringComparison.OrdinalIgnoreCase)))
+                        .ToArray();
+                    if (actions.Length == 0) continue;
+                    scopedActions.Add(skill, actions);
+                }
+                matches.Add(skill);
+            }
+            return matches;
         }
 
         private static string BuildFilteredOutputCacheKey(Dictionary<string, string> filters, string manifestType)
@@ -881,14 +901,20 @@ namespace UnitySkills
                 .Replace("name / instanceId / path", "name / entityId / instanceId / path");
         }
 
-        private static object BuildManifest(IEnumerable<SkillInfo> skills, bool filtered, Dictionary<string, string> filters, string manifestType, bool summary = false, int wire = WireV1, string actionFilter = null)
+        private static object BuildManifest(IEnumerable<SkillInfo> skills, bool filtered, Dictionary<string, string> filters,
+            string manifestType, bool summary = false, int wire = WireV1, string actionFilter = null,
+            Dictionary<SkillInfo, SkillActionInfo[]> scopedActions = null)
         {
             var skillArray = skills
                 .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
+            SkillActionInfo[] ActionsFor(SkillInfo skill) =>
+                scopedActions != null && scopedActions.TryGetValue(skill, out var selected)
+                    ? selected : SkillsSurfaceProfile.VisibleActions(skill);
+
             if (wire == WireV2)
-                return BuildManifestV2(skillArray, filtered, filters, manifestType, summary, actionFilter);
+                return BuildManifestV2(skillArray, filtered, filters, manifestType, summary, actionFilter, ActionsFor);
 
             return new
             {
@@ -911,12 +937,12 @@ namespace UnitySkills
                 // of every scoped query). See VisibleWorkflowTrackedSkills -- under the default profile it's the full set.
                 workflowTrackedSkills = VisibleWorkflowTrackedSkills(),
                 skills = summary
-                    ? skillArray.Select(s => BuildSummaryEntryV1(s))
-                    : skillArray.Select(s => BuildFullEntryV1(s, actionFilter))
+                    ? skillArray.Select(s => BuildSummaryEntryV1(s, ActionsFor(s)))
+                    : skillArray.Select(s => BuildFullEntryV1(s, actionFilter, ActionsFor(s)))
             };
         }
 
-        private static object BuildSummaryEntryV1(SkillInfo s)
+        private static object BuildSummaryEntryV1(SkillInfo s, SkillActionInfo[] actions)
         {
             if (s.HasActions)
             {
@@ -927,7 +953,7 @@ namespace UnitySkills
                     category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
                     operation = FormatOperation(s.Operation),
                     riskLevel = s.RiskLevel,
-                    actions = SkillsSurfaceProfile.VisibleActions(s).Select(a => a.Action).ToArray()
+                    actions = actions.Select(a => a.Action).ToArray()
                 };
             }
             return new
@@ -940,7 +966,7 @@ namespace UnitySkills
             };
         }
 
-        private static object BuildFullEntryV1(SkillInfo s, string actionFilter)
+        private static object BuildFullEntryV1(SkillInfo s, string actionFilter, SkillActionInfo[] actions)
         {
             if (s.HasActions)
             {
@@ -966,7 +992,7 @@ namespace UnitySkills
                     approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
                     parameters = BuildParameterSchema(s),
                     sharedParams = BuildSharedParamsV2(s),
-                    actions = BuildActionsSchemaV2(s, actionFilter, includeBatchOutputs: false)
+                    actions = BuildActionsSchemaV2(s, actionFilter, includeBatchOutputs: false, visibleActions: actions)
                 };
             }
             return new
@@ -1018,12 +1044,13 @@ namespace UnitySkills
         /// multi-action skills emit the action-grouped schema (<c>sharedParams</c> + <c>actions</c>), pruned by
         /// surface profile and optionally narrowed to a single action via <c>?action=&lt;act&gt;</c>.
         /// </summary>
-        private static object BuildManifestV2(SkillInfo[] skillArray, bool filtered, Dictionary<string, string> filters, string manifestType, bool summary, string actionFilter = null)
+        private static object BuildManifestV2(SkillInfo[] skillArray, bool filtered, Dictionary<string, string> filters, string manifestType,
+            bool summary, string actionFilter, Func<SkillInfo, SkillActionInfo[]> actionsFor)
         {
             var policyTable = !filtered && !summary && manifestType == "schema" ? new ActionPolicyTable() : null;
             var entries = summary
-                ? skillArray.Select(BuildSummaryEntryV2).ToArray()
-                : skillArray.Select(s => BuildFullEntryV2(s, actionFilter, policyTable)).ToArray();
+                ? skillArray.Select(s => BuildSummaryEntryV2(s, actionsFor(s))).ToArray()
+                : skillArray.Select(s => BuildFullEntryV2(s, actionFilter, policyTable, actionsFor(s))).ToArray();
 
             return new
             {
@@ -1047,7 +1074,7 @@ namespace UnitySkills
             };
         }
 
-        private static object BuildSummaryEntryV2(SkillInfo s)
+        private static object BuildSummaryEntryV2(SkillInfo s, SkillActionInfo[] actions)
         {
             if (s.HasActions)
             {
@@ -1057,7 +1084,7 @@ namespace UnitySkills
                     description = GetEffectiveDescription(s),
                     category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
                     operation = FormatOperation(s.Operation),
-                    actions = SkillsSurfaceProfile.VisibleActions(s).Select(a => a.Action).ToArray(),
+                    actions = actions.Select(a => a.Action).ToArray(),
                     flags = BuildSkillFlags(s),
                     riskLevel = NonDefaultRiskLevel(s),
                     supportsDryRun = s.SupportsDryRun ? (bool?)null : false
@@ -1075,14 +1102,14 @@ namespace UnitySkills
             };
         }
 
-        private static object BuildFullEntryV2(SkillInfo s, string actionFilter, ActionPolicyTable policyTable)
+        private static object BuildFullEntryV2(SkillInfo s, string actionFilter, ActionPolicyTable policyTable, SkillActionInfo[] visibleActions)
         {
             if (s.HasActions)
             {
                 List<object[]> actionParameters = null;
                 var actions = policyTable == null
-                    ? BuildActionsSchemaV2(s, actionFilter)
-                    : BuildIndexedActionsSchemaV2(s, policyTable, out actionParameters);
+                    ? BuildActionsSchemaV2(s, actionFilter, visibleActions: visibleActions)
+                    : BuildIndexedActionsSchemaV2(s, visibleActions, policyTable, out actionParameters);
                 return new
                 {
                     name = s.Name,
@@ -1144,9 +1171,9 @@ namespace UnitySkills
 
         private static Dictionary<string, object> BuildActionsSchemaV2(
             SkillInfo s, string actionFilter = null, string[] preferredOrder = null,
-            bool includeBatchOutputs = true, bool onlyPreferred = false)
+            bool includeBatchOutputs = true, bool onlyPreferred = false, SkillActionInfo[] visibleActions = null)
         {
-            var visible = SkillsSurfaceProfile.VisibleActions(s);
+            var visible = visibleActions ?? SkillsSurfaceProfile.VisibleActions(s);
             IEnumerable<SkillActionInfo> selected = visible;
             if (!string.IsNullOrWhiteSpace(actionFilter))
             {
@@ -1255,14 +1282,14 @@ namespace UnitySkills
         // The full schema shares exact types and defaults within each skill and reuses common action policies
         // across the payload. Descriptions and parameter notes remain in scoped schemas.
         private static Dictionary<string, object> BuildIndexedActionsSchemaV2(
-            SkillInfo skill, ActionPolicyTable policies, out List<object[]> actionParameters)
+            SkillInfo skill, SkillActionInfo[] visibleActions, ActionPolicyTable policies, out List<object[]> actionParameters)
         {
             var definitions = new List<object[]>();
             var definitionIndices = new Dictionary<(int Index, bool IsArray), int>();
             var shared = SharedActionParameters(skill);
             var actions = new Dictionary<string, object>(StringComparer.Ordinal);
 
-            foreach (var action in SkillsSurfaceProfile.VisibleActions(skill))
+            foreach (var action in visibleActions)
             {
                 var references = new List<int>();
                 foreach (var paramIndex in GetActionParameterIndices(skill, action, shared))

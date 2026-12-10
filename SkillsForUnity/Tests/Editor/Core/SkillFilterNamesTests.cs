@@ -50,6 +50,48 @@ namespace UnitySkills.Tests.Core
             Assert.That(schema["totalSkills"].Value<int>(), Is.EqualTo(0));
         }
 
+        [TestCase("v1")]
+        [TestCase("v2")]
+        public void QualifiedNames_MergeTheExactSingleActionDescriptors(string wire)
+        {
+            var both = JObject.Parse(SkillRouter.GetFilteredSchema(
+                $"?wire={wire}&names=component%3Aget,COMPONENT:set,component:get,scene:get_info,component:absent,absent:get"));
+            var entries = ((JArray)both["skills"]).ToDictionary(e => (string)e["name"]);
+            Assert.That(entries.Keys, Is.EquivalentTo(new[] { "component", "scene" }));
+            Assert.That(((JObject)entries["component"]["actions"]).Count, Is.EqualTo(2));
+            Assert.That(((JObject)entries["scene"]["actions"]).Count, Is.EqualTo(1));
+            foreach (var key in new[] { "component:get", "component:set", "scene:get_info" })
+            {
+                var parts = key.Split(':');
+                var single = JObject.Parse(SkillRouter.GetFilteredSchema(
+                    $"?wire={wire}&names={parts[0]}&action={parts[1]}"))["skills"][0];
+                var entry = entries[parts[0]];
+                Assert.That(JToken.DeepEquals(single["actions"][parts[1]], entry["actions"][parts[1]]), Is.True, key);
+                Assert.That(JToken.DeepEquals(single["sharedParams"], entry["sharedParams"]), Is.True, key);
+            }
+        }
+
+        [TestCase("v1")]
+        [TestCase("v2")]
+        public void QualifiedNames_SummariesAndOtherFiltersRespectTheVisibleSelection(string wire)
+        {
+            SkillsSurfaceProfile.Current = SurfaceProfileKind.Guide;
+            var query = $"?wire={wire}&summary=1&names=component:get,component:set,scene:save";
+            var guide = JObject.Parse(SkillRouter.GetFilteredManifest(query));
+            Assert.That((int)guide["totalSkills"], Is.EqualTo(1));
+            Assert.That(guide["skills"][0]["actions"].Values<string>(), Is.EqualTo(new[] { "get" }));
+
+            SkillsSurfaceProfile.Current = SurfaceProfileKind.Full;
+            var full = JObject.Parse(SkillRouter.GetFilteredManifest(query + "&action=save"));
+            Assert.That((int)full["totalSkills"], Is.EqualTo(1));
+            Assert.That((string)full["skills"][0]["name"], Is.EqualTo("scene"));
+            Assert.That(full["skills"][0]["actions"].Values<string>(), Is.EqualTo(new[] { "save" }));
+            var plain = JObject.Parse(SkillRouter.GetFilteredSchema($"?wire={wire}&names=component"))["skills"];
+            var mixed = JObject.Parse(SkillRouter.GetFilteredSchema(
+                $"?wire={wire}&names=component:absent,component,scene:,scene:get:extra"))["skills"];
+            Assert.That(JToken.DeepEquals(mixed, plain), Is.True);
+        }
+
         [Test]
         public void Names_Blank_IsRejectedLikeOtherBlankFilters()
         {

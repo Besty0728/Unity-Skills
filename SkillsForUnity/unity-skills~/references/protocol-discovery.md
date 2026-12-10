@@ -16,7 +16,7 @@
 ## Exact signatures by name
 
 - Query a known action with `GET /skills/schema?names=component&action=set&wire=v2`. The response contains `sharedParams` and the single action descriptor. Use the skill name in the URL and `action` in the JSON body.
-- `GET /skills/schema?names=asset,scene&action=get_info&wire=v2` applies one action filter to both resources. For different action names, the Python client's `--signatures` option issues those scoped GETs concurrently.
+- `GET /skills/schema?names=asset,scene&action=get_info&wire=v2` applies one action filter to both resources. For different actions, use `GET /skills/schema?names=component:get,component:set,scene:get_info&wire=v2`. This returns the same action descriptors and includes shared fields once per resource. A bare resource includes all its visible actions. Unknown or hidden selections are omitted. The Python client also accepts `--signatures component:get scene:get_info` and reports missing selections individually.
 - Get a known skill's action names with `GET /skills/schema?names=component&summary=true&wire=v2`. For all signatures within known skills use `GET /skills/schema?names=a,b&wire=v2`. Check `filtered:true` to confirm the server applied the selector.
 - When reading a schema in a script, print only the action names or the signatures your next steps need. When inspecting a large skill result, read its `result` field and print counts, selected fields, or a few samples. A `batch_job:query_objects` call returns its sample as `result.objects`.
 - Unsupported selector keys such as `skill`, `skills`, `name`, or `id` answer 400 `UNKNOWN_PARAM` pointing to `names=` / `q=`.

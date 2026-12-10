@@ -18,7 +18,7 @@ compatibility: Unity 2022.3+/6000.x with the UnitySkills package (REST on localh
 
 Use ports `8090`–`8100`. Add `?expectProject=<project>` (productName or folder name) or the exact `?expectInstance=<instanceId>` to every write; a different Editor runs nothing (409 `INSTANCE_MISMATCH`).
 
-Probe `GET /health` in your first tool command for `currentMode`, `surfaceProfile`, `dryRunPolicy` and `instanceId`. Recheck after a refused write, 409, 503/refused connection or odd mode. `bypass` runs writes directly. `auto` and `approval` refuse actions with `approvalBehavior:forbid` (`MODE_FORBIDDEN`, e.g. deletes, reloads, play mode, `scene:save`); the user can lift this via bypass or Allowlist. `auto` runs other writes directly. Probe separately and ask first for ≥5-object batches, prefab apply, scene-level, asset-overwriting or irreversible changes in `auto`. In `approval`, `FullAuto` writes need single-use grants (`MODE_RESTRICTED`) or the user's Allowlist. [Operating mode](references/protocol-operating-mode.md)
+In the same tool command as your first read, probe `GET /health` for `currentMode`, `surfaceProfile`, `dryRunPolicy` and `instanceId`. Recheck after a refused write, 409, 503/refused connection or odd mode. `bypass` runs writes directly. `auto` and `approval` refuse actions with `approvalBehavior:forbid` (`MODE_FORBIDDEN`, e.g. deletes, reloads, play mode, `scene:save`); the user can lift this via bypass or Allowlist. `auto` runs other writes directly. Probe separately and ask first for ≥5-object batches, prefab apply, scene-level, asset-overwriting or irreversible changes in `auto`. In `approval`, `FullAuto` writes need single-use grants (`MODE_RESTRICTED`) or the user's Allowlist. [Operating mode](references/protocol-operating-mode.md)
 
 During a domain reload the port answers 503 or refuses for seconds while its `~/.unity_skills/registry.json` entry reads `reloading`: retry it, never another instance.
 
@@ -45,7 +45,7 @@ Target objects by `name` or the exact `path`/`entityId` (likewise `parentPath`, 
 
 ## Discover signatures
 
-Reuse the quick reference and signatures already seen. For one known action use `GET /skills/schema?names=a&action=b&wire=v2`. For several use `python3 scripts/unity_skills.py --port PORT --signatures component:get scene:get_info` with the script under this skill's directory. To find actions use `GET /skills/recommend?intent=<words>&wire=v2&includeSchema=true&schemaScope=top&topN=3`. Repeat `intent=` for multiple needs and read `schemas[result.schemaRef]` for each first match. Fetch other actions by name. [Discovery](references/protocol-discovery.md)
+Use the quick reference directly. For missing signatures collect every known `resource:action` into one GET, e.g. `/skills/schema?names=component:get,component:set,scene:get_info&wire=v2`. Each resource shares its `sharedParams`. To find action names use `GET /skills/recommend?intent=<words>&wire=v2&includeSchema=true&schemaScope=top&topN=3`. Repeat `intent=` for multiple needs and read `schemas[result.schemaRef]` for each first match. Fetch other actions by name. [Discovery](references/protocol-discovery.md)
 
 ## Execute
 
@@ -53,7 +53,7 @@ Reuse the quick reference and signatures already seen. For one known action use 
 
 **dryRun.** If this table, recommend or schema gave you the signature this session, execute directly: a failed validation runs nothing and returns the dryRun report. Script writes (`script:create`/`script:append`/`script:replace`) execute directly too. DryRun first (`?mode=dryRun&wire=v2`) only for deletes (`operation` has `Delete`: including `gameobject:delete` and `component:remove`, asset/folder cleanup), every other `mayTriggerReload` skill, non-transactional multi-step batches, approval mode or when unsure.
 
-Read `activeDesignDocs` on `/health` and `recommendedDocs` or `suggestedDocs` in responses. Open the applicable `*-design` doc before writing C# against a dependency ([index](skills/INDEX.md)). When schema `doc` or a response names a module or reference, read the section for the workflow you need. Find headings with `rg -n '^#{1,4} ' FILE` and read the relevant lines. Follow `suggestedFixes`.
+Read `activeDesignDocs` on `/health` and `recommendedDocs` or `suggestedDocs` in responses. Open the applicable `*-design` doc before writing C# against a dependency ([index](skills/INDEX.md)). For workflow rules in schema `doc` or response links, read the matching section. Use the signatures above for routine calls. Follow `suggestedFixes`.
 
 **Undo**: `workflow {"action":"restore","to":"last"}` or an id/label from `workflow:list` → [workflow](skills/workflow/MODULE.md).
 
