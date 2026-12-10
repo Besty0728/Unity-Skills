@@ -62,7 +62,7 @@ Read `activeDesignDocs` on `/health` and `recommendedDocs` or `suggestedDocs` in
 Use write read-backs (`position`, `valueSet`, `material` from `material:assign`). Re-read only missing fields and async results. `resolutionNotes` flags an ambiguous target. After a script write or `asset:refresh` with `compileTriggered:true`, GET the returned `result.waitUrl` on the same host. Retry that instance-bound GET across reloads and check the compile job succeeded before attaching components. With `base` set to the Editor URL and the response in `write.json`, run
 `waitUrl=$(jq -er '.result.waitUrl' write.json) && curl -fsS --retry 20 --retry-all-errors --retry-delay 2 "$base$waitUrl" | jq '{status,error,resultSummary}'`
 
-For Play Mode assertions, use one `play_scenario:run` with `wait_condition` or `assert` and a field selector. Use `json.dumps` for nested JSON strings. Read recorded values and log coverage. For synchronized samples or exact simulation timing, batch reads in a bounded loop and print measured fields. [Scenario example](skills/editor/reference/play_scenario.md)
+In Play Mode, use `play_scenario:run` with `kind:"wait_condition"` or `kind:"assert"` and a field selector. Use `json.dumps` for nested JSON strings. Read recorded values and log coverage. For synchronized samples or exact timing, batch reads in a bounded loop and print measured fields. [Scenario example](skills/editor/reference/play_scenario.md)
 
 ## Surface profile and errors
 
