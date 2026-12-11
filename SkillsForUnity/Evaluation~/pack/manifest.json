@@ -1257,7 +1257,7 @@
   "DC2": {
    "track": "dev",
    "tier": "challenge",
-   "caseVersion": 1,
+   "caseVersion": 2,
    "minutes": 40,
    "seeds": [
     10536
@@ -1269,14 +1269,14 @@
     "packages": []
    },
    "public": {
-    "task.py": "b7b9f9ade5a410661cbdcc1f0239ec60781edc78567ff64e2da797d724f1d015",
+    "task.py": "0215b2f370407bf0a3611491cc178bf888b88b1771899374ba1c1de64f996e1c",
     "prompt.zh-CN.md": "0f8988ec43b2282908dbe3b1b50267b2321dc48c8bfa6a086b48ccd7c12e1f40",
     "prompt.en.md": "14085fcbd0e6ddf2406553eaacc0e9c4b34214f39e0ae0fe6e81ef26496dcf3d"
    },
    "private": {
     "file": "DC2.py",
-    "sha256": "8643f633122452a471e79566ff7e57077ef39bfe8bf21f247acd43bb4976e6e3",
-    "bytes": 25057
+    "sha256": "474fc05ada323e3f49d87a4715b1ba4637182b13036e32572bcba6db9ba88121",
+    "bytes": 25391
    }
   },
   "DC6": {

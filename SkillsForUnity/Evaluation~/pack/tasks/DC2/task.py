@@ -112,7 +112,7 @@ class DC2(PublicTask):
     id = "DC2"
     track = "dev"
     tier = "challenge"
-    case_version = 1
+    case_version = 2
     minutes = 40
     requires = {"pipeline": "URP", "mode": "bypass", "dedicated": True, "packages": []}
     needs_focus = True

@@ -119,9 +119,12 @@ def plan(travel):
         out.extend([("wait_frames", 1), ("call", method), ("wait_frames", 1), ("read", label, group)])
 
     call("Open", "opened-from-closed", "X1")
-    out.extend([("wait_seconds", 0.3), ("read", "opening", "X1")])
+    # Pre-freeze opening waits (0.35 + 0.20 = 0.55 s, and >= 1/3 + 0.20 = 0.533 s even if clamped by
+    # Time.maximumDeltaTime = 1/3 s on a hitch) strictly exceed CODE_DEFAULT (0.5 s) so a default_only door always
+    # clamps to 1.0 before timeScale 0 at any FPS, while leaving enough travel headroom for double_speed to fail X2.
+    out.extend([("wait_seconds", 0.35), ("read", "opening", "X1")])
     call("Open", "open-while-opening", "X3")
-    out.extend([("wait_seconds", 0.1), ("read", "opening-on", "X3"),
+    out.extend([("wait_seconds", 0.2), ("read", "opening-on", "X3"),
                 ("scale", 0.0), ("wait_frames", 1), ("read", "freeze", "X2"),
                 ("wait_seconds", 1.0), ("read", "frozen", "X2"),
                 ("scale", 0.5), ("wait_seconds", 1.0), ("read", "half-speed", "X2"),

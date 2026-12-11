@@ -16,6 +16,7 @@ def clocked(fps=None, jitter_seed=None, step_cost=0.0):
 class DC2Tests(DevChallengeTests, unittest.TestCase):
     TASK_ID = "DC2"
     EDITOR = FakeEditorDC2
+    CASE_VERSION = 2
     SEED = 7001
     MINUTES = 40
     PACKAGES = []

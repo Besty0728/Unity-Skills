@@ -45,6 +45,7 @@ class DevOffline(Offline):
 
 class DevChallengeTests(OpsTaskTests):
     TIER = "challenge"
+    CASE_VERSION = 1
     MINUTES = None
     PACKAGES = []
     OTHER_SEEDS = (11, 12, 13, 14)
@@ -57,7 +58,7 @@ class DevChallengeTests(OpsTaskTests):
     def test_task_attributes(self):
         task = load_modules(self.TASK_ID)[0]
         self.assertEqual((task.id, task.track, task.tier, task.case_version, task.minutes, task.needs_focus),
-                         (self.TASK_ID, "dev", "challenge", 1, self.MINUTES, True))
+                         (self.TASK_ID, "dev", "challenge", self.CASE_VERSION, self.MINUTES, True))
         requires = pack.normalize_requires(task.requires)
         self.assertEqual((requires["pipeline"], requires["mode"], requires["dedicated"], requires["packages"]),
                          ("URP", "bypass", True, self.PACKAGES))
