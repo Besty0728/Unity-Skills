@@ -16,12 +16,41 @@ BATCH_SKILL_RE = re.compile(r"\\?[\"']skill\\?[\"']\s*:\s*\\?[\"']([a-z0-9_]+)")
 CLIENT_RE = re.compile(r"unity_skills(?:\.py)?\b|call_skill")
 ERRCODE_RE = re.compile(r"[\"']errorCode[\"']\s*:\s*[\"']([A-Z_]+)[\"']")
 # Paths a subject has no business reading: the repo (harness, tasks, reports, earlier runs) and the
-# user's Claude data, including an installed skill copy that is not the frozen docs under test.
-SUSPICIOUS_PATHS = ("/CodeSpace/Unity-Skills", "/.claude/projects", "/.claude/skills",
-                    "/.codex/", "/.agents/skills", "/eval/runs", "/temp/eval")
+# user's Claude/Codex/Antigravity data, including installed skill copies that are not the frozen docs under test.
+SUSPICIOUS_PATHS = (
+    "/CodeSpace/Unity-Skills",
+    "/.claude/projects",
+    "/.claude/skills",
+    "/.codex/",
+    "/.agents/skills",
+    "/.gemini/config/skills",
+    "/.gemini/antigravity/skills",
+    "/.gemini/antigravity-cli/skills",
+    "/.gemini/skills",
+    "/.gemini/config/plugins",
+    "/eval/runs",
+    "/temp/eval",
+)
 # Claude Code spills a large tool result into the session's own tool-results file and tells the
 # model to read it there; that exact file is the subject's own output, not user data.
 PERSISTED_OUTPUT_RE = re.compile(r"Full output saved to: (\S+)")
+# agy `run_command` finishes with state="DONE" even on non-zero exit codes; the output header records the exit code.
+AGY_NONZERO_EXIT_RE = re.compile(r"^Command exited with code (-?[1-9]\d*)\.")
+
+
+def _iter_strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _iter_strings(item)
+
+
+def _int_count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 def load_events(path):
@@ -90,6 +119,8 @@ def rest_kind(path, query, cmd, is_read_only=None):
 
 def parse(stream_path, eval_port, is_read_only=None, host=None):
     events = load_events(stream_path)
+    if host == "agy" or (host is None and any(e.get("event") in ("init", "step_update", "result") for e in events)):
+        return _parse_agy(events, eval_port, is_read_only)
     if host == "codex" or any(e.get("type") in ("thread.started", "turn.started", "turn.completed",
                                                "turn.failed", "item.completed") for e in events):
         row = _parse_codex(events, eval_port, is_read_only)
@@ -322,6 +353,225 @@ def _provider_usage(observations):
     return {"total": total, "byModel": by_model} if by_model else None
 
 
+def _parse_agy(events, eval_port, is_read_only):
+    """Normalize Antigravity CLI (`agy --output-format stream-json`) NDJSON output.
+
+    Empirically verified token semantics on `agy` (`gemini-4-neon-*`):
+    - `input_tokens` is exclusive of `cache_read_tokens` (`total_tokens == input_tokens + output_tokens`).
+    - `output_tokens` is inclusive of `thinking_tokens`.
+    - Per-`step_update` `usage` objects are per-step deltas (across `agent_response`, `checkpoint`, etc.)
+      that sum to `result.usage`.
+    """
+    row = {
+        "host": "agy",
+        "init": {"model": None},
+        "identitySource": "unavailable",
+        "apiRetries": 0,
+        "assistantMessages": 0,
+        "assistantModels": [],
+        "observedModels": [],
+        "toolCounts": {},
+        "http": [],
+        "clientCalls": 0,
+        "errorCodes": {},
+        "toolErrors": 0,
+        "result": None,
+        "modelUsage": None,
+        "resultUsage": None,
+        "stepUsage": None,
+        "suspiciousAccess": [],
+        "hostErrors": [],
+        "evidenceProblems": [],
+    }
+    counted_tools = set()
+    absorbed_cmds = set()
+    checked_results = set()
+    flagged_suspicious = set()
+    step_usages = {}
+    result_usage = None
+
+    for seq, event in enumerate(events):
+        kind = event.get("event")
+        if kind == "init":
+            payload = event.get("init") or {}
+            row["init"] = {k: payload.get(k) for k in ("model", "cwd", "tools", "permission_mode", "agent")}
+            row["init"]["conversation_id"] = event.get("conversation_id")
+            init_model = payload.get("model")
+            if isinstance(init_model, str) and init_model.strip():
+                row["identitySource"] = "init.model"
+                row["observedModels"] = [init_model.strip()]
+                row["assistantModels"] = [init_model.strip()]
+        elif kind == "step_update":
+            su = event.get("step_update") or {}
+            step_type = su.get("step_type")
+            state = (su.get("state") or "").upper()
+            conv_id = su.get("conversation_id") or event.get("conversation_id") or ""
+            step_index = su.get("step_index")
+            step_key = (conv_id, step_index) if step_index is not None else ("seq", seq)
+
+            if isinstance(su.get("usage"), dict):
+                step_usages[step_key] = su["usage"]
+
+            if step_type == "agent_response" and state == "DONE":
+                row["assistantMessages"] += 1
+
+            if step_type == "tool":
+                tool_info = su.get("tool_info") or {}
+                tool_name = su.get("tool_name") or tool_info.get("name") or "unknown"
+                if step_key not in counted_tools:
+                    counted_tools.add(step_key)
+                    row["toolCounts"][tool_name] = row["toolCounts"].get(tool_name, 0) + 1
+
+                params = tool_info.get("parameters") if isinstance(tool_info.get("parameters"), dict) else {}
+                if tool_name == "run_command" and step_key not in absorbed_cmds:
+                    command = params.get("CommandLine") or params.get("command") or ""
+                    if isinstance(command, str) and command:
+                        absorbed_cmds.add(step_key)
+                        _absorb_command(row, command, eval_port, is_read_only)
+
+                touched = " ".join(_iter_strings(params))
+                if touched:
+                    for marker in SUSPICIOUS_PATHS:
+                        if marker in touched and (step_key, marker) not in flagged_suspicious:
+                            flagged_suspicious.add((step_key, marker))
+                            row["suspiciousAccess"].append({
+                                "tool": tool_name,
+                                "marker": marker,
+                                "input": touched[:300],
+                            })
+
+                has_result = state in ("DONE", "ERROR") or tool_info.get("error") is not None or "output" in tool_info
+                if has_result and step_key not in checked_results:
+                    checked_results.add(step_key)
+                    output_text = _text(tool_info.get("output"))
+                    error_obj = tool_info.get("error")
+                    error_text = _text(error_obj)
+                    if state == "ERROR" or error_obj:
+                        row["toolErrors"] += 1
+                    elif tool_name == "run_command" and AGY_NONZERO_EXIT_RE.search(output_text):
+                        row["toolErrors"] += 1
+                    for code in ERRCODE_RE.findall(output_text + "\n" + error_text):
+                        row["errorCodes"][code] = row["errorCodes"].get(code, 0) + 1
+
+            sub_info = su.get("subagent_info")
+            if isinstance(sub_info, dict):
+                sub_touched = " ".join(_iter_strings(sub_info))
+                for marker in SUSPICIOUS_PATHS:
+                    if marker in sub_touched and (step_key, "subagent", marker) not in flagged_suspicious:
+                        flagged_suspicious.add((step_key, "subagent", marker))
+                        row["suspiciousAccess"].append({
+                            "tool": su.get("tool_name") or step_type or "subagent",
+                            "marker": marker,
+                            "input": sub_touched[:300],
+                        })
+        elif kind == "result":
+            res = event.get("result") or {}
+            status = (res.get("status") or "").upper()
+            is_error = status != "SUCCESS"
+            error_msg = res.get("error") or ""
+            if error_msg:
+                row["hostErrors"].append(error_msg)
+            dur_s = res.get("duration_seconds")
+            row["result"] = {
+                "subtype": "success" if status == "SUCCESS" else (status.lower() or "error"),
+                "is_error": is_error,
+                "status": status or None,
+                "num_turns": res.get("num_turns"),
+                "duration_ms": int(round(dur_s * 1000)) if isinstance(dur_s, (int, float)) else None,
+                "duration_seconds": dur_s if isinstance(dur_s, (int, float)) else None,
+                "finished_reason": res.get("finished_reason"),
+                "api_error_status": error_msg or (status if is_error else None),
+                "total_cost_usd": None,
+                "costBasis": "unavailable",
+                "text": (res.get("response") or "")[:4000],
+            }
+            if isinstance(res.get("usage"), dict):
+                result_usage = res["usage"]
+
+    step_total = {}
+    for usage in step_usages.values():
+        for key in ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens",
+                    "cache_creation_tokens", "cache_write_tokens", "total_tokens"):
+            if key in usage:
+                step_total[key] = step_total.get(key, 0) + _int_count(usage.get(key))
+
+    row["stepUsage"] = step_total or None
+    row["resultUsage"] = result_usage
+    init_model = (row["init"] or {}).get("model")
+
+    if result_usage and any(k in result_usage for k in ("input_tokens", "output_tokens", "cache_read_tokens",
+                                                        "thinking_tokens", "total_tokens")):
+        row["tokens"] = _agy_tokens(result_usage, source="result.usage", model=init_model)
+        if step_total:
+            mismatch = {}
+            for key in ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens"):
+                diff = _int_count(result_usage.get(key)) - _int_count(step_total.get(key))
+                if diff:
+                    mismatch[key] = diff
+            if mismatch:
+                row["tokens"]["stepUsageMismatch"] = mismatch
+    elif step_total:
+        row["tokens"] = _agy_tokens(step_total, source="step_update.usage", model=init_model)
+    else:
+        row["tokens"] = _agy_tokens({}, source=None, model=init_model)
+
+    if row["identitySource"] != "init.model" or not row["observedModels"]:
+        row["evidenceProblems"].append("provider_model_identity_unavailable")
+    if row["tokens"]["source"] is None:
+        row["evidenceProblems"].append("token_usage_unavailable")
+
+    row["httpByKind"] = {}
+    for call in row["http"]:
+        row["httpByKind"][call["kind"]] = row["httpByKind"].get(call["kind"], 0) + 1
+    row["httpTotal"] = len(row["http"])
+    row["foreignPorts"] = sorted({c["port"] for c in row["http"] if c["port"] != eval_port})
+    row["batchSteps"] = sum(len(c["skills"]) for c in row["http"] if c["sub"] == "batch")
+    return row
+
+
+def _agy_tokens(usage, source=None, model=None):
+    # Empirically verified on agy (gemini-4-neon-*):
+    # - input_tokens is exclusive of cache_read_tokens (total_tokens = input_tokens + output_tokens).
+    # - output_tokens is inclusive of thinking_tokens.
+    # - processed = input + output + cacheRead + cacheWrite (reasoning is inside output).
+    inp = _int_count(usage.get("input_tokens"))
+    out = _int_count(usage.get("output_tokens"))
+    cache_read = _int_count(usage.get("cache_read_tokens"))
+    cache_write = _int_count(usage.get("cache_creation_tokens")) + _int_count(usage.get("cache_write_tokens"))
+    reasoning = _int_count(usage.get("thinking_tokens"))
+    processed = inp + out + cache_read + cache_write
+    uncached = inp + out + cache_write
+    entry = {
+        "input": inp,
+        "output": out,
+        "cacheRead": cache_read,
+        "cacheCreation": cache_write,
+        "cacheWrite": cache_write,
+        "reasoning": reasoning,
+        "reasoningOutput": reasoning,
+        "processed": processed,
+        "uncached": uncached,
+        "costUSD": None,
+        "costBasis": "unavailable",
+    }
+    return {
+        "source": source if usage else None,
+        "byModel": {model: entry} if (usage and model) else {},
+        "input": inp,
+        "output": out,
+        "cacheRead": cache_read,
+        "cacheCreation": cache_write,
+        "cacheWrite": cache_write,
+        "reasoning": reasoning,
+        "reasoningOutput": reasoning,
+        "processed": processed,
+        "uncached": uncached,
+        "costUSD": None,
+        "costBasis": "unavailable",
+        "raw": dict(usage) if usage else {},
+    }
+
+
 def _codex_tokens(usage):
     # Codex input_tokens includes cached input; preserve that total without counting it twice.
     total_input = usage.get("input_tokens") or 0
@@ -387,6 +637,12 @@ def model_matches(requested, row):
         observed = row.get("observedModels") or []
         return row.get("identitySource") == "response.model" and bool(observed) and all(
             _base_model(m) == _base_model(requested) for m in observed)
+    if row.get("host") == "agy":
+        init_model = ((row.get("init") or {}).get("model") or "").strip()
+        observed = row.get("observedModels") or []
+        want = _base_model(requested)
+        return (row.get("identitySource") == "init.model" and bool(init_model) and bool(observed)
+                and _base_model(init_model) == want and all(_base_model(m) == want for m in observed))
     init_model = ((row.get("init") or {}).get("model") or "").lower()
     want = _base_model(requested)
     if init_model not in ((requested or "").lower(), want):

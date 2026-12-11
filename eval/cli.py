@@ -9,7 +9,7 @@
   python3 eval/cli.py report --suite NAME
   python3 eval/cli.py selftest3 [--task ID ...] [--repeat 2] [--private-dir D | --pack-dir D] [--dry-run]
   python3 eval/cli.py gate3 [--task ID ...] [--unity-major 2022|6000] [--pipeline BuiltIn|URP|HDRP|Custom]
-  python3 eval/cli.py suite3 --suite NAME [--host claude|codex] [--models ...] [--effort E] [--mode strict|suite]
+  python3 eval/cli.py suite3 --suite NAME [--host claude|codex|agy] [--models ...] [--effort E] [--mode strict|suite]
                              [--plan pilot|calibration | --reps N] [--private-zip Z | --pack-dir D] [--dry-run]
 
 The project is --project or $UNITYSKILLS_EVAL_PROJECT; it must be open in an editor whose
@@ -35,7 +35,13 @@ from harness.rest import Client       # noqa: E402
 DEFAULT_PROJECT = os.environ.get("UNITYSKILLS_EVAL_PROJECT", "/Users/betsy/UnityProject/UnitySkillsEval2022")
 MODELS = {"opus": "claude-opus-5-5[1M]", "sonnet": "claude-sonnet-5-5[1M]", "fable": "claude-fable-5-1[1M]",
           "luna": "gpt-6-luna", "luna-max": "gpt-6-luna", "terra": "gpt-5.6-terra",
-          "sol": "gpt-6.1-sol", "astra": "gpt-6-astra"}
+          "sol": "gpt-6.1-sol", "astra": "gpt-6-astra",
+          "neon-low": "gemini-4-neon-low", "neon-medium": "gemini-4-neon-medium",
+          "neon-high": "gemini-4-neon-high", "neon-xhigh": "gemini-4-neon-xhigh"}
+AGY_MODEL_EFFORTS = {"neon-low": "low", "gemini-4-neon-low": "low",
+                     "neon-medium": "medium", "gemini-4-neon-medium": "medium",
+                     "neon-high": "high", "gemini-4-neon-high": "high",
+                     "neon-xhigh": "xhigh", "gemini-4-neon-xhigh": "xhigh"}
 
 # Repo files that go into every task's gateInputsHash next to the runner and the task's own files (contract 9);
 # the glob patterns are relative to the repository root.
@@ -191,7 +197,11 @@ def _model_id(name):
 
 
 def _effort(name, default="high"):
-    return "max" if name == "luna-max" else default
+    if name == "luna-max":
+        return "max"
+    if name in AGY_MODEL_EFFORTS and default == "high":
+        return AGY_MODEL_EFFORTS[name]
+    return default
 
 
 def cmd_run(args):
@@ -280,8 +290,9 @@ def cmd_suite(args):
                              if prior else None, host=args.host)
         print(json.dumps({k: report.get(k) for k in ("attemptId", "task", "model", "rep", "status", "reasons")},
                          ensure_ascii=False), flush=True)
-        if args.host == "codex" and (report.get("subject") or {}).get("isolationVerified") is False:
-            print("Codex isolation preflight failed: stopping suite", flush=True)
+        if args.host in ("codex", "agy") and (report.get("subject") or {}).get("isolationVerified") is False:
+            label = "Codex" if args.host == "codex" else "Agy"
+            print("%s isolation preflight failed: stopping suite" % label, flush=True)
             return 2
         if report.get("cleanup", {}).get("error") or report["status"] in ("awaiting_user", "unsupported"):
             print("environment or cleanup requires attention: stopping suite", flush=True)
@@ -371,7 +382,8 @@ def cmd_report(args):
     ledger = Ledger(os.path.join(RUNS_DIR, "ledger.jsonl"))
     entries = [e for e in ledger.entries() if e.get("suite") in args.suite and e.get("kind") == "model"]
     reports = load_reports(entries, EVAL_DIR)
-    configs = [("codex" if _model_id(m).startswith("gpt-") else "claude", _model_id(m), _effort(m))
+    configs = [("codex" if _model_id(m).startswith("gpt-") else ("agy" if _model_id(m).startswith("gemini-") else "claude"),
+                _model_id(m), _effort(m))
                for m in args.models]
     table = calibration_summary(reports, T.TASK_IDS, configs, expected_reps=3,
                                 task_budgets={tid: T.load(tid).timeout_s for tid in T.TASK_IDS})
@@ -429,7 +441,7 @@ def main(argv=None):
     p = sub.add_parser("run")
     p.add_argument("--task", required=True)
     p.add_argument("--model", required=True)
-    p.add_argument("--host", choices=("claude", "codex"), default="claude")
+    p.add_argument("--host", choices=("claude", "codex", "agy"), default="claude")
     p.add_argument("--reps", type=int, default=1)
     p.add_argument("--rep-start", type=int, default=0)
     p.add_argument("--suite", default="adhoc")
@@ -441,7 +453,7 @@ def main(argv=None):
         p = sub.add_parser(name)
         p.add_argument("--plan", choices=sorted(PLANS), required=True)
         p.add_argument("--suite")
-        p.add_argument("--host", choices=("claude", "codex"), default="claude")
+        p.add_argument("--host", choices=("claude", "codex", "agy"), default="claude")
         p.add_argument("--tasks", nargs="*")
         p.add_argument("--models", nargs="*", default=None)
         p.add_argument("--effort", default="high")
@@ -482,7 +494,7 @@ def main(argv=None):
     _add_v3_pack_options(p)
     p.add_argument("--suite", required=True, help="cohort name; resume with the same name, a new one per experiment")
     p.add_argument("--private-zip", help="private verifiers zip (release asset) instead of the URL download")
-    p.add_argument("--host", choices=("claude", "codex"), default="claude")
+    p.add_argument("--host", choices=("claude", "codex", "agy"), default="claude")
     p.add_argument("--models", nargs="*", help="aliases of MODELS or model ids (default: the host's registered set)")
     p.add_argument("--effort", help="reasoning effort; without it the host default applies, recorded as 'default'")
     p.add_argument("--track", choices=("ops", "dev"), default="ops")
@@ -503,7 +515,13 @@ def main(argv=None):
     p.set_defaults(func=cmd_suite3)
     args = parser.parse_args(argv)
     if hasattr(args, "models") and args.models is None and args.cmd != "suite3":
-        args.models = ["astra", "sol", "terra", "luna-max"] if getattr(args, "host", "claude") == "codex" else ["opus", "sonnet", "fable"]
+        host = getattr(args, "host", "claude")
+        if host == "codex":
+            args.models = ["astra", "sol", "terra", "luna-max"]
+        elif host == "agy":
+            args.models = ["neon-low", "neon-medium", "neon-high", "neon-xhigh"]
+        else:
+            args.models = ["opus", "sonnet", "fable"]
     args.project = os.path.realpath(args.project)
     return args.func(args)
 

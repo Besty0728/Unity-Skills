@@ -1,10 +1,11 @@
-﻿"""Headless Claude Code and Codex subject runs with neutral frozen documentation.
+﻿"""Headless Claude Code, Codex, and Antigravity (`agy`) subject runs with neutral frozen docs.
 
 The subject gets a fresh empty cwd and a copy of the frozen installed docs, both at neutral
 random /tmp paths outside the repo and the Unity project, so neither labels nor eval files are
 reachable through its working directory. The whole process group is killed on timeout so no
 curl/python child keeps writing to Unity after the attempt ends.
 """
+import hashlib
 import json
 import os
 import re
@@ -31,7 +32,7 @@ WARM_PREFACE = ("You have already read this project's Unity Editor automation pr
                 "this session. Its full text follows; treat it as known context.\n\n")
 
 
-# Session-linked variables of the controlling Claude Code session, and tuning knobs that would make
+# Session-linked variables of controlling agent sessions, and tuning knobs that would make
 # a subject's reasoning/output budget depend on whoever launched the harness instead of --effort.
 DROP_ENV = {
     "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_CHILD_SESSION",
@@ -40,19 +41,50 @@ DROP_ENV = {
     "CLAUDE_EFFORT", "MAX_THINKING_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
     "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
     "CLAUDE_CODE_NO_FLICKER", "CLAUDE_CODE_SCROLL_SPEED", "CLAUDE_CODE_SKIP_FAST_MODE_NETWORK_ERRORS",
+    "AGY_BROWSER_ACTIVE_PORT_FILE", "AGY_PRISM_PLUGIN_DATA", "AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP",
+    "AGY_ACCOUNT", "AGY_CLI_OSC94",
+    "ANTIGRAVITY_AGENT", "ANTIGRAVITY_AGENTAPI_EXE", "ANTIGRAVITY_APP_DATA_DIR",
+    "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_LS_ADDRESS",
+    "ANTIGRAVITY_LS_VERSION", "ANTIGRAVITY_PROJECT_ID", "ANTIGRAVITY_SOURCE_METADATA",
+    "ANTIGRAVITY_TRAJECTORY_ID",
     "BASH_ENV", "ENV", "ZDOTDIR",
 }
 SECRET_HINTS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
 RECORD_PREFIXES = ("CLAUDE", "ANTHROPIC", "ENABLE_", "MAX_THINKING", "DISABLE_", "BASH_DEFAULT")
+AGY_RECORD_PREFIXES = ("AGY_", "ANTIGRAVITY_", "GEMINI_", "GOOGLE_")
+AGY_ALLOWED_ENV = {"AGY_ADC_AUTH"}
+AGY_MAX_RULE_BYTES = 24000
+AGY_CONFLICTING_SKILL_RE = re.compile(r"unity[-_]?skills|unity[-_]?eval|usk[-_]?eval", re.IGNORECASE)
+AGY_FRONTMATTER_NAME_RE = re.compile(r"^\s*name\s*:\s*['\"]?([^'\"\r\n#]+?)['\"]?\s*$", re.MULTILINE)
 CODEX_DISABLE = ("plugins", "apps", "hooks", "memories", "multi_agent", "multi_agent_v2",
                  "browser_use", "browser_use_external", "computer_use", "image_generation",
                  "workspace_dependencies", "skill_search", "skill_mcp_dependency_install")
 CLAUDE_AUTH_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL")
 
 
+def agy_binary(environ=None):
+    """Resolve the `agy` CLI executable from PATH, falling back to ~/.local/bin/agy."""
+    path = (os.environ if environ is None else environ).get("PATH")
+    found = shutil.which("agy", path=path)
+    if found:
+        return found
+    fallback = os.path.expanduser("~/.local/bin/agy")
+    return fallback if os.path.isfile(fallback) and os.access(fallback, os.X_OK) else "agy"
+
+
 def child_env(host="claude"):
-    env = {k: v for k, v in os.environ.items() if k not in DROP_ENV
-           and (host != "codex" or not k.startswith(("CODEX_", "CLAUDE_")))}
+    env = {}
+    for k, v in os.environ.items():
+        if k in DROP_ENV or k.startswith("ANTIGRAVITY_"):
+            continue
+        if host == "codex" and k.startswith(("CODEX_", "CLAUDE_")):
+            continue
+        if host == "agy":
+            if k.startswith(("CODEX_", "CLAUDE_")):
+                continue
+            if k.startswith("AGY_") and k not in AGY_ALLOWED_ENV:
+                continue
+        env[k] = v
     if host == "claude":
         source = os.environ.get("CLAUDE_CONFIG_DIR", os.path.expanduser("~/.claude"))
         try:
@@ -71,8 +103,10 @@ def child_env(host="claude"):
 def env_record(host="claude"):
     """Names (and non-secret values) of the host-relevant variables the subject inherits."""
     out = {}
+    extra = ("OPENAI",) if host == "codex" else (AGY_RECORD_PREFIXES if host == "agy" else ())
+    prefixes = RECORD_PREFIXES + extra
     for key, value in sorted(child_env(host).items()):
-        if key.startswith(RECORD_PREFIXES + (("OPENAI",) if host == "codex" else ())):
+        if key.startswith(prefixes):
             out[key] = "<set>" if any(h in key for h in SECRET_HINTS) else value
     return out
 
@@ -106,6 +140,16 @@ def build_command(prompt, model, effort, docs, budget_usd, warm, host="claude"):
             with open(os.path.join(docs, "SKILL.md"), "r", encoding="utf-8-sig") as handle:
                 cmd += ["-c", "developer_instructions=" + json.dumps(WARM_PREFACE + handle.read())]
         return cmd + [prompt]
+    if host == "agy":
+        # Note: `agy -p` consumes its immediately following argument as the prompt, so `-p <prompt>`
+        # stays at the tail and isolation `--settings` is spliced before it by `_agy_isolation`.
+        # When `warm=True`, `_agy_isolation` writes `WARM_PREFACE + frozen SKILL.md` into sandbox
+        # `AGENTS.md` (auto-loaded as an always-on workspace rule, <= 24,000 bytes).
+        cmd = ["agy", "--output-format", "stream-json", "--disable-slash-commands",
+               "--dangerously-skip-permissions", "--add-dir", docs, "--model", model]
+        if effort and effort != "default":
+            cmd += ["--effort", effort]
+        return cmd + ["-p", prompt]
     if host != "claude":
         raise ValueError("unknown subject host: %s" % host)
     cmd = ["claude", "-p", prompt, "--model", model, "--effort", effort] + FLAGS + \
@@ -149,9 +193,10 @@ def run(prompt_template, model, effort, frozen_docs, out_dir, timeout_s, budget_
     timed_out = False
     codex_home = None
     identity_proxy = None
+    agy_harness_files = []
     launch_error = None
     finalization_errors = []
-    isolation_verified = False if host == "codex" else None
+    isolation_verified = False if host in ("codex", "agy") else None
     returncode = None
     process_cleanup = {"attempted": False, "ok": True, "errors": []}
     launch_env = child_env(host)
@@ -164,6 +209,13 @@ def run(prompt_template, model, effort, frozen_docs, out_dir, timeout_s, budget_
             isolation_verified = True
             # Transport and isolation overrides must precede the positional prompt.
             cmd = cmd[:-1] + isolation + transport + cmd[-1:]
+        elif host == "agy":
+            isolation, agy_harness_files = _agy_isolation(sandbox, docs, warm, launch_env, out_dir)
+            isolation_verified = True
+            # Splice --settings right before `-p <prompt>` and resolve binary if not on PATH.
+            cmd = cmd[:-2] + isolation + cmd[-2:]
+            if cmd and cmd[0] == "agy":
+                cmd[0] = agy_binary(launch_env)
         with open(stream_path, "w", encoding="utf-8") as out, open(stderr_path, "w", encoding="utf-8") as err:
             proc = subprocess.Popen(cmd, cwd=sandbox, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=launch_env,
                                     start_new_session=True)
@@ -194,6 +246,8 @@ def run(prompt_template, model, effort, frozen_docs, out_dir, timeout_s, budget_
                 finalization_errors.append("%s: %s: %s" % (label, type(exc).__name__, exc))
                 return None
 
+        if agy_harness_files:
+            finalize("cleanup_agy_sandbox", lambda: _cleanup_agy_sandbox(sandbox, agy_harness_files))
         outputs = finalize("collect_outputs", lambda: _collect_outputs(
             sandbox, os.path.join(out_dir, "subject_outputs"))) or []
         finalize("remove_sandbox", lambda: shutil.rmtree(sandbox, ignore_errors=True))
@@ -221,7 +275,7 @@ def run(prompt_template, model, effort, frozen_docs, out_dir, timeout_s, budget_
             "hostError": launch_error, "processCleanup": process_cleanup,
             "finalizationErrors": finalization_errors,
             "identity": os.path.join(out_dir, "subject.identity.json") if host == "codex" else None,
-            "isolation": os.path.join(out_dir, "subject.isolation.json") if host == "codex" else None,
+            "isolation": os.path.join(out_dir, "subject.isolation.json") if host in ("codex", "agy") else None,
             "isolationVerified": isolation_verified,
             "timeoutSeconds": timeout_s, "outputs": outputs, "answer": answer, "answerError": answer_error,
             "env": env_record(host),
@@ -381,6 +435,308 @@ def _codex_home(timeout_s=60):
         if proxy:
             proxy.close()
         raise
+
+
+def _agy_frontmatter_name(skill_dir):
+    """Extract YAML frontmatter `name` from a skill directory's SKILL.md if present."""
+    skill_file = os.path.join(skill_dir, "SKILL.md")
+    try:
+        with open(skill_file, "r", encoding="utf-8-sig", errors="replace") as handle:
+            head = handle.read(2048)
+    except OSError:
+        return None
+    if not head.startswith("---"):
+        return None
+    parts = head.split("---", 2)
+    if len(parts) < 3:
+        return None
+    match = AGY_FRONTMATTER_NAME_RE.search(parts[1])
+    return match.group(1).strip() if match else None
+
+
+def _agy_manifest_entry_dirs(manifest_path, base_dir):
+    """Return existing directories referenced in a personal skills.json/plugins.json manifest."""
+    if not os.path.isfile(manifest_path):
+        return []
+    try:
+        with open(manifest_path, "r", encoding="utf-8-sig") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    out = []
+    for entry in data.get("entries") or []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            continue
+        raw = entry["path"]
+        resolved = raw if os.path.isabs(raw) else os.path.join(base_dir, raw)
+        if os.path.isdir(resolved):
+            out.append(resolved)
+    return out
+
+
+def _agy_list_entries(directory):
+    if not os.path.isdir(directory):
+        return []
+    try:
+        return sorted(name for name in os.listdir(directory) if not name.startswith("."))
+    except OSError:
+        return []
+
+
+def _agy_plugin_inventory(launch_env):
+    """Query `agy plugin list --json` for all installed plugins (including non-standard paths)."""
+    binary = agy_binary(launch_env)
+    try:
+        result = subprocess.run([binary, "plugin", "list", "--json"], env=launch_env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                timeout=20, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Agy isolation plugin inventory timed out") from exc
+    if result.returncode:
+        raise ValueError("Agy isolation plugin inventory failed (rc=%s): %s" % (
+            result.returncode, (result.stderr or result.stdout).strip()[:200]))
+    try:
+        data = json.loads(result.stdout or "[]")
+    except ValueError as exc:
+        raise ValueError("Agy isolation plugin inventory returned invalid JSON") from exc
+    if not isinstance(data, list):
+        raise ValueError("Agy isolation plugin inventory must be a JSON list")
+    return data
+
+
+def _agy_isolation(sandbox, docs, warm, launch_env, out_dir, home_dir=None):
+    """Isolate an `agy -p` run inside `sandbox` without mutating user files under `~/.gemini/`.
+
+    Uses four layers:
+    1. Workspace `.agents/{skills,plugins,rules,agents}.json` `exclude` manifests hiding every
+       discovered global skill (`~/.gemini/config/skills`, `~/.gemini/antigravity/skills`,
+       `~/.agents/skills`), global plugin (`~/.gemini/config/plugins` + `agy plugin list --json`),
+       global rule (`~/.gemini/config/rules`), and global custom agent (`~/.gemini/config/agents`).
+    2. Session-only `--settings` JSON with `disableSlashCommands`, `permissions.deny` blocking
+       `mcp(*)` and `read_file(...)` on every global skill/plugin/rule/agent/claude/codex path.
+    3. Fail-closed preflight rejecting un-excludable host leakage: Unity/eval skills inside
+       CLI-priority `~/.gemini/antigravity-cli/skills` or `~/.gemini/skills`, non-empty global
+       `~/.gemini/AGENTS.md` or `~/.gemini/GEMINI.md`, or enabled servers in
+       `~/.gemini/config/mcp_config.json`.
+    4. When `warm=True`, writes `WARM_PREFACE + frozen SKILL.md` into `sandbox/AGENTS.md`
+       (verified <= 24,000 bytes so `agy` never truncates it).
+
+    Always writes `out_dir/subject.isolation.json` as verifiable audit evidence.
+    """
+    home = os.path.abspath(home_dir or launch_env.get("HOME") or os.path.expanduser("~"))
+    gemini_config = os.path.join(home, ".gemini", "config")
+    evidence = {
+        "verified": False,
+        "mechanism": "workspace .agents exclude manifests + session --settings permissions.deny + unexcludable surface preflight",
+        "home": home,
+        "excludedSkills": [],
+        "excludedPlugins": [],
+        "excludedRules": [],
+        "excludedAgents": [],
+        "unexcludableCliSkills": [],
+        "conflictingCliSkills": [],
+        "globalRuleFiles": [],
+        "globalMcpServers": [],
+        "deniedPermissions": [],
+        "manifestsWritten": [],
+        "warmInjected": False,
+        "warmFile": None,
+        "warmBytes": 0,
+        "warmSha256": None,
+    }
+    harness_files = []
+    try:
+        # 1. Discover excludable global skills.
+        skill_dirs = [
+            os.path.join(gemini_config, "skills"),
+            os.path.join(home, ".gemini", "antigravity", "skills"),
+            os.path.join(home, ".agents", "skills"),
+        ] + _agy_manifest_entry_dirs(os.path.join(gemini_config, "skills.json"), gemini_config)
+        excluded_skills = set()
+        for sdir in skill_dirs:
+            for entry in _agy_list_entries(sdir):
+                excluded_skills.add(entry)
+                fm_name = _agy_frontmatter_name(os.path.join(sdir, entry))
+                if fm_name:
+                    excluded_skills.add(fm_name)
+        evidence["excludedSkills"] = sorted(excluded_skills)
+
+        # 2. Discover excludable global plugins (directory scan + live `agy plugin list --json`).
+        plugin_dirs = [os.path.join(gemini_config, "plugins")] + _agy_manifest_entry_dirs(
+            os.path.join(gemini_config, "plugins.json"), gemini_config)
+        excluded_plugins = set()
+        for pdir in plugin_dirs:
+            excluded_plugins.update(_agy_list_entries(pdir))
+        for item in _agy_plugin_inventory(launch_env):
+            if not isinstance(item, dict):
+                continue
+            if isinstance(item.get("name"), str) and item["name"].strip():
+                excluded_plugins.add(item["name"].strip())
+            if isinstance(item.get("path"), str) and item["path"].strip():
+                excluded_plugins.add(os.path.basename(item["path"].rstrip("/\\")))
+        evidence["excludedPlugins"] = sorted(excluded_plugins)
+
+        # 3. Discover excludable global rules and custom agents.
+        excluded_rules = set()
+        for entry in _agy_list_entries(os.path.join(gemini_config, "rules")):
+            excluded_rules.add(entry)
+            if entry.endswith(".md"):
+                excluded_rules.add(entry[:-3])
+        evidence["excludedRules"] = sorted(excluded_rules)
+
+        excluded_agents = set()
+        for entry in _agy_list_entries(os.path.join(gemini_config, "agents")):
+            excluded_agents.add(entry)
+            if entry.endswith(".md"):
+                excluded_agents.add(entry[:-3])
+        evidence["excludedAgents"] = sorted(excluded_agents)
+
+        # 4. Fail-closed check on un-excludable CLI-priority skill directories.
+        unexcludable_dirs = (
+            os.path.join(home, ".gemini", "antigravity-cli", "skills"),
+            os.path.join(home, ".gemini", "skills"),
+        )
+        for udir in unexcludable_dirs:
+            for entry in _agy_list_entries(udir):
+                full_path = os.path.join(udir, entry)
+                real_path = os.path.realpath(full_path)
+                fm_name = _agy_frontmatter_name(full_path)
+                rec = {"name": entry, "path": full_path, "realpath": real_path}
+                if fm_name:
+                    rec["frontmatterName"] = fm_name
+                evidence["unexcludableCliSkills"].append(rec)
+                probe = " ".join(s for s in (entry, os.path.basename(real_path), fm_name or "") if s)
+                if AGY_CONFLICTING_SKILL_RE.search(probe):
+                    evidence["conflictingCliSkills"].append(rec)
+        if evidence["conflictingCliSkills"]:
+            names = ", ".join(item["path"] for item in evidence["conflictingCliSkills"])
+            raise ValueError("Agy isolation failed: un-excludable CLI skill conflicts with UnitySkills evaluation: " + names)
+
+        # 5. Fail-closed check on personal root rules (~/.gemini/AGENTS.md, ~/.gemini/GEMINI.md).
+        for name in ("AGENTS.md", "GEMINI.md"):
+            rule_path = os.path.join(home, ".gemini", name)
+            if os.path.isfile(rule_path):
+                with open(rule_path, "r", encoding="utf-8-sig", errors="replace") as handle:
+                    if handle.read().strip():
+                        evidence["globalRuleFiles"].append(rule_path)
+        if evidence["globalRuleFiles"]:
+            raise ValueError("Agy isolation failed: personal global rule file cannot be excluded: " +
+                             ", ".join(evidence["globalRuleFiles"]))
+
+        # 6. Fail-closed check on enabled global MCP servers in ~/.gemini/config/mcp_config.json.
+        mcp_path = os.path.join(gemini_config, "mcp_config.json")
+        if os.path.isfile(mcp_path):
+            with open(mcp_path, "r", encoding="utf-8-sig") as handle:
+                raw_mcp = handle.read().strip()
+            if raw_mcp:
+                try:
+                    mcp_data = json.loads(raw_mcp)
+                except ValueError as exc:
+                    raise ValueError("Agy isolation failed: unreadable global mcp_config.json") from exc
+                servers = (mcp_data.get("mcpServers") or {}) if isinstance(mcp_data, dict) else {}
+                if isinstance(servers, dict):
+                    for sname, cfg in sorted(servers.items()):
+                        if not (isinstance(cfg, dict) and cfg.get("disabled") is True):
+                            evidence["globalMcpServers"].append(sname)
+        if evidence["globalMcpServers"]:
+            raise ValueError("Agy isolation failed: enabled global MCP servers in mcp_config.json: " +
+                             ", ".join(evidence["globalMcpServers"]))
+
+        # 7. Write workspace `.agents/` exclude manifests into sandbox.
+        agents_dir = os.path.join(sandbox, ".agents")
+        os.makedirs(agents_dir, exist_ok=True)
+        manifests = (
+            ("skills.json", evidence["excludedSkills"]),
+            ("plugins.json", evidence["excludedPlugins"]),
+            ("rules.json", evidence["excludedRules"]),
+            ("agents.json", evidence["excludedAgents"]),
+        )
+        for filename, excludes in manifests:
+            mpath = os.path.join(agents_dir, filename)
+            with open(mpath, "w", encoding="utf-8") as handle:
+                json.dump({"exclude": excludes}, handle, indent=2)
+            harness_files.append(mpath)
+            evidence["manifestsWritten"].append(os.path.join(".agents", filename))
+
+        # 8. Handle warm=True / warm=False protocol context cleanly via sandbox AGENTS.md.
+        for rule_name in ("AGENTS.md", "GEMINI.md"):
+            existing = os.path.join(sandbox, rule_name)
+            if os.path.exists(existing):
+                raise ValueError("Agy isolation requires a clean sandbox without pre-existing " + rule_name)
+        if warm:
+            skill_path = os.path.join(docs, "SKILL.md")
+            with open(skill_path, "r", encoding="utf-8-sig") as handle:
+                warm_text = WARM_PREFACE + handle.read()
+            encoded = warm_text.encode("utf-8")
+            if len(encoded) > AGY_MAX_RULE_BYTES:
+                raise ValueError("Agy warm context exceeds %d-byte rule limit (%d bytes)" % (
+                    AGY_MAX_RULE_BYTES, len(encoded)))
+            warm_path = os.path.join(sandbox, "AGENTS.md")
+            with open(warm_path, "wb") as handle:
+                handle.write(encoded)
+            harness_files.append(warm_path)
+            evidence["warmInjected"] = True
+            evidence["warmFile"] = "AGENTS.md"
+            evidence["warmBytes"] = len(encoded)
+            evidence["warmSha256"] = hashlib.sha256(encoded).hexdigest()
+
+        # 9. Build session-only --settings JSON with hard deny rules on MCP + global customization paths.
+        deny_paths = [
+            os.path.join(gemini_config, "skills"),
+            os.path.join(home, ".gemini", "antigravity", "skills"),
+            os.path.join(home, ".gemini", "antigravity-cli", "skills"),
+            os.path.join(home, ".gemini", "skills"),
+            os.path.join(gemini_config, "plugins"),
+            os.path.join(gemini_config, "rules"),
+            os.path.join(gemini_config, "agents"),
+            os.path.join(home, ".gemini", "AGENTS.md"),
+            os.path.join(home, ".gemini", "GEMINI.md"),
+            os.path.join(home, ".agents", "skills"),
+            os.path.join(home, ".claude", "skills"),
+            os.path.join(home, ".claude", "projects"),
+            os.path.join(home, ".codex"),
+        ]
+        denied = ["mcp(*)"] + ["read_file(%s)" % p.replace("\\", "/") for p in deny_paths]
+        evidence["deniedPermissions"] = denied
+        settings = {
+            "disableSlashCommands": True,
+            "enableTerminalSandbox": False,
+            "allowNonWorkspaceAccess": True,
+            "artifactReviewPolicy": "always-proceed",
+            "toolPermission": "always-proceed",
+            "notifications": False,
+            "showTips": False,
+            "showFeedbackSurvey": False,
+            "statusLine": {"enabled": False},
+            "permissions": {"deny": denied},
+        }
+        evidence["verified"] = True
+        return ["--settings", json.dumps(settings, separators=(",", ":"))], harness_files
+    except (OSError, ValueError) as exc:
+        evidence["error"] = "%s: %s" % (type(exc).__name__, exc)
+        _cleanup_agy_sandbox(sandbox, harness_files)
+        raise
+    finally:
+        with open(os.path.join(out_dir, "subject.isolation.json"), "w", encoding="utf-8") as handle:
+            json.dump(evidence, handle, indent=2)
+
+
+def _cleanup_agy_sandbox(sandbox, harness_files):
+    """Remove only the harness-authored isolation files from `sandbox` before output collection."""
+    for path in harness_files:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    agents_dir = os.path.join(sandbox, ".agents")
+    if os.path.isdir(agents_dir):
+        try:
+            if not os.listdir(agents_dir):
+                os.rmdir(agents_dir)
+        except OSError:
+            pass
 
 
 def _kill_group(proc, grace_s=5.0, verify_s=2.0, poll_s=0.05):

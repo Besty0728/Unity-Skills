@@ -79,6 +79,14 @@ def _version(cmd):
         return "unavailable: %r" % exc
 
 
+def _agy_binary():
+    found = shutil.which("agy")
+    if found:
+        return found
+    fallback = os.path.expanduser("~/.local/bin/agy")
+    return fallback if os.path.isfile(fallback) and os.access(fallback, os.X_OK) else "agy"
+
+
 def snapshot(client, project_path, include_tools=True):
     health = client.health()
     snap = {k: health.get(k) for k in HEALTH_KEYS}
@@ -100,6 +108,7 @@ def snapshot(client, project_path, include_tools=True):
         snap["tools"] = {
             "claude": _version(["claude", "--version"]),
             "codex": _version(["codex", "--version"]),
+            "agy": _version([_agy_binary(), "--version"]),
             "unityCli": _version([os.path.expanduser("~/.unity/bin/unity"), "--version"]),
             "python": sys.version.split()[0],
             "os": platform.platform(),

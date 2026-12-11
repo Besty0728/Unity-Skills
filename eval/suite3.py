@@ -1,4 +1,4 @@
-﻿"""v3 batch suite (maintainer tool): headless Claude Code / Codex agents take the evaluation through the runner.
+﻿"""v3 batch suite (maintainer tool): headless Claude Code / Codex / Antigravity (`agy`) agents take the evaluation through the runner.
 
 Every slot is one headless agent session that runs the evaluation the way a user's agent does: it gets the start
 command (the frozen docs' bundled entry script, `--launcher batch`), follows the session prompt, runs `next`, does the
@@ -7,16 +7,16 @@ per (rep, task, configuration); `--mode suite` gives one agent the whole selecti
 
 Between agents the driver only waits for a quiet editor and reads the runner's state: it submits an attempt the agent
 left open (`--no-answer`, submittedBy driver), records the token usage the host itself reported (`usage --record`:
-Claude stream-json, Codex through the forwarding observer; the runner's log-based usage stays when neither has any)
-and overlays the v1 host checks (model identity, host errors, process cleanup, other editor instances, forbidden
-paths) on the runner's classification in the suite ledger.
+Claude stream-json, Codex through the forwarding observer, Antigravity `agy` stamped stream-json; the runner's
+log-based usage stays when neither has any) and overlays the v1 host checks (model identity, host errors, process
+cleanup, other editor instances, forbidden paths) on the runner's classification in the suite ledger.
 
 Slot identity is (suite, rep, task, host, model, effort); without --effort the host's own default applies and the
 slot records effort "default". A suite is bound to its cohort: pack id, version and manifest hash, plugin version,
 Unity version, render pipeline, each task's gateInputsHash, configurations, frozen docs and host version. A run that
 would mix cohorts is refused; tasks without a green gate3 entry run only with --force.
 
-  python3 -B eval/cli.py --project <P> suite3 --suite NAME [--host claude|codex] [--models ...] [--effort E]
+  python3 -B eval/cli.py --project <P> suite3 --suite NAME [--host claude|codex|agy] [--models ...] [--effort E]
       [--track ops] [--tier basic] [--task ID ...] [--mode strict|suite] [--plan pilot|calibration | --reps N]
       [--lang en|zh-CN] [--pack-dir D | --private-zip Z | --private-dir D] [--dry-run]
 
@@ -64,9 +64,14 @@ REPO = D.REPO
 RUNS_DIR = os.path.join(REPO, "eval", "runs", "suite3")
 STAGE_ROOT = "/tmp/eve-p"            # pack copies the agents see, outside the repo like v1's /tmp/eve-s and /tmp/eve-d
 PLANS = {"pilot": 1, "calibration": 3}
-DEFAULT_MODELS = {"claude": ("opus", "sonnet", "fable"), "codex": ("astra", "sol", "terra", "luna-max")}
-HOST_BINARIES = {"claude": "claude", "codex": "codex"}
-DECLARED_HOSTS = {"claude": "claude-code", "codex": "codex"}
+DEFAULT_MODELS = {
+    "claude": ("opus", "sonnet", "fable"),
+    "codex": ("astra", "sol", "terra", "luna-max"),
+    "agy": ("neon-low", "neon-medium", "neon-high", "neon-xhigh"),
+}
+HOST_BINARIES = {"claude": "claude", "codex": "codex", "agy": "agy"}
+# usk_eval --declared accepts claude-code|codex|cursor|other; suite3's own cohort/ledger still records "agy".
+DECLARED_HOSTS = {"claude": "claude-code", "codex": "codex", "agy": "other"}
 MODES = ("strict", "suite")
 LANGS = ("en", "zh-CN")
 LEDGER_SCHEMA = 1
@@ -274,10 +279,145 @@ def codex_usage(run, t0, t1):
             "raw": total, "messages": count}
 
 
+def _agy_usage_record(usages, conv_id, init_model):
+    """Aggregate agy usage dicts into a usage --record payload.
+
+    Empirically verified on agy (gemini-4-neon-*):
+    - input_tokens is exclusive of cache_read_tokens.
+    - output_tokens is inclusive of thinking_tokens (so reasoning is inside output and not re-added to processed).
+    """
+    if not usages:
+        return None
+    total = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "thinking_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "total_tokens": 0,
+    }
+    for usage in usages:
+        total["input_tokens"] += M1._int_count(usage.get("input_tokens"))
+        total["output_tokens"] += M1._int_count(usage.get("output_tokens"))
+        total["thinking_tokens"] += M1._int_count(usage.get("thinking_tokens"))
+        total["cache_read_tokens"] += M1._int_count(usage.get("cache_read_tokens"))
+        total["cache_creation_tokens"] += (
+            M1._int_count(usage.get("cache_creation_tokens")) + M1._int_count(usage.get("cache_write_tokens"))
+        )
+        total["total_tokens"] += M1._int_count(usage.get("total_tokens"))
+    inp = total["input_tokens"]
+    out = total["output_tokens"]
+    cache_read = total["cache_read_tokens"]
+    cache_write = total["cache_creation_tokens"]
+    reasoning = total["thinking_tokens"]
+    processed = inp + out + cache_read + cache_write
+    models = []
+    if isinstance(init_model, str):
+        cleaned = init_model.strip()
+        if cleaned and len(cleaned) <= 120 and cleaned.isprintable():
+            models = [cleaned]
+    return {
+        "source": "stream",
+        "sessionIds": [conv_id] if runner_usage_safe(conv_id) else [],
+        "models": models,
+        "tokens": {
+            "input": inp,
+            "output": out,
+            "cacheRead": cache_read,
+            "cacheWrite": cache_write,
+            "reasoning": reasoning,
+            "processed": processed,
+        },
+        "raw": total,
+        "messages": len(usages),
+    }
+
+
+def agy_usage(run, t0, t1):
+    """Usage of (t0, t1] from stamped agy stream-json step_update events (deduplicated per
+    (conversation_id, step_index), last line winning); None without a metered step in the window."""
+    events = read_stamped(run.get("stream"), run.get("stamps"))
+    if not events:
+        return None
+    start, end = store.epoch(t0), store.epoch(t1)
+    conv_id = None
+    init_model = None
+    steps = {}
+    for seq, (stamp, event) in enumerate(events):
+        kind = event.get("event")
+        if kind == "init":
+            if conv_id is None and runner_usage_safe(event.get("conversation_id")):
+                conv_id = event["conversation_id"]
+            payload = event.get("init") or {}
+            if isinstance(payload.get("model"), str) and payload["model"].strip():
+                init_model = payload["model"].strip()
+        elif kind == "step_update":
+            su = event.get("step_update") or {}
+            cid = su.get("conversation_id") or event.get("conversation_id")
+            if conv_id is None and runner_usage_safe(cid):
+                conv_id = cid
+            usage = su.get("usage")
+            if isinstance(usage, dict):
+                step_index = su.get("step_index")
+                key = (cid or "", step_index) if step_index is not None else ("seq", seq)
+                steps[key] = (stamp, usage)
+        elif kind == "result":
+            res = event.get("result") or {}
+            if conv_id is None and runner_usage_safe(res.get("conversation_id")):
+                conv_id = res["conversation_id"]
+    selected = [usage for stamp, usage in steps.values() if start < stamp <= end]
+    return _agy_usage_record(selected, conv_id, init_model)
+
+
+def agy_launch_usage(run):
+    """Launch-wide usage of an agy stream-json transcript (result.usage, falling back to summed step_update.usage)."""
+    events = M1.load_events(run.get("stream") or "") if os.path.isfile(run.get("stream") or "") else []
+    if not events:
+        return None
+    conv_id = None
+    init_model = None
+    steps = {}
+    result_usage = None
+    for seq, event in enumerate(events):
+        kind = event.get("event")
+        if kind == "init":
+            if conv_id is None and runner_usage_safe(event.get("conversation_id")):
+                conv_id = event["conversation_id"]
+            payload = event.get("init") or {}
+            if isinstance(payload.get("model"), str) and payload["model"].strip():
+                init_model = payload["model"].strip()
+        elif kind == "step_update":
+            su = event.get("step_update") or {}
+            cid = su.get("conversation_id") or event.get("conversation_id")
+            if conv_id is None and runner_usage_safe(cid):
+                conv_id = cid
+            if isinstance(su.get("usage"), dict):
+                step_index = su.get("step_index")
+                key = (cid or "", step_index) if step_index is not None else ("seq", seq)
+                steps[key] = su["usage"]
+        elif kind == "result":
+            res = event.get("result") or {}
+            if conv_id is None and runner_usage_safe(res.get("conversation_id")):
+                conv_id = res["conversation_id"]
+            if isinstance(res.get("usage"), dict):
+                result_usage = res["usage"]
+    if result_usage is not None:
+        record = _agy_usage_record([result_usage], conv_id, init_model)
+        if record is not None and steps:
+            record["messages"] = len(steps)
+        return record
+    return _agy_usage_record(list(steps.values()), conv_id, init_model)
+
+
 def host_usage(run, t0, t1):
     if not t0 or not t1:
         return None
-    return claude_usage(run, t0, t1) if run.get("host") == "claude" else codex_usage(run, t0, t1)
+    host = run.get("host")
+    if host == "claude":
+        return claude_usage(run, t0, t1)
+    if host == "agy":
+        return agy_usage(run, t0, t1)
+    return codex_usage(run, t0, t1)
 
 
 # ---------------------------------------------------------------- host checks
@@ -290,9 +430,10 @@ class _AllPass(object):
 
 def forbidden_access(stream_path, host):
     """Agent inputs that name runner state or runner code (contract G6), read the way v1's metrics.parse reads them
-    for suspiciousAccess: every string of a Claude tool input, a Codex command or the whole Codex item."""
+    for suspiciousAccess: every string of a Claude tool input, a Codex command/item, or an agy tool parameter."""
     found = []
-    for event in M1.load_events(stream_path):
+    seen_agy = set()
+    for seq, event in enumerate(M1.load_events(stream_path)):
         inputs = []
         if host == "claude" and event.get("type") == "assistant":
             for block in (event.get("message") or {}).get("content") or []:
@@ -304,6 +445,28 @@ def forbidden_access(stream_path, host):
             if item.get("type") in ("command_execution", "file_change", "mcp_tool_call", "web_search"):
                 inputs.append((item.get("type"), (item.get("command") or "") if item.get("type") == "command_execution"
                                else json.dumps(item)))
+        elif host == "agy" and event.get("event") == "step_update":
+            su = event.get("step_update") or {}
+            cid = su.get("conversation_id") or event.get("conversation_id") or ""
+            step_key = (cid, su.get("step_index")) if su.get("step_index") is not None else ("seq", seq)
+            if su.get("step_type") == "tool":
+                tool_info = su.get("tool_info") or {}
+                tool_name = su.get("tool_name") or tool_info.get("name") or "tool"
+                params = tool_info.get("parameters") or {}
+                text = " ".join(M1._iter_strings(params))
+                if text:
+                    for marker in FORBIDDEN_PATHS:
+                        if marker in text and (step_key, marker) not in seen_agy:
+                            seen_agy.add((step_key, marker))
+                            found.append({"tool": tool_name, "marker": marker, "input": text[:300]})
+            sub_info = su.get("subagent_info")
+            if isinstance(sub_info, dict):
+                sub_text = " ".join(M1._iter_strings(sub_info))
+                for marker in FORBIDDEN_PATHS:
+                    if marker in sub_text and (step_key, "subagent", marker) not in seen_agy:
+                        seen_agy.add((step_key, "subagent", marker))
+                        found.append({"tool": su.get("tool_name") or su.get("step_type") or "subagent",
+                                      "marker": marker, "input": sub_text[:300]})
         for tool, text in inputs:
             for marker in FORBIDDEN_PATHS:
                 if marker in text:
@@ -324,6 +487,8 @@ def host_verdict(run, eval_port):
         return None, [r for r in reasons if r in ("timed_out",) or r.startswith("host_subtype=")], metrics
     if run.get("host") == "codex" and run.get("isolationVerified") is False:
         reasons = ["codex_isolation_unverified"] + reasons
+    elif run.get("host") == "agy" and run.get("isolationVerified") is False:
+        reasons = ["agy_isolation_unverified"] + reasons
     return status, reasons, metrics
 
 
@@ -352,7 +517,7 @@ def build_command(prompt, config, docs, budget_usd, warm):
     for index, token in enumerate(cmd):
         if skip:
             skip = False
-        elif config.host == "claude" and token == "--effort":
+        elif config.host in ("claude", "agy") and token == "--effort":
             skip = True
         elif config.host == "codex" and token == "-c" and index + 1 < len(cmd) and \
                 cmd[index + 1].startswith("model_reasoning_effort="):
@@ -394,8 +559,10 @@ def launch_host(prompt, config, docs, sandbox, out_dir, timeout_s, budget_usd, w
            "timedOut": False, "hostError": None, "finalizationErrors": [], "command": [],
            "processCleanup": {"attempted": False, "ok": True, "errors": []},
            "identity": os.path.join(out_dir, "subject.identity.json") if config.host == "codex" else None,
-           "isolationVerified": False if config.host == "codex" else None, "env": S1.env_record(config.host)}
+           "isolation": os.path.join(out_dir, "subject.isolation.json") if config.host in ("codex", "agy") else None,
+           "isolationVerified": False if config.host in ("codex", "agy") else None, "env": S1.env_record(config.host)}
     codex_home = proxy = None
+    agy_harness_files = []
     started = time.time()
     try:
         cmd = build_command(prompt, config, docs, budget_usd, warm)
@@ -406,6 +573,12 @@ def launch_host(prompt, config, docs, sandbox, out_dir, timeout_s, budget_usd, w
             isolation = S1._codex_isolation(cmd, sandbox, environ, out_dir)
             run["isolationVerified"] = True
             cmd = cmd[:-1] + isolation + transport + cmd[-1:]
+        elif config.host == "agy":
+            isolation, agy_harness_files = S1._agy_isolation(sandbox, docs, warm, environ, out_dir)
+            run["isolationVerified"] = True
+            cmd = cmd[:-2] + isolation + cmd[-2:]
+            if cmd and cmd[0] == "agy":
+                cmd[0] = S1.agy_binary(environ)
         run["command"] = S1.redact(cmd, prompt)
         with open(stderr_path, "w", encoding="utf-8") as err:
             proc = subprocess.Popen(cmd, cwd=sandbox, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
@@ -433,6 +606,8 @@ def launch_host(prompt, config, docs, sandbox, out_dir, timeout_s, budget_usd, w
             open(path, "a").close()
     finally:
         run["wallSeconds"] = round(time.time() - started, 2)
+        if agy_harness_files:
+            S1._cleanup_agy_sandbox(sandbox, agy_harness_files)
         if proxy:
             try:
                 proxy.close()
@@ -448,12 +623,22 @@ def launch_host(prompt, config, docs, sandbox, out_dir, timeout_s, budget_usd, w
 
 
 def stream_ids(run):
-    """The host's own session id (Claude init session_id) or thread id (Codex thread.started)."""
+    """The host's own session id (Claude init session_id, Codex thread_id, or agy conversation_id)."""
     for _stamp, event in read_stamped(run.get("stream"), run.get("stamps")):
         if event.get("type") == "system" and runner_usage_safe(event.get("session_id")):
             return event["session_id"]
         if event.get("type") == "thread.started" and runner_usage_safe(event.get("thread_id")):
             return event["thread_id"]
+        if event.get("event") == "init" and runner_usage_safe(event.get("conversation_id")):
+            return event["conversation_id"]
+        if event.get("event") == "step_update":
+            cid = (event.get("step_update") or {}).get("conversation_id") or event.get("conversation_id")
+            if runner_usage_safe(cid):
+                return cid
+        if event.get("event") == "result":
+            cid = (event.get("result") or {}).get("conversation_id") or event.get("conversation_id")
+            if runner_usage_safe(cid):
+                return cid
     return None
 
 
@@ -534,8 +719,9 @@ def open_gate_packs(args, environ):
 
 
 def host_version(host, environ):
+    binary = S1.agy_binary(environ) if host == "agy" else HOST_BINARIES[host]
     try:
-        out = subprocess.run([HOST_BINARIES[host], "--version"], capture_output=True, text=True, timeout=30,
+        out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30,
                              env=environ)
         text = (out.stdout or out.stderr).strip()
         return text.splitlines()[0] if text else None
@@ -887,10 +1073,11 @@ class Suite(object):
                                status=status, reasons=entry.get("reasons") or ([] if last else ["never_issued"]))
 
     def stop_if_needed(self, slot, run, verdict, recorded):
-        """v1's suite stops: Codex isolation, model mismatch, a host process that may still write, failed teardown."""
+        """v1's suite stops: Codex/Agy isolation, model mismatch, a host process that may still write, failed teardown."""
         reasons = verdict[1]
-        if run.get("host") == "codex" and run.get("isolationVerified") is False:
-            raise SuiteError("Codex isolation preflight failed (%s): stopping the suite" % run.get("hostError"))
+        if run.get("host") in ("codex", "agy") and run.get("isolationVerified") is False:
+            label = "Codex" if run.get("host") == "codex" else "Agy"
+            raise SuiteError("%s isolation preflight failed (%s): stopping the suite" % (label, run.get("hostError")))
         if any(r.startswith("model_mismatch") for r in reasons):
             raise SuiteError("model mismatch in slot %s: %s" % (slot_key(slot), "; ".join(reasons)))
         if run.get("timedOut") and not (run.get("processCleanup") or {}).get("ok", True):
