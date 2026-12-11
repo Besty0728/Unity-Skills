@@ -28,6 +28,8 @@ POST /skills/batch
 
 ## Read the response
 
+Read-only batches execute directly without preview. For large responses, extract only the needed `results[i].result` fields in your script or save the full JSON locally (CLI users can also pass `--result-file <path>` to `scripts/unity_skills.py --batch`).
+
 HTTP `200` whenever the batch ran; only a rejected request (bad body, >50 steps, unknown mode or key) is `4xx`.
 
 ```json

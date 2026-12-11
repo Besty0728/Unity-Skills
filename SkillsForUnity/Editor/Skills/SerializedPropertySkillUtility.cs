@@ -46,24 +46,14 @@ namespace UnitySkills
         /// </summary>
         public static object[] ListProperties(UnityEngine.Object target, bool includeChildren = true, int limit = 200, bool includeHidden = false)
         {
-            var serializedObject = new SerializedObject(target);
+            using var serializedObject = new SerializedObject(target);
             serializedObject.Update();
 
-            var results = new List<object>();
-            var iterator = serializedObject.GetIterator();
-            var enterChildren = true;
-            while ((includeHidden ? iterator.Next(enterChildren) : iterator.NextVisible(enterChildren)) && results.Count < Math.Max(1, limit))
-            {
-                var copy = iterator.Copy();
-                // Next, unlike NextVisible, also steps into a string's character array and a reference's m_FileID / m_PathID.
-                enterChildren = includeChildren && !(includeHidden && IsLeafValue(copy));
-                results.Add(DescribeProperty(copy));
-            }
-
-            return results.ToArray();
+            using var iterator = serializedObject.GetIterator();
+            return DescribeProperties(iterator, includeChildren, limit, includeHidden);
         }
 
-        internal static object ReadProperty(UnityEngine.Object target, string propertyPath, bool includeHidden)
+        internal static object[] ReadProperties(UnityEngine.Object target, string propertyPath, bool includeChildren, int limit, bool includeHidden)
         {
             using var serializedObject = new SerializedObject(target);
             serializedObject.Update();
@@ -78,11 +68,39 @@ namespace UnitySkills
             {
                 string path = iterator.propertyPath;
                 if (path == resolvedPath)
-                    return DescribeProperty(iterator);
+                    return DescribeProperties(iterator, includeChildren, limit, includeHidden, resolvedPath);
                 enterChildren = resolvedPath.StartsWith(path + ".", StringComparison.Ordinal) &&
                     !(includeHidden && IsLeafValue(iterator));
             }
             return null;
+        }
+
+        private static object[] DescribeProperties(SerializedProperty iterator, bool includeChildren, int limit, bool includeHidden, string rootPath = null)
+        {
+            int maxEntries = Math.Max(1, limit);
+            if (rootPath != null && (!includeChildren || maxEntries == 1 || (includeHidden && IsLeafValue(iterator))))
+                return new[] { DescribeProperty(iterator) };
+
+            var results = new List<object>();
+            string descendantPrefix = null;
+            if (rootPath != null)
+            {
+                results.Add(DescribeProperty(iterator));
+                descendantPrefix = rootPath + ".";
+            }
+
+            bool enterChildren = true;
+            while (results.Count < maxEntries && (includeHidden ? iterator.Next(enterChildren) : iterator.NextVisible(enterChildren)))
+            {
+                if (descendantPrefix != null && !iterator.propertyPath.StartsWith(descendantPrefix, StringComparison.Ordinal))
+                    break;
+
+                // Next can enter a string's character array and an object reference's m_FileID / m_PathID.
+                enterChildren = includeChildren && !(includeHidden && IsLeafValue(iterator));
+                results.Add(DescribeProperty(iterator));
+            }
+
+            return results.ToArray();
         }
 
         private static object DescribeProperty(SerializedProperty property)

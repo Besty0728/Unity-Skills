@@ -1,6 +1,6 @@
 # Runtime verification and bounded repair
 
-Use `component` with `action:"get_methods"` before invoking a component or static C# method. Discovery returns metadata without executing getters or methods. Select an explicit signature when overloads are ambiguous. Invocation defaults to Play Mode, runs as a job, and can have arbitrary side effects; cancellation stops waiting and subsequent steps, without undoing a started synchronous call.
+Discover signatures with `component:get_methods`. When you know the method name, pass `componentType` and `methodName` to return its matching overloads; omit `methodName` only when browsing. Discovery returns metadata without executing getters or methods. Select an explicit `parameterTypes` signature when overloads are ambiguous. Invocation defaults to Play Mode, runs as a job, and can have arbitrary side effects; cancellation stops waiting and subsequent steps, without undoing a started synchronous call.
 
 Pass positional arguments as an array. To pass a scene Transform to `SelectTarget(Transform target)`, send `"parameterTypes":["UnityEngine.Transform"],"arguments":[{"referencePath":"Root/Target"}]` with the invocation. For an asset argument, use an object containing `assetPath`. After acceptance, poll `GET /jobs/{jobId}` on the pinned Editor until terminal. Read `resultData.returnValue`, `resultData.refOut` and `resultData.logWindow` from the job. A returned live Unity object has `entityId`, `instanceId`, `name` and `type`. When a method returns a GameObject, use its `entityId` directly in the next read.
 

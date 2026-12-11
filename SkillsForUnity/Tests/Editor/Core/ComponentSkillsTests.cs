@@ -27,6 +27,21 @@ namespace UnitySkills.Tests.Core
         public int this[int index] => index;
     }
 
+    public sealed class ComponentSubtreeProbe : MonoBehaviour
+    {
+        [System.Serializable]
+        public sealed class Branch
+        {
+            public string label = "visible";
+            [HideInInspector] public int hiddenValue = 7;
+        }
+
+        public Branch _branch = new Branch();
+        public Branch _branchSibling = new Branch();
+        [HideInInspector] public Branch hiddenBranch = new Branch();
+        public GameObject[] references;
+    }
+
     [TestFixture]
     public class ComponentSkillsTests
     {
@@ -213,6 +228,88 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void GetPropertyPath_ExpandsOnlyWhenRequested()
+        {
+            var go = new GameObject("COMP_ExpandSerialized", typeof(PrefabAssetProbe));
+            GameObjectFinder.InvalidateCache();
+            var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(PrefabAssetProbe),
+                ["serialized"] = true };
+
+            var full = ReadSerializedProperties(args);
+            var expected = full.Where(p => p.Value<string>("propertyPath") == "settings" ||
+                p.Value<string>("propertyPath") == "settings.speed").ToArray();
+            Assert.That(expected.Select(p => p.Value<string>("propertyPath")), Is.EqualTo(new[] { "settings", "settings.speed" }));
+
+            args["includeChildren"] = false;
+            Assert.That(ReadSerializedProperties(args).Select(p => p.Value<string>("propertyPath")),
+                Does.Contain("settings").And.Not.Contain("settings.speed"));
+
+            args.Remove("serialized");
+            args["propertyPath"] = "settings";
+            Assert.That(JToken.DeepEquals(ReadSerializedProperties(args), new JArray(expected[0])), Is.True);
+            args.Remove("includeChildren");
+            Assert.That(JToken.DeepEquals(ReadSerializedProperties(args), new JArray(expected[0])), Is.True);
+
+            args["includeChildren"] = true;
+            Assert.That(JToken.DeepEquals(ReadSerializedProperties(args), new JArray(expected)), Is.True);
+        }
+
+        [Test]
+        public void GetPropertyPath_LimitsArrayExpansionAndKeepsReferenceStates()
+        {
+            var go = new GameObject("COMP_ExpandArray", typeof(ComponentSubtreeProbe));
+            var deleted = new GameObject("COMP_DeletedReference");
+            var probe = go.GetComponent<ComponentSubtreeProbe>();
+            probe.references = new GameObject[4096];
+            probe.references[0] = go;
+            probe.references[2] = deleted;
+            Object.DestroyImmediate(deleted);
+            GameObjectFinder.InvalidateCache();
+
+            var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(ComponentSubtreeProbe),
+                ["propertyPath"] = "references", ["includeChildren"] = true, ["limit"] = 5 };
+
+            var properties = ReadSerializedProperties(args);
+            Assert.That(properties.Select(p => p.Value<string>("propertyPath")), Is.EqualTo(new[]
+            {
+                "references", "references.Array.size", "references.Array.data[0]", "references.Array.data[1]", "references.Array.data[2]"
+            }));
+            Assert.That(properties[1].Value<string>("value"), Is.EqualTo("4096"));
+            Assert.That(properties.Select(p => p.Value<string>("referenceState")),
+                Is.EqualTo(new[] { null, null, "assigned", "none", "missing" }));
+
+            args["limit"] = 0;
+            Assert.That(JToken.DeepEquals(ReadSerializedProperties(args), new JArray(properties[0])), Is.True);
+
+            args.Remove("limit");
+            args["propertyPath"] = "references.Array.data[0]";
+            args["includeHidden"] = true;
+            Assert.That(JToken.DeepEquals(ReadSerializedProperties(args), new JArray(properties[2])), Is.True);
+        }
+
+        [Test]
+        public void GetPropertyPath_ExpandsTheResolvedPathAndRespectsInspectorVisibility()
+        {
+            var go = new GameObject("COMP_ExpandHidden", typeof(ComponentSubtreeProbe));
+            GameObjectFinder.InvalidateCache();
+            var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(ComponentSubtreeProbe),
+                ["propertyPath"] = "branch", ["includeChildren"] = true };
+
+            Assert.That(ReadSerializedProperties(args).Select(p => p.Value<string>("propertyPath")),
+                Is.EqualTo(new[] { "_branch", "_branch.label" }));
+            args["includeHidden"] = true;
+            Assert.That(ReadSerializedProperties(args).Select(p => p.Value<string>("propertyPath")),
+                Is.EqualTo(new[] { "_branch", "_branch.label", "_branch.hiddenValue" }));
+
+            args["propertyPath"] = "hiddenBranch";
+            args["includeHidden"] = false;
+            AssertReadError(args, "SEMANTIC_INVALID");
+            args["includeHidden"] = true;
+            Assert.That(ReadSerializedProperties(args).Select(p => p.Value<string>("propertyPath")),
+                Is.EqualTo(new[] { "hiddenBranch", "hiddenBranch.label", "hiddenBranch.hiddenValue" }));
+        }
+
+        [Test]
         public void GetSelectors_RespectVisibilityAndReadOnlyPermissions()
         {
             var go = new GameObject("COMP_SelectVisibility", typeof(Rigidbody), typeof(HingeJoint), typeof(ComponentReadProbe));
@@ -250,7 +347,7 @@ namespace UnitySkills.Tests.Core
         {
             var go = new GameObject("COMP_SelectArray", typeof(PrefabAssetProbe));
             var args = new JObject { ["action"] = "get", ["entityId"] = Id(go), ["componentType"] = nameof(PrefabAssetProbe),
-                ["propertyPath"] = "values.Array.data[10]" };
+                ["propertyPath"] = "values.Array.data[10]", ["includeChildren"] = true };
             var response = AssertReadError(args, "SEMANTIC_INVALID");
             Assert.That(response["suggestedFixes"][0].Value<string>("reason"), Does.Contain("values.Array.size"));
         }
@@ -262,6 +359,7 @@ namespace UnitySkills.Tests.Core
             var get = schema["skills"][0]["actions"]["get"];
             Assert.That(get["params"]["propertyName"], Is.Not.Null, schema.ToString());
             Assert.That(get["params"]["propertyPath"], Is.Not.Null, schema.ToString());
+            Assert.That(get["params"]["includeChildren"]?.Value<string>("type"), Is.EqualTo("boolean"), schema.ToString());
             Assert.That(get.Value<string>("mode"), Is.EqualTo("SemiAuto"));
 
             var go = new GameObject("COMP_SelectError");
@@ -565,6 +663,13 @@ namespace UnitySkills.Tests.Core
             var actionsObj = schema["skills"]?[0]?["actions"] as JObject;
             Assert.That(actionsObj, Is.Not.Null);
             Assert.That(actionsObj.Properties().Select(p => p.Name).ToArray(), Is.EqualTo(new[] { "set" }));
+        }
+
+        private static JArray ReadSerializedProperties(JObject args)
+        {
+            var response = Exec(args);
+            Assert.That(response.Value<string>("status"), Is.EqualTo("success"), response.ToString(Formatting.None));
+            return (JArray)response["result"]["properties"];
         }
 
         private static JObject AssertReadError(JObject args, string code)

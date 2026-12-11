@@ -101,7 +101,7 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "gameObject", "entityId", "instanceId", "path", "componentCount", "components" })]
         [SkillAction("get",
-            "Read component members. With componentType, use propertyName for one C# member or propertyPath for one Inspector entry. Omit selectors for a member list, or omit componentType to list components. Batch up to 50 reads at /skills/batch.",
+            "Read component members. With componentType, use propertyName for one C# member or propertyPath for one Inspector entry. Add includeChildren:true to expand that Inspector entry. Omit selectors for a member list, or omit componentType to list components. Batch up to 50 reads at /skills/batch.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
             Params = new[] { "componentType", "propertyName", "propertyPath", "serialized", "includePrivate", "includeChildren", "limit", "includeHidden", "includeProperties" },
             RequiresInput = new[] { "gameObject" },
@@ -130,7 +130,7 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "gameObject", "componentType", "enabled" })]
         [SkillAction("get_methods",
-            "Discover public/private/protected method signatures and exact parameterTypes for component or static C# calls (supports items batch).",
+            "Discover public/private/protected method signatures and exact parameterTypes for component or static C# calls (supports items batch). Pass the exact methodName to list its overloads. Omit methodName to list methods.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, SupportsBatchItems = true, RiskLevel = "low",
             Params = new[] { "componentType", "isStatic", "includePrivate", "methodName", "assembly", "items" },
             RequiredParams = new[] { "componentType" },
@@ -162,14 +162,15 @@ namespace UnitySkills
             bool serialized = false,
             [SkillParam("Include non-public members (defaults to false on get, true on get_methods).")]
             bool? includePrivate = null,
-            bool includeChildren = true,
-            [SkillParam("Max entries when listing serialized properties, counting nested children.")]
+            [SkillParam("Include descendants of propertyPath (default false) or nested entries throughout a serialized listing without a selector (default true).")]
+            bool? includeChildren = null,
+            [SkillParam("Max entries in a serialized read, counting the selected entry and any descendants.")]
             int limit = 200,
             [SkillParam(SerializedPropertySkillUtility.IncludeHiddenNote)]
             bool includeHidden = false,
             // get / set selectors
             [SkillParam(PropertyNameNote)] string propertyName = null,
-            [SkillParam("Inspector SerializedProperty path, e.g. m_Mass or m_Materials.Array.data[0]. On get, selects one entry and respects includeHidden. A bare name also tries m_<Name>, _<name>, and m_<name>.")]
+            [SkillParam("Inspector SerializedProperty path, e.g. m_Mass or m_Materials.Array.data[0]. On get, selects one entry or its subtree with includeChildren:true. Respects includeHidden. A bare name also tries m_<Name>, _<name>, and m_<name>.")]
             string propertyPath = null,
             // set params
             [SkillParam(PropertyValueNote)] string value = null,
@@ -832,7 +833,7 @@ namespace UnitySkills
             ComponentGetSerializedProperties(name, instanceId, path, componentType, includeChildren, limit, includeHidden, entityId, null);
 
         private static object ComponentGetSerializedProperties(string name, int instanceId, string path, string componentType,
-            bool includeChildren, int limit, bool includeHidden, string entityId, string propertyPath)
+            bool? includeChildren, int limit, bool includeHidden, string entityId, string propertyPath)
         {
             if (Validate.Required(componentType, "componentType") is object reqErr) return reqErr;
             if (propertyPath != null && Validate.Required(propertyPath.Trim(), "propertyPath") is object selectorErr) return selectorErr;
@@ -846,23 +847,18 @@ namespace UnitySkills
             var comp = go.GetComponent(type);
             if (comp == null) return new { error = $"Component not found: {componentType}" };
 
-            object[] properties;
-            if (propertyPath == null)
-                properties = SerializedPropertySkillUtility.ListProperties(comp, includeChildren, limit, includeHidden);
-            else
+            var properties = propertyPath == null
+                ? SerializedPropertySkillUtility.ListProperties(comp, includeChildren ?? true, limit, includeHidden)
+                : SerializedPropertySkillUtility.ReadProperties(comp, propertyPath, includeChildren == true, limit, includeHidden);
+            if (properties == null)
             {
-                var property = SerializedPropertySkillUtility.ReadProperty(comp, propertyPath, includeHidden);
-                if (property == null)
-                {
-                    int arrayIndex = propertyPath.LastIndexOf(".Array.data[", StringComparison.Ordinal);
-                    string hint = arrayIndex >= 0
-                        ? $"Read {propertyPath.Substring(0, arrayIndex)}.Array.size and check the element index and path."
-                        : "Get the Inspector paths with serialized:true and no propertyPath.";
-                    if (!includeHidden)
-                        hint += " Set includeHidden:true to read a hidden Inspector field.";
-                    return MissingReadMember($"Serialized property not found: {propertyPath}", hint);
-                }
-                properties = new[] { property };
+                int arrayIndex = propertyPath.LastIndexOf(".Array.data[", StringComparison.Ordinal);
+                string hint = arrayIndex >= 0
+                    ? $"Read {propertyPath.Substring(0, arrayIndex)}.Array.size and check the element index and path."
+                    : "Get the Inspector paths with serialized:true and no propertyPath.";
+                if (!includeHidden)
+                    hint += " Set includeHidden:true to read a hidden Inspector field.";
+                return MissingReadMember($"Serialized property not found: {propertyPath}", hint);
             }
 
             return new

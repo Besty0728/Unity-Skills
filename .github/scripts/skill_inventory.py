@@ -1060,6 +1060,7 @@ class Audit:
         self.check_entry_budgets()
         self.check_undocumented()
         self.check_root_doc()
+        self.check_action_selectors()
         self.check_links()
         if self.run_frontmatter:
             self.check_frontmatter()
@@ -1646,6 +1647,15 @@ class Audit:
             return True
         file_part = target.split("#")[0]
         return not file_part or "/" in file_part or file_part.lower().endswith(".md")
+
+    def check_action_selectors(self) -> None:
+        for source in self.link_sources():
+            for number, line in enumerate(read_text(source).splitlines(), 1):
+                for match in re.finditer(r"\b([a-z][a-z0-9_]*)(?::[a-z][a-z0-9_]*){2,}\b", line):
+                    if match.group(1) in self.skills:
+                        self.add("error", "malformed-action-selector",
+                                 f"`{match.group()}` must have the form resource:action",
+                                 f"{os.path.relpath(source, self.root)}:{number}")
 
     def check_links(self) -> None:
         pkg = os.path.join(self.root, PACKAGE_DIR)

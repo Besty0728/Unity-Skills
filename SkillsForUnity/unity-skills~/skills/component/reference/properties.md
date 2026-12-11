@@ -4,9 +4,9 @@ Use the exact `component:get` or `component:set` schema for request parameters. 
 
 ## Select a field
 
-- `get` without `componentType` lists all components. With `componentType` and no selector, `get` lists C# properties and fields or Inspector entries when `serialized:true`. Use `includeChildren` and `limit` to control a serialized listing.
+- Omit `componentType` and both selectors to list all components. With `componentType` and no selector, `get` lists C# properties and fields or Inspector entries when `serialized:true`. Serialized listings include nested entries by default. Set `includeChildren:false` for top-level entries.
 - For one value, pass `componentType` and `propertyName:"enabled"` for a C# member. `get` defaults to public reflection. Use `includePrivate:true` if you need a nonpublic member via reflection.
-- Use `propertyPath` for an Inspector-serialized field, including private `[SerializeField]`, e.g. `m_Materials.Array.data[0]`. `includeHidden:true` also searches entries the Inspector hides. Read the selected entry in `result.properties` or `result.fields`.
+- Use `propertyPath` to select one Inspector entry in `result.properties`, including private `[SerializeField]` fields. Set `includeChildren:true` to also return its descendants. With `propertyPath:"m_Materials"`, expansion returns the array entry, its size, and its slots in order. The `limit` (default `200`) counts every returned entry, including the selected entry. Use `includeHidden:true` to include entries the Inspector hides.
 - `set` accepts C# member names via `propertyName` (case-insensitive, including private fields). Pass the `SerializedProperty` path in `propertyPath` or explicitly set `serialized:true` for an Inspector write, e.g. `m_Mass`, `nested.vector`, or `items.Array.data[0]`. A serialized path in `propertyName` is also detected when reflection misses.
 
 ## Encode a value

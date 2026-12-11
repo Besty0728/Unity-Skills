@@ -36,7 +36,7 @@ One call, targeting by `name` (or the exact `path` / `entityId`):
 Invoke-Skill "/skill/gameobject$q" @{ action = 'set_transform'; name = 'Crate'; posX = 4; posY = 1.5; posZ = -2 }
 ```
 
-DryRun first (deletes: `operation` has `Delete`, including `gameobject:delete` / `component:remove`, asset or folder cleanup; every `mayTriggerReload` skill except the script writes `script:create` / `script:append` / `script:replace`, which execute directly; non-transactional multi-step batches; approval mode or a `dryRunPolicy`; or when unsure; see the root doc):
+DryRun first (deletes: `operation` has `Delete`, including `gameobject:delete` / `component:remove`, asset or folder cleanup; every `mayTriggerReload` skill except the script writes `script:create` / `script:append` / `script:replace`, which execute directly; non-transactional multi-step writes; approval mode or a `dryRunPolicy`; or when unsure; see the root doc):
 
 ```powershell
 Invoke-Skill "/skill/gameobject$q&mode=dryRun&wire=v2" @{ action = 'delete'; name = 'Crate' }

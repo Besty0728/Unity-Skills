@@ -353,7 +353,7 @@ namespace UnitySkills.Tests
             return new { success = true, action, menuPath };
         }
 
-        private static object ProbeSingleAction(string name, int count = 1)
+        private static object ProbeSingleAction(string name, [SkillParam("Probe count.")] int count = 1)
         {
             _invocations.Add((null, name, null));
             return new { success = true, name, count };
@@ -441,11 +441,19 @@ namespace UnitySkills.Tests
                 Assert.That(exec["status"]?.ToString(), Is.EqualTo("success"));
                 Assert.That(exec["result"]?["name"]?.ToString(), Is.EqualTo("Alpha"));
 
-                var schemaV2 = JObject.Parse(SkillRouter.GetFilteredSchema($"?names={SingleProbeName}&wire=v2"));
+                var query = $"?names={SingleProbeName}&wire=v2";
+                var schemaV2 = JObject.Parse(SkillRouter.GetFilteredSchema(query));
                 var entry = schemaV2["skills"]?[0] as JObject;
                 Assert.That(entry, Is.Not.Null);
                 Assert.That(entry["parameters"], Is.Not.Null, "Single-action v2 entry must keep flat parameters array.");
                 Assert.That(entry["actions"], Is.Null, "Single-action v2 entry must not emit actions map.");
+
+                var shortSchema = JObject.Parse(SkillRouter.GetFilteredSchema(query + "&notes=0"));
+                var countParameter = entry["parameters"].OfType<JObject>().Single(p => (string)p["name"] == "count");
+                Assert.That(countParameter.Remove("description"), Is.True);
+                Assert.That(entry.Remove("description"), Is.True);
+                Assert.That(entry.Remove("tags"), Is.True);
+                Assert.That(JToken.DeepEquals(shortSchema, schemaV2), Is.True);
             }
         }
 

@@ -505,6 +505,8 @@ namespace UnitySkills.Tests.Core
         [TestCase("/skills", "?operation=NoSuchOperationForEtagTests")]
         [TestCase("/skills/schema", "?category=NoSuchCategoryForEtagTests")]
         [TestCase("/skills/schema", "?operation=NoSuchOperationForEtagTests")]
+        [TestCase("/skills/schema", "?names=&wire=v2&notes=0")]
+        [TestCase("/skills/schema", "?names=component:get&wire=v2&notes=0&operation=NoSuchOperationForEtagTests")]
         public void ServerHandler_RejectedFilterValue_Answers400WithNoETag(string path, string query)
         {
             var keysBefore = EtagCacheKeys();
@@ -535,6 +537,34 @@ namespace UnitySkills.Tests.Core
             Assert.That(statusCode, Is.EqualTo(200), body);
             Assert.That(etag, Is.Not.Null.And.Not.Empty,
                 $"GET {path} carries no ETag, so no client can ever get a 304 for it.");
+        }
+
+        [Test]
+        public void ServerHandler_NamedSignaturesHaveIndependentBodiesAndETags()
+        {
+            const string path = "/skills/schema";
+            const string full = "?names=component&action=remove&wire=v2";
+            const string shortQuery = full + "&notes=0";
+            var (fullStatus, fullETag, fullJson) = ProcessGetOnMainThread(path, full);
+            Assert.That(fullStatus, Is.EqualTo(200));
+            Assert.That(SkillRouter.TryGetCachedGetResponse(path, shortQuery, out _, out _), Is.False);
+
+            var (shortStatus, shortETag, shortJson) = ProcessGetOnMainThread(path, shortQuery, fullETag);
+            Assert.That(shortStatus, Is.EqualTo(200));
+            Assert.That(shortETag, Is.Not.Null.And.Not.EqualTo(fullETag));
+            Assert.That(shortJson, Is.Not.EqualTo(fullJson));
+            Assert.That(SkillRouter.TryGetCachedGetResponse(path, shortQuery, out var cachedShort, out var cachedShortETag), Is.True);
+            Assert.That(cachedShort, Is.EqualTo(shortJson));
+            Assert.That(cachedShortETag, Is.EqualTo(shortETag));
+            Assert.That(SkillRouter.TryGetCachedGetResponse(path, full, out var cachedFull, out var cachedFullETag), Is.True);
+            Assert.That(cachedFull, Is.EqualTo(fullJson));
+            Assert.That(cachedFullETag, Is.EqualTo(fullETag));
+
+            var (matchedStatus, matchedETag, matchedBody) = ProcessGetOnMainThread(path, shortQuery, shortETag);
+            Assert.That(matchedStatus, Is.EqualTo(304));
+            Assert.That(matchedETag, Is.EqualTo(shortETag));
+            Assert.That(matchedBody, Is.Null.Or.Empty);
+            Assert.That(ProcessGetOnMainThread(path, full, shortETag).StatusCode, Is.EqualTo(200));
         }
 
         // ---------- the same URL can only have one answer, warm or cold ----------
@@ -588,7 +618,7 @@ namespace UnitySkills.Tests.Core
         /// private, and the alternative -- asserting against a reimplementation of the handler's branch -- would not actually be testing the handler.
         /// </summary>
         private static (int StatusCode, string ETag, string ResponseJson) ProcessGetOnMainThread(
-            string path, string query)
+            string path, string query, string ifNoneMatch = null)
         {
             var jobType = typeof(SkillsHttpServer).GetNestedType("RequestJob", BindingFlags.NonPublic);
             Assert.That(jobType, Is.Not.Null,
@@ -598,6 +628,7 @@ namespace UnitySkills.Tests.Core
             SetJobField(jobType, job, "HttpMethod", "GET");
             SetJobField(jobType, job, "Path", path);
             SetJobField(jobType, job, "QueryString", query);
+            SetJobField(jobType, job, "IfNoneMatch", ifNoneMatch);
             SetJobField(jobType, job, "StatusCode", 200);
 
             var processJob = typeof(SkillsHttpServer).GetMethod(

@@ -768,7 +768,7 @@ namespace UnitySkills
 
             // Calls ResolveGetSurface directly rather than through BuildGetCacheKey: the routing logic is still the same one, but filters
             // have already been parsed above, and going through BuildGetCacheKey again would parse the query a second time for nothing on every fast-path request.
-            string cacheKey = ResolveGetSurface(manifestType, filters, out var surface);
+            string cacheKey = ResolveGetSurface(manifestType, filters, rawFilters, out var surface);
             switch (surface)
             {
                 case GetSurface.Meta:
@@ -825,8 +825,9 @@ namespace UnitySkills
         private static string BuildGetCacheKey(string path, string query, out GetSurface surface)
         {
             string manifestType = ResolveManifestTypeForPath(path) ?? "manifest";
-            var filters = StripUnrecognizedFilterKeys(ParseQueryString(query));
-            return ResolveGetSurface(manifestType, filters, out surface);
+            var rawFilters = ParseQueryString(query);
+            var filters = StripUnrecognizedFilterKeys(rawFilters);
+            return ResolveGetSurface(manifestType, filters, rawFilters, out surface);
         }
 
         /// <summary>

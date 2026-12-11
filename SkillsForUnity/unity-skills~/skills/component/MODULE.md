@@ -14,7 +14,7 @@ Add, remove, list, read, edit, copy, toggle, discover methods on, and invoke com
 
 - **Targets**: single calls and batch items take `entityId`, `instanceId`, `path`, or `name` (precedence `entityId > instanceId > path > name`). A stale id returns `TARGET_NOT_FOUND`, never a fallback; ambiguous fuzzy names return `candidates`. `copy` uses `source*` (falling back to shared locators if omitted) and `target*` identifiers.
 - **`componentType`**: class name such as `Rigidbody`, `BoxCollider`, `TMPro.TextMeshProUGUI`, or `Namespace.ClassName`. Common Unity, UI, TMP, Cinemachine, XR, and Input System namespaces are searched first, then a case-insensitive assembly scan.
-- For one value, `get` takes `propertyName` for a public C# member or `propertyPath` for an Inspector field, including private `[SerializeField]` fields. Pass `includePrivate:true` for nonpublic reflection or `includeHidden:true` for Inspector-hidden paths. Use `propertyPath` for serialized writes. [Select a field](reference/properties.md#select-a-field)
+- For one value, `get` takes `propertyName` for a public C# member or `propertyPath` for an Inspector field, including private `[SerializeField]` fields. Add `includeChildren:true` to read an Inspector field and its descendants, bounded by `limit`. Pass `includePrivate:true` for nonpublic reflection or `includeHidden:true` for Inspector-hidden paths. Use `propertyPath` for serialized writes. [Select a field](reference/properties.md#select-a-field)
 - **Value source precedence on `set`**: `assetPath` (project asset) > `referenceEntityId` / `referenceInstanceId` / `referencePath` / `referenceName` (scene object/component) > `value`. Sending none writes the type default (`0` / `false` / `null`). Use `objectType` on serialized references when binding a specific component or asset type.
 - For enums, composite values or Inspector types, use the corresponding encoding. [Encode a value](reference/properties.md#encode-a-value)
 - **Read-back**: `set` returns `valueSet` read back after writing (plus `valueRequested` when clamped/normalised); `set_enabled` returns `enabled` and `isActiveAndEnabled` (for Behaviours). No follow-up read needed.
@@ -32,11 +32,11 @@ Unified component management skill dispatched by required `action` (`add`, `remo
 | `add` | FullAuto | Yes (atomic) | `componentType` (req); skips with `alreadyPresent:true` if `DisallowMultipleComponent` |
 | `remove` | NeverInSemi | Yes (atomic) | `componentType` (req), `componentIndex` (default `0`; batch omits index to remove all); high risk, checks `RequireComponent` |
 | `list` | SemiAuto (RO) | No | `includeProperties` (default `false`); reports types and `enabled` on Behaviour/Renderer/Collider |
-| `get` | SemiAuto (RO) | No | `componentType`, `propertyName` or `propertyPath` for one entry, `serialized`, `includePrivate`, `includeChildren`, `limit`, `includeHidden` |
+| `get` | SemiAuto (RO) | No | `componentType`, `propertyName` or `propertyPath` selector, `serialized`, `includePrivate`, `includeChildren` (defaults to `false` with `propertyPath` and `true` for unscoped serialized listings), `limit`, `includeHidden` |
 | `set` | FullAuto | Yes (atomic) | `componentType` (req), `propertyName` or `propertyPath`, `serialized`, `value`, `assetPath`, `reference*`, `objectType` |
 | `copy` | FullAuto | Yes (atomic) | `source*` (or shared locator), `target*`, `componentType` (req), `exact` (default `false`; `true` verifies every serialized field) |
 | `set_enabled` | FullAuto | Yes (atomic) | `componentType` (req), `enabled` (default `true`); Behaviour, Renderer, or Collider only |
-| `get_methods` | SemiAuto (RO) | Yes | `componentType` (req), `isStatic`, `includePrivate` (default `true`), `methodName`, `assembly` |
+| `get_methods` | SemiAuto (RO) | Yes | `componentType` (req), `isStatic`, `includePrivate` (default `true`), `methodName` (exact name to list its overloads), `assembly` |
 | `invoke` | NeverInSemi | Yes (async) | `componentType` (req), `methodName` (req), `componentIndex`, `isStatic`, `parameterTypes`, `genericTypeArguments`, `arguments`, `executionMode` (`play`/`edit`), `timeoutSeconds` (1–600), `assembly` |
 
 **DO NOT** (retired names and hallucinations):

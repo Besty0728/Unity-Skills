@@ -16,7 +16,7 @@ curl -s "$u/hybridclr?$p" -d '{"action":"aot_generic_refs"}'
 # 9.x has no such setting: PatchedAOTAssemblyList itself drives
 # hybridclr:copy_hotupdate_dlls(includeAotAssemblies=true).
 curl -s "$u/hybridclr?$p" -d '{"action":"settings_set","patchAOTAssemblies":["<from aot_generic_refs>"]}'   # 8.x only
-# then build the player normally (project:project:build_player / unity-cli)
+# then build the player normally (project:build_player / unity-cli)
 ```
 
 ## Iterative hot-update loop

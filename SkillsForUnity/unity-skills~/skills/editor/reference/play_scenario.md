@@ -4,7 +4,7 @@
 Enter Play Mode, observe errors for `durationSeconds` (default 10, range 1–300), optionally capture the Game View, then exit. Returns a Job whose result includes `healthy`, error aggregates, `stoppedEarly`, and `screenshotPath`.
 
 ## play_scenario:run
-`play_scenario:run` takes `steps` (JSON array string, 1–100 entries), `executionMode` (`play` default or explicit `edit`), and `timeoutSeconds` (1–600, default 60). It returns a persisted `run_scenario` job. At least one `assert` or `wait_condition` is required. DryRun validates structure and step skill metadata without entering Play Mode or invoking code; each actual step still goes through SkillRouter with its own permissions. Invocation steps currently accept only `component` (`action:"invoke"`); other lifecycle-changing skills and nested scenarios are rejected. The timeout counts from when the scenario starts running; entering Play Mode first has its own 300-second limit. A scenario that must enter Play Mode is rejected at once while scripts have compile errors.
+`play_scenario:run` takes `steps` (JSON array or JSON array string, 1–100 entries), `executionMode` (`play` default or explicit `edit`), and `timeoutSeconds` (1–600, default 60). It returns a persisted `run_scenario` job. At least one `assert` or `wait_condition` is required. DryRun validates structure and step skill metadata without entering Play Mode or invoking code; each actual step still goes through SkillRouter with its own permissions. Invocation steps currently accept only `component` (`action:"invoke"`); other lifecycle-changing skills and nested scenarios are rejected. The timeout counts from when the scenario starts running; entering Play Mode first has its own 300-second limit. A scenario that must enter Play Mode is rejected at once while scripts have compile errors.
 
 Step forms:
 
@@ -55,7 +55,7 @@ jq 'if .resultData.passed == true then
     else . end' scenario-result.json
 ```
 
-For the AI client's finite compile → scenario → repair → rerun loop, use [Runtime verification and bounded repair](../../../references/protocol-runtime-verification.md). The shipped helper accepts a caller-supplied repair callback and enforces at most three repairs and a thirty-minute budget.
+For the AI client's finite compile → scenario → repair → rerun loop, use [Runtime verification and bounded repair](../../../references/protocol-runtime-verification.md). The shipped helper accepts a caller-supplied repair callback and enforces at most three repairs and a thirty-minute budget. Optional CLI/SDK users can also run a saved scenario file via `scripts/unity_skills.py --scenario case.json --result-file result.json` or `editor.verify_scenario(case, result_file=path)`.
 
 ## play_scenario:input_simulate
 

@@ -737,6 +737,13 @@ See `GET /skills/schema?names=widget&wire=v2`.
         self.assertIn("action-param-missing", found)
         self.assertIn("action-readonly-conflict", found)
 
+    def test_repeated_resource_names_in_headings_and_examples(self):
+        md = self.WIDGET_MD + "\n#### widget:widget:find\n\nCall `widget:widget:widget:create`.\n"
+        audit = self.make_fixture(md=md).audit()
+        matches = [f for f in audit.findings if f.code == "malformed-action-selector"]
+        self.assertEqual(len(matches), 2)
+        self.assertTrue(all(f.severity == "error" and "MODULE.md:" in f.where for f in matches))
+
     def test_ghost_action_and_wrong_action_mode_and_do_not_real_action(self):
         bad_md = self.WIDGET_MD + "\n#### ghost_act\n\n| Parameter | Type | Required | Description |\n|---|---|---|---|\n"
         bad_md += "\n`widget:delete` is `SemiAuto`.\n"

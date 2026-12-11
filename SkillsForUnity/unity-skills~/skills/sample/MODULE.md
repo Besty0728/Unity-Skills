@@ -12,21 +12,21 @@ Demo skills for smoke-testing the REST API. Parameters come from the schema (`GE
 
 ## Pitfalls
 - `sample_create`, `sample_hello` and `sample_ping` do not exist. The module's skills are the ones listed below, with no `sample_` prefix.
-- `sample:sample:create_cube` and `sample:sample:create_sphere` are simplified primitives; prefer `gameobject` (`action:"create"`).
+- `sample:create_cube` and `sample:create_sphere` are simplified primitives; prefer `gameobject` (`action:"create"`).
 
 ## Skills
 
 ### sample
 
-#### sample:sample:sample:create_cube
+#### sample:create_cube
 Create a cube primitive.
 **Parameters:** `x`, `y`, `z`, `name`
 
-#### sample:sample:sample:create_sphere
+#### sample:create_sphere
 Create a sphere primitive.
 **Parameters:** `x`, `y`, `z`, `name`
 
-#### sample:sample:sample:delete_object
+#### sample:delete_object
 Delete an object by name.
 **Parameters:** `objectName`
 
@@ -46,6 +46,6 @@ Set an object's rotation (Euler angles).
 Set an object's scale.
 **Parameters:** `objectName`, `x`, `y`, `z`
 
-#### sample:sample:sample:get_scene_info
+#### sample:get_scene_info
 Get current scene information.
 **Parameters:** none.

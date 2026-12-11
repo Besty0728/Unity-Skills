@@ -71,6 +71,8 @@ namespace UnitySkills.Tests.Core
             "server_restored", "playmode_changed", "console_error", "job_completed", "job_failed",
             // Response field / body wording
             "rolled_back", "module_verb",
+            // play_scenario:run step kinds
+            "wait_frames", "wait_seconds", "wait_condition", "ui_interact", "capture_frame",
         };
 
         private static readonly HashSet<string> AdvisoryModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -552,27 +554,72 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void RootSkillDoc_ShouldQualifyPythonHelperCalls()
         {
-            var helpers = LoadPythonHelperNames();
             var doc = ReadRootSkillDoc(out var docPath);
+            AssertNoIssues(UnqualifiedPythonHelperCalls(doc), $"Unqualified Python helper calls in {docPath}");
+        }
 
-            // Only matches the call form `name(`: the "health" in `GET /health` in the doc is unrelated to the
-            // helper of the same name and shouldn't be treated as an unqualified call.
-            var pattern = new Regex(
-                @"(?<!unity_skills\.)\b(?<name>" +
-                string.Join("|", helpers.OrderByDescending(h => h.Length).Select(Regex.Escape)) +
-                @")\s*\(",
-                RegexOptions.Compiled);
+        [Test]
+        public void PythonHelperQualification_RequiresTheModuleOrAnActualClientMethod()
+        {
+            const string doc = "execute_batch([])\n" +
+                "unbound.execute_batch([])\n" +
+                "unknown.unity_skills.execute_batch([])\n" +
+                "unity_skills.execute_batch([])\n" +
+                "from unity_skills import UnitySkills\n" +
+                "editor = UnitySkills(port=8090)\n" +
+                "editor.execute_batch([])\n" +
+                "editor.search_skills('light')\n" + // A module helper, not a client method.
+                "editor = other\n" +
+                "editor.execute_batch([])\n" +
+                "second = unity_skills.UnitySkills(port=8091)\n" +
+                "second.execute_batch([])";
+            Assert.That(UnqualifiedPythonHelperCalls(doc), Is.EqualTo(new[]
+            {
+                "execute_batch", "unbound.execute_batch", "unknown.unity_skills.execute_batch",
+                "editor.search_skills", "editor.execute_batch"
+            }));
+        }
 
-            var issues = pattern.Matches(doc)
-                .Cast<Match>()
-                .Select(m => m.Groups["name"].Value)
-                .Distinct(StringComparer.Ordinal)
-                .OrderBy(x => x, StringComparer.Ordinal)
-                .Select(name => $"Python helper 缺少 `unity_skills.` 前缀: `{name}()` —— " +
-                                $"裸名会被 agent 当作 skill 名 POST 到 /skill/{name}")
-                .ToList();
+        private static List<string> UnqualifiedPythonHelperCalls(string doc)
+        {
+            var source = File.ReadAllText(Path.Combine(GetPackageRoot(), "scripts", "unity_skills.py"));
+            var classBody = Regex.Match(source, @"(?ms)^class UnitySkills:[^\r\n]*\r?\n(.*?)(?=^\S|\z)").Groups[1].Value;
+            var clientMethods = new HashSet<string>(
+                Regex.Matches(classBody, @"(?m)^    def ([a-z][a-z0-9_]*)\(self\b").Cast<Match>()
+                    .Select(match => match.Groups[1].Value), StringComparer.Ordinal);
+            Assert.That(clientMethods, Is.Not.Empty, "No public UnitySkills instance methods found.");
 
-            AssertNoIssues(issues, $"顶层 SKILL.md 的 Python helper 名未限定: {docPath}");
+            var helpers = LoadPythonHelperNames();
+            var call = new Regex(@"(?:(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.)?\b(?<name>" +
+                string.Join("|", helpers.Select(Regex.Escape)) + @")\s*\(");
+            var assignment = new Regex(@"^\s*(?<var>[A-Za-z_]\w*)\s*=(?!=)\s*(?:(?<ctor>(?:unity_skills\.)?UnitySkills)\s*\()?");
+            var clients = new HashSet<string>(StringComparer.Ordinal);
+            var issues = new List<string>();
+            bool importedClient = false;
+            foreach (var line in doc.Split('\n'))
+            {
+                if (Regex.IsMatch(line, @"^\s*from\s+unity_skills\s+import\s+UnitySkills\s*(?:#.*)?$"))
+                    importedClient = true;
+
+                var binding = assignment.Match(line);
+                if (binding.Success)
+                {
+                    string variable = binding.Groups["var"].Value;
+                    string constructor = binding.Groups["ctor"].Value;
+                    if (constructor == "unity_skills.UnitySkills" || (importedClient && constructor == "UnitySkills"))
+                        clients.Add(variable);
+                    else
+                        clients.Remove(variable);
+                }
+                foreach (Match match in call.Matches(line))
+                {
+                    string owner = match.Groups["owner"].Value;
+                    string name = match.Groups["name"].Value;
+                    if (owner != "unity_skills" && !(clients.Contains(owner) && clientMethods.Contains(name)))
+                        issues.Add(owner.Length == 0 ? name : owner + "." + name);
+                }
+            }
+            return issues;
         }
 
         [Test]

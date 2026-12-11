@@ -306,6 +306,11 @@ namespace UnitySkills
                 (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
         }
 
+        private static bool IsSummaryRequested(Dictionary<string, string> filters) =>
+            IsQueryFlagSet(filters, "summary") ||
+            (filters.TryGetValue("includeSchema", out var value) &&
+                (value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase)));
+
         // Wire format version. v1 is the legacy payload and stays the default forever: an unrecognized ?wire value resolves to v1 rather than erroring,
         // so a typo never silently sends a caller a shape it can't parse.
         private const int WireV1 = 1;
@@ -334,7 +339,9 @@ namespace UnitySkills
             /// <summary>_cachedMeta -- GET /skills/meta.</summary>
             Meta,
             /// <summary>_filteredOutputCache -- every scoped, summary, or wire=v2 variant.</summary>
-            Keyed
+            Keyed,
+            /// <summary>_filteredOutputCache -- named v2 signatures requested without notes.</summary>
+            Signatures
         }
 
         private const string BriefCacheKey = "manifest|__brief__";
@@ -358,12 +365,14 @@ namespace UnitySkills
         /// Brief is independent of wire (it carries no per-skill flags that could be trimmed), so both wire versions share one cache entry,
         /// and therefore share one ETag.
         /// </summary>
-        private static string ResolveGetSurface(string manifestType, Dictionary<string, string> filters, out GetSurface surface)
+        private static string ResolveGetSurface(string manifestType, Dictionary<string, string> filters,
+            Dictionary<string, string> rawFilters, out GetSurface surface)
         {
+            int wire = ResolveWireVersion(filters);
             if (manifestType == "meta")
             {
                 surface = GetSurface.Meta;
-                return ResolveWireVersion(filters) == WireV2 ? MetaCacheKey + "|wire=v2" : MetaCacheKey;
+                return wire == WireV2 ? MetaCacheKey + "|wire=v2" : MetaCacheKey;
             }
 
             bool hasNarrowingFilter = StripSurfaceSelectionKeys(filters).Count > 0;
@@ -375,18 +384,21 @@ namespace UnitySkills
                 return BriefCacheKey;
             }
 
-            if (!hasNarrowingFilter && ResolveWireVersion(filters) == WireV1)
+            if (!hasNarrowingFilter && wire == WireV1)
             {
                 surface = GetSurface.FullV1;
                 return manifestType + "|__full__";
             }
 
-            surface = GetSurface.Keyed;
+            // Give the named signature projection its own key prefix. Keep notes out of the echoed filters and legacy filter errors.
+            bool omitNotes = manifestType == "schema" && wire == WireV2 && filters.ContainsKey("names") &&
+                rawFilters.TryGetValue("notes", out var notes) && notes == "0" && !IsSummaryRequested(filters);
+            surface = omitNotes ? GetSurface.Signatures : GetSurface.Keyed;
             // ?full is stripped from the key, ?wire is not. Once a request reaches Keyed, ?full's one job
             // (defeating the brief default in the branch above) is already done, and it can no longer affect the bytes -- keeping it would only split the same payload
             // into two several-hundred-KB entries with identical content (/skills/schema?wire=v2 and ?full=1&wire=v2).
             // ?wire, on the other hand, really does select different bytes, and must stay in the identifier.
-            return BuildFilteredOutputCacheKey(StripFullFlagKey(filters), manifestType);
+            return BuildFilteredOutputCacheKey(StripFullFlagKey(filters), omitNotes ? "schema-signatures" : manifestType);
         }
 
         /// <summary>
@@ -515,7 +527,7 @@ namespace UnitySkills
                 return filterValueError;
             }
 
-            string cacheKey = ResolveGetSurface(manifestType, filters, out var surface);
+            string cacheKey = ResolveGetSurface(manifestType, filters, rawFilters, out var surface);
 
             switch (surface)
             {
@@ -587,11 +599,7 @@ namespace UnitySkills
 
             // ?summary=1 (or ?includeSchema=false, consistent with the /skills/recommend convention)
             // -> a lightweight cognitive manifest: omits parameter schemas, truncates descriptions.
-            bool summary = filters.TryGetValue("summary", out var sumVal) &&
-                (sumVal == "1" || sumVal.Equals("true", StringComparison.OrdinalIgnoreCase));
-            if (!summary && filters.TryGetValue("includeSchema", out var incVal) &&
-                (incVal == "0" || incVal.Equals("false", StringComparison.OrdinalIgnoreCase)))
-                summary = true;
+            bool summary = IsSummaryRequested(filters);
 
             // Only keys that actually narrow the scope are echoed back as `filters` and counted toward `filtered`;
             // a ?wire=v2 or ?full=1 request that narrows nothing reports filtered:false.
@@ -601,7 +609,7 @@ namespace UnitySkills
             int wire = ResolveWireVersion(filters);
 
             var manifest = BuildManifest(results, isFiltered, isFiltered ? narrowingFilters : null,
-                manifestType, summary, wire, actionFilter, scopedActions);
+                manifestType, summary, wire, actionFilter, scopedActions, omitNotes: surface == GetSurface.Signatures);
             var json = JsonConvert.SerializeObject(manifest, wire == WireV2 ? _jsonSettingsV2 : _jsonSettings);
             if (_filteredOutputCache.Count >= MaxCacheEntries) _filteredOutputCache.Clear();
             _filteredOutputCache[cacheKey] = json;
@@ -829,7 +837,7 @@ namespace UnitySkills
                 UnityEditor.Undo.RevertAllInCurrentGroup();
         }
 
-        private static object[] BuildParameterSchema(SkillInfo skill)
+        private static object[] BuildParameterSchema(SkillInfo skill, bool omitNotes = false)
         {
             if (skill == null)
                 return Array.Empty<object>();
@@ -842,7 +850,7 @@ namespace UnitySkills
                 var type = GetJsonType(p.ParameterType);
                 var required = IsParameterRequired(skill, p);
                 var defaultValue = p.HasDefaultValue ? p.DefaultValue?.ToString() : null;
-                var description = GetParameterDescription(skill, i);
+                var description = omitNotes ? null : GetParameterDescription(skill, i);
                 // Two shapes rather than a null member: v1 writes nulls, and an always-present key would change the bytes
                 // of every parameter entry that carries no note.
                 parameters.Add(description == null
@@ -903,7 +911,7 @@ namespace UnitySkills
 
         private static object BuildManifest(IEnumerable<SkillInfo> skills, bool filtered, Dictionary<string, string> filters,
             string manifestType, bool summary = false, int wire = WireV1, string actionFilter = null,
-            Dictionary<SkillInfo, SkillActionInfo[]> scopedActions = null)
+            Dictionary<SkillInfo, SkillActionInfo[]> scopedActions = null, bool omitNotes = false)
         {
             var skillArray = skills
                 .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
@@ -914,7 +922,7 @@ namespace UnitySkills
                     ? selected : SkillsSurfaceProfile.VisibleActions(skill);
 
             if (wire == WireV2)
-                return BuildManifestV2(skillArray, filtered, filters, manifestType, summary, actionFilter, ActionsFor);
+                return BuildManifestV2(skillArray, filtered, filters, manifestType, summary, actionFilter, ActionsFor, omitNotes);
 
             return new
             {
@@ -1045,12 +1053,12 @@ namespace UnitySkills
         /// surface profile and optionally narrowed to a single action via <c>?action=&lt;act&gt;</c>.
         /// </summary>
         private static object BuildManifestV2(SkillInfo[] skillArray, bool filtered, Dictionary<string, string> filters, string manifestType,
-            bool summary, string actionFilter, Func<SkillInfo, SkillActionInfo[]> actionsFor)
+            bool summary, string actionFilter, Func<SkillInfo, SkillActionInfo[]> actionsFor, bool omitNotes)
         {
             var policyTable = !filtered && !summary && manifestType == "schema" ? new ActionPolicyTable() : null;
             var entries = summary
                 ? skillArray.Select(s => BuildSummaryEntryV2(s, actionsFor(s))).ToArray()
-                : skillArray.Select(s => BuildFullEntryV2(s, actionFilter, policyTable, actionsFor(s))).ToArray();
+                : skillArray.Select(s => BuildFullEntryV2(s, actionFilter, policyTable, actionsFor(s), omitNotes)).ToArray();
 
             return new
             {
@@ -1102,23 +1110,24 @@ namespace UnitySkills
             };
         }
 
-        private static object BuildFullEntryV2(SkillInfo s, string actionFilter, ActionPolicyTable policyTable, SkillActionInfo[] visibleActions)
+        private static object BuildFullEntryV2(SkillInfo s, string actionFilter, ActionPolicyTable policyTable,
+            SkillActionInfo[] visibleActions, bool omitNotes)
         {
             if (s.HasActions)
             {
                 List<object[]> actionParameters = null;
                 var actions = policyTable == null
-                    ? BuildActionsSchemaV2(s, actionFilter, visibleActions: visibleActions)
+                    ? BuildActionsSchemaV2(s, actionFilter, visibleActions: visibleActions, omitNotes: omitNotes)
                     : BuildIndexedActionsSchemaV2(s, visibleActions, policyTable, out actionParameters);
                 return new
                 {
                     name = s.Name,
                     category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
-                    description = GetEffectiveDescription(s),
-                    tags = s.Tags,
+                    description = omitNotes ? null : GetEffectiveDescription(s),
+                    tags = omitNotes ? null : s.Tags,
                     requiresPackages = s.RequiresPackages,
                     doc = SkillModuleDocs.DocFor(s.Category),
-                    sharedParams = BuildSharedParamsV2(s),
+                    sharedParams = BuildSharedParamsV2(s, omitNotes),
                     actionParameters,
                     actions
                 };
@@ -1126,10 +1135,10 @@ namespace UnitySkills
             return new
             {
                 name = s.Name,
-                description = GetEffectiveDescription(s),
+                description = omitNotes ? null : GetEffectiveDescription(s),
                 category = s.Category != SkillCategory.Uncategorized ? s.Category.ToString() : null,
                 operation = FormatOperation(s.Operation),
-                tags = s.Tags,
+                tags = omitNotes ? null : s.Tags,
                 outputs = GetEffectiveOutputs(s),
                 requiresInput = s.RequiresInput,
                 flags = BuildSkillFlags(s),
@@ -1138,12 +1147,12 @@ namespace UnitySkills
                 requiresPackages = s.RequiresPackages,
                 mode = SkillsModeManager.SkillModeToWire(s.Mode),
                 approvalBehavior = SkillsModeManager.ApprovalBehaviorForSkill(s),
-                parameters = BuildParameterSchema(s),
+                parameters = BuildParameterSchema(s, omitNotes),
                 doc = SkillModuleDocs.DocFor(s.Category)
             };
         }
 
-        private static Dictionary<string, object> BuildSharedParamsV2(SkillInfo s)
+        private static Dictionary<string, object> BuildSharedParamsV2(SkillInfo s, bool omitNotes = false)
         {
             if (s?.SharedParams == null || s.SharedParams.Length == 0)
                 return null;
@@ -1155,7 +1164,7 @@ namespace UnitySkills
                 if (idx >= 0)
                 {
                     var p = s.Parameters[idx];
-                    dict[p.Name] = BuildCompactParamEntryV2(s, idx, p, forceArrayType: false);
+                    dict[p.Name] = BuildCompactParamEntryV2(s, idx, p, forceArrayType: false, omitNotes: omitNotes);
                 }
             }
 
@@ -1163,7 +1172,7 @@ namespace UnitySkills
                 dict.Keys.Any(k => string.Equals(k, "instanceId", StringComparison.OrdinalIgnoreCase)) &&
                 !dict.Keys.Any(k => string.Equals(k, EntityIdParameterName, StringComparison.OrdinalIgnoreCase)))
             {
-                dict[EntityIdParameterName] = new { type = "string", desc = "Exact entityId (preferred when known)" };
+                dict[EntityIdParameterName] = new { type = "string", desc = omitNotes ? null : "Exact entityId (preferred when known)" };
             }
 
             return dict.Count > 0 ? dict : null;
@@ -1171,7 +1180,7 @@ namespace UnitySkills
 
         private static Dictionary<string, object> BuildActionsSchemaV2(
             SkillInfo s, string actionFilter = null, string[] preferredOrder = null,
-            bool includeBatchOutputs = true, bool onlyPreferred = false, SkillActionInfo[] visibleActions = null)
+            bool includeBatchOutputs = true, bool onlyPreferred = false, SkillActionInfo[] visibleActions = null, bool omitNotes = false)
         {
             var visible = visibleActions ?? SkillsSurfaceProfile.VisibleActions(s);
             IEnumerable<SkillActionInfo> selected = visible;
@@ -1204,7 +1213,7 @@ namespace UnitySkills
             foreach (var a in selected)
             {
                 var actionSchema = BuildActionPolicyV2(a, serializer);
-                if (!string.IsNullOrEmpty(a.Description))
+                if (!omitNotes && !string.IsNullOrEmpty(a.Description))
                     actionSchema["desc"] = a.Description;
                 if (a.RequiredParams?.Length > 0)
                     actionSchema["required"] = JArray.FromObject(a.RequiredParams, serializer);
@@ -1216,7 +1225,7 @@ namespace UnitySkills
                 foreach (var index in GetActionParameterIndices(s, a, sharedSet))
                 {
                     var p = s.Parameters[index];
-                    parameters[p.Name] = BuildCompactParamEntryV2(s, index, p, IsBatchItemsParameter(a, p));
+                    parameters[p.Name] = BuildCompactParamEntryV2(s, index, p, IsBatchItemsParameter(a, p), omitNotes);
                 }
                 if (parameters.Count > 0)
                     actionSchema["params"] = JObject.FromObject(parameters, serializer);
@@ -1342,10 +1351,10 @@ namespace UnitySkills
             }
         }
 
-        private static object BuildCompactParamEntryV2(SkillInfo s, int paramIndex, ParameterInfo p, bool forceArrayType)
+        private static object BuildCompactParamEntryV2(SkillInfo s, int paramIndex, ParameterInfo p, bool forceArrayType, bool omitNotes)
         {
             var type = forceArrayType ? "array" : GetJsonType(p.ParameterType);
-            var desc = GetParameterDescription(s, paramIndex);
+            var desc = omitNotes ? null : GetParameterDescription(s, paramIndex);
             object defaultVal = p.HasDefaultValue && p.DefaultValue != null ? p.DefaultValue : null;
             return new
             {

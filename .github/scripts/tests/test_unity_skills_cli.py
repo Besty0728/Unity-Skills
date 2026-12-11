@@ -1,6 +1,5 @@
 ﻿#!/usr/bin/env python3
-"""Tests for the unity_skills.py CLI parameter sources: --params-file (UTF-8 JSON object, BOM or not, overridden
-by key=value arguments) and --batch files written with a BOM, as Windows PowerShell 5.1 writes them.
+"""Tests for unity_skills.py CLI input files, result export, and signature discovery.
 
     python3 -m unittest discover -s .github/scripts/tests -t .github/scripts/tests
 """
@@ -11,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+from pathlib import Path
 import sys
 import tempfile
 import threading
@@ -24,7 +24,7 @@ CLI = os.path.join(REPO, "SkillsForUnity", "unity-skills~", "scripts", "unity_sk
 
 
 def load_cli():
-    # The client imports requests at module level; the CLI paths tested here never touch it.
+    # The client imports requests at module level. Transport tests use mock sessions.
     try:
         import requests  # noqa: F401
     except ImportError:
@@ -35,7 +35,7 @@ def load_cli():
     return module
 
 
-class ParamsFileTests(unittest.TestCase):
+class CliInputAndResultTests(unittest.TestCase):
     def setUp(self):
         self.cli = load_cli()
         self.tmp = tempfile.TemporaryDirectory()
@@ -104,6 +104,143 @@ class ParamsFileTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(batches, [steps["steps"]])
 
+    def test_batch_result_file_keeps_order_and_prints_only_the_summary(self):
+        batch_path = self.write("batch.json", b'{"steps":[]}')
+        output_path = Path(self.tmp.name) / "batch-results.json"
+        result = {"status": "completed", "mode": "execute", "executed": 2, "failed": 0, "results": [
+            {"index": 0, "status": "success", "result": {"name": "First", "contents": "a" * 2000}},
+            {"index": 1, "status": "success", "result": {"name": "Second", "contents": "b" * 2000}},
+        ], "sceneDiff": {"modified": ["First", "Second"]}}
+        execute = mock.Mock(return_value=result)
+        code, output = self.run_main(["--batch", batch_path, "--result-file", str(output_path)], execute_batch=execute)
+        execute.assert_called_once()
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output_path.read_text(encoding="utf-8")), result)
+        self.assertEqual(json.loads(output), {"status": "completed", "mode": "execute", "executed": 2,
+                                             "failed": 0, "resultFile": str(output_path)})
+        self.assertEqual(len(output.splitlines()), 1)
+
+    def test_skill_result_file_prints_the_accepted_job_receipt(self):
+        output_path = Path(self.tmp.name) / "compile-results.json"
+        receipt = {"status": "accepted", "success": True, "path": "Assets/Spin.cs",
+                   "jobId": "compile-1", "waitUrl": "/jobs/compile-1?wait=90"}
+        result = {"status": "success", "result": {**receipt, "serverAvailability": {"transient": True}}}
+        call = mock.Mock(return_value=result)
+        code, output = self.run_main(["script:create", "--result-file", str(output_path)], call_skill=call)
+        call.assert_called_once()
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output_path.read_text(encoding="utf-8")), result)
+        self.assertEqual(json.loads(output), {**receipt, "resultFile": str(output_path)})
+
+    def test_batch_error_summary_keeps_step_identity_and_structured_diagnostics(self):
+        batch_path = self.write("batch.json", b'{"steps":[]}')
+        output_path = Path(self.tmp.name) / "batch-results.json"
+        for status, first_status in (("partial", "success"), ("rolled_back", "rolled_back")):
+            with self.subTest(status=status):
+                error = {"status": "error", "errorCode": "TARGET_NOT_FOUND", "error": "Could not find Lamp",
+                         "details": {"path": "Room/Lamp"}, "retryStrategy": "find_target_and_retry",
+                         "instance": "Workshop@8091", "candidates": [{"path": "Room/Lamp Stand", "entityId": "Lamp_1"}]}
+                result = {"status": status, "executed": 1, "failed": 1, "results": [
+                    {"index": 0, "skill": "gameobject", "status": first_status,
+                     "result": {"status": "success", "success": True, "data": "a" * 2000}},
+                    {"index": 1, "skill": "component", "status": "error", "error": error},
+                    {"index": 2, "skill": "scene", "status": "skipped"},
+                ]}
+                execute = mock.Mock(return_value=result)
+                code, output = self.run_main(["--batch", batch_path, "--result-file", str(output_path)], execute_batch=execute)
+                execute.assert_called_once()
+                self.assertEqual(code, 1)
+                self.assertEqual(json.loads(output_path.read_text(encoding="utf-8")), result)
+                summary = json.loads(output)
+                self.assertEqual(summary["status"], status)
+                failures = [result["results"][1]]
+                if first_status == "rolled_back":
+                    failures.insert(0, {"index": 0, "skill": "gameobject", "status": "rolled_back"})
+                self.assertEqual(summary["failedResults"], failures)
+                self.assertNotIn("results", summary)
+                self.assertNotIn("a" * 50, output)
+
+    def test_nested_item_error_makes_result_file_mode_exit_nonzero(self):
+        batch_path = self.write("batch.json", b'{"steps":[]}')
+        output_path = Path(self.tmp.name) / "nested-results.json"
+        failed_item = {"target": "Room/Lamp", "success": False, "error": "Missing component"}
+        result = {"status": "completed", "executed": 1, "failed": 0, "results": [
+            {"index": 0, "skill": "component", "status": "success",
+             "result": {"success": False, "failCount": 1, "results": [{"success": True}, failed_item]}}
+        ]}
+        code, output = self.run_main(["--batch", batch_path, "--result-file", str(output_path)],
+                                     execute_batch=mock.Mock(return_value=result))
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output_path.read_text(encoding="utf-8")), result)
+        self.assertEqual(json.loads(output)["failedResults"][0]["failedResults"], [{**failed_item, "index": 1}])
+
+    def test_write_failure_keeps_previous_file_and_prints_the_original_result_once(self):
+        output_path = Path(self.tmp.name) / "results.json"
+        output_path.write_text("previous result", encoding="utf-8")
+        result = {"status": "success", "result": {"items": [{"name": "Lamp"}, {"name": "Desk"}]}}
+        call = mock.Mock(return_value=result)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), mock.patch.object(self.cli.os, "replace", side_effect=OSError("disk full")):
+            code, output = self.run_main(["gameobject", "action=find", "--result-file", str(output_path)], call_skill=call)
+        call.assert_called_once_with("gameobject", action="find", dry_run_token=None, _raw_response=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output), result)
+        self.assertIn("disk full", stderr.getvalue())
+        self.assertIn(str(output_path), stderr.getvalue())
+        self.assertEqual(output_path.read_text(encoding="utf-8"), "previous result")
+        self.assertEqual(set(output_path.parent.iterdir()), {output_path})
+
+    def test_without_result_file_preserves_legacy_response_and_exit_code_on_failure(self):
+        batch_path = self.write("batch.json", b'{"steps":[]}')
+        for argv, method, result in (
+            (["component", "action=get"], "call_skill", {"success": False, "error": "missing"}),
+            (["--batch", batch_path], "execute_batch", {"status": "partial", "failed": 1, "results": []}),
+        ):
+            with self.subTest(method=method):
+                handle = mock.Mock(return_value=result)
+                code, output = self.run_main(argv, **{method: handle})
+                handle.assert_called_once()
+                self.assertNotIn("_raw_response", handle.call_args.kwargs)
+                self.assertEqual(code, 0)
+                self.assertEqual(output, json.dumps(result, indent=2) + "\n")
+
+    def test_pinned_export_commands_use_real_call_paths_and_keep_raw_item_errors(self):
+        batch_path = self.write("batch.json", b'{"steps":[]}')
+        output_path = Path(self.tmp.name) / "results.json"
+        pin = "Pinned_1"
+        item = {"success": False, "error": "Missing component", "target": "Desk"}
+        raw_failure = {"status": "error", "errorCode": "SEMANTIC_INVALID", "error": "Batch items failed.",
+                       "totalItems": 2, "successCount": 1, "failCount": 1,
+                       "results": [{"success": True, "entityId": "Lamp_1"}, item]}
+        refused = {"status": "error", "errorCode": "INSTANCE_MISMATCH", "error": "Reached a different Editor.",
+                   "details": {"expected": pin, "actual": "Other_1"}}
+        for argv, route, raw, code in (
+            (["component", "action=set"], "/skill/component", raw_failure, 200),
+            (["--batch", batch_path], "/skills/batch", refused, 409),
+        ):
+            with self.subTest(route=route):
+                session = mock.Mock(headers={})
+                session.get.return_value = mock.Mock(status_code=200, **{"json.return_value": {"instanceId": pin}})
+                session.post.return_value = mock.Mock(status_code=code, headers={"X-Unity-Instance": pin},
+                                                      **{"json.return_value": raw})
+                with mock.patch.object(self.cli.requests, "Session", return_value=session), \
+                        mock.patch.object(self.cli, "_find_registry_entry", return_value={"id": pin, "port": 8098}) as registry:
+                    exit_code, output = self.run_main(["--port", "8091", "--expect-instance", pin,
+                                                       "--result-file", str(output_path), *argv])
+                registry.assert_not_called()
+                session.post.assert_called_once()
+                self.assertEqual(session.post.call_args.args[0], "http://localhost:8091" + route)
+                self.assertFalse(session.post.call_args.kwargs["allow_redirects"])
+                self.assertEqual(session.headers["X-Expect-Instance"], pin)
+                self.assertEqual(exit_code, 1)
+                self.assertEqual(json.loads(output_path.read_text(encoding="utf-8")), raw)
+                summary = json.loads(output)
+                self.assertEqual(summary["errorCode"], raw["errorCode"])
+                if raw is raw_failure:
+                    self.assertEqual(summary["failedResults"], [{**item, "index": 1}])
+                else:
+                    self.assertEqual(summary["details"], refused["details"])
+
 
 class ScriptHelperTests(unittest.TestCase):
     def test_create_uses_the_action_endpoint_and_waits_for_its_job(self):
@@ -153,6 +290,7 @@ class SignatureTests(unittest.TestCase):
             self.assertIsNot(reader._session, self.client._session)
             self.assertEqual(urlsplit(path).path, "/skills/schema")
             self.assertEqual(query["wire"], ["v2"])
+            self.assertNotIn("notes", query)
             action = query["action"][0]
             queries.append((action, query["names"][0]))
             barrier.wait()
@@ -188,6 +326,61 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(result["errors"]["scene:save"], refused)
         self.assertIn("No visible signature", result["errors"]["missing"]["error"])
 
+    def test_no_notes_uses_one_named_query_and_preserves_signature_fields(self):
+        get = {"mode": "SemiAuto", "flags": ["readOnly"], "outputs": ["properties"],
+               "params": {"includePrivate": {"type": "boolean", "default": False}}}
+        set_action = {"mode": "FullAuto", "flags": ["batchItems"], "approvalBehavior": "require",
+                      "required": ["componentType"], "params": {"items": {"type": "array"}},
+                      "outputs": ["valueSet"], "batchOutputs": ["results"]}
+        component = {"name": "component", "sharedParams": {"path": {"type": "string"}},
+                     "actions": {"get": get, "set": set_action, "list": {}}}
+        save = {"mode": "FullAuto", "risk": "high", "approvalBehavior": "forbid"}
+        scene = {"name": "scene", "actions": {"save": save}}
+        prefab = {"name": "prefab", "doc": "skills/prefab/MODULE.md", "actions": {"get_info": {}, "instantiate": {}}}
+        xr = {"name": "xr", "actions": {"setup_rig": {"requiresPackages": ["com.unity.xr.interaction.toolkit"]}}}
+        payload = self.payload([xr, prefab, scene, component])
+
+        def read(reader, path):
+            self.assertEqual(reader.url, self.client.url)
+            self.assertEqual(reader._session.headers["X-Expect-Instance"], "Test_A1B2")
+            self.assertEqual(urlsplit(path).path, "/skills/schema")
+            self.assertEqual(parse_qs(urlsplit(path).query), {
+                "names": ["component:get,component:set,scene:save,prefab,prefab:get_info,xr:setup_rig,component:hidden,missing"],
+                "wire": ["v2"], "notes": ["0"],
+            })
+            return self.response(payload)
+
+        with mock.patch.object(self.cli, "_get_with_retries", side_effect=read) as fetch:
+            result = self.cli.get_skill_signatures([
+                " Component:Get ", "component:set", "scene:save", "prefab", "prefab:get_info", "xr:setup_rig",
+                "component:hidden", "missing", "component:get",
+            ], client=self.client, notes=False)
+        fetch.assert_called_once()
+        self.assertEqual(result, {
+            "status": "partial", "wire": "v2", "defaults": payload["defaults"],
+            "skills": [{**component, "actions": {"get": get, "set": set_action}}, scene, prefab, xr],
+            "errors": {selector: {"error": f"No visible signature for '{selector}'"}
+                       for selector in ("component:hidden", "missing")},
+        })
+
+    def test_no_notes_full_output_preserves_original_short_envelope(self):
+        raw = self.payload([{"name": "component", "actions": {"get": {"mode": "SemiAuto"}}}])
+        with mock.patch.object(self.cli, "_get_with_retries", return_value=self.response(raw)) as fetch:
+            result = self.cli.get_skill_signatures("component:get", client=self.client, full=True, notes=False)
+        fetch.assert_called_once()
+        self.assertEqual(result, {"status": "success", "responses": [raw]})
+
+    def test_no_notes_preserves_rejections_without_legacy_fallback(self):
+        for code in ("INSTANCE_MISMATCH", "MODE_RESTRICTED", "SURFACE_EXCLUDED", "UNKNOWN_PARAM"):
+            with self.subTest(code=code):
+                body = {"errorCode": code, "error": "Request refused", "details": {"reason": "kept"}}
+                with mock.patch.object(self.cli, "_get_with_retries", return_value=self.response(body, ok=False)) as fetch:
+                    result = self.cli.get_skill_signatures(["component:get", "scene:save"],
+                                                           client=self.client, notes=False)
+                fetch.assert_called_once()
+                self.assertEqual(result, {"status": "error", "skills": [],
+                                          "errors": {"component:get": body, "scene:save": body}})
+
     def test_bad_selector_stops_before_discovery(self):
         with mock.patch.object(self.cli, "_get_default_client") as find:
             result = self.cli.get_skill_signatures(["component:get,save"])
@@ -214,6 +407,24 @@ class SignatureTests(unittest.TestCase):
         signatures.assert_called_once_with(["component:get", "scene:save"], full=True)
         self.assertEqual(exit_info.exception.code, 1)
         self.assertEqual(output.getvalue(), json.dumps(reply, separators=(",", ":")) + "\n")
+
+    def test_cli_no_notes_forwards_the_option(self):
+        reply = {"status": "success", "skills": []}
+        args = ["unity_skills.py", "--signatures", "component:get", "scene:save", "--no-notes"]
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", args), contextlib.redirect_stdout(output), \
+                mock.patch.object(self.cli, "get_skill_signatures", return_value=reply) as signatures:
+            self.cli.main()
+        signatures.assert_called_once_with(["component:get", "scene:save"], full=False, notes=False)
+        self.assertEqual(output.getvalue(), json.dumps(reply, separators=(",", ":")) + "\n")
+
+    def test_cli_no_notes_requires_signatures(self):
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", ["unity_skills.py", "--no-notes"]), contextlib.redirect_stderr(output):
+            with self.assertRaises(SystemExit) as exit_info:
+                self.cli.main()
+        self.assertEqual(exit_info.exception.code, 2)
+        self.assertIn("--no-notes requires --signatures", output.getvalue())
 
 
 if __name__ == "__main__":

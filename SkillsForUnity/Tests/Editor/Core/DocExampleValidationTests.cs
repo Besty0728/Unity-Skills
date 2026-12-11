@@ -78,18 +78,21 @@ namespace UnitySkills.Tests.Core
 
             var examples = new List<DocExample>();
             var unparsed = new List<string>();
+            var issues = new List<string>();
+            int actionRows = 0;
             foreach (var path in Directory.GetFiles(root, "*.md", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
             {
                 var relative = path.Substring(root.Length).TrimStart('/', '\\').Replace('\\', '/');
                 var text = File.ReadAllText(path).Replace("\r\n", "\n");
                 examples.AddRange(DocExampleExtractor.Extract(relative, text, relative == "SKILL.md", unparsed));
+                if (relative == "SKILL.md")
+                    actionRows = DocExampleExtractor.CheckActionTable(text, issues);
             }
 
             Assert.That(examples, Is.Not.Empty, "No skill call example was found in the docs, so nothing was checked.");
-            Assert.That(examples.Any(e => e.File == "SKILL.md" && e.Source == QuickReferenceSource), Is.True,
+            Assert.That(actionRows > 0 || examples.Any(e => e.File == "SKILL.md" && e.Source == QuickReferenceSource), Is.True,
                 "The root SKILL.md quick-reference table yielded no call; its row format changed and the table is no longer checked.");
 
-            var issues = new List<string>();
             var validationFallbacks = new List<string>();
             var unresolvedItemTypes = new SortedSet<string>(StringComparer.Ordinal);
             int itemExamples = 0, itemExamplesChecked = 0;
@@ -143,7 +146,8 @@ namespace UnitySkills.Tests.Core
             var bySource = string.Join(", ", examples.GroupBy(e => e.Source).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => $"{g.Key} {g.Count()}"));
             var notes = new StringBuilder()
-                .AppendLine($"Checked {examples.Count} examples ({bySource}); items checked in {itemExamplesChecked}/{itemExamples} batch examples.");
+                .AppendLine($"Checked {examples.Count} examples ({bySource}) and {actionRows} action-table rows. " +
+                            $"Items checked in {itemExamplesChecked}/{itemExamples} batch examples.");
             if (unresolvedItemTypes.Count > 0)
                 notes.AppendLine("Item keys not checked (no BatchExecutor.Execute<T> in the skill): " + string.Join(", ", unresolvedItemTypes));
             if (unparsed.Count > 0)
@@ -155,6 +159,23 @@ namespace UnitySkills.Tests.Core
             if (issues.Count > 0)
                 Assert.Fail("Doc examples that cannot run as written (fix the example, not the skill):\n" +
                             string.Join("\n", issues) + "\n\n" + notes);
+        }
+
+        [Test]
+        public void ActionTable_ChecksEverySelectorAndFieldAgainstTheListedActions()
+        {
+            const string sample = "| Action | Fields |\n|---|---|\n" +
+                "| `gameobject:create` | `name, rotX/Y/Z`, `space=\"world\"`, returns `entityId`. |\n" +
+                "| `material:create`, `material:assign` | `savePath` and `materialPath`. |\n" +
+                "| `component:get` | `componentType`, `includeChildren=True`, result `properties`, `bogusField`. |\n" +
+                "| `scene:save`, `scene:no_such_action` | With no arguments. |\n" +
+                "| `gameobject:get_info` | `primitiveType` |\n";
+            var issues = new List<string>();
+            Assert.That(DocExampleExtractor.CheckActionTable(sample, issues), Is.EqualTo(5));
+            Assert.That(issues, Has.Count.EqualTo(3), string.Join("\n", issues));
+            Assert.That(issues[0], Does.Contain("bogusField"));
+            Assert.That(issues[1], Does.Contain("scene:no_such_action"));
+            Assert.That(issues[2], Does.Contain("primitiveType"));
         }
 
         [Test]
@@ -299,6 +320,55 @@ namespace UnitySkills.Tests.Core
 
         private static class DocExampleExtractor
         {
+            // Action tables name input and read-back fields together. A row can describe related actions.
+            public static int CheckActionTable(string text, List<string> issues)
+            {
+                var lines = text.Split('\n');
+                bool inTable = false;
+                int rows = 0;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i].Trim();
+                    if (!line.StartsWith("|", StringComparison.Ordinal))
+                    {
+                        inTable = false;
+                        continue;
+                    }
+                    var cells = line.Trim('|').Split(new[] { '|' }, 2);
+                    if (cells.Length != 2)
+                        continue;
+                    if (cells[0].Trim() == "Action" && cells[1].Trim() == "Fields")
+                    {
+                        inTable = true;
+                        continue;
+                    }
+                    if (!inTable || Regex.IsMatch(cells[0], @"^[\s:\-]+$"))
+                        continue;
+
+                    rows++;
+                    string location = $"SKILL.md:{i + 1}";
+                    var fields = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (string cell in cells[0].Split(','))
+                    {
+                        string selector = cell.Trim().Trim('`');
+                        if (!SkillRouter.TryResolvePermissionKey(selector, out _, out var action) || action == null)
+                        {
+                            issues.Add($"{location}: unknown action `{selector}`.");
+                            continue;
+                        }
+                        fields.UnionWith(action.AllowedParameterSet);
+                        fields.UnionWith(action.Outputs ?? Array.Empty<string>());
+                    }
+                    foreach (Match span in Regex.Matches(cells[1], @"`(?<field>[a-zA-Z_]\w*[^\r\n`]*)`"))
+                    {
+                        foreach (var field in ReadQuickReferenceEntries(span.Groups["field"].Value))
+                            if (!fields.Contains(field.Key))
+                                issues.Add($"{location}: the listed actions have no parameter or output `{field.Key}`.");
+                    }
+                }
+                return rows;
+            }
+
             public static List<DocExample> Extract(string file, string text, bool isRootDoc, List<string> unparsed)
             {
                 var lineStarts = LineStarts(text);

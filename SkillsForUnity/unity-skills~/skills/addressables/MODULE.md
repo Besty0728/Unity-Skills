@@ -18,7 +18,7 @@ Editor-side authoring for [Addressables](https://docs.unity3d.com/Packages/com.u
 - Nothing here is workflow-undoable (`TracksWorkflow = false`). Each mutation saves the settings asset to disk immediately. To restore state by hand, read `addressables:group` / `addressables:profile` first.
 - Group names match case-insensitively; collision dedupe is ordinal, so casing does not keep two groups apart.
 - `configured: false` is a state, not an error to retry.
-- Runtime `Addressables.LoadAssetAsync` handles, `AssetReference` and catalog updates: [addressables-design](../addressables-design/MODULE.md). Player build: the Project module's `project:project:build_player`, or [unity-cli](../unity-cli/MODULE.md).
+- Runtime `Addressables.LoadAssetAsync` handles, `AssetReference` and catalog updates: [addressables-design](../addressables-design/MODULE.md). Player build: the Project module's `project:build_player`, or [unity-cli](../unity-cli/MODULE.md).
 
 ## Pitfalls
 - `addressables_group_remove_entry`, `addressables_entry_list` and `addressables_entry_set_address` do not exist. `addressables:group` reports only `entryCount`; inspect or remove individual entries in the Groups window.

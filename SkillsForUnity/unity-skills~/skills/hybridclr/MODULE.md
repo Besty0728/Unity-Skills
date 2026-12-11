@@ -24,7 +24,7 @@ This module has no `###` skill sections on purpose; long prose lives in the topi
 
 ## Pitfalls
 - `hybridclr_install` and `hybridclr_init` do not exist. `hybridclr:install_status` only reports. Install from the HybridCLR/Installer window or through unity-cli ([limitations](reference/limitations.md)).
-- `hybridclr_build_player` is not in this module: use `project:project:build_player` or unity-cli.
+- `hybridclr_build_player` is not in this module: use `project:build_player` or unity-cli.
 - `hybridclr_load_metadata` and `hybridclr_load_assembly` do not exist: write the runtime loading in game code.
 - Do not run `hybridclr:generate_all` before every bundle rebuild; it is a pre-player-build step ([workflow](reference/workflow.md)).
 - Do not pass `extension=".dll"` to `hybridclr:copy_hotupdate_dlls`; the skill rejects it, because Unity would load staged DLLs as managed plugins.
