@@ -305,6 +305,9 @@ namespace UnitySkills
                 skill.Name.ToLowerInvariant().Contains(_filterText)) return true;
             if (!string.IsNullOrEmpty(skill.Description) &&
                 skill.Description.ToLowerInvariant().Contains(_filterText)) return true;
+            var localized = SkillsLocalization.GetSkillDescription(skill.Name, skill.Description);
+            if (!string.IsNullOrEmpty(localized) &&
+                localized.ToLowerInvariant().Contains(_filterText)) return true;
             return false;
         }
 
@@ -318,6 +321,9 @@ namespace UnitySkills
                 action.PermissionKey.ToLowerInvariant().Contains(_filterText)) return true;
             if (!string.IsNullOrEmpty(action.Description) &&
                 action.Description.ToLowerInvariant().Contains(_filterText)) return true;
+            var localized = SkillsLocalization.GetActionDescription(action);
+            if (!string.IsNullOrEmpty(localized) &&
+                localized.ToLowerInvariant().Contains(_filterText)) return true;
             return false;
         }
 
@@ -449,7 +455,7 @@ namespace UnitySkills
                 if (skillName != null)
                 {
                     skillName.text = action.Action;
-                    skillName.tooltip = action.Description ?? string.Empty;
+                    skillName.tooltip = SkillsLocalization.GetActionDescription(action);
                 }
                 actionCount?.SetVisible(false);
                 ApplyRiskBadge(badge, ClassifyActionRisk(action));
@@ -474,7 +480,7 @@ namespace UnitySkills
                 if (skillName != null)
                 {
                     skillName.text = skill.Name;
-                    skillName.tooltip = skill.Description ?? string.Empty;
+                    skillName.tooltip = SkillsLocalization.GetSkillDescription(skill.Name, skill.Description);
                 }
                 if (actionCount != null)
                 {
@@ -799,17 +805,10 @@ namespace UnitySkills
         /// </summary>
         private void RelocalizeDetail(UnitySkillsWindow.SkillInfo skill, SkillActionInfo actionInfo)
         {
-            string desc;
-            if (actionInfo != null && !string.IsNullOrEmpty(actionInfo.Description))
-            {
-                desc = actionInfo.Description;
-            }
-            else
-            {
-                desc = SkillsLocalization.Get(skill.Name);
-                if (desc == skill.Name) desc = skill.Description;
-            }
-            if (_skillDesc != null) _skillDesc.text = desc ?? "";
+            string desc = actionInfo != null
+                ? SkillsLocalization.GetActionDescription(actionInfo)
+                : SkillsLocalization.GetSkillDescription(skill.Name, skill.Description);
+            if (_skillDesc != null) _skillDesc.text = desc;
 
             if (_skillMeta != null)
             {
@@ -913,6 +912,8 @@ namespace UnitySkills
             {
                 _searchField.tooltip = SkillsLocalization.Get("skills_search_placeholder");
             }
+            if (_refreshBtn != null)  _refreshBtn.tooltip  = SkillsLocalization.Get("refresh");
+            if (_validateBtn != null) _validateBtn.tooltip = SkillsLocalization.Get("validate");
             if (_paramsLabel != null) _paramsLabel.text = SkillsLocalization.Get("skills_detail_params_label");
             if (_execBtn != null)     _execBtn.text     = SkillsLocalization.Get("skills_detail_execute");
             if (_dryRunBtn != null)   _dryRunBtn.text   = SkillsLocalization.Get("skills_detail_dryrun");

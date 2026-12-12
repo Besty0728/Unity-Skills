@@ -250,6 +250,31 @@ namespace UnitySkills
                 return fmt;
             }
         }
+
+        public static string GetSkillDescription(string skillName, string fallback = null)
+        {
+            if (!string.IsNullOrEmpty(skillName) && TryGet(skillName, out var localized) &&
+                !string.IsNullOrEmpty(localized))
+                return localized;
+            return fallback ?? string.Empty;
+        }
+
+        public static string GetActionDescription(SkillActionInfo action) =>
+            action == null
+                ? string.Empty
+                : GetActionDescription(action.PermissionKey, action.SkillName, action.Action, action.Description);
+
+        public static string GetActionDescription(string permissionKey, string skillName, string actionName, string fallback = null)
+        {
+            if (!string.IsNullOrEmpty(permissionKey) && TryGet(permissionKey, out var localized) &&
+                !string.IsNullOrEmpty(localized))
+                return localized;
+            if (!string.IsNullOrEmpty(skillName) && !string.IsNullOrEmpty(actionName) &&
+                TryGet($"{skillName}_{actionName}", out var legacyLocalized) &&
+                !string.IsNullOrEmpty(legacyLocalized))
+                return legacyLocalized;
+            return fallback ?? string.Empty;
+        }
     }
 }
 

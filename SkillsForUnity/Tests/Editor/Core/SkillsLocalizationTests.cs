@@ -134,6 +134,55 @@ namespace UnitySkills.Tests.Core
                 Is.Not.EqualTo("agent_instruction_label"));
             Assert.That(SkillsLocalization.Get("agent_instruction_hint"), Does.Contain("GEMINI.md"));
         }
+
+        [Test]
+        public void Localization_AllSkillsAndActions_ResolveInAllLanguages()
+        {
+            SkillsLocalization.Reload();
+            var skills = SkillRouter.GetAllSkillsSnapshotUnfiltered();
+            Assert.That(skills, Is.Not.Null.And.Not.Empty);
+
+            var missing = new List<string>();
+            var untranslated = new List<string>();
+
+            foreach (var skill in skills)
+            {
+                CheckKeyAllLanguages(skill.Name, missing, untranslated);
+                if (!skill.HasActions || skill.ActionList == null) continue;
+                foreach (var action in skill.ActionList)
+                {
+                    CheckKeyAllLanguages(action.PermissionKey, missing, untranslated);
+                    SkillsLocalization.Current = SkillsLocalization.Language.Chinese;
+                    Assert.That(SkillsLocalization.GetActionDescription(action),
+                        Is.EqualTo(SkillsLocalization.Get(action.PermissionKey)));
+                }
+            }
+
+            Assert.That(missing, Is.Empty, "Missing skill/action locale keys: " + string.Join(", ", missing));
+            Assert.That(untranslated, Is.Empty, "Untranslated skill/action locale keys: " + string.Join(", ", untranslated));
+        }
+
+        private static void CheckKeyAllLanguages(string key, List<string> missing, List<string> untranslated)
+        {
+            SkillsLocalization.Current = SkillsLocalization.Language.English;
+            if (!SkillsLocalization.TryGet(key, out var en) || string.IsNullOrWhiteSpace(en))
+            {
+                missing.Add($"en:{key}");
+                return;
+            }
+
+            SkillsLocalization.Current = SkillsLocalization.Language.Chinese;
+            if (!SkillsLocalization.TryGet(key, out var cn) || string.IsNullOrWhiteSpace(cn))
+                missing.Add($"zh-CN:{key}");
+            else if (cn == en)
+                untranslated.Add($"zh-CN:{key}");
+
+            SkillsLocalization.Current = SkillsLocalization.Language.Russian;
+            if (!SkillsLocalization.TryGet(key, out var ru) || string.IsNullOrWhiteSpace(ru))
+                missing.Add($"ru:{key}");
+            else if (ru == en)
+                untranslated.Add($"ru:{key}");
+        }
     }
 }
 

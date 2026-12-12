@@ -44,6 +44,18 @@ namespace UnitySkills
             w.Focus();
         }
 
+        private void OnEnable() => SkillsLocalization.LanguageChanged += RebuildForLanguage;
+        private void OnDisable() => SkillsLocalization.LanguageChanged -= RebuildForLanguage;
+
+        private void RebuildForLanguage()
+        {
+            titleContent = new GUIContent(SkillsLocalization.Get("perm_picker_title"));
+            if (rootVisualElement.childCount == 0) return;
+            rootVisualElement.Clear();
+            rootVisualElement.styleSheets.Clear();
+            CreateGUI();
+        }
+
         private void CreateGUI()
         {
             // Load candidates first so _grouped is ready before initial render.
@@ -280,6 +292,11 @@ namespace UnitySkills
             if (!hasFilter) return true;
             if (skill.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (categoryKey.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (!string.IsNullOrEmpty(skill.Description) &&
+                skill.Description.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            var localized = SkillsLocalization.GetSkillDescription(skill.Name, skill.Description);
+            if (!string.IsNullOrEmpty(localized) &&
+                localized.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (!skill.HasActions) return false;
 
             var actions = SkillsSurfaceProfile.VisibleActions(skill);
@@ -295,6 +312,9 @@ namespace UnitySkills
                 action.PermissionKey.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (!string.IsNullOrEmpty(action.Description) &&
                 action.Description.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            var localized = SkillsLocalization.GetActionDescription(action);
+            if (!string.IsNullOrEmpty(localized) &&
+                localized.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             return false;
         }
 
@@ -339,7 +359,7 @@ namespace UnitySkills
             });
             row.Add(toggle);
 
-            var nameLabel = new Label(skill.Name) { tooltip = skill.Description ?? string.Empty };
+            var nameLabel = new Label(skill.Name) { tooltip = SkillsLocalization.GetSkillDescription(skill.Name, skill.Description) };
             nameLabel.AddToClassList("picker-row-name");
             row.Add(nameLabel);
 
@@ -400,13 +420,13 @@ namespace UnitySkills
                     if (item.AlreadyAllowed) continue;
                     item.Toggle.SetValueWithoutNotify(evt.newValue);
                     item.Toggle.SetEnabled(!evt.newValue);
-                    item.Toggle.tooltip = evt.newValue ? coveredTip : (item.Action.Description ?? string.Empty);
+                    item.Toggle.tooltip = evt.newValue ? coveredTip : SkillsLocalization.GetActionDescription(item.Action);
                 }
                 UpdateFooter();
             });
             parentRow.Add(wholeToggle);
 
-            var nameLabel = new Label(skill.Name) { tooltip = skill.Description ?? string.Empty };
+            var nameLabel = new Label(skill.Name) { tooltip = SkillsLocalization.GetSkillDescription(skill.Name, skill.Description) };
             nameLabel.AddToClassList("picker-row-name");
             nameLabel.AddToClassList("picker-row-name--clickable");
             parentRow.Add(nameLabel);
@@ -447,7 +467,7 @@ namespace UnitySkills
                 var actionToggle = new Toggle
                 {
                     value = checkedState,
-                    tooltip = wholeSelected ? wholeTip : (action.Description ?? string.Empty)
+                    tooltip = wholeSelected ? wholeTip : SkillsLocalization.GetActionDescription(action)
                 };
                 actionToggle.SetEnabled(!alreadyAllowed && !wholeSelected);
                 if (!alreadyAllowed)
@@ -464,7 +484,7 @@ namespace UnitySkills
                 childToggles.Add((actionToggle, action, alreadyAllowed));
                 actionRow.Add(actionToggle);
 
-                var actionName = new Label(action.Action) { tooltip = action.Description ?? string.Empty };
+                var actionName = new Label(action.Action) { tooltip = SkillsLocalization.GetActionDescription(action) };
                 actionName.AddToClassList("picker-row-name");
                 actionRow.Add(actionName);
 
