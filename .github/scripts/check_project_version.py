@@ -71,7 +71,7 @@ def collect_versions(repo_root: Path) -> dict[str, str]:
     return {
         "SkillsLogger.Version": extract_single(
             repo_root,
-            "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
+            "SkillsForUnity/Editor/Skills/Core/SkillsLogger.cs",
             rf'^\s*public\s+const\s+string\s+Version\s*=\s*"({SEMVER_PATTERN})"\s*;',
             "SkillsLogger.Version",
         ),

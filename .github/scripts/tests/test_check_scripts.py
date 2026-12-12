@@ -335,7 +335,7 @@ class ProjectSkillSyncTests(unittest.TestCase):
 class ProjectVersionCheckTests(unittest.TestCase):
     @staticmethod
     def anchors(repo: str, versions: dict) -> None:
-        write(repo, "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
+        write(repo, "SkillsForUnity/Editor/Skills/Core/SkillsLogger.cs",
               f'    public const string Version = "{versions["logger"]}";\n')
         write(repo, "SkillsForUnity/package.json", json.dumps({"version": versions["package"]}))
         write(repo, "SkillsForUnity/unity-skills~/scripts/unity_skills.py", f'__version__ = "{versions["python"]}"\n')

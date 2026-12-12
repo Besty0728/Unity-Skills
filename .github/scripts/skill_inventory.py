@@ -639,8 +639,19 @@ def load_code_skills(root: str, findings: list[Finding]) -> tuple[dict[str, Code
 
 
 def load_categories(root: str) -> list[str]:
-    path = os.path.join(root, ATTRIBUTE_FILE)
-    if not os.path.isfile(path):
+    candidates = [
+        os.path.join(root, SKILLS_DIR, "Core", "UnitySkillAttribute.cs"),
+        os.path.join(root, ATTRIBUTE_FILE),
+    ]
+    path = next((p for p in candidates if os.path.isfile(p)), None)
+    if path is None:
+        skills_root = os.path.join(root, SKILLS_DIR)
+        if os.path.isdir(skills_root):
+            for dirpath, _, filenames in os.walk(skills_root):
+                if "UnitySkillAttribute.cs" in filenames:
+                    path = os.path.join(dirpath, "UnitySkillAttribute.cs")
+                    break
+    if path is None:
         return []
     nc, sk = mask_source(read_text(path))
     m = re.search(r"\benum\s+SkillCategory\b[^{]*\{", sk)

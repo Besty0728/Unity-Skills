@@ -105,7 +105,7 @@ namespace UnitySkills
         {
             var paths = new List<string>
             {
-                "Packages/com.besty.unity-skills/Editor/Skills/Localization.cs"
+                "Packages/com.besty.unity-skills/Editor/Skills/Core/Localization.cs"
             };
             paths.AddRange(Directory.GetFiles(
                 "Packages/com.besty.unity-skills/Editor/UI", "*.*", SearchOption.AllDirectories)
