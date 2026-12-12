@@ -505,6 +505,26 @@ namespace UnitySkills
             }
         }
 
+        private static JobProbeResult ProbeJobFromSnapshot(string path, string rawQuery)
+        {
+            if (!TryBuildJobsSnapshotResponse(path, rawQuery, out int statusCode, out string json))
+                return default;
+            return new JobProbeResult { Answered = true, StatusCode = statusCode, Json = json };
+        }
+
+        private static void WaitSnapshotChangeOrAbort(int generation, long seenVersion, int milliseconds)
+        {
+            long deadline = DateTime.UtcNow.Ticks + milliseconds * TimeSpan.TicksPerMillisecond;
+            while (!ShouldAbortJobWait(generation))
+            {
+                long remainingMs = (deadline - DateTime.UtcNow.Ticks) / TimeSpan.TicksPerMillisecond;
+                if (remainingMs <= 0)
+                    return;
+                if (BatchPersistence.WaitSnapshotChange(seenVersion, (int)Math.Min(JobWaitSliceMs, remainingMs)))
+                    return;
+            }
+        }
+
         private static void JobWaitCallback(object state)
         {
             if (!(state is JobWaitState wait))
@@ -514,11 +534,29 @@ namespace UnitySkills
             {
                 RespondJobWait(wait.Context, wait.RequestId, wait.AgentId, () =>
                 {
-                    var outcome = RunJobWaitLoop(wait.WaitSeconds, JobWaitPollIntervalMs,
-                        budgetMs => ProbeJobSnapshot(wait, budgetMs),
-                        () => ShouldAbortJobWait(wait.Generation),
-                        () => DateTime.UtcNow.Ticks,
-                        milliseconds => SleepUnlessJobWaitAborted(wait.Generation, milliseconds));
+                    bool useSnapshot = !WantsLiveHealth(wait.RawQuery) && BatchPersistence.HasSnapshot;
+                    JobWaitOutcome outcome;
+                    if (useSnapshot)
+                    {
+                        long seenVersion = 0;
+                        outcome = RunJobWaitLoop(wait.WaitSeconds, JobWaitPollIntervalMs,
+                            _ =>
+                            {
+                                seenVersion = BatchPersistence.SnapshotVersion;
+                                return ProbeJobFromSnapshot(wait.Path, wait.RawQuery);
+                            },
+                            () => ShouldAbortJobWait(wait.Generation),
+                            () => DateTime.UtcNow.Ticks,
+                            milliseconds => WaitSnapshotChangeOrAbort(wait.Generation, seenVersion, milliseconds));
+                    }
+                    else
+                    {
+                        outcome = RunJobWaitLoop(wait.WaitSeconds, JobWaitPollIntervalMs,
+                            budgetMs => ProbeJobSnapshot(wait, budgetMs),
+                            () => ShouldAbortJobWait(wait.Generation),
+                            () => DateTime.UtcNow.Ticks,
+                            milliseconds => SleepUnlessJobWaitAborted(wait.Generation, milliseconds));
+                    }
                     var answer = BuildJobWaitResponse(outcome, wait.WaitSeconds, wait.JobId, _domainReloadPending);
                     Interlocked.Increment(ref _totalRequestsProcessed);
                     return answer;

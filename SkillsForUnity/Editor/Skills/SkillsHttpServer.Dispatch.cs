@@ -32,7 +32,9 @@ namespace UnitySkills
                 _snapPlayerFrameCount = playerFrame;
                 Interlocked.Exchange(ref _playerFrameTickUtc, DateTime.UtcNow.Ticks);
             }
-            _snapHasActiveJobs = BatchPersistence.ListJobs(int.MaxValue).Any(job => job.status != "completed" && job.status != "failed" && job.status != "cancelled");
+            _snapHasActiveJobs = BatchPersistence.HasSnapshot
+                ? BatchPersistence.ActiveJobCount > 0
+                : BatchPersistence.ListJobs(int.MaxValue).Any(job => job.status != "completed" && job.status != "failed" && job.status != "cancelled");
 
             // Startup diagnostic counter (a cheap volatile increment, stops at 10000)
             var diagTick = _pjqTicksSinceStart;
@@ -55,7 +57,12 @@ namespace UnitySkills
             // Lane 1 — light: drained entirely, not bound by the frame budget. These are the read-only, millisecond-scale
             // handlers (see IsLightRequest); starving them behind a slow skill is the failure this split prevents.
             while (TryDequeueJob(_lightQueue, ref _lightQueued, out var lightJob))
-                RunJob(lightJob);
+            {
+                bool trackBusy = !IsHealthPath(lightJob.Path);
+                if (trackBusy) _snapBusy = true;
+                try { RunJob(lightJob); }
+                finally { if (trackBusy) _snapBusy = false; }
+            }
 
             // Lane 2 — heavy: two gates, a count cap and a wall-clock budget, both checked before starting each job.
             // A single skill legitimately running for several seconds is allowed; the budget can't interrupt it,
@@ -71,7 +78,9 @@ namespace UnitySkills
                 if (!TryDequeueJob(_heavyQueue, ref _heavyQueued, out var heavyJob))
                     break;
 
-                RunJob(heavyJob);
+                _snapBusy = true;
+                try { RunJob(heavyJob); }
+                finally { _snapBusy = false; }
                 processed++;
             }
 
@@ -143,6 +152,9 @@ namespace UnitySkills
                 }
             }
         }
+
+        private static bool IsHealthPath(string path) =>
+            path == "/" || string.Equals(path, "/health", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// Runs a dequeued job to completion, and releases its waiting responder.

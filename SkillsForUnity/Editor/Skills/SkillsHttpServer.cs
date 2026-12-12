@@ -84,6 +84,7 @@ namespace UnitySkills
         
         // Keep-alive polling interval (ms) for checking pending jobs.
         private const int KeepAlivePollingMs = 50;
+        private const long FastKeepAliveIntervalTicks = 100L * TimeSpan.TicksPerMillisecond;
 
         // Interval for unconditionally waking the main thread; configurable.
         private const string PrefKeyKeepAliveInterval = "UnitySkills_KeepAliveIntervalSeconds";
@@ -145,43 +146,27 @@ namespace UnitySkills
 
         // ===== Main-thread liveness mirror + /health snapshot =====
         //
-        // Everything in this block is only ever written on the main thread. GET /health is answered from the main-thread
-        // queue (ProcessJob); HTTP threads read only the identity fields, for the X-Unity-* headers and the expected-instance check.
+        // Everything in this block is only ever written on the main thread. HTTP threads read the immutable
+        // HealthSnapshot reference atomically via _healthSnapshot and atomic busy/tick counters.
 
         // DateTime.UtcNow.Ticks from the most recent ProcessJobQueue frame. C# doesn't allow `volatile long`,
         // so it's accessed via Interlocked — which is likewise atomic on 32-bit builds.
         private static long _mainThreadTickUtc = 0;
 
-        // Values that need to read Unity API / EditorPrefs, mirrored into plain static fields.
-        private static volatile string _snapUnityVersion;
-        private static volatile string _snapInstanceId;
-        private static volatile string _snapProjectName;
-        // Not on /health; read by the listener's expected-instance check (project folder name) and its mismatch payload.
-        private static volatile string _snapProjectPath;
-        // /health packageRoot, resolved once per domain (see DomainPackageRoot).
-        private static volatile string _snapPackageRoot;
-        private static volatile string _snapCurrentMode;
-        private static volatile bool _snapPanelApprovalRequired;
-        private static volatile string _snapDryRunPolicy = DryRunPolicyService.WireOff;
-        private static volatile string _snapSurfaceProfile = SkillsSurfaceProfile.WireFull;
-        private static volatile int _snapPendingCount;
-        private static volatile int _snapAllowlistCount;
-        private static volatile bool _snapAutoStart = true;
-        private static volatile int _snapRequestTimeoutMinutes = 15;
-        private static volatile bool _snapIsCompiling;
-        private static volatile bool _snapIsUpdating;
-        // Token-saving settings, exposed on /health so a client can confirm its own summary/paging behavior
-        // without a separate call. These live behind EditorPrefs the same as SurfaceProfile, so they're
-        // refreshed on the same "expensive half" cadence.
-        private static volatile bool _snapSummaryAutoTruncate;
-        private static volatile int _snapSummaryPageSize = SkillRouter.DefaultSummaryPageSize;
-        private static volatile string _snapTokenLevel;
-        private static volatile UnityCliService.CliHealthSummary _snapUnityCli;
-        // Tracks whether at least one full snapshot refresh has completed on the main thread.
-        private static volatile bool _snapReady;
-        // Set from any thread by the SkillsModeManager.OnChanged / SkillsSurfaceProfile.OnChanged / SkillRouter.SummarySettingsChanged
-        // hooks, consumed on the next main-thread frame. A flag rather than an in-place refresh is used so that every Unity API read
-        // inside RefreshHealthSnapshot stays on the main thread, regardless of which thread raised the event.
+        // Single immutable /health snapshot swapped atomically on the main thread.
+        private static volatile HealthSnapshot _healthSnapshot;
+        private static volatile bool _snapBusy;
+        private static volatile int _snapActiveJobCount;
+        private static volatile bool _snapEditorFocused = true;
+
+        // Identity helpers reading from the atomic snapshot (shared by Responses.cs and Listener.cs).
+        private static string _snapInstanceId => _healthSnapshot?.InstanceId;
+        private static string _snapProjectName => _healthSnapshot?.ProjectName;
+        private static string _snapProjectPath => _healthSnapshot?.ProjectPath;
+        private static bool _snapReady => _healthSnapshot != null;
+
+        // Set from any thread by permission / profile / summary / dryRun / keep-alive OnChanged hooks,
+        // consumed on the next main-thread frame so Unity API reads stay on the main thread.
         private static volatile bool _healthSnapshotDirty = true;
         private static bool _modeHookInstalled = false;
 
@@ -325,6 +310,7 @@ namespace UnitySkills
                 AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
                 AssemblyReloadEvents.afterAssemblyReload += OnAfterAssemblyReload;
                 CompilationPipeline.compilationStarted += OnCompilationStarted;
+                CompilationPipeline.compilationFinished += OnCompilationFinished;
 
                 HookUpdateLoop();
 
@@ -349,6 +335,8 @@ namespace UnitySkills
             _domainReloadPending = true;
             // Nothing admitted from here on can run in this domain: refuse it as not executed instead of queueing it.
             _draining = true;
+            BatchPersistence.PulseSnapshotWaiters();
+            EditorBackgroundKeepAlive.SetServerRunning(false);
 
             // Stop the process-chain resolver's background worker before the domain unloads. Its cache is lost,
             // which is fine (cheap to rebuild) -- what matters is not leaving a dangling background thread.
@@ -411,10 +399,16 @@ namespace UnitySkills
         /// </summary>
         private static void OnCompilationStarted(object context)
         {
+            RefreshHealthSnapshot(full: false);
             if (_isRunning)
             {
                 SkillsLogger.LogVerbose($"Compilation started - preparing for Domain Reload...");
             }
+        }
+
+        private static void OnCompilationFinished(object context)
+        {
+            RefreshHealthSnapshot(full: false);
         }
 
         /// <summary>
@@ -691,6 +685,9 @@ namespace UnitySkills
                 // Register with the global registry
                 RegistryService.Register(_port);
 
+                // Engage background keep-alive protection before capturing the initial /health snapshot.
+                EditorBackgroundKeepAlive.SetServerRunning(true);
+
                 // Populate the /health snapshot before the listener starts accepting, so HTTP-thread identity headers
                 // and expected-instance checks have real values immediately. The Register() call above must run first — instanceId/projectName come from it.
                 RefreshHealthSnapshot(full: true);
@@ -701,6 +698,7 @@ namespace UnitySkills
                     SkillRouter.SummarySettingsChanged += OnPermissionStateChanged;
                     DryRunPolicyService.OnChanged += OnPermissionStateChanged;
                     UnityCliService.OnConfigChanged += OnPermissionStateChanged;
+                    EditorBackgroundKeepAlive.OnChanged += OnPermissionStateChanged;
                     _modeHookInstalled = true;
                 }
 
@@ -749,6 +747,10 @@ namespace UnitySkills
         public static void Stop(bool permanent = false)
         {
             if (!_isRunning) return;
+            // Wake any long-pollers waiting on job snapshots so DrainInFlightRequests settles immediately.
+            _draining = true;
+            BatchPersistence.PulseSnapshotWaiters();
+            EditorBackgroundKeepAlive.SetServerRunning(false);
             // Answer every request still held while its socket can still be written (see DrainInFlightRequests).
             DrainInFlightRequests();
             _isRunning = false;
@@ -810,8 +812,12 @@ namespace UnitySkills
                 {
                     Thread.Sleep(KeepAlivePollingMs);
                     long nowTicks = DateTime.UtcNow.Ticks;
-                    if (QueuedRequests == 0 && !_snapHasActiveJobs &&
-                        nowTicks - _lastForceWakeTicks <= Volatile.Read(ref _cachedKeepAliveIntervalTicks))
+                    int queued = QueuedRequests;
+                    bool fastMode = queued > 0 || EditorBackgroundKeepAlive.IsActiveScope || _snapHasActiveJobs;
+                    long intervalTicks = fastMode
+                        ? Math.Min(FastKeepAliveIntervalTicks, Volatile.Read(ref _cachedKeepAliveIntervalTicks))
+                        : Volatile.Read(ref _cachedKeepAliveIntervalTicks);
+                    if (queued == 0 && nowTicks - _lastForceWakeTicks <= intervalTicks)
                         continue;
                     _lastForceWakeTicks = nowTicks;
                     RequestMainThreadWake();
@@ -855,7 +861,7 @@ namespace UnitySkills
                     Interlocked.Exchange(ref _wakePostPending, 0);
                     if (!_isRunning) return;
                     Interlocked.Increment(ref _wakeCompletedCount);
-                    EditorApplication.QueuePlayerLoopUpdate();
+                    EditorBackgroundKeepAlive.PulseMainThread();
                 }, null);
             }
             catch

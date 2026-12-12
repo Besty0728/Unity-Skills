@@ -117,6 +117,8 @@ namespace UnitySkills
         private IntegerField    _keepaliveField;
         private Label           _keepaliveUnit;
         private Label           _keepaliveHint;
+        private Toggle          _backgroundKeepAliveToggle;
+        private Label           _backgroundKeepAliveHint;
 
         // Runtime group
         private Label         _runtimeGroupTitle;
@@ -190,6 +192,7 @@ namespace UnitySkills
             SkillTelemetryService.OnChanged -= SyncTabVisibilityUi;
             DryRunPolicyService.OnChanged -= RefreshDryRunPolicyUi;
             VersionCheckService.CheckCompleted -= OnStableCheckCompleted;
+            EditorBackgroundKeepAlive.OnChanged -= SyncSettingSwitches;
         }
 
         private void OnRootDetached(DetachFromPanelEvent _)
@@ -272,6 +275,8 @@ namespace UnitySkills
             _keepaliveField   = _drawerContainer.Q<IntegerField>("keepalive-field");
             _keepaliveUnit    = _drawerContainer.Q<Label>("keepalive-unit");
             _keepaliveHint    = _drawerContainer.Q<Label>("keepalive-hint");
+            _backgroundKeepAliveToggle = _drawerContainer.Q<Toggle>("background-keepalive-toggle");
+            _backgroundKeepAliveHint   = _drawerContainer.Q<Label>("background-keepalive-hint");
 
             _runtimeGroupTitle = _drawerContainer.Q<Label>("group-runtime-title");
             _loglevelLabel     = _drawerContainer.Q<Label>("loglevel-label");
@@ -414,6 +419,14 @@ namespace UnitySkills
                     if (evt.newValue != SkillsHttpServer.KeepAliveIntervalSeconds)
                         SkillsHttpServer.KeepAliveIntervalSeconds = evt.newValue;
                 });
+
+            if (_backgroundKeepAliveToggle != null)
+                _backgroundKeepAliveToggle.RegisterValueChangedCallback(evt =>
+                {
+                    if (evt.newValue != EditorBackgroundKeepAlive.Enabled)
+                        EditorBackgroundKeepAlive.Enabled = evt.newValue;
+                });
+            EditorBackgroundKeepAlive.OnChanged += SyncSettingSwitches;
 
             if (_logDropdown != null)
                 _logDropdown.RegisterValueChangedCallback(evt =>
@@ -664,6 +677,10 @@ namespace UnitySkills
             if (_keepaliveLabel  != null) _keepaliveLabel.text = SkillsLocalization.Get("drawer_keepalive_label");
             if (_keepaliveUnit   != null) _keepaliveUnit.text  = SkillsLocalization.Get("keepalive_unit");
             if (_keepaliveHint   != null) _keepaliveHint.text  = SkillsLocalization.Get("keepalive_hint");
+            if (_backgroundKeepAliveToggle != null)
+                _backgroundKeepAliveToggle.label = SkillsLocalization.Get("settings_background_keepalive");
+            if (_backgroundKeepAliveHint != null)
+                _backgroundKeepAliveHint.text = SkillsLocalization.Get("settings_background_keepalive_hint");
 
             if (_loglevelLabel != null) _loglevelLabel.text = SkillsLocalization.Get("drawer_loglevel_label");
             if (_updateNotificationsLabel != null)
@@ -714,6 +731,7 @@ namespace UnitySkills
 
         private void SyncSettingSwitches()
         {
+            _backgroundKeepAliveToggle?.SetValueWithoutNotify(EditorBackgroundKeepAlive.Enabled);
             _updateNotificationsToggle?.SetValueWithoutNotify(VersionCheckService.NotificationsEnabled);
             _telemetryToggle?.SetValueWithoutNotify(SkillTelemetryService.Enabled);
             _testablesToggle?.SetValueWithoutNotify(PackageManagerHelper.IsExposedInTestRunner());

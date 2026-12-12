@@ -19,12 +19,139 @@ namespace UnitySkills
         // ===== GET /health =====
 
         /// <summary>
-        /// The part of the /health payload that comes from the Unity API or EditorPrefs.
-        /// Live <c>GET /health</c> requests run through <c>_lightQueue</c> on the Unity main thread via
-        /// <see cref="FromLive"/>; <see cref="FromSnapshot"/> mirrors the same shape from cached static fields
-        /// for snapshot-based inspection and tests without touching Unity APIs.
+        /// Immutable /health snapshot swapped atomically on the main thread and read lock-free on HTTP threads.
         /// </summary>
-        private struct HealthVitals
+        internal sealed class HealthSnapshot
+        {
+            public string UnityVersion { get; }
+            public string InstanceId { get; }
+            public string ProjectName { get; }
+            public string ProjectPath { get; }
+            public string CurrentMode { get; }
+            public bool PanelApprovalRequired { get; }
+            public string DryRunPolicy { get; }
+            public string SurfaceProfile { get; }
+            public int PendingCount { get; }
+            public int AllowlistCount { get; }
+            public bool AutoRestart { get; }
+            public int RequestTimeoutMinutes { get; }
+            public bool IsCompiling { get; }
+            public bool IsUpdating { get; }
+            public bool SummaryAutoTruncate { get; }
+            public int SummaryPageSize { get; }
+            public string TokenLevel { get; }
+            public string PackageRoot { get; }
+            public IReadOnlyList<AdvisoryRouter.ActiveDesignDoc> ActiveDesignDocs { get; }
+            public UnityCliService.CliHealthSummary UnityCli { get; }
+            public int ActiveJobCount { get; }
+            public bool EditorFocused { get; }
+            public BackgroundKeepAliveSnapshot BackgroundKeepAlive { get; }
+
+            internal HealthSnapshot(
+                HealthVitals vitals,
+                string projectPath)
+            {
+                UnityVersion = vitals.UnityVersion;
+                InstanceId = vitals.InstanceId;
+                ProjectName = vitals.ProjectName;
+                ProjectPath = projectPath;
+                CurrentMode = vitals.CurrentMode;
+                PanelApprovalRequired = vitals.PanelApprovalRequired;
+                DryRunPolicy = vitals.DryRunPolicy;
+                SurfaceProfile = vitals.SurfaceProfile;
+                PendingCount = vitals.PendingCount;
+                AllowlistCount = vitals.AllowlistCount;
+                AutoRestart = vitals.AutoRestart;
+                RequestTimeoutMinutes = vitals.RequestTimeoutMinutes;
+                IsCompiling = vitals.IsCompiling;
+                IsUpdating = vitals.IsUpdating;
+                SummaryAutoTruncate = vitals.SummaryAutoTruncate;
+                SummaryPageSize = vitals.SummaryPageSize;
+                TokenLevel = vitals.TokenLevel;
+                PackageRoot = vitals.PackageRoot;
+                ActiveDesignDocs = vitals.ActiveDesignDocs;
+                UnityCli = vitals.UnityCli;
+                ActiveJobCount = vitals.ActiveJobCount;
+                EditorFocused = vitals.EditorFocused;
+                BackgroundKeepAlive = vitals.BackgroundKeepAlive;
+            }
+
+            private HealthSnapshot(
+                HealthSnapshot source,
+                bool isCompiling,
+                bool isUpdating,
+                int activeJobCount,
+                bool editorFocused,
+                BackgroundKeepAliveSnapshot backgroundKeepAlive)
+            {
+                UnityVersion = source.UnityVersion;
+                InstanceId = source.InstanceId;
+                ProjectName = source.ProjectName;
+                ProjectPath = source.ProjectPath;
+                CurrentMode = source.CurrentMode;
+                PanelApprovalRequired = source.PanelApprovalRequired;
+                DryRunPolicy = source.DryRunPolicy;
+                SurfaceProfile = source.SurfaceProfile;
+                PendingCount = source.PendingCount;
+                AllowlistCount = source.AllowlistCount;
+                AutoRestart = source.AutoRestart;
+                RequestTimeoutMinutes = source.RequestTimeoutMinutes;
+                IsCompiling = isCompiling;
+                IsUpdating = isUpdating;
+                SummaryAutoTruncate = source.SummaryAutoTruncate;
+                SummaryPageSize = source.SummaryPageSize;
+                TokenLevel = source.TokenLevel;
+                PackageRoot = source.PackageRoot;
+                ActiveDesignDocs = source.ActiveDesignDocs;
+                UnityCli = source.UnityCli;
+                ActiveJobCount = activeJobCount;
+                EditorFocused = editorFocused;
+                BackgroundKeepAlive = backgroundKeepAlive;
+            }
+
+            internal bool FastEquals(
+                bool isCompiling,
+                bool isUpdating,
+                int activeJobCount,
+                bool editorFocused,
+                BackgroundKeepAliveSnapshot keepAlive)
+            {
+                if (IsCompiling != isCompiling ||
+                    IsUpdating != isUpdating ||
+                    ActiveJobCount != activeJobCount ||
+                    EditorFocused != editorFocused)
+                    return false;
+
+                var currentKa = BackgroundKeepAlive;
+                if (currentKa == null && keepAlive == null)
+                    return true;
+                if (currentKa == null || keepAlive == null)
+                    return false;
+
+                return currentKa.Enabled == keepAlive.Enabled &&
+                       currentKa.OsProtectionActive == keepAlive.OsProtectionActive &&
+                       string.Equals(currentKa.OsBackend, keepAlive.OsBackend, StringComparison.Ordinal) &&
+                       currentKa.ActiveScopes == keepAlive.ActiveScopes &&
+                       currentKa.EditorFocused == keepAlive.EditorFocused &&
+                       currentKa.RunInBackground == keepAlive.RunInBackground;
+            }
+
+            internal HealthSnapshot WithFastVitals(
+                bool isCompiling,
+                bool isUpdating,
+                int activeJobCount,
+                bool editorFocused,
+                BackgroundKeepAliveSnapshot backgroundKeepAlive) =>
+                new HealthSnapshot(this, isCompiling, isUpdating, activeJobCount, editorFocused, backgroundKeepAlive);
+        }
+
+        /// <summary>
+        /// The part of the /health payload that comes from the Unity API or EditorPrefs.
+        /// Live <c>GET /health?live=1</c> requests run through <c>_lightQueue</c> on the Unity main thread via
+        /// <see cref="FromLive"/>; <see cref="FromSnapshot"/> reads the immutable <see cref="HealthSnapshot"/>
+        /// for lock-free HTTP-thread answers and tests without touching Unity APIs.
+        /// </summary>
+        internal struct HealthVitals
         {
             public string UnityVersion;
             public string InstanceId;
@@ -53,34 +180,67 @@ namespace UnitySkills
             // Active *-design docs for packages/libraries detected in the current project (domain-load cached).
             public IReadOnlyList<AdvisoryRouter.ActiveDesignDoc> ActiveDesignDocs;
             public UnityCliService.CliHealthSummary UnityCli;
+            public bool Busy;
+            public int ActiveJobCount;
+            public bool EditorFocused;
+            public BackgroundKeepAliveSnapshot BackgroundKeepAlive;
 
-            /// <summary>Thread-safe snapshot reader: reads only cached static fields, zero Unity API.</summary>
-            public static HealthVitals FromSnapshot() => new HealthVitals
+            /// <summary>Thread-safe snapshot reader: reads only the atomic HealthSnapshot reference, zero Unity API.</summary>
+            public static HealthVitals FromSnapshot() => FromSnapshot(_healthSnapshot);
+
+            internal static HealthVitals FromSnapshot(HealthSnapshot snap)
             {
-                UnityVersion = _snapUnityVersion,
-                InstanceId = _snapInstanceId,
-                ProjectName = _snapProjectName,
-                CurrentMode = _snapCurrentMode,
-                PanelApprovalRequired = _snapPanelApprovalRequired,
-                DryRunPolicy = _snapDryRunPolicy,
-                SurfaceProfile = _snapSurfaceProfile,
-                PendingCount = _snapPendingCount,
-                AllowlistCount = _snapAllowlistCount,
-                AutoRestart = _snapAutoStart,
-                RequestTimeoutMinutes = _snapRequestTimeoutMinutes,
-                IsCompiling = _snapIsCompiling,
-                IsUpdating = _snapIsUpdating,
-                SummaryAutoTruncate = _snapSummaryAutoTruncate,
-                SummaryPageSize = _snapSummaryPageSize,
-                TokenLevel = _snapTokenLevel,
-                PackageRoot = _snapPackageRoot,
-                ActiveDesignDocs = AdvisoryRouter.GetActiveDesignDocsSnapshot(),
-                UnityCli = _snapUnityCli ?? UnityCliService.GetCachedHealthSummary(),
-            };
+                if (snap == null)
+                {
+                    return new HealthVitals
+                    {
+                        DryRunPolicy = DryRunPolicyService.WireOff,
+                        SurfaceProfile = SkillsSurfaceProfile.WireFull,
+                        AutoRestart = true,
+                        RequestTimeoutMinutes = 15,
+                        SummaryPageSize = SkillRouter.DefaultSummaryPageSize,
+                        ActiveDesignDocs = AdvisoryRouter.GetActiveDesignDocsSnapshot(),
+                        UnityCli = UnityCliService.GetCachedHealthSummary(),
+                        Busy = _snapBusy,
+                        ActiveJobCount = _snapActiveJobCount,
+                        EditorFocused = _snapEditorFocused,
+                        BackgroundKeepAlive = EditorBackgroundKeepAlive.GetSnapshot(),
+                    };
+                }
+
+                return new HealthVitals
+                {
+                    UnityVersion = snap.UnityVersion,
+                    InstanceId = snap.InstanceId,
+                    ProjectName = snap.ProjectName,
+                    CurrentMode = snap.CurrentMode,
+                    PanelApprovalRequired = snap.PanelApprovalRequired,
+                    DryRunPolicy = snap.DryRunPolicy,
+                    SurfaceProfile = snap.SurfaceProfile,
+                    PendingCount = snap.PendingCount,
+                    AllowlistCount = snap.AllowlistCount,
+                    AutoRestart = snap.AutoRestart,
+                    RequestTimeoutMinutes = snap.RequestTimeoutMinutes,
+                    IsCompiling = snap.IsCompiling,
+                    IsUpdating = snap.IsUpdating,
+                    SummaryAutoTruncate = snap.SummaryAutoTruncate,
+                    SummaryPageSize = snap.SummaryPageSize,
+                    TokenLevel = snap.TokenLevel,
+                    PackageRoot = snap.PackageRoot,
+                    ActiveDesignDocs = snap.ActiveDesignDocs ?? AdvisoryRouter.GetActiveDesignDocsSnapshot(),
+                    UnityCli = snap.UnityCli ?? UnityCliService.GetCachedHealthSummary(),
+                    Busy = _snapBusy,
+                    ActiveJobCount = snap.ActiveJobCount,
+                    EditorFocused = snap.EditorFocused,
+                    BackgroundKeepAlive = snap.BackgroundKeepAlive ?? EditorBackgroundKeepAlive.GetSnapshot(),
+                };
+            }
 
             /// <summary>Main thread only — reads the Unity API, EditorPrefs, and permission sets.</summary>
             public static HealthVitals FromLive()
             {
+                int activeJobs = BatchPersistence.HasSnapshot ? BatchPersistence.ActiveJobCount : 0;
+                var keepAlive = EditorBackgroundKeepAlive.GetSnapshot();
                 return new HealthVitals
                 {
                     UnityVersion = Application.unityVersion,
@@ -104,6 +264,10 @@ namespace UnitySkills
                     PackageRoot = DomainPackageRoot(),
                     ActiveDesignDocs = AdvisoryRouter.GetActiveDesignDocs(),
                     UnityCli = UnityCliService.GetHealthSummary(),
+                    Busy = _snapBusy,
+                    ActiveJobCount = activeJobs,
+                    EditorFocused = keepAlive.EditorFocused,
+                    BackgroundKeepAlive = keepAlive,
                 };
             }
         }
@@ -124,44 +288,42 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Main thread only. Mirrors <see cref="HealthVitals"/> into the cached static fields used by HTTP-thread
-        /// identity headers, expected-instance checks, and <see cref="HealthVitals.FromSnapshot"/>.
+        /// Main thread only. Swaps the immutable <see cref="HealthSnapshot"/> used by HTTP-thread
+        /// identity headers, expected-instance checks, lock-free <c>GET /health</c>, and <see cref="HealthVitals.FromSnapshot"/>.
         ///
-        /// full=false is the per-frame path, touching only two compilation flags — cheap reads, and the only metrics
-        /// that genuinely change frame to frame. full=true also re-reads EditorPrefs and the permission sets
-        /// (AllowlistSkills sorts/copies, PendingGrantRequests sweeps expired entries) — too wasteful at frame rate.
+        /// full=false is the per-frame path, touching only cheap frame-to-frame vitals (compile flags, focus, active job count,
+        /// keep-alive state) and avoiding allocation when nothing changed.
         /// </summary>
         private static void RefreshHealthSnapshot(bool full)
         {
             try
             {
-                _snapIsCompiling = EditorApplication.isCompiling;
-                _snapIsUpdating = EditorApplication.isUpdating;
+                var current = _healthSnapshot;
+                if (!full && current != null)
+                {
+                    bool isCompiling = EditorApplication.isCompiling;
+                    bool isUpdating = EditorApplication.isUpdating;
+                    int activeJobs = BatchPersistence.HasSnapshot ? BatchPersistence.ActiveJobCount : 0;
+                    var keepAlive = EditorBackgroundKeepAlive.GetSnapshot();
+                    bool editorFocused = keepAlive.EditorFocused;
 
-                if (!full && _snapReady)
+                    _snapActiveJobCount = activeJobs;
+                    _snapEditorFocused = editorFocused;
+                    _snapHasActiveJobs = activeJobs > 0;
+
+                    if (!current.FastEquals(isCompiling, isUpdating, activeJobs, editorFocused, keepAlive))
+                    {
+                        _healthSnapshot = current.WithFastVitals(
+                            isCompiling, isUpdating, activeJobs, editorFocused, keepAlive);
+                    }
                     return;
+                }
 
                 var vitals = HealthVitals.FromLive();
-                _snapUnityVersion = vitals.UnityVersion;
-                _snapInstanceId = vitals.InstanceId;
-                _snapProjectName = vitals.ProjectName;
-                _snapProjectPath = RegistryService.ProjectPath;
-                _snapCurrentMode = vitals.CurrentMode;
-                _snapPanelApprovalRequired = vitals.PanelApprovalRequired;
-                _snapDryRunPolicy = vitals.DryRunPolicy;
-                _snapSurfaceProfile = vitals.SurfaceProfile;
-                _snapPendingCount = vitals.PendingCount;
-                _snapAllowlistCount = vitals.AllowlistCount;
-                _snapAutoStart = vitals.AutoRestart;
-                _snapRequestTimeoutMinutes = vitals.RequestTimeoutMinutes;
-                _snapIsCompiling = vitals.IsCompiling;
-                _snapIsUpdating = vitals.IsUpdating;
-                _snapSummaryAutoTruncate = vitals.SummaryAutoTruncate;
-                _snapSummaryPageSize = vitals.SummaryPageSize;
-                _snapTokenLevel = vitals.TokenLevel;
-                _snapPackageRoot = vitals.PackageRoot;
-                _snapUnityCli = vitals.UnityCli;
-                _snapReady = true;
+                _snapActiveJobCount = vitals.ActiveJobCount;
+                _snapEditorFocused = vitals.EditorFocused;
+                _snapHasActiveJobs = vitals.ActiveJobCount > 0;
+                _healthSnapshot = new HealthSnapshot(vitals, RegistryService.ProjectPath);
             }
             catch (Exception ex)
             {
@@ -180,6 +342,13 @@ namespace UnitySkills
         /// the event, every Unity API read stays on the main thread.
         /// </summary>
         private static void OnPermissionStateChanged() => _healthSnapshotDirty = true;
+
+        internal static HealthSnapshot CurrentHealthSnapshotForTests => _healthSnapshot;
+
+        internal static void RefreshHealthSnapshotForTests(bool full) => RefreshHealthSnapshot(full);
+
+        internal static string BuildHealthJson(HealthSnapshot snap, bool live) =>
+            BuildHealthJson(HealthVitals.FromSnapshot(snap), live);
 
         /// <summary>
         /// Serializes the /health payload from the supplied vitals and atomic queue/liveness counters.
@@ -296,9 +465,13 @@ namespace UnitySkills
                 packageRoot = v.PackageRoot,
                 assembliesLoadedAtUtc = new DateTime(CompilationResultService.DomainLoadedUtcTicks, DateTimeKind.Utc)
                     .ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-                // true  = answered from a live main-thread read (standard GET /health via _lightQueue).
-                // false = built from the cached snapshot struct (HealthVitals.FromSnapshot).
+                // true  = answered from a live main-thread read (?live=1 via _lightQueue).
+                // false = built from the atomic HealthSnapshot (HTTP-thread fast path or snapshot helper).
                 live,
+                busy = v.Busy || _snapBusy,
+                activeJobCount = v.ActiveJobCount,
+                editorFocused = v.EditorFocused,
+                backgroundKeepAlive = BuildKeepAliveHealthPayload(v.BackgroundKeepAlive),
                 unityCli = v.UnityCli ?? UnityCliService.GetCachedHealthSummary(),
                 note = "If you get 'Connection Refused', Unity may be reloading scripts. Wait 2-3 seconds and retry."
             };
@@ -314,9 +487,22 @@ namespace UnitySkills
             return JsonConvert.SerializeObject(payload, _jsonSettings);
         }
 
+        private static object BuildKeepAliveHealthPayload(BackgroundKeepAliveSnapshot ka)
+        {
+            var snap = ka ?? EditorBackgroundKeepAlive.GetSnapshot();
+            return new
+            {
+                enabled = snap.Enabled,
+                osProtectionActive = snap.OsProtectionActive,
+                osBackend = snap.OsBackend,
+                activeScopes = snap.ActiveScopes,
+                editorFocused = snap.EditorFocused,
+                runInBackground = snap.RunInBackground,
+            };
+        }
+
         /// <summary>
-        /// Returns true for GET /health?live=1 (or live=true), kept for backwards compatibility with clients that
-        /// explicitly request a live main-thread /health read (now the default via _lightQueue).
+        /// Returns true for ?live=1 (or live=true), used to force a main-thread read instead of the lock-free snapshot path.
         /// </summary>
         private static bool WantsLiveHealth(string query)
         {

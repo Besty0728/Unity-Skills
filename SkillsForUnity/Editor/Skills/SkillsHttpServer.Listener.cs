@@ -137,10 +137,29 @@ namespace UnitySkills
                         }
                     }
 
-                    // Long polls use managed responders; every job snapshot and ordinary GET is queued.
+                    // Lock-free HTTP-thread fast paths & long-poll responders.
                     if (request.HttpMethod == "GET")
                     {
                         string fastPath = url.AbsolutePath;
+
+                        // Lock-free GET /health (and /) from atomic HealthSnapshot; ?live=1 keeps the main-thread path.
+                        if (fastPath == "/" || string.Equals(fastPath, "/health", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var healthSnap = _healthSnapshot;
+                            if (!WantsLiveHealth(url.Query) && healthSnap != null)
+                            {
+                                Interlocked.Increment(ref _totalRequestsReceived);
+                                string healthJson = BuildHealthJson(HealthVitals.FromSnapshot(healthSnap), live: false);
+                                WriteRawJsonResponse(
+                                    context,
+                                    $"req_{Interlocked.Increment(ref _requestIdCounter):X8}",
+                                    DetectAgent(request),
+                                    200,
+                                    healthJson);
+                                Interlocked.Increment(ref _totalRequestsProcessed);
+                                continue;
+                            }
+                        }
 
                         // Long-polling: GET /events never goes through the main-thread queue. The accept loop only hands the context
                         // off to a ThreadPool waiter — it must never block here (this is the only accept thread). The responder
@@ -159,9 +178,8 @@ namespace UnitySkills
                             continue;
                         }
 
-                        // Long-polling GET /jobs/{id}?wait=<seconds>: handed off like /events. The responder queues short
-                        // status probes for the main thread and holds the response until the job is terminal, the wait
-                        // runs out, or the server stops or starts a domain reload.
+                        // Long-polling GET /jobs/{id}?wait=<seconds>: handed off like /events. Uses lock-free BatchPersistence
+                        // snapshots + WaitSnapshotChange when available (or falls back to light-lane probes for ?live=1).
                         if (TryParseJobWait(fastPath, url.Query, out var waitJobId, out var waitSeconds, out var waitError))
                         {
                             if (waitError != null)
@@ -183,6 +201,23 @@ namespace UnitySkills
                                 AgentId = DetectAgent(request),
                             };
                             ThreadPool.QueueUserWorkItem(JobWaitCallback, waitState);
+                            handedOffToResponder = true;
+                            continue;
+                        }
+
+                        // Lock-free GET /jobs, /jobs/{id}, /jobs/{id}/logs, /jobs/{id}/progress from immutable snapshots.
+                        if (!WantsLiveHealth(url.Query) && BatchPersistence.HasSnapshot && IsJobsEndpointPath(fastPath))
+                        {
+                            Interlocked.Increment(ref _totalRequestsReceived);
+                            var jobsState = new JobsSnapshotState
+                            {
+                                Context = context,
+                                Path = fastPath,
+                                RawQuery = url.Query,
+                                RequestId = $"req_{Interlocked.Increment(ref _requestIdCounter):X8}",
+                                AgentId = DetectAgent(request),
+                            };
+                            ThreadPool.QueueUserWorkItem(JobsSnapshotCallback, jobsState);
                             handedOffToResponder = true;
                             continue;
                         }
@@ -236,6 +271,7 @@ namespace UnitySkills
 
                     Interlocked.Increment(ref _totalRequestsReceived);
 
+                    bool queuedForMainThread = false;
                     // Enqueue for the main thread to process, sorted into one of two priority lanes. MaxQueuedRequests is still a
                     // single quota shared by both lanes — the admission cap is unchanged, only the service order differs.
                     if (QueuedRequests >= MaxQueuedRequests)
@@ -255,11 +291,13 @@ namespace UnitySkills
                         // Increment before enqueuing: the count may briefly run high, but never goes negative from a consumer draining an uncounted item.
                         Interlocked.Increment(ref _lightQueued);
                         _lightQueue.Enqueue(job);
+                        queuedForMainThread = true;
                     }
                     else
                     {
                         Interlocked.Increment(ref _heavyQueued);
                         _heavyQueue.Enqueue(job);
+                        queuedForMainThread = true;
                     }
 
                     // Use an explicit state object to enqueue the responder, avoiding a closure-capture race.
@@ -267,6 +305,10 @@ namespace UnitySkills
                     job = null; // Ownership has passed to the queue; must not return the object to the pool even if QueueUserWorkItem throws
                     ThreadPool.QueueUserWorkItem(WaitAndRespondCallback, handoffJob);
                     handedOffToResponder = true;
+                    if (queuedForMainThread)
+                    {
+                        try { RequestMainThreadWake(); } catch { }
+                    }
                 }
                 catch (Exception ex)
                 {
