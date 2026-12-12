@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements"
          xsi="http://www.w3.org/2001/XMLSchema-instance" engine="UnityEngine.UIElements"
          editor="UnityEditor.UIElements"
@@ -18,7 +18,7 @@
             <ui:VisualElement name="token-level-slider-container" class="token-slider-container">
                 <ui:SliderInt name="token-level-slider" class="token-level-slider-native"
                               low-value="0" high-value="3" value="2" />
-                <ui:VisualElement name="token-level-track" class="token-slider-track" />
+                <ui:VisualElement name="token-level-track" class="token-slider-track" focusable="true" />
             </ui:VisualElement>
             <ui:VisualElement name="token-level-scale" class="token-level-scale">
                 <ui:Label name="token-level-scale-minimal" class="token-level-scale__label" text="Minimal" />

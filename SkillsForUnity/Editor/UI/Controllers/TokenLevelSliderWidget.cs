@@ -7,8 +7,9 @@ using UnityEngine.UIElements;
 namespace UnitySkills
 {
     /// <summary>
-    /// Encapsulates the custom capsule Token consumption level slider widget, supporting
-    /// live drag, preset clicks, galaxy gradient, stardust animation, and advanced controls foldout.
+    /// Encapsulates the Codex-faithful capsule Token consumption level slider widget, supporting
+    /// deferred pointer drag, brake-prediction motion, angled energy sweep, 22-star low-discrepancy
+    /// particle field, keyboard navigation, and advanced controls foldout.
     /// </summary>
     public sealed class TokenLevelSliderWidget : IDisposable
     {
@@ -18,6 +19,83 @@ namespace UnitySkills
             SurfaceProfileKind.Guide,
             SurfaceProfileKind.NoSceneAuthoring,
         };
+
+        internal readonly struct CodexParticle
+        {
+            public readonly float Y;
+            public readonly float Phase;
+            public readonly float Duration;
+            public readonly float JitterPhase;
+            public readonly float Brightness;
+
+            public CodexParticle(float y, float phase, float duration, float jitterPhase, float brightness)
+            {
+                Y = y;
+                Phase = phase;
+                Duration = duration;
+                JitterPhase = jitterPhase;
+                Brightness = brightness;
+            }
+        }
+
+        internal struct CodexMotionState
+        {
+            public float X;
+            public float V;
+            public float A;
+            public float Target;
+        }
+
+        internal const int TierCount = 4;
+        internal const float CodexTrackHeight = 28f;
+        internal const float CodexKnobSize = CodexTrackHeight;
+        internal const float CodexKnobRadius = CodexKnobSize * 0.5f;
+        internal const double CodexGoldenRatio = 0.6180339887498949;
+        internal const int CodexMinHeightSlots = 3;
+        internal const float CodexEnergyStart = 1f / 3f;
+        internal const float CodexEnergyEnd = 2f / 3f;
+        internal const int CodexStarCount = 22;
+        internal const float CodexStarfieldDurationFixed = 2f;
+        internal const float CodexStarfieldDurationSpread = 0.08f;
+        internal const float CodexStarfieldMin = 0.5f;
+
+        internal const float MotionK = 20f;
+        internal const float MotionA = 120f;
+        internal const float MotionSmallK = 40f;
+        internal const float MotionAmax = 240f;
+        internal const float MotionVmax = 6f;
+        internal const float MotionEpsX = 0.0015f;
+        internal const float MotionEpsV = 0.02f;
+
+        private const float DragThresholdPx = 3f;
+        private const float HorizontalGlowPad = 10f;
+        private const long AnimationIntervalMs = 33; // ~30 fps via EditorUiScheduler.RepeatSafe
+        private const double IdleGraceSeconds = 4.0;
+        private const long ResizeSettleDelayMs = 120;
+        private const long ResizeQuietDelayMs = 300;
+        private const float MaximumTrackSliceWidth = 12f;
+        private const int MinimumMaximumTrackHorizontalSlices = 4;
+        private const int MaximumMaximumTrackHorizontalSlices = 24;
+
+        private static readonly Color32 CodexBlue32 = new Color32(77, 147, 248, 255);        // #4D93F8
+        private static readonly Color32 CodexViolet32 = new Color32(147, 51, 234, 255);      // #9333EA
+        private static readonly Color32 CodexDeep32 = new Color32(76, 29, 149, 255);         // #4C1D95
+        private static readonly Color32 CodexTextViolet32 = new Color32(139, 92, 246, 255);  // #8B5CF6
+
+        private static readonly Color CodexBlue = CodexBlue32;
+        private static readonly Color CodexViolet = CodexViolet32;
+        private static readonly Color CodexDeep = CodexDeep32;
+        private static readonly Color CodexLightBlue = new Color32(37, 99, 235, 255);        // #2563EB
+        private static readonly Color CodexLightTextViolet = new Color32(124, 58, 237, 255); // #7C3AED
+        private static readonly Color CodexCustomFill = new Color32(100, 116, 139, 255);     // #64748B
+
+        // 4-stop energy overlay gradient: #3b1178 (0%), #6d28d9 (30%), #9333ea (62%), #c084fc (100%)
+        private static readonly Color EnergyStop0 = new Color32(59, 17, 120, 255);
+        private static readonly Color EnergyStop1 = new Color32(109, 40, 217, 255);
+        private static readonly Color EnergyStop2 = new Color32(147, 51, 234, 255);
+        private static readonly Color EnergyStop3 = new Color32(192, 132, 252, 255);
+
+        private static readonly CodexParticle[] CodexParticles = CodexBuildParticles(CodexStarCount);
 
         private readonly VisualElement _root;
         private readonly Label _tokenLevelLabel;
@@ -42,61 +120,26 @@ namespace UnitySkills
         private readonly Label _tokenLevelSummaryPageSizeDisabledHint;
         private readonly VisualElement _tokenLevelMaximumEffect;
 
+        private CodexMotionState _motion;
+        private bool _hasInitializedMotion;
+        private bool _pointerActive;
+        private int _activePointerId = -1;
         private bool _isDragging;
+        private bool _isHovered;
+        private float _downLocalX;
+        private int _snapTargetTier;
         private bool _tokenSettingsWriteInProgress;
-        private IVisualElementScheduledItem _maximumEffectAnimation;
+
+        private IVisualElementScheduledItem _animationItem;
         private IVisualElementScheduledItem _resizeSettleItem;
         private IVisualElementScheduledItem _resizeQuietItem;
-        private float _maximumEffectTime;
-        private const float ActiveEffectDuration = 3.5f; // Play 60fps dynamic animation for 3.5s then sleep
-        // Maximum-level gradient grid: cols x rows per-cell Painter2D fills, which produce the
-        // mosaic look of the track. During an EditorWindow resize only the column count shrinks;
-        // the six rows stay so the frozen waveform keeps its shape (#60).
-        private const int MaximumTrackGradientColumns = 48;
-        private const int MaximumTrackGradientRows = 6;
-        private const long ResizeSettleDelayMs = 120;
-        // Hover triggers stay suppressed for this long after the last geometry change. On 6000.x
-        // the deferred mesh-generation pipeline corrupts frames when a 60fps animation repaint is
-        // generated alongside resize-driven repaints (including their still-draining backlog), so
-        // a resize-paused animation is never auto-resumed and hover may only re-trigger it once
-        // the resize is comfortably over (#60).
-        private const long ResizeQuietDelayMs = 300;
-        private const float MaximumTrackSliceWidth = 12f;
-        private const int MinimumMaximumTrackHorizontalSlices = 4;
-        private const int MaximumMaximumTrackHorizontalSlices = 24;
-        private float _effectActiveTimer;
-        private TokenLevel _previousLevel = (TokenLevel)(-1);
+        private float _animTime;
+        private float _starFlowTime;
+        private double _lastAnimTimestamp;
+        private double _lastInteractionTime;
         private bool _isResizing;
-        private bool _maximumEffectPausedForResize;
+        private bool _effectPausedForResize;
         private bool _disposed;
-
-        private readonly List<Particle> _galaxyParticles = new List<Particle>
-        {
-            new Particle { baseX = 0.07f, yOffset = -0.38f, speed = 0.07f, twinkleSpeed = 3.2f, size = 1.2f, baseAlpha = 0.75f, colorType = 0, shapeType = 1 }, // Diamond
-            new Particle { baseX = 0.15f, yOffset =  0.35f, speed = 0.11f, twinkleSpeed = 2.4f, size = 1.4f, baseAlpha = 0.85f, colorType = 1, shapeType = 0 }, // Dot
-            new Particle { baseX = 0.24f, yOffset = -0.22f, speed = 0.05f, twinkleSpeed = 4.1f, size = 1.5f, baseAlpha = 0.90f, colorType = 2, shapeType = 2 }, // 4-Point Star
-            new Particle { baseX = 0.32f, yOffset =  0.45f, speed = 0.13f, twinkleSpeed = 2.8f, size = 1.3f, baseAlpha = 0.80f, colorType = 0, shapeType = 1 }, // Diamond
-            new Particle { baseX = 0.40f, yOffset = -0.42f, speed = 0.08f, twinkleSpeed = 3.6f, size = 1.0f, baseAlpha = 0.70f, colorType = 1, shapeType = 0 }, // Dot
-            new Particle { baseX = 0.49f, yOffset =  0.18f, speed = 0.10f, twinkleSpeed = 2.1f, size = 1.6f, baseAlpha = 0.95f, colorType = 2, shapeType = 1 }, // Diamond
-            new Particle { baseX = 0.58f, yOffset = -0.30f, speed = 0.14f, twinkleSpeed = 3.9f, size = 1.4f, baseAlpha = 0.85f, colorType = 0, shapeType = 2 }, // 4-Point Star
-            new Particle { baseX = 0.66f, yOffset =  0.40f, speed = 0.06f, twinkleSpeed = 2.5f, size = 1.1f, baseAlpha = 0.65f, colorType = 1, shapeType = 0 }, // Dot
-            new Particle { baseX = 0.74f, yOffset = -0.18f, speed = 0.12f, twinkleSpeed = 4.5f, size = 1.5f, baseAlpha = 0.90f, colorType = 2, shapeType = 1 }, // Diamond
-            new Particle { baseX = 0.82f, yOffset =  0.28f, speed = 0.09f, twinkleSpeed = 3.0f, size = 1.3f, baseAlpha = 0.75f, colorType = 0, shapeType = 2 }, // 4-Point Star
-            new Particle { baseX = 0.90f, yOffset = -0.32f, speed = 0.15f, twinkleSpeed = 2.7f, size = 1.4f, baseAlpha = 0.85f, colorType = 1, shapeType = 1 }, // Diamond
-            new Particle { baseX = 0.96f, yOffset =  0.20f, speed = 0.08f, twinkleSpeed = 3.8f, size = 1.1f, baseAlpha = 0.70f, colorType = 2, shapeType = 0 }  // Dot
-        };
-
-        private struct Particle
-        {
-            public float baseX;
-            public float yOffset;
-            public float speed;
-            public float twinkleSpeed;
-            public float size;
-            public float baseAlpha;
-            public int   colorType; // 0: Diamond White, 1: Electric Sky Cyan, 2: Sakura Pink
-            public int   shapeType; // 0: Dot, 1: Rhombus/Diamond, 2: 4-Pointed Sparkle Star
-        }
 
         public TokenLevelSliderWidget(VisualElement root)
         {
@@ -124,12 +167,15 @@ namespace UnitySkills
             _tokenLevelSummaryPageSizeDisabledHint = _root.Q<Label>("token-level-summary-page-size-disabled-hint");
             _tokenLevelMaximumEffect = _root.Q<VisualElement>("token-level-maximum-effect");
 
+            _lastInteractionTime = EditorApplication.timeSinceStartup;
+
             BindEvents();
             RefreshTokenLevelLocalization();
             RefreshTokenLevelUi();
 
             SkillsTokenLevel.OnChanged += OnTokenLevelChanged;
             SkillsLocalization.LanguageChanged += RefreshTokenLevelLocalization;
+            EditorApplication.focusChanged += OnEditorFocusChanged;
             _root.RegisterCallback<AttachToPanelEvent>(OnRootAttached);
             _root.RegisterCallback<DetachFromPanelEvent>(OnRootDetached);
         }
@@ -145,20 +191,22 @@ namespace UnitySkills
                 _tokenLevelTrack.RegisterCallback<PointerUpEvent>(OnTrackPointerUp);
                 _tokenLevelTrack.RegisterCallback<PointerCancelEvent>(OnTrackPointerCancel);
                 _tokenLevelTrack.RegisterCallback<PointerCaptureOutEvent>(OnTrackPointerCaptureOut);
-                _tokenLevelTrack.RegisterCallback<PointerEnterEvent>(_ => { if (SkillsTokenLevel.Current == TokenLevel.Maximum) TriggerMaximumEffect(); });
-                _tokenLevelTrack.RegisterCallback<ClickEvent>(OnTrackClicked);
+                _tokenLevelTrack.RegisterCallback<PointerEnterEvent>(OnTrackPointerEnter);
+                _tokenLevelTrack.RegisterCallback<PointerLeaveEvent>(OnTrackPointerLeave);
+                _tokenLevelTrack.RegisterCallback<KeyDownEvent>(OnTrackKeyDown);
+                _tokenLevelTrack.RegisterCallback<FocusInEvent>(OnTrackFocusIn);
                 _tokenLevelTrack.generateVisualContent += DrawTokenSlider;
                 _tokenLevelTrack.RegisterCallback<GeometryChangedEvent>(OnTrackGeometryChanged);
             }
 
             if (_tokenLevelScaleMinimal != null)
-                _tokenLevelScaleMinimal.RegisterCallback<PointerDownEvent>(evt => { if (evt.button == 0) { evt.StopPropagation(); ApplyTokenPreset(TokenLevel.Minimal); } });
+                _tokenLevelScaleMinimal.RegisterCallback<PointerDownEvent>(evt => OnScaleLabelPointerDown(evt, TokenLevel.Minimal));
             if (_tokenLevelScaleStandard != null)
-                _tokenLevelScaleStandard.RegisterCallback<PointerDownEvent>(evt => { if (evt.button == 0) { evt.StopPropagation(); ApplyTokenPreset(TokenLevel.Standard); } });
+                _tokenLevelScaleStandard.RegisterCallback<PointerDownEvent>(evt => OnScaleLabelPointerDown(evt, TokenLevel.Standard));
             if (_tokenLevelScaleFull != null)
-                _tokenLevelScaleFull.RegisterCallback<PointerDownEvent>(evt => { if (evt.button == 0) { evt.StopPropagation(); ApplyTokenPreset(TokenLevel.Full); } });
+                _tokenLevelScaleFull.RegisterCallback<PointerDownEvent>(evt => OnScaleLabelPointerDown(evt, TokenLevel.Full));
             if (_tokenLevelScaleMaximum != null)
-                _tokenLevelScaleMaximum.RegisterCallback<PointerDownEvent>(evt => { if (evt.button == 0) { evt.StopPropagation(); ApplyTokenPreset(TokenLevel.Maximum); } });
+                _tokenLevelScaleMaximum.RegisterCallback<PointerDownEvent>(evt => OnScaleLabelPointerDown(evt, TokenLevel.Maximum));
 
             if (_tokenLevelSlider != null)
             {
@@ -209,62 +257,198 @@ namespace UnitySkills
             }
         }
 
+        private void OnScaleLabelPointerDown(PointerDownEvent evt, TokenLevel level)
+        {
+            if (evt.button != 0) return;
+            evt.StopPropagation();
+            MarkInteraction();
+            int idx = Mathf.Clamp((int)level, 0, TierCount - 1);
+            SetTarget(CodexPctFromIndex(idx, TierCount), idx, commit: true);
+        }
+
+        private void OnTrackPointerEnter(PointerEnterEvent _)
+        {
+            _isHovered = true;
+            MarkInteraction();
+            _tokenLevelTrack?.MarkDirtyRepaint();
+            EnsureAnimationState();
+        }
+
+        private void OnTrackPointerLeave(PointerLeaveEvent _)
+        {
+            _isHovered = false;
+            _tokenLevelTrack?.MarkDirtyRepaint();
+            EnsureAnimationState();
+        }
+
+        private void OnTrackFocusIn(FocusInEvent _)
+        {
+            MarkInteraction();
+            EnsureAnimationState();
+        }
+
         private void OnTrackPointerDown(PointerDownEvent evt)
         {
             if (evt.button != 0 || _tokenLevelTrack == null) return;
-            _tokenLevelTrack.CapturePointer(evt.pointerId);
-            _isDragging = true;
             evt.StopPropagation();
-            UpdateFromWorldPointer(evt.position);
+            MarkInteraction();
+
+            _pointerActive = true;
+            _activePointerId = evt.pointerId;
+            _isDragging = false;
+            _downLocalX = _tokenLevelTrack.WorldToLocal(evt.position).x;
+            _tokenLevelTrack.CapturePointer(evt.pointerId);
+            _tokenLevelTrack.Focus();
+
+            float pct = PctFromWorldPointer(evt.position);
+            int idx = CodexIndexFromPct(pct, TierCount);
+            SetTarget(pct, idx, commit: false);
         }
 
         private void OnTrackPointerMove(PointerMoveEvent evt)
         {
-            if (!_isDragging || _tokenLevelTrack == null || !_tokenLevelTrack.HasPointerCapture(evt.pointerId)) return;
+            if (!_pointerActive || _tokenLevelTrack == null || evt.pointerId != _activePointerId) return;
+            if (!_tokenLevelTrack.HasPointerCapture(evt.pointerId)) return;
+
+            float localX = _tokenLevelTrack.WorldToLocal(evt.position).x;
+            if (!_isDragging && Mathf.Abs(localX - _downLocalX) >= DragThresholdPx)
+                _isDragging = true;
+
+            if (!_isDragging) return;
+
             evt.StopPropagation();
-            UpdateFromWorldPointer(evt.position);
+            MarkInteraction();
+            float pct = PctFromWorldPointer(evt.position);
+            int idx = CodexIndexFromPct(pct, TierCount);
+            SetTarget(pct, idx, commit: false);
         }
 
         private void OnTrackPointerUp(PointerUpEvent evt)
         {
             if (evt.button != 0 || _tokenLevelTrack == null) return;
-            if (_tokenLevelTrack.HasPointerCapture(evt.pointerId))
-                _tokenLevelTrack.ReleasePointer(evt.pointerId);
-            _isDragging = false;
+            if (!_pointerActive || evt.pointerId != _activePointerId) return;
             evt.StopPropagation();
-            UpdateFromWorldPointer(evt.position);
+            FinishPointer(evt.position, evt.pointerId, commit: true);
         }
 
         private void OnTrackPointerCancel(PointerCancelEvent evt)
         {
-            if (_tokenLevelTrack != null && _tokenLevelTrack.HasPointerCapture(evt.pointerId))
-                _tokenLevelTrack.ReleasePointer(evt.pointerId);
-            _isDragging = false;
+            if (!_pointerActive || evt.pointerId != _activePointerId) return;
+            FinishPointer(evt.position, evt.pointerId, commit: false);
         }
 
         private void OnTrackPointerCaptureOut(PointerCaptureOutEvent evt)
         {
+            if (!_pointerActive || evt.pointerId != _activePointerId) return;
+            _pointerActive = false;
+            _activePointerId = -1;
             _isDragging = false;
-            _tokenLevelTrack?.MarkDirtyRepaint();
+            RestoreTargetToCommittedLevel();
         }
 
-        private void OnTrackClicked(ClickEvent evt)
+        private void FinishPointer(Vector2 worldPos, int pointerId, bool commit)
         {
-            if (evt.button != 0 || _tokenLevelTrack == null) return;
+            if (_tokenLevelTrack != null && _tokenLevelTrack.HasPointerCapture(pointerId))
+                _tokenLevelTrack.ReleasePointer(pointerId);
+
+            _pointerActive = false;
+            _activePointerId = -1;
+            _isDragging = false;
+            MarkInteraction();
+
+            if (commit)
+            {
+                float pct = PctFromWorldPointer(worldPos);
+                int idx = CodexIndexFromPct(pct, TierCount);
+                SetTarget(CodexPctFromIndex(idx, TierCount), idx, commit: true);
+            }
+            else
+            {
+                RestoreTargetToCommittedLevel();
+            }
+        }
+
+        private void OnTrackKeyDown(KeyDownEvent evt)
+        {
+            if (_disposed || _tokenLevelTrack == null) return;
+
+            var level = SkillsTokenLevel.Current;
+            int currentIdx = level == TokenLevel.Custom ? 2 : Mathf.Clamp((int)level, 0, TierCount - 1);
+            int next = -1;
+
+            switch (evt.keyCode)
+            {
+                case KeyCode.RightArrow:
+                case KeyCode.UpArrow:
+                    next = Mathf.Min(TierCount - 1, currentIdx + 1);
+                    break;
+                case KeyCode.LeftArrow:
+                case KeyCode.DownArrow:
+                    next = Mathf.Max(0, currentIdx - 1);
+                    break;
+                case KeyCode.Home:
+                    next = 0;
+                    break;
+                case KeyCode.End:
+                    next = TierCount - 1;
+                    break;
+            }
+
+            if (next < 0) return;
+
             evt.StopPropagation();
-            UpdateFromWorldPointer(evt.position);
+            evt.PreventDefault();
+            MarkInteraction();
+            SetTarget(CodexPctFromIndex(next, TierCount), next, commit: true);
         }
 
-        private void UpdateFromWorldPointer(Vector2 worldPos)
+        private void RestoreTargetToCommittedLevel()
         {
-            if (_tokenLevelTrack == null) return;
+            var level = SkillsTokenLevel.Current;
+            int tier = level == TokenLevel.Custom ? 2 : Mathf.Clamp((int)level, 0, TierCount - 1);
+            _snapTargetTier = tier;
+            _motion.Target = CodexPctFromIndex(tier, TierCount);
+            if (_root.panel == null)
+            {
+                _motion.X = _motion.Target;
+                _motion.V = 0f;
+                _motion.A = 0f;
+            }
+            UpdatePreviewVisuals();
+            _tokenLevelTrack?.MarkDirtyRepaint();
+            EnsureAnimationState();
+        }
+
+        private void SetTarget(float targetPct, int nextIdx, bool commit)
+        {
+            float clampedTarget = CodexClamp01(targetPct);
+            int boundedIdx = Mathf.Clamp(nextIdx, 0, TierCount - 1);
+            _snapTargetTier = boundedIdx;
+            _motion.Target = clampedTarget;
+            _hasInitializedMotion = true;
+
+            if (commit)
+                ApplyTokenPreset((TokenLevel)boundedIdx);
+
+            if (_root.panel == null || _tokenLevelTrack == null || _tokenLevelTrack.contentRect.width <= 0f)
+            {
+                _motion.X = clampedTarget;
+                _motion.V = 0f;
+                _motion.A = 0f;
+            }
+
+            UpdatePreviewVisuals();
+            _tokenLevelTrack?.MarkDirtyRepaint();
+            EnsureAnimationState();
+        }
+
+        private float PctFromWorldPointer(Vector2 worldPos)
+        {
+            if (_tokenLevelTrack == null) return 0f;
+            Rect rect = _tokenLevelTrack.contentRect;
             float localX = _tokenLevelTrack.WorldToLocal(worldPos).x;
-            float r = _tokenLevelTrack.contentRect.height * 0.5f;
-            float travel = Mathf.Max(1f, _tokenLevelTrack.contentRect.width - 2f * r);
-            float t = Mathf.Clamp01((localX - r) / travel);
-            int tier = Mathf.Clamp(Mathf.RoundToInt(t * 3f), 0, 3);
-            var targetPreset = (TokenLevel)tier;
-            ApplyTokenPreset(targetPreset);
+            GetCapsuleGeometry(rect, out float xCenterLeft, out _, out float travel, out _, out _);
+            return CodexClamp01((localX - xCenterLeft) / travel);
         }
 
         public void ApplyTokenPreset(TokenLevel level)
@@ -288,20 +472,34 @@ namespace UnitySkills
             RefreshTokenLevelUi();
         }
 
+        private void OnEditorFocusChanged(bool _)
+        {
+            if (_disposed) return;
+            if (EditorApplication.isFocused)
+                MarkInteraction();
+            EnsureAnimationState();
+        }
+
         private void OnRootAttached(AttachToPanelEvent _)
         {
             if (_disposed) return;
+            MarkInteraction();
             RefreshTokenLevelUi();
         }
 
         private void OnRootDetached(DetachFromPanelEvent _)
         {
-            _maximumEffectAnimation?.Pause();
+            _pointerActive = false;
+            _activePointerId = -1;
+            _isDragging = false;
+            _isHovered = false;
+            _animationItem?.Pause();
             _resizeSettleItem?.Pause();
+            _resizeSettleItem = null;
             _resizeQuietItem?.Pause();
             _resizeQuietItem = null;
             _isResizing = false;
-            _maximumEffectPausedForResize = false;
+            _effectPausedForResize = false;
         }
 
         private void OnTrackGeometryChanged(GeometryChangedEvent evt)
@@ -311,26 +509,31 @@ namespace UnitySkills
                  Mathf.Approximately(evt.oldRect.height, evt.newRect.height)))
                 return;
 
-            if (SkillsTokenLevel.Current != TokenLevel.Maximum)
+            // Initial layout or tab reveal from hidden (0 -> non-zero): resume without resize pause.
+            if (evt.oldRect.width <= 0f || evt.oldRect.height <= 0f)
+            {
+                _isResizing = false;
+                _effectPausedForResize = false;
+                EnsureAnimationState();
+                return;
+            }
+
+            bool hasActiveVisual = CodexEnergyFor(_motion.X) > 0.001f || !CodexMotionSettled(_motion);
+            if (!hasActiveVisual)
             {
                 _isResizing = false;
                 return;
             }
 
-            // EditorWindow resize sends a burst of geometry changes. During that burst the
-            // track is redrawn for every new width, so use the reduced-column version of the
-            // maximum gradient (rows stay, so the frozen waveform keeps its shape) and keep the
-            // animation paused: an animation repaint generated alongside resize-driven repaints
-            // (or their still-draining backlog) comes out corrupted on 6000.x. The full
-            // 48-column grid returns ResizeSettleDelayMs after the last change; the quiet window
-            // ends at ResizeQuietDelayMs, but the paused animation is NOT auto-resumed — it stays
-            // frozen until the next hover/click re-triggers it.
+            // EditorWindow resize sends a burst of geometry changes. Pause the periodic animation
+            // until the resize quiet window drains so 6000.x does not race mesh generation (#60).
             _isResizing = true;
-            if (!_maximumEffectPausedForResize)
+            if (!_effectPausedForResize)
             {
-                _maximumEffectAnimation?.Pause();
-                _maximumEffectPausedForResize = true;
+                _animationItem?.Pause();
+                _effectPausedForResize = true;
             }
+
             _resizeSettleItem?.Pause();
             _resizeSettleItem = _tokenLevelTrack.schedule.Execute(() =>
             {
@@ -338,11 +541,13 @@ namespace UnitySkills
                 _isResizing = false;
                 _tokenLevelTrack?.MarkDirtyRepaint();
             }).StartingIn(ResizeSettleDelayMs);
+
             _resizeQuietItem?.Pause();
             _resizeQuietItem = _tokenLevelTrack.schedule.Execute(() =>
             {
                 _resizeQuietItem = null;
-                _maximumEffectPausedForResize = false;
+                _effectPausedForResize = false;
+                EnsureAnimationState();
             }).StartingIn(ResizeQuietDelayMs);
         }
 
@@ -406,11 +611,68 @@ namespace UnitySkills
             if (_tokenLevelSlider != null && sliderValue >= 0)
                 _tokenLevelSlider.SetValueWithoutNotify(sliderValue);
 
+            int committedTier = level == TokenLevel.Custom ? 2 : Mathf.Clamp((int)level, 0, TierCount - 1);
+            float targetPct = CodexPctFromIndex(committedTier, TierCount);
+
+            if (!_hasInitializedMotion || _root.panel == null)
+            {
+                _motion.X = targetPct;
+                _motion.Target = targetPct;
+                _motion.V = 0f;
+                _motion.A = 0f;
+                _snapTargetTier = committedTier;
+                _hasInitializedMotion = true;
+            }
+            else if (!_pointerActive)
+            {
+                _motion.Target = targetPct;
+                _snapTargetTier = committedTier;
+            }
+
+            if (_tokenLevelHint != null)
+            {
+                _tokenLevelHint.text = level == TokenLevel.Custom
+                    ? SkillsLocalization.Get("token_level_custom_hint")
+                    : SkillsLocalization.Get("token_level_hint");
+            }
+
+            ApplySurfaceProfileHint();
+
+            if (_tokenLevelSurfaceProfile != null)
+            {
+                int profileIndex = Array.IndexOf(SurfaceProfileOrder, SkillsTokenLevel.SurfaceProfile);
+                if (profileIndex >= 0 && profileIndex < _tokenLevelSurfaceProfile.choices.Count)
+                    _tokenLevelSurfaceProfile.SetValueWithoutNotify(_tokenLevelSurfaceProfile.choices[profileIndex]);
+            }
+
+            _tokenLevelSummaryTruncate?.SetValueWithoutNotify(SkillsTokenLevel.SummaryAutoTruncate);
+            _tokenLevelSummaryPageSize?.SetValueWithoutNotify(SkillsTokenLevel.SummaryPageSize);
+
+            bool maximum = level == TokenLevel.Maximum;
+            _tokenLevelSummaryPageSize?.SetEnabled(!maximum);
+            // .token-level-disabled-hint defaults to display:none; the --visible modifier
+            // (already declared in UnitySkillsWindow.uss, previously unused) is the show state.
+            _tokenLevelSummaryPageSizeDisabledHint?.EnableInClassList("token-level-disabled-hint--visible", maximum);
+
+            UpdatePreviewVisuals();
+            _tokenLevelTrack?.MarkDirtyRepaint();
+            EnsureAnimationState();
+        }
+
+        private void UpdatePreviewVisuals()
+        {
+            bool isCustom = !_pointerActive && SkillsTokenLevel.Current == TokenLevel.Custom;
+            int shownTier = _isDragging
+                ? CodexIndexFromPct(_motion.X, TierCount)
+                : (_pointerActive ? _snapTargetTier : (isCustom ? -1 : _snapTargetTier));
+
+            TokenLevel shownLevel = isCustom ? TokenLevel.Custom : (TokenLevel)Mathf.Clamp(shownTier, 0, TierCount - 1);
+
             if (_tokenLevelValue != null)
             {
                 string valueText;
                 string badgeModifier;
-                switch (level)
+                switch (shownLevel)
                 {
                     case TokenLevel.Minimal:
                         valueText = SkillsLocalization.Get("token_level_minimal");
@@ -440,375 +702,771 @@ namespace UnitySkills
                 _tokenLevelValue.EnableInClassList("token-level-value--full", badgeModifier == "token-level-value--full");
                 _tokenLevelValue.EnableInClassList("token-level-value--maximum", badgeModifier == "token-level-value--maximum");
                 _tokenLevelValue.EnableInClassList("token-level-value--custom", badgeModifier == "token-level-value--custom");
+
+                bool isDynamic = !isCustom && (_pointerActive || !CodexMotionSettled(_motion));
+                if (isDynamic)
+                {
+                    _tokenLevelValue.style.color = new StyleColor(CodexValueColorFor(_motion.X, IsLightTheme()));
+                }
+                else
+                {
+                    _tokenLevelValue.style.color = StyleKeyword.Null;
+                }
             }
 
-            if (_tokenLevelHint != null)
-            {
-                _tokenLevelHint.text = level == TokenLevel.Custom
-                    ? SkillsLocalization.Get("token_level_custom_hint")
-                    : SkillsLocalization.Get("token_level_hint");
-            }
-
-            _tokenLevelScaleMinimal?.EnableInClassList("token-level-scale__label--active", level == TokenLevel.Minimal);
-            _tokenLevelScaleStandard?.EnableInClassList("token-level-scale__label--active", level == TokenLevel.Standard);
-            _tokenLevelScaleFull?.EnableInClassList("token-level-scale__label--active", level == TokenLevel.Full);
-            _tokenLevelScaleMaximum?.EnableInClassList("token-level-scale__label--active", level == TokenLevel.Maximum);
+            _tokenLevelScaleMinimal?.EnableInClassList("token-level-scale__label--active", !isCustom && shownTier == 0);
+            _tokenLevelScaleStandard?.EnableInClassList("token-level-scale__label--active", !isCustom && shownTier == 1);
+            _tokenLevelScaleFull?.EnableInClassList("token-level-scale__label--active", !isCustom && shownTier == 2);
+            _tokenLevelScaleMaximum?.EnableInClassList("token-level-scale__label--active", !isCustom && shownTier == 3);
 
             _tokenLevelScaleMinimal?.EnableInClassList("token-level-scale__label--minimal", true);
             _tokenLevelScaleStandard?.EnableInClassList("token-level-scale__label--standard", true);
             _tokenLevelScaleFull?.EnableInClassList("token-level-scale__label--full", true);
             _tokenLevelScaleMaximum?.EnableInClassList("token-level-scale__label--maximum", true);
+        }
 
-            ApplySurfaceProfileHint();
+        private void MarkInteraction()
+        {
+            _lastInteractionTime = EditorApplication.timeSinceStartup;
+        }
 
-            if (_tokenLevelSurfaceProfile != null)
+        private bool ShouldAnimateNow()
+        {
+            if (_disposed || _root.panel == null || _tokenLevelTrack == null || _isResizing || _effectPausedForResize)
+                return false;
+
+            if (_tokenLevelTrack.resolvedStyle.display == DisplayStyle.None)
+                return false;
+
+            if (!CodexMotionSettled(_motion))
+                return true;
+
+            bool isCustom = !_pointerActive && SkillsTokenLevel.Current == TokenLevel.Custom;
+            if (isCustom || CodexEnergyFor(_motion.X) <= 0.001f)
+                return false;
+
+            double now = EditorApplication.timeSinceStartup;
+            return EditorApplication.isFocused || _isHovered || _pointerActive || (now - _lastInteractionTime < IdleGraceSeconds);
+        }
+
+        private void EnsureAnimationState()
+        {
+            if (ShouldAnimateNow())
             {
-                int profileIndex = Array.IndexOf(SurfaceProfileOrder, SkillsTokenLevel.SurfaceProfile);
-                if (profileIndex >= 0 && profileIndex < _tokenLevelSurfaceProfile.choices.Count)
-                    _tokenLevelSurfaceProfile.SetValueWithoutNotify(_tokenLevelSurfaceProfile.choices[profileIndex]);
-            }
-
-            _tokenLevelSummaryTruncate?.SetValueWithoutNotify(SkillsTokenLevel.SummaryAutoTruncate);
-            _tokenLevelSummaryPageSize?.SetValueWithoutNotify(SkillsTokenLevel.SummaryPageSize);
-
-            bool maximum = level == TokenLevel.Maximum;
-            _tokenLevelSummaryPageSize?.SetEnabled(!maximum);
-            // .token-level-disabled-hint defaults to display:none; the --visible modifier
-            // (already declared in UnitySkillsWindow.uss, previously unused) is the show state.
-            _tokenLevelSummaryPageSizeDisabledHint?.EnableInClassList("token-level-disabled-hint--visible", maximum);
-
-            _tokenLevelTrack?.MarkDirtyRepaint();
-
-            bool levelSwitchedToMaximum = (_previousLevel != TokenLevel.Maximum && level == TokenLevel.Maximum);
-            _previousLevel = level;
-
-            if (level == TokenLevel.Maximum && _root.panel != null)
-            {
-                if (levelSwitchedToMaximum)
+                if (_animationItem == null)
                 {
-                    TriggerMaximumEffect();
+                    _lastAnimTimestamp = EditorApplication.timeSinceStartup;
+                    _animationItem = EditorUiScheduler.RepeatSafe(_root, AnimationIntervalMs, OnAnimationTick);
+                }
+                else
+                {
+                    _lastAnimTimestamp = EditorApplication.timeSinceStartup;
+                    _animationItem.Resume();
                 }
             }
             else
             {
-                _effectActiveTimer = 0f;
-                _maximumEffectAnimation?.Pause();
-                _resizeSettleItem?.Pause();
-                _resizeSettleItem = null;
-                _resizeQuietItem?.Pause();
-                _resizeQuietItem = null;
-                _isResizing = false;
-                _maximumEffectPausedForResize = false;
+                _animationItem?.Pause();
             }
         }
 
-        private void TriggerMaximumEffect()
+        private void OnAnimationTick()
         {
-            if (_disposed || _root.panel == null) return;
-            // Suppress hover-triggered effects while a resize quiet window holds the animation:
-            // a repaint started here would race a resize-driven repaint on 6000.x (#60).
-            if (_maximumEffectPausedForResize) return;
-            _effectActiveTimer = ActiveEffectDuration;
-
-            if (_maximumEffectAnimation == null)
+            if (!ShouldAnimateNow())
             {
-                _maximumEffectAnimation = _root.schedule.Execute(() =>
-                {
-                    if (_disposed || SkillsTokenLevel.Current != TokenLevel.Maximum)
-                    {
-                        _maximumEffectAnimation?.Pause();
-                        return;
-                    }
-
-                    _maximumEffectTime += 0.0166f;
-                    _effectActiveTimer -= 0.0166f;
-                    _tokenLevelTrack?.MarkDirtyRepaint();
-
-                    // Settle into pristine static state after duration to avoid unnecessary CPU/GPU usage
-                    if (_effectActiveTimer <= 0f)
-                    {
-                        _effectActiveTimer = 0f;
-                        _maximumEffectAnimation?.Pause();
-                    }
-                }).Every(16); // True 60 FPS
+                _animationItem?.Pause();
+                return;
             }
-            else
+
+            double now = EditorApplication.timeSinceStartup;
+            float dt = Mathf.Clamp((float)(now - _lastAnimTimestamp), 0.001f, 0.05f);
+            _lastAnimTimestamp = now;
+
+            bool wasMoving = !CodexMotionSettled(_motion);
+            if (wasMoving)
             {
-                _maximumEffectAnimation.Resume();
+                CodexMotionStep(ref _motion, dt);
+                UpdatePreviewVisuals();
             }
+
+            bool isCustom = !_pointerActive && SkillsTokenLevel.Current == TokenLevel.Custom;
+            float energy = isCustom ? 0f : CodexEnergyFor(_motion.X);
+            if (energy > 0.001f)
+            {
+                _animTime += dt;
+                _starFlowTime += dt * CodexSpeedFor(_motion.X);
+            }
+
+            _tokenLevelTrack?.MarkDirtyRepaint();
+
+            if (!ShouldAnimateNow())
+                _animationItem?.Pause();
+        }
+
+        private bool IsLightTheme()
+        {
+            for (var el = _tokenLevelTrack; el != null; el = el.parent)
+            {
+                if (el.ClassListContains("unity-theme-light"))
+                    return true;
+            }
+            return !EditorGUIUtility.isProSkin;
+        }
+
+        private static void GetCapsuleGeometry(
+            Rect rect,
+            out float xCenterLeft,
+            out float xCenterRight,
+            out float travel,
+            out float cy,
+            out float r)
+        {
+            float capsuleH = Mathf.Min(CodexTrackHeight, rect.height);
+            r = capsuleH * 0.5f;
+            cy = rect.yMin + rect.height * 0.5f;
+            float padX = rect.width > CodexTrackHeight + HorizontalGlowPad * 2f ? HorizontalGlowPad : 0f;
+            float capsuleLeft = rect.xMin + padX;
+            float capsuleRight = rect.xMax - padX;
+            xCenterLeft = capsuleLeft + r;
+            xCenterRight = Mathf.Max(xCenterLeft, capsuleRight - r);
+            travel = Mathf.Max(1f, xCenterRight - xCenterLeft);
         }
 
         private void DrawTokenSlider(MeshGenerationContext mgc)
         {
             if (_tokenLevelTrack == null) return;
             Rect rect = _tokenLevelTrack.contentRect;
-            if (rect.width <= 0 || rect.height <= 0) return;
+            if (rect.width <= 0f || rect.height <= 0f) return;
 
             var painter = mgc.painter2D;
-            var level = SkillsTokenLevel.Current;
-            float r = rect.height * 0.5f;
+            bool isLight = IsLightTheme();
+            bool isCustom = !_pointerActive && SkillsTokenLevel.Current == TokenLevel.Custom;
+            float pct = CodexClamp01(_motion.X);
+            float energy = isCustom ? 0f : CodexEnergyFor(pct);
+            int displayTier = _isDragging
+                ? CodexIndexFromPct(pct, TierCount)
+                : (_pointerActive ? _snapTargetTier : (isCustom ? -1 : _snapTargetTier));
 
-            float xMin = rect.xMin;
-            float xMax = rect.xMax;
-            float xCenterLeft = xMin + r;
-            float xCenterRight = xMax - r;
-            float travel = Mathf.Max(1f, xCenterRight - xCenterLeft);
+            GetCapsuleGeometry(rect, out float xCenterLeft, out float xCenterRight, out float travel, out float cy, out float r);
+            float capsuleLeft = xCenterLeft - r;
+            float knobX = xCenterLeft + pct * travel;
+            float straightW = Mathf.Max(0f, knobX - xCenterLeft);
 
-            int currentTier = level == TokenLevel.Custom ? 2 : (int)level;
-            float thumbX = xCenterLeft + (currentTier / 3f) * travel;
-            Vector2 thumbCenter = new Vector2(thumbX, rect.yMin + r);
+            // Layer 2 (behind slot): Concentric soft multi-ring purple outer glow
+            if (energy > 0.001f)
+                DrawTrackGlow(painter, xCenterLeft, xCenterRight, cy, r, energy, isLight);
 
-            // 1. Dark Background Track
-            painter.fillColor = new Color(0.13f, 0.13f, 0.15f, 1f); // #222226
-            painter.BeginPath();
-            painter.Arc(new Vector2(xCenterLeft, rect.yMin + r), r, 90f, 270f);
-            painter.Arc(new Vector2(xCenterRight, rect.yMin + r), r, 270f, 450f);
-            painter.ClosePath();
-            painter.Fill();
+            // Layer 1: Track slot + crisp pill outline
+            DrawTrackSlot(painter, xCenterLeft, xCenterRight, cy, r, isLight);
 
-            // 2. Track border outline & Maximum ambient glow
-            if (level == TokenLevel.Maximum)
+            // Layer 3: Base fill + high-energy violet overlay + angled sweep
+            DrawFilledCapsule(painter, capsuleLeft, xCenterLeft, cy, r, knobX, pct, energy, isCustom, straightW);
+
+            // Layer 4: 22 low-discrepancy drifting star particles
+            if (energy > 0.001f)
+                DrawStarfield(painter, capsuleLeft, xCenterLeft, cy, r, knobX, pct, energy, isLight);
+
+            // Layer 5: 3px tick dots & 28x28 pure white knob
+            DrawTicksAndKnob(painter, xCenterLeft, travel, cy, r, knobX, displayTier, isCustom, isLight);
+        }
+
+        private static void DrawTrackGlow(
+            Painter2D painter,
+            float xCenterLeft,
+            float xCenterRight,
+            float cy,
+            float r,
+            float energy,
+            bool isLight)
+        {
+            const int glowRings = 5;
+            float maxSpread = energy * 9.5f;
+            float baseAlpha = energy * (isLight ? 0.16f : 0.22f);
+
+            for (int ring = glowRings - 1; ring >= 0; ring--)
             {
-                // Breathing ambient glow halo around the entire track
-                float breathe = 0.5f + 0.5f * Mathf.Sin(_maximumEffectTime * 2.8f);
-                float glowAlpha = 0.12f + breathe * 0.08f;
-                painter.strokeColor = new Color(0.76f, 0.42f, 0.98f, glowAlpha);
-                painter.lineWidth = 3.5f;
+                float t = (ring + 0.5f) / glowRings;
+                float expand = t * maxSpread;
+                float falloff = (1f - t) * (1f - t);
+                float alpha = baseAlpha * falloff;
+                if (alpha <= 0.004f) continue;
+
+                painter.strokeColor = new Color(168f / 255f, 85f / 255f, 247f / 255f, alpha);
+                painter.lineWidth = Mathf.Max(1.8f, maxSpread * 0.42f);
                 painter.BeginPath();
-                painter.Arc(new Vector2(xCenterLeft, rect.yMin + r), r + 1f, 90f, 270f);
-                painter.Arc(new Vector2(xCenterRight, rect.yMin + r), r + 1f, 270f, 450f);
+                painter.Arc(new Vector2(xCenterLeft, cy), r + expand, 90f, 270f);
+                painter.Arc(new Vector2(xCenterRight, cy), r + expand, 270f, 450f);
                 painter.ClosePath();
                 painter.Stroke();
             }
+        }
 
-            painter.strokeColor = new Color(0.24f, 0.24f, 0.28f, 0.75f);
+        private static void DrawTrackSlot(
+            Painter2D painter,
+            float xCenterLeft,
+            float xCenterRight,
+            float cy,
+            float r,
+            bool isLight)
+        {
+            painter.fillColor = isLight
+                ? new Color(15f / 255f, 17f / 255f, 21f / 255f, 0.08f)
+                : new Color(1f, 1f, 1f, 0.10f);
+
+            painter.BeginPath();
+            painter.Arc(new Vector2(xCenterLeft, cy), r, 90f, 270f);
+            painter.Arc(new Vector2(xCenterRight, cy), r, 270f, 450f);
+            painter.ClosePath();
+            painter.Fill();
+
+            painter.strokeColor = isLight
+                ? new Color(15f / 255f, 17f / 255f, 21f / 255f, 0.12f)
+                : new Color(1f, 1f, 1f, 0.10f);
             painter.lineWidth = 1f;
             painter.BeginPath();
-            painter.Arc(new Vector2(xCenterLeft, rect.yMin + r), r, 90f, 270f);
-            painter.Arc(new Vector2(xCenterRight, rect.yMin + r), r, 270f, 450f);
+            painter.Arc(new Vector2(xCenterLeft, cy), r, 90f, 270f);
+            painter.Arc(new Vector2(xCenterRight, cy), r, 270f, 450f);
             painter.ClosePath();
             painter.Stroke();
+        }
 
-            // 3. Filled Track
-            if (level == TokenLevel.Maximum)
+        private void DrawFilledCapsule(
+            Painter2D painter,
+            float capsuleLeft,
+            float xCenterLeft,
+            float cy,
+            float r,
+            float knobX,
+            float pct,
+            float energy,
+            bool isCustom,
+            float straightW)
+        {
+            if (isCustom || energy <= 0.001f)
             {
-                float fillW = thumbX - xMin;
-                if (fillW > 0f)
+                painter.fillColor = isCustom ? CodexCustomFill : CodexBlue;
+                painter.BeginPath();
+                painter.Arc(new Vector2(xCenterLeft, cy), r, 90f, 270f);
+                if (straightW > 0.01f)
                 {
-                    float dynamicBlend = Mathf.Clamp01(_effectActiveTimer / 1.0f);
+                    painter.LineTo(new Vector2(knobX, cy - r));
+                    painter.LineTo(new Vector2(knobX, cy + r));
+                }
+                painter.ClosePath();
+                painter.Fill();
+                return;
+            }
 
-                    // Left cap
-                    painter.fillColor = EvaluateMaximumTrackColor(0f, 0.5f, _maximumEffectTime, dynamicBlend);
+            float fillW = Mathf.Max(1f, knobX - capsuleLeft);
+
+            // Left semicircular cap
+            float capU = Mathf.Clamp01((r * 0.5f) / fillW);
+            painter.fillColor = EvaluateCombinedFillColor(capU, pct, energy);
+            painter.BeginPath();
+            painter.Arc(new Vector2(xCenterLeft, cy), r, 90f, 270f);
+            painter.ClosePath();
+            painter.Fill();
+
+            // Straight fill slices bounded strictly by GetMaximumTrackHorizontalSliceCount
+            if (straightW > 0.01f)
+            {
+                int xSlices = GetMaximumTrackHorizontalSliceCount(straightW);
+                float sliceW = straightW / xSlices;
+                float yTop = cy - r;
+                float yBot = cy + r;
+
+                for (int i = 0; i < xSlices; i++)
+                {
+                    float x0 = xCenterLeft + i * sliceW;
+                    float x1 = (i == xSlices - 1) ? knobX : x0 + sliceW + 0.5f;
+                    float u = Mathf.Clamp01(((x0 + x1) * 0.5f - capsuleLeft) / fillW);
+
+                    painter.fillColor = EvaluateCombinedFillColor(u, pct, energy);
                     painter.BeginPath();
-                    painter.Arc(new Vector2(xCenterLeft, rect.yMin + r), r, 90f, 270f);
+                    painter.MoveTo(new Vector2(x0, yTop));
+                    painter.LineTo(new Vector2(x1, yTop));
+                    painter.LineTo(new Vector2(x1, yBot));
+                    painter.LineTo(new Vector2(x0, yBot));
                     painter.ClosePath();
                     painter.Fill();
-
-                    // Middle slices with curved wave surge when active -> settled static galaxy gradient.
-                    // A resize burst redraws the track for every new width, so while _isResizing
-                    // only the column count degrades to a cheap width-scaled strip; the six rows
-                    // stay so the frozen waveform keeps its shape (OnTrackGeometryChanged).
-                    float straightW = thumbX - xCenterLeft;
-                    if (straightW > 0f)
-                    {
-                        int xSlices = _isResizing
-                            ? GetMaximumTrackHorizontalSliceCount(straightW)
-                            : MaximumTrackGradientColumns;
-                        int ySlices = MaximumTrackGradientRows;
-                        float sliceW = straightW / xSlices;
-                        float sliceH = rect.height / ySlices;
-
-                        for (int i = 0; i < xSlices; i++)
-                        {
-                            float u = (float)i / xSlices;
-                            float x0 = xCenterLeft + i * sliceW;
-                            float x1 = x0 + sliceW + 0.5f;
-
-                            for (int j = 0; j < ySlices; j++)
-                            {
-                                float v = (j + 0.5f) / ySlices;
-                                float y0 = rect.yMin + j * sliceH;
-                                float y1 = y0 + sliceH + 0.5f;
-
-                                painter.fillColor = EvaluateMaximumTrackColor(u, v, _maximumEffectTime, dynamicBlend);
-                                painter.BeginPath();
-                                painter.MoveTo(new Vector2(x0, y0));
-                                painter.LineTo(new Vector2(x1, y0));
-                                painter.LineTo(new Vector2(x1, y1));
-                                painter.LineTo(new Vector2(x0, y1));
-                                painter.ClosePath();
-                                painter.Fill();
-                            }
-                        }
-                    }
-
-                    // Right half cap at thumb
-                    painter.fillColor = EvaluateMaximumTrackColor(1f, 0.5f, _maximumEffectTime, dynamicBlend);
-                    painter.BeginPath();
-                    painter.Arc(new Vector2(thumbX, rect.yMin + r), r, 270f, 450f);
-                    painter.ClosePath();
-                    painter.Fill();
-
-                    // Dynamic floating / resting diamonds and stardust
-                    for (int pIdx = 0; pIdx < _galaxyParticles.Count; pIdx++)
-                    {
-                        var p = _galaxyParticles[pIdx];
-                        float relX = dynamicBlend > 0.001f
-                            ? Mathf.Repeat(p.baseX + _maximumEffectTime * p.speed, 1f)
-                            : p.baseX;
-                        float pX = xCenterLeft + relX * straightW;
-                        if (pX > xCenterLeft + 2f && pX < thumbX - 3f)
-                        {
-                            float yWave = dynamicBlend > 0.001f
-                                ? Mathf.Sin(_maximumEffectTime * 2.2f + pIdx * 1.8f) * 1.2f
-                                : 0f;
-                            float pY = rect.yMin + r + p.yOffset * (r * 0.65f) + yWave;
-
-                            float twinkle = dynamicBlend > 0.001f
-                                ? (0.5f + 0.5f * Mathf.Sin(_maximumEffectTime * p.twinkleSpeed + pIdx * 2.1f))
-                                : 0.6f;
-                            float alpha = p.baseAlpha * (0.40f + twinkle * 0.60f);
-
-                            Color pCol;
-                            if (p.colorType == 1) pCol = new Color(0.55f, 0.90f, 1f, alpha);       // Electric Sky Cyan
-                            else if (p.colorType == 2) pCol = new Color(1f, 0.65f, 0.92f, alpha);  // Neon Sakura Pink
-                            else pCol = new Color(1f, 1f, 1f, alpha);                              // Diamond White
-
-                            painter.fillColor = pCol;
-                            float size = p.size * (0.85f + twinkle * 0.3f);
-
-                            if (p.shapeType == 1)
-                            {
-                                // Crisp Rhombus / Diamond
-                                float dw = size * 0.95f;
-                                float dh = size * 1.45f;
-                                painter.BeginPath();
-                                painter.MoveTo(new Vector2(pX, pY - dh));
-                                painter.LineTo(new Vector2(pX + dw, pY));
-                                painter.LineTo(new Vector2(pX, pY + dh));
-                                painter.LineTo(new Vector2(pX - dw, pY));
-                                painter.ClosePath();
-                                painter.Fill();
-                            }
-                            else if (p.shapeType == 2)
-                            {
-                                // 4-Pointed Sparkle Star
-                                float arm = size * 1.45f;
-                                float inner = size * 0.38f;
-                                painter.BeginPath();
-                                painter.MoveTo(new Vector2(pX, pY - arm));
-                                painter.LineTo(new Vector2(pX + inner, pY - inner));
-                                painter.LineTo(new Vector2(pX + arm, pY));
-                                painter.LineTo(new Vector2(pX + inner, pY + inner));
-                                painter.LineTo(new Vector2(pX, pY + arm));
-                                painter.LineTo(new Vector2(pX - inner, pY + inner));
-                                painter.LineTo(new Vector2(pX - arm, pY));
-                                painter.LineTo(new Vector2(pX - inner, pY - inner));
-                                painter.ClosePath();
-                                painter.Fill();
-                            }
-                            else
-                            {
-                                // Circular Stardust
-                                painter.BeginPath();
-                                painter.Arc(new Vector2(pX, pY), size, 0f, 360f);
-                                painter.Fill();
-                            }
-                        }
-                    }
                 }
             }
-            else
-            {
-                Color fillColor;
-                switch (level)
-                {
-                    case TokenLevel.Minimal:
-                        fillColor = new Color(0.06f, 0.73f, 0.51f, 1f); // #10B981
-                        break;
-                    case TokenLevel.Standard:
-                        fillColor = new Color(0.22f, 0.62f, 0.98f, 1f); // #38BDF8
-                        break;
-                    case TokenLevel.Full:
-                        fillColor = new Color(0.98f, 0.57f, 0.20f, 1f); // #FB923C
-                        break;
-                    default:
-                        fillColor = new Color(0.48f, 0.54f, 0.64f, 1f); // #7C8BA1 (Custom)
-                        break;
-                }
 
-                painter.fillColor = fillColor;
+            // Angled 100deg light sweep gliding right-to-left over 2.4s
+            DrawAngledSweep(painter, capsuleLeft, xCenterLeft, cy, r, knobX, fillW, energy);
+        }
+
+        private void DrawAngledSweep(
+            Painter2D painter,
+            float capsuleLeft,
+            float xCenterLeft,
+            float cy,
+            float r,
+            float knobX,
+            float fillW,
+            float energy)
+        {
+            const float sweepPeriod = 2.4f;
+            const int sweepBands = 7;
+            const int verticalSegments = 4;
+            const float tan10Deg = 0.176327f;
+
+            float cycle = Mathf.Repeat(_animTime / sweepPeriod, 1f);
+            float centerX = capsuleLeft + (1.5f - 2.0f * cycle) * fillW;
+            float halfW = 0.32f * fillW;
+            float tilt = r * tan10Deg;
+
+            if (centerX + halfW + tilt <= capsuleLeft || centerX - halfW - tilt >= knobX)
+                return;
+
+            float yTop = cy - r;
+            float height = 2f * r;
+
+            for (int b = 0; b < sweepBands; b++)
+            {
+                float f0 = -1f + 2f * b / sweepBands;
+                float f1 = -1f + 2f * (b + 1) / sweepBands;
+                float fMid = 0.5f * (f0 + f1);
+                float bell = 0.5f * (1f + Mathf.Cos(fMid * Mathf.PI));
+                float alpha = energy * 0.30f * bell;
+                if (alpha <= 0.005f) continue;
+
+                float xTop0 = centerX + f0 * halfW + tilt;
+                float xTop1 = centerX + f1 * halfW + tilt;
+                float xBot0 = centerX + f0 * halfW - tilt;
+                float xBot1 = centerX + f1 * halfW - tilt;
+
+                bool anyVisible = false;
+                for (int s = 0; s <= verticalSegments; s++)
+                {
+                    float ty = s / (float)verticalSegments;
+                    float y = yTop + ty * height;
+                    float dy = y - cy;
+                    float minX = xCenterLeft - Mathf.Sqrt(Mathf.Max(0f, r * r - dy * dy));
+                    float lx = Mathf.Clamp(Mathf.Lerp(xTop0, xBot0, ty), minX, knobX);
+                    float rx = Mathf.Clamp(Mathf.Lerp(xTop1, xBot1, ty), minX, knobX);
+                    if (rx - lx > 0.25f)
+                    {
+                        anyVisible = true;
+                        break;
+                    }
+                }
+                if (!anyVisible) continue;
+
+                painter.fillColor = new Color(1f, 1f, 1f, alpha);
                 painter.BeginPath();
-                painter.Arc(new Vector2(xCenterLeft, rect.yMin + r), r, 90f, 270f);
-                painter.Arc(new Vector2(thumbX, rect.yMin + r), r, 270f, 450f);
+                for (int s = 0; s <= verticalSegments; s++)
+                {
+                    float ty = s / (float)verticalSegments;
+                    float y = yTop + ty * height;
+                    float dy = y - cy;
+                    float minX = xCenterLeft - Mathf.Sqrt(Mathf.Max(0f, r * r - dy * dy));
+                    float lx = Mathf.Clamp(Mathf.Lerp(xTop0, xBot0, ty), minX, knobX);
+                    if (s == 0)
+                        painter.MoveTo(new Vector2(lx, y));
+                    else
+                        painter.LineTo(new Vector2(lx, y));
+                }
+                for (int s = verticalSegments; s >= 0; s--)
+                {
+                    float ty = s / (float)verticalSegments;
+                    float y = yTop + ty * height;
+                    float dy = y - cy;
+                    float minX = xCenterLeft - Mathf.Sqrt(Mathf.Max(0f, r * r - dy * dy));
+                    float rx = Mathf.Clamp(Mathf.Lerp(xTop1, xBot1, ty), minX, knobX);
+                    painter.LineTo(new Vector2(rx, y));
+                }
                 painter.ClosePath();
                 painter.Fill();
             }
+        }
 
-            // 4. Tick dots at preset positions
-            for (int i = 0; i < 4; i++)
+        private void DrawStarfield(
+            Painter2D painter,
+            float capsuleLeft,
+            float xCenterLeft,
+            float cy,
+            float r,
+            float knobX,
+            float pct,
+            float energy,
+            bool isLight)
+        {
+            float layerOpacity = CodexStarLayerOpacityFor(pct);
+            float progress = CodexStarProgressFor(pct, TierCount);
+            float glow = 0.45f + 0.55f * progress;
+            float yTop = cy - r;
+            float capsuleH = 2f * r;
+
+            for (int i = 0; i < CodexParticles.Length; i++)
             {
-                float tickX = xCenterLeft + (i / 3f) * travel;
-                if (Mathf.Abs(tickX - thumbX) > r * 0.65f)
-                {
-                    Vector2 tickPos = new Vector2(tickX, rect.yMin + r);
-                    bool inFilled = tickX < thumbX;
-                    painter.fillColor = inFilled
-                        ? new Color(1f, 1f, 1f, 0.75f)
-                        : new Color(1f, 1f, 1f, 0.20f);
-                    painter.BeginPath();
-                    painter.Arc(tickPos, 2.5f, 0f, 360f);
-                    painter.Fill();
-                }
-            }
+                float reveal = CodexParticleReveal(i, progress, CodexParticles.Length);
+                if (reveal <= 0.005f) continue;
 
-            // 5. Thumb Knob
-            float thumbR = Mathf.Max(8f, r - 1.5f);
+                CodexParticle p = CodexParticles[i];
+                float u = Mathf.Repeat((_starFlowTime / p.Duration) + p.JitterPhase, 1f);
+                float edgeFade = u < 0.06f ? (u / 0.06f) : (u > 0.94f ? ((1f - u) / 0.06f) : 1f);
+                float alpha = Mathf.Clamp01(layerOpacity * reveal * edgeFade);
+                if (alpha <= 0.005f) continue;
 
-            // Maximum energized outer ring
-            if (level == TokenLevel.Maximum)
-            {
-                float pulse = 0.5f + 0.5f * Mathf.Sin(_maximumEffectTime * 3.5f);
-                painter.strokeColor = new Color(0.85f, 0.45f, 0.98f, 0.40f + pulse * 0.35f);
-                painter.lineWidth = 2.2f;
+                float px = Mathf.Lerp(knobX, capsuleLeft, u);
+                float py = yTop + (p.Y / 100f) * capsuleH;
+                float dy = py - cy;
+                float pillMinX = xCenterLeft - Mathf.Sqrt(Mathf.Max(0f, r * r - dy * dy));
+                if (px < pillMinX + 2f || px > knobX - 2f) continue;
+
+                float bright = p.Brightness * glow;
+                float radius = 1.5f * bright;
+                Vector2 pos = new Vector2(px, py);
+
+                painter.fillColor = isLight
+                    ? new Color(1f, 1f, 1f, alpha * 0.45f)
+                    : new Color(216f / 255f, 180f / 255f, 254f / 255f, alpha * 0.35f);
                 painter.BeginPath();
-                painter.Arc(thumbCenter, thumbR + 2.5f, 0f, 360f);
-                painter.Stroke();
+                painter.Arc(pos, radius + 1.6f, 0f, 360f);
+                painter.Fill();
+
+                painter.fillColor = isLight
+                    ? new Color(1f, 1f, 1f, alpha * 0.98f)
+                    : new Color(245f / 255f, 243f / 255f, 1f, alpha * 0.95f);
+                painter.BeginPath();
+                painter.Arc(pos, radius, 0f, 360f);
+                painter.Fill();
+            }
+        }
+
+        private void DrawTicksAndKnob(
+            Painter2D painter,
+            float xCenterLeft,
+            float travel,
+            float cy,
+            float r,
+            float knobX,
+            int displayTier,
+            bool isCustom,
+            bool isLight)
+        {
+            // 4 tick dots (3px diameter -> 1.5px radius)
+            for (int i = 0; i < TierCount; i++)
+            {
+                float tickX = xCenterLeft + CodexPctFromIndex(i, TierCount) * travel;
+                if (Mathf.Abs(tickX - knobX) <= r * 0.7f) continue;
+
+                bool reached = !isCustom && i <= displayTier;
+                if (reached)
+                    painter.fillColor = new Color(1f, 1f, 1f, 0.55f);
+                else if (isLight)
+                    painter.fillColor = new Color(15f / 255f, 17f / 255f, 21f / 255f, 0.26f);
+                else
+                    painter.fillColor = new Color(1f, 1f, 1f, 0.28f);
+
+                painter.BeginPath();
+                painter.Arc(new Vector2(tickX, cy), 1.5f, 0f, 360f);
+                painter.Fill();
             }
 
-            // Drop shadow
-            painter.fillColor = new Color(0f, 0f, 0f, 0.35f);
+            // 28x28 pure white knob centered at (knobX, cy)
+            float scale = (_isDragging || _isHovered) ? 1.04f : 1.0f;
+            float knobR = r * scale;
+            Vector2 knobCenter = new Vector2(knobX, cy);
+
+            // Multi-layer soft drop shadow
+            painter.fillColor = new Color(0f, 0f, 0f, isLight ? 0.14f : 0.20f);
             painter.BeginPath();
-            painter.Arc(thumbCenter + new Vector2(0f, 1.2f), thumbR + 0.8f, 0f, 360f);
+            painter.Arc(knobCenter + new Vector2(0f, 1.5f), knobR + 2.0f, 0f, 360f);
             painter.Fill();
 
-            // Solid White Circle Disc
+            painter.fillColor = new Color(0f, 0f, 0f, isLight ? 0.18f : 0.28f);
+            painter.BeginPath();
+            painter.Arc(knobCenter + new Vector2(0f, 1.0f), knobR + 0.8f, 0f, 360f);
+            painter.Fill();
+
+            // Pure #FFFFFF circle
             painter.fillColor = Color.white;
             painter.BeginPath();
-            painter.Arc(thumbCenter, thumbR, 0f, 360f);
+            painter.Arc(knobCenter, knobR, 0f, 360f);
             painter.Fill();
 
-            // Crisp outer rim
-            painter.strokeColor = new Color(0.85f, 0.88f, 0.92f, 0.85f);
-            painter.lineWidth = 1f;
+            // Subtle crisp ring so the white knob pops cleanly on both dark & light themes
+            painter.strokeColor = new Color(0f, 0f, 0f, isLight ? 0.14f : 0.08f);
+            painter.lineWidth = 0.8f;
             painter.BeginPath();
-            painter.Arc(thumbCenter, thumbR, 0f, 360f);
+            painter.Arc(knobCenter, knobR, 0f, 360f);
             painter.Stroke();
         }
 
-        private static Color EvaluateMaximumTrackColor(float u, float v, float time, float dynamicBlend)
+        private static Color EvaluateCombinedFillColor(float u, float pct, float energy)
         {
-            Color staticCol = EvaluateGalaxyColor(u);
-            if (dynamicBlend <= 0.001f) return staticCol;
+            Color baseCol = EvaluateBaseGradientColor(u, pct);
+            if (energy <= 0.001f) return baseCol;
+            Color energyCol = EvaluateEnergyOverlayColor(u);
+            return Color.Lerp(baseCol, energyCol, energy);
+        }
 
-            Color dynamicCol = EvaluateCosmicFlowColor(u, v, time);
-            return Color.Lerp(staticCol, dynamicCol, dynamicBlend);
+        private static Color EvaluateBaseGradientColor(float u, float pct)
+        {
+            float t = CodexClamp01(pct);
+            if (t <= CodexEnergyStart)
+                return CodexBlue;
+
+            if (t <= CodexEnergyEnd)
+            {
+                float k = (t - CodexEnergyStart) / (CodexEnergyEnd - CodexEnergyStart);
+                Color endCol = Color.Lerp(CodexBlue, CodexViolet, k);
+                return Color.Lerp(CodexBlue, endCol, u);
+            }
+
+            float k3 = (t - CodexEnergyEnd) / (1f - CodexEnergyEnd);
+            float midU = 1f - 0.5f * k3;
+            Color deepEnd = Color.Lerp(CodexViolet, CodexDeep, k3);
+            if (u <= midU)
+                return Color.Lerp(CodexBlue, CodexViolet, midU > 0.001f ? u / midU : 1f);
+            return Color.Lerp(CodexViolet, deepEnd, (u - midU) / Mathf.Max(0.001f, 1f - midU));
+        }
+
+        private static Color EvaluateEnergyOverlayColor(float u)
+        {
+            if (u <= 0.30f)
+                return Color.Lerp(EnergyStop0, EnergyStop1, u / 0.30f);
+            if (u <= 0.62f)
+                return Color.Lerp(EnergyStop1, EnergyStop2, (u - 0.30f) / 0.32f);
+            return Color.Lerp(EnergyStop2, EnergyStop3, (u - 0.62f) / 0.38f);
+        }
+
+        // ---------- Codex Reference Math, Particles & Motion Physics ----------
+
+        internal static float CodexClamp01(float value)
+        {
+            if (!(value > 0f)) return 0f;
+            return value > 1f ? 1f : value;
+        }
+
+        internal static float CodexClampAbs(float value, float limit)
+        {
+            if (value > limit) return limit;
+            return value < -limit ? -limit : value;
+        }
+
+        internal static int CodexIndexFromPct(float pct, int count)
+        {
+            if (count <= 1) return 0;
+            return Mathf.Clamp(Mathf.RoundToInt(CodexClamp01(pct) * (count - 1)), 0, count - 1);
+        }
+
+        internal static float CodexPctFromIndex(int index, int count)
+        {
+            if (count <= 0) return 0f;
+            if (count == 1) return 1f;
+            int safe = Mathf.Clamp(index, 0, count - 1);
+            return safe / (float)(count - 1);
+        }
+
+        internal static float CodexStarHash01(int index, int salt)
+        {
+            uint value = unchecked((uint)((ulong)(index + 1) * (ulong)salt * 2654435761UL));
+            return ((value >> 8) % 1000U) / 1000f;
+        }
+
+        internal static CodexParticle[] CodexBuildParticles(int count = CodexStarCount)
+        {
+            int total = Mathf.Max(1, count);
+            float[] phases = new float[total];
+            int[] byPhase = new int[total];
+            for (int i = 0; i < total; i++)
+            {
+                phases[i] = (float)(((i + 1) * CodexGoldenRatio) % 1.0);
+                byPhase[i] = i;
+            }
+            Array.Sort(byPhase, (a, b) =>
+            {
+                int cmp = phases[a].CompareTo(phases[b]);
+                return cmp != 0 ? cmp : a.CompareTo(b);
+            });
+
+            int[] slots = null;
+            int[] candidate = new int[total];
+            float[] hashes = new float[total];
+
+            for (int salt = 71; salt < 4000 && slots == null; salt++)
+            {
+                for (int i = 0; i < total; i++)
+                {
+                    candidate[i] = i;
+                    hashes[i] = CodexStarHash01(i, salt);
+                }
+                Array.Sort(candidate, (a, b) =>
+                {
+                    int cmp = hashes[a].CompareTo(hashes[b]);
+                    return cmp != 0 ? cmp : a.CompareTo(b);
+                });
+
+                bool ok = true;
+                for (int k = 1; k < total; k++)
+                {
+                    if (Math.Abs(candidate[k] - candidate[k - 1]) < CodexMinHeightSlots)
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok)
+                {
+                    slots = new int[total];
+                    Array.Copy(candidate, slots, total);
+                }
+            }
+
+            if (slots == null)
+            {
+                slots = new int[total];
+                for (int i = 0; i < total; i++)
+                    slots[i] = (i * 5) % total;
+            }
+
+            float[] yValues = new float[total];
+            for (int rank = 0; rank < total; rank++)
+                yValues[byPhase[rank]] = total > 1 ? 8f + (slots[rank] / (float)(total - 1)) * 84f : 50f;
+
+            var particles = new CodexParticle[total];
+            for (int i = 0; i < total; i++)
+            {
+                float duration = CodexStarDurationFor(i);
+                float jitter = CodexStarHash01(i, 53) * 0.03f;
+                float jitterPhase = (phases[i] + jitter) % 1f;
+                float brightness = CodexStarBrightnessFor(i);
+                particles[i] = new CodexParticle(yValues[i], phases[i], duration, jitterPhase, brightness);
+            }
+            return particles;
+        }
+
+        internal static Color32 CodexMixColor(Color32 from, Color32 to, float t)
+        {
+            float k = CodexClamp01(t);
+            byte r = (byte)Mathf.RoundToInt(from.r + (to.r - from.r) * k);
+            byte g = (byte)Mathf.RoundToInt(from.g + (to.g - from.g) * k);
+            byte b = (byte)Mathf.RoundToInt(from.b + (to.b - from.b) * k);
+            return new Color32(r, g, b, 255);
+        }
+
+        internal static float CodexEnergyFor(float pct)
+        {
+            return CodexClamp01((CodexClamp01(pct) - CodexEnergyStart) / (1f - CodexEnergyStart));
+        }
+
+        internal static Color32 CodexFillColorFor(float pct)
+        {
+            float t = CodexClamp01(pct);
+            if (t <= CodexEnergyStart) return CodexBlue32;
+            if (t <= CodexEnergyEnd)
+            {
+                return CodexMixColor(
+                    CodexBlue32,
+                    CodexViolet32,
+                    (t - CodexEnergyStart) / (CodexEnergyEnd - CodexEnergyStart));
+            }
+            return CodexMixColor(
+                CodexViolet32,
+                CodexDeep32,
+                (t - CodexEnergyEnd) / (1f - CodexEnergyEnd));
+        }
+
+        internal static Color32 CodexValueColorFor(float pct, bool isLight = false)
+        {
+            float energy = CodexEnergyFor(pct);
+            if (isLight)
+            {
+                Color c = Color.Lerp(CodexLightBlue, CodexLightTextViolet, energy);
+                return (Color32)c;
+            }
+            return CodexMixColor(CodexBlue32, CodexTextViolet32, energy);
+        }
+
+        internal static float CodexSpeedFor(float pct)
+        {
+            return Mathf.Min(2f, Mathf.Max(0.55f, 3f * CodexClamp01(pct) - 1f));
+        }
+
+        internal static float CodexStarBrightnessFor(int index)
+        {
+            return CodexStarfieldMin + (1f - CodexStarfieldMin) * CodexStarHash01(index, 61);
+        }
+
+        internal static float CodexStarDurationFor(int index)
+        {
+            float spread = 1f - CodexStarfieldDurationSpread + 2f * CodexStarfieldDurationSpread * CodexStarHash01(index, 29);
+            return CodexStarfieldDurationFixed * spread;
+        }
+
+        internal static float CodexStarDelayFor(int index, float duration, CodexParticle[] particles = null)
+        {
+            var source = particles ?? CodexParticles;
+            float phase = (index >= 0 && index < source.Length) ? source[index].Phase : 0f;
+            float jitter = CodexStarHash01(index, 53) * 0.03f;
+            return -((phase + jitter) % 1f) * duration;
+        }
+
+        internal static float CodexStarLayerOpacityFor(float pct)
+        {
+            return 0.6f + 0.4f * CodexEnergyFor(pct);
+        }
+
+        internal static float CodexStarProgressFor(float pct, int count)
+        {
+            float anchor = count > 1 ? CodexPctFromIndex(1, count) : 0f;
+            float span = 1f - anchor;
+            return span > 1e-6f ? CodexClamp01((CodexClamp01(pct) - anchor) / span) : CodexClamp01(pct);
+        }
+
+        internal static float CodexParticleReveal(int index, float progress, int total = CodexStarCount)
+        {
+            float threshold = index / (float)Mathf.Max(1, total);
+            return CodexClamp01((CodexClamp01(progress) - threshold) / 0.22f);
+        }
+
+        internal static bool CodexMotionSettled(in CodexMotionState m)
+        {
+            return Mathf.Abs(m.Target - m.X) < MotionEpsX && Mathf.Abs(m.V) < MotionEpsV;
         }
 
         /// <summary>
-        /// Keeps the resize-time maximum-level gradient bounded. The normal 48x6 slice grid is
-        /// intentionally retained after the resize settles, while this width-scaled cap keeps
-        /// each intermediate repaint proportional to the visible control.
+        /// Advances one frame of the brake-prediction + velocity-tracking motion controller.
+        /// </summary>
+        internal static void CodexMotionStep(ref CodexMotionState m, float dt)
+        {
+            float e = m.Target - m.X;
+            float absE = Mathf.Abs(e);
+            float vAbs = MotionK * absE;
+            float brake = Mathf.Sqrt(2f * MotionA * absE);
+            if (brake < vAbs) vAbs = brake;
+            if (vAbs > MotionVmax) vAbs = MotionVmax;
+            float vDesired = e > 0f ? vAbs : (e < 0f ? -vAbs : 0f);
+            m.A = CodexClampAbs(MotionSmallK * (vDesired - m.V), MotionAmax);
+            m.V = CodexClampAbs(m.V + m.A * dt, MotionVmax);
+            if (e != 0f && Mathf.Abs(m.V * dt) >= absE)
+            {
+                m.X = m.Target;
+                m.V = 0f;
+                m.A = 0f;
+                return;
+            }
+            float xRaw = m.X + m.V * dt;
+            float xClamped = Mathf.Clamp01(xRaw);
+            if (xClamped != xRaw && ((xClamped == 0f && m.V < 0f) || (xClamped == 1f && m.V > 0f)))
+            {
+                m.V = 0f;
+                m.A = 0f;
+            }
+            m.X = xClamped;
+            if (CodexMotionSettled(in m))
+            {
+                m.X = m.Target;
+                m.V = 0f;
+                m.A = 0f;
+            }
+        }
+
+        /// <summary>
+        /// Keeps the maximum-level horizontal slice count bounded by track width.
         /// </summary>
         internal static int GetMaximumTrackHorizontalSliceCount(float straightWidth)
         {
@@ -819,92 +1477,13 @@ namespace UnitySkills
                 MaximumMaximumTrackHorizontalSlices);
         }
 
-        private static Color EvaluateGalaxyColor(float u)
-        {
-            if (u <= 0.35f)
-            {
-                float factor = u / 0.35f;
-                return Color.Lerp(new Color(0.16f, 0.42f, 0.98f, 1f), new Color(0.38f, 0.32f, 0.96f, 1f), factor);
-            }
-            if (u <= 0.70f)
-            {
-                float factor = (u - 0.35f) / 0.35f;
-                return Color.Lerp(new Color(0.38f, 0.32f, 0.96f, 1f), new Color(0.68f, 0.30f, 0.96f, 1f), factor);
-            }
-            else
-            {
-                float factor = (u - 0.70f) / 0.30f;
-                return Color.Lerp(new Color(0.68f, 0.30f, 0.96f, 1f), new Color(0.96f, 0.35f, 0.82f, 1f), factor);
-            }
-        }
-
-        private static Color EvaluateCosmicFlowColor(float u, float v, float time)
-        {
-            // Organic ocean wave curvature: wave crest surges forward in the upper middle with dynamic undulating foam
-            float waveCurvature = Mathf.Sin(v * Mathf.PI) * 0.09f + Mathf.Sin(v * Mathf.PI * 2f - time * 2.5f) * 0.03f;
-            float uCurved = u - waveCurvature;
-
-            // Smooth continuous wave flow
-            float flow = Mathf.Repeat(uCurved - time * 0.20f, 1f);
-
-            // Cosmic 4-stop spectral palette: Deep Cyan-Blue -> Indigo Purple -> Electric Violet -> Magenta Peach
-            Color baseCol;
-            if (flow <= 0.30f)
-            {
-                float f = flow / 0.30f;
-                baseCol = Color.Lerp(new Color(0.12f, 0.48f, 0.98f, 1f), new Color(0.36f, 0.28f, 0.96f, 1f), f);
-            }
-            else if (flow <= 0.65f)
-            {
-                float f = (flow - 0.30f) / 0.35f;
-                baseCol = Color.Lerp(new Color(0.36f, 0.28f, 0.96f, 1f), new Color(0.72f, 0.26f, 0.98f, 1f), f);
-            }
-            else
-            {
-                float f = (flow - 0.65f) / 0.35f;
-                baseCol = Color.Lerp(new Color(0.72f, 0.26f, 0.98f, 1f), new Color(0.98f, 0.38f, 0.76f, 1f), f);
-            }
-
-            // Curved steep-slope ocean wave surge: steep front, luminous smooth body
-            float shimmerCycle = Mathf.Repeat(time * 0.40f, 1.8f) - 0.4f;
-            float shimmerDist = uCurved - shimmerCycle; // Directional distance from wave front
-
-            if (shimmerDist > -0.18f && shimmerDist < 0.05f)
-            {
-                float waveFactor;
-                if (shimmerDist >= 0f)
-                {
-                    // Steep wave front
-                    waveFactor = 1f - (shimmerDist / 0.05f);
-                }
-                else
-                {
-                    // Smooth trailing wave slope
-                    waveFactor = 1f - (-shimmerDist / 0.18f);
-                }
-
-                waveFactor = Mathf.Clamp01(waveFactor);
-                float shimmerIntensity = waveFactor * waveFactor * 0.45f;
-
-                // Dynamic seafoam crest highlight at the very peak
-                if (shimmerDist > -0.025f && shimmerDist < 0.025f)
-                {
-                    float crest = 1f - Mathf.Abs(shimmerDist) / 0.025f;
-                    shimmerIntensity += crest * 0.22f;
-                }
-
-                baseCol = Color.Lerp(baseCol, Color.white, shimmerIntensity);
-            }
-
-            return baseCol;
-        }
-
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
             SkillsTokenLevel.OnChanged -= OnTokenLevelChanged;
             SkillsLocalization.LanguageChanged -= RefreshTokenLevelLocalization;
+            EditorApplication.focusChanged -= OnEditorFocusChanged;
             _root.UnregisterCallback<AttachToPanelEvent>(OnRootAttached);
             _root.UnregisterCallback<DetachFromPanelEvent>(OnRootDetached);
             if (_tokenLevelTrack != null)
@@ -912,13 +1491,13 @@ namespace UnitySkills
                 _tokenLevelTrack.generateVisualContent -= DrawTokenSlider;
                 _tokenLevelTrack.UnregisterCallback<GeometryChangedEvent>(OnTrackGeometryChanged);
             }
-            _maximumEffectAnimation?.Pause();
+            _animationItem?.Pause();
             _resizeSettleItem?.Pause();
             _resizeQuietItem?.Pause();
-            _maximumEffectAnimation = null;
+            _animationItem = null;
             _resizeSettleItem = null;
             _resizeQuietItem = null;
-            _maximumEffectPausedForResize = false;
+            _effectPausedForResize = false;
         }
     }
 }

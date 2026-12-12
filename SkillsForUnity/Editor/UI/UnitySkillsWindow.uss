@@ -71,6 +71,19 @@
     --color-input-border: #393b42;
     --color-input-focus: #5b9bff;
     --color-drawer-bg: #1e1f22;
+
+    --color-codex-blue: #4D93F8;
+    --color-codex-violet: #8B5CF6;
+    --color-codex-max: #A855F7;
+    --color-codex-custom: #94A3B8;
+    --color-codex-blue-bg: rgba(77, 147, 248, 0.16);
+    --color-codex-blue-border: rgba(77, 147, 248, 0.36);
+    --color-codex-violet-bg: rgba(139, 92, 246, 0.16);
+    --color-codex-violet-border: rgba(139, 92, 246, 0.38);
+    --color-codex-max-bg: rgba(168, 85, 247, 0.18);
+    --color-codex-max-border: rgba(168, 85, 247, 0.42);
+    --color-codex-custom-bg: rgba(148, 163, 184, 0.14);
+    --color-codex-custom-border: rgba(148, 163, 184, 0.32);
 }
 
 /* ---------- Theme Variables — Light ---------- */
@@ -124,6 +137,19 @@
     --color-input-border: #c3c7cd;
     --color-input-focus: #2563d9;
     --color-drawer-bg: #e4e6e9;
+
+    --color-codex-blue: #2563EB;
+    --color-codex-violet: #7C3AED;
+    --color-codex-max: #6D28D9;
+    --color-codex-custom: #64748B;
+    --color-codex-blue-bg: rgba(37, 99, 235, 0.12);
+    --color-codex-blue-border: rgba(37, 99, 235, 0.34);
+    --color-codex-violet-bg: rgba(124, 58, 237, 0.12);
+    --color-codex-violet-border: rgba(124, 58, 237, 0.34);
+    --color-codex-max-bg: rgba(109, 40, 217, 0.14);
+    --color-codex-max-border: rgba(109, 40, 217, 0.36);
+    --color-codex-custom-bg: rgba(100, 116, 139, 0.12);
+    --color-codex-custom-border: rgba(100, 116, 139, 0.32);
 }
 
 /* ---------- Root Container ---------- */
@@ -1953,7 +1979,7 @@
 .token-level-header {
     flex-direction: row;
     align-items: center;
-    margin-bottom: 4px;
+    margin-bottom: 0;
 }
 
 .token-level-value {
@@ -1972,48 +1998,48 @@
 
 .token-level-value--minimal,
 .token-level-badge--minimal {
-    color: #10B981;
-    background-color: rgba(16, 185, 129, 0.16);
+    color: var(--color-codex-blue);
+    background-color: var(--color-codex-blue-bg);
     border-width: 1px;
-    border-color: rgba(16, 185, 129, 0.36);
+    border-color: var(--color-codex-blue-border);
 }
 
 .token-level-value--standard,
 .token-level-badge--standard {
-    color: #38BDF8;
-    background-color: rgba(56, 189, 248, 0.16);
+    color: var(--color-codex-blue);
+    background-color: var(--color-codex-blue-bg);
     border-width: 1px;
-    border-color: rgba(56, 189, 248, 0.36);
+    border-color: var(--color-codex-blue-border);
 }
 
 .token-level-value--full,
 .token-level-badge--full {
-    color: #FB923C;
-    background-color: rgba(251, 146, 60, 0.16);
+    color: var(--color-codex-violet);
+    background-color: var(--color-codex-violet-bg);
     border-width: 1px;
-    border-color: rgba(251, 146, 60, 0.36);
+    border-color: var(--color-codex-violet-border);
 }
 
 .token-level-value--maximum,
 .token-level-badge--maximum {
-    color: #C084FC;
-    background-color: rgba(192, 132, 252, 0.18);
+    color: var(--color-codex-max);
+    background-color: var(--color-codex-max-bg);
     border-width: 1px;
-    border-color: rgba(192, 132, 252, 0.40);
+    border-color: var(--color-codex-max-border);
 }
 
 .token-level-value--custom,
 .token-level-badge--custom {
-    color: #94A3B8;
-    background-color: rgba(148, 163, 184, 0.14);
+    color: var(--color-codex-custom);
+    background-color: var(--color-codex-custom-bg);
     border-width: 1px;
-    border-color: rgba(148, 163, 184, 0.32);
+    border-color: var(--color-codex-custom-border);
 }
 
 .token-slider-container {
     position: relative;
-    margin: 6px 0 6px 0;
-    height: 28px;
+    margin: -2px -10px -2px -10px;
+    height: 48px;
 }
 
 .token-level-slider-native {
@@ -2022,24 +2048,35 @@
 
 .token-slider-track {
     flex-grow: 1;
-    height: 28px;
-    border-radius: 14px;
-    background-color: #222226;
+    height: 48px;
+    border-radius: 24px;
+    border-width: 1px;
+    border-color: transparent;
+    background-color: transparent;
     cursor: slide-arrow;
+}
+
+.token-slider-track:focus {
+    border-color: var(--color-tint-accent-border);
 }
 
 .token-level-scale {
     flex-direction: row;
     justify-content: space-between;
-    margin: 2px 2px 4px 2px;
+    margin: 0 2px 4px 2px;
 }
 
 .token-level-scale__label {
     color: var(--color-muted);
     font-size: 11px;
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     -unity-text-align: middle-center;
     cursor: link;
-    padding: 2px 6px;
+    padding: 2px 4px;
     border-radius: 4px;
     transition-property: color, background-color;
     transition-duration: 0.12s;
@@ -2050,10 +2087,10 @@
     background-color: var(--color-tab-hover-bg);
 }
 
-.token-level-scale__label--minimal.token-level-scale__label--active { color: #10B981; }
-.token-level-scale__label--standard.token-level-scale__label--active { color: #38BDF8; }
-.token-level-scale__label--full.token-level-scale__label--active { color: #FB923C; }
-.token-level-scale__label--maximum.token-level-scale__label--active { color: #C084FC; }
+.token-level-scale__label--minimal.token-level-scale__label--active { color: var(--color-codex-blue); }
+.token-level-scale__label--standard.token-level-scale__label--active { color: var(--color-codex-blue); }
+.token-level-scale__label--full.token-level-scale__label--active { color: var(--color-codex-violet); }
+.token-level-scale__label--maximum.token-level-scale__label--active { color: var(--color-codex-max); }
 .token-level-scale__label--active { -unity-font-style: normal; }
 
 .token-level-hint {
