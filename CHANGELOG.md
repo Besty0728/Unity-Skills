@@ -4,7 +4,7 @@ All notable changes to **UnitySkills** will be documented in this file.
 
 ## [3.5.0] - 2026-12-07
 
-> **重整 REST API，加入视觉验证、真实运行时交互和性能诊断** — 71 个 REST Skills 提供 735 个动作，编辑器可按项目实际安装的依赖推荐设计文档。评测题包 2.0.0 覆盖 49 道题。
+> **重整 REST API，加入视觉验证、真实运行时交互和性能诊断** — 71 个 REST Skills 提供 736 个动作，编辑器可按项目实际安装的依赖推荐设计文档。评测题包 2.0.0 覆盖 49 道题。
 
 ### Added
 
@@ -14,8 +14,11 @@ All notable changes to **UnitySkills** will be documented in this file.
 - **资源和构建** — 新增 2D 精灵、图集和 Tilemap 操作，支持编辑 Input Actions 和 Localization 数据。Unity 6 可查询、切换并使用 Build Profile 构建，Unity 2022.3 继续通过 Build Settings 构建。
 - **八道专项评测题** — 覆盖视觉修复、真实点击和键盘输入、Profiler 与 Frame Debugger 诊断，以及 HybridCLR、YooAsset 3.x、Input System 的设计文档路由与编译验证。
 - **Antigravity 评测宿主支持** — 评测框架新增 `--host agy`（含沙盒技能与配置隔离校验及 `stream-json` 去重计费采集），`DC2` 预冻结等待改为与帧率无关的时序判定，Unity 2022.3 与 Unity 6 共 98 项正式门禁（1,808 项检查）全部通过。
-- **全量技能动作三语本地化与建表能力** — `SkillsTabController` 与 `AllowlistPickerWindow` 覆盖全部 71 个 Skill 与 735 个动作的 `en` / `zh-CN` / `ru` 三语描述并支持语言切换即时重建界面；新增 `localization:table_create` 创建 String Table Collection，`localization:locales` 支持自动创建缺失父目录。
+- **全量技能动作三语本地化与建表能力** — `SkillsTabController` 与 `AllowlistPickerWindow` 覆盖全部 71 个 Skill 与 736 个动作（2,268 条三语键、字库 0 缺字）的 `en` / `zh-CN` / `ru` 三语描述并支持语言切换即时重建界面；新增 `localization:table_create` 创建 String Table Collection（与 `visual_capture:editor_window` 合计 736 个动作），`localization:locales` 支持自动创建缺失父目录。
 - **Unity CLI 1.0 GA 与 `com.unity.pipeline` 深度集成** — CLI 安装器切换至 1.0 GA 稳定通道；`UnityCliService`、`GET /health`（`unityCli` 摘要）与 CLI 面板支持自动检测并按需安装 `com.unity.pipeline`，新增 `assetsInspect`、`pipelineReadEval`、`playerDebug` 三个可选能力开关（默认关闭）与一键 `unity doctor` 环境自检；`protocol-unity-cli.md`、模块文档及 `unity_skills.py`（`get_cli_capabilities`）同步对齐 1.0 GA 协议契约。
+- **macOS & Windows 双端非焦点后台自动开发** — 新增 `EditorBackgroundKeepAlive`：macOS 通过非变参 `objc_msgSend` 申请 App Nap 豁免（空闲 `0x00EFFFFF` 允许系统休眠，活跃作用域升级 `0x00FFFFFF` 防睡死），Windows 动态加载 `SetProcessInformation` 禁用 Win11 EcoQoS 并由主线程调用 `SetThreadExecutionState` 防休眠；`SettingsDrawer` Server 分组新增「后台防休眠保活」开关；引用计数 `EditorBackgroundKeepAlive.AcquireExecutionScope` 统一覆盖 `play_scenario`、`visual_capture:filmstrip`、`input_simulate`、`profiler_capture`、`render_debug` 与 Play Mode 测试，并借助 `SessionState` 跨域重载安全还原 `Application.runInBackground`；`InputSimulationService` 通过内存态 `UnfocusedInputSettingsScope` 临时切换 `IgnoreFocus` 与 `AllDeviceInputAlwaysGoesToGameView` 而不写脏 `.inputsettings`；后台刷新与编译配合 `QueuePlayerLoopUpdate` 与 `EditorApplication.SignalTick` 脉冲唤醒（Windows/macOS 窗口最小化或 `-batchmode` 无渲染表面时诚实报错，不伪装成功）。
+- **HTTP 线程无锁直出 `/health` 与 `/jobs/{id}`** — 新增不可变 `HealthSnapshot` 与 `BatchPersistence` 深拷贝只读快照（`ImmutableJobSnapshot` + `WaitSnapshotChange` 事件唤醒），`GET /health` 与 `GET /jobs/{id}`（含 `?wait=N`）默认在 HTTP 线程无锁直出、不进主线程队列，保留 `?live=1` 主线程直读路径；实测主线程硬阻塞 1.5s 时 `/health` 仍保持 `1.14–2.32 ms` 响应、`/jobs` 中位数 `0.99 ms`。
+- **`visual_capture:editor_window` 跨代窗口截图** — 兼容 Unity 2022.3 与 Unity 6，基于 `GUIView.GrabPixels` 抓取任意打开的 `EditorWindow`（含 `Inspector`、`UnitySkills`、`Console` 等），无需 macOS 屏幕录制权限、支持失焦与遮挡抓取、支持非激活 `DockArea` 页签临时切换并自动还原，并按 `SystemInfo.graphicsUVStartsAtTop` 适配 Metal/D3D11 纵向翻转与透明通道归一化（窗口最小化或空渲染表面返回 `SEMANTIC_INVALID`）；总动作数更新至 **736**。
 
 ### Changed
 
