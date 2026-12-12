@@ -13,6 +13,7 @@ if SCRIPTS_DIR not in sys.path:
 
 import build_code_graph as graph_mod
 import check_code_architecture as arch
+import query_graph as query_mod
 
 BOM = b"\xef\xbb\xbf"
 TAIL = "\n\n// Producer:Betsy\n"
@@ -180,6 +181,87 @@ class CodeArchitectureTests(unittest.TestCase):
             md = graph_mod.render_markdown(graph)
             self.assertIn("flowchart TD", md)
             self.assertIn("HelperAlpha", md)
+
+    def test_code_graph_v2_tests_mapping_and_query_graph_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_cs(
+                tmp,
+                "SkillsForUnity/Editor/Skills/Modules/Rendering/DemoVisualSkills.cs",
+                'namespace UnitySkills {\n'
+                '    public static partial class DemoVisualSkills {\n'
+                '        [UnitySkill("demo_capture", "Capture")]\n'
+                '        public static void Capture() { DemoCoreService.Run(); }\n'
+                '    }\n}',
+            )
+            _write_cs(
+                tmp,
+                "SkillsForUnity/Editor/Skills/Services/DemoCoreService.cs",
+                'namespace UnitySkills {\n'
+                '    public static class DemoCoreService {\n'
+                '        public static void Run() { DemoPureMath.Clamp(); }\n'
+                '    }\n}',
+            )
+            _write_cs(
+                tmp,
+                "SkillsForUnity/Editor/UI/Controllers/DemoPureMath.cs",
+                'namespace UnitySkills {\n'
+                '    public static class DemoPureMath {\n'
+                '        public static int Clamp() => 1;\n'
+                '    }\n}',
+            )
+            _write_cs(
+                tmp,
+                "SkillsForUnity/Tests/Editor/Core/DemoCaptureTests.cs",
+                'using NUnit.Framework;\nnamespace UnitySkills.Tests {\n'
+                '    [TestFixture]\n'
+                '    public class DemoCaptureTests {\n'
+                '        [Test] public void RunsSkill() { SkillRouter.Execute("demo_capture", "{}"); }\n'
+                '    }\n}',
+            )
+            _write_cs(
+                tmp,
+                "SkillsForUnity/Tests/Editor/Core/DemoCoreServiceTests.cs",
+                'using NUnit.Framework;\nnamespace UnitySkills.Tests {\n'
+                '    [TestFixture]\n'
+                '    public class DemoCoreServiceTests {\n'
+                '        [Test] public void CallsService() { DemoCoreService.Run(); }\n'
+                '    }\n}',
+            )
+
+            self.assertEqual(graph_mod.main([tmp, "--write"]), 0)
+            self.assertEqual(graph_mod.main([tmp, "--check"]), 0)
+
+            graph = query_mod.load_graph(tmp)
+            self.assertEqual(graph["version"], 2)
+            self.assertEqual(graph["summary"]["testFiles"], 2)
+            self.assertEqual(graph["summary"]["testFixtures"], 2)
+            self.assertTrue(all(isinstance(e, list) and len(e) == 3 for e in graph["edges"]))
+
+            # Skill query maps Execute("demo_capture") test directly and ranks it first.
+            by_skill = query_mod.query_target(graph, "demo_capture", force_skill=True)
+            self.assertIsNotNone(by_skill)
+            self.assertEqual(by_skill["type"], "DemoVisualSkills")
+            self.assertIn("DemoCaptureTests", by_skill["testFilter"])
+            self.assertEqual(by_skill["slices"][0]["methods"], ["Capture"])
+
+            # 2-hop caller impact on leaf pure-math class discovers callers & indirect test.
+            by_math = query_mod.query_target(graph, "DemoPureMath", depth=2)
+            self.assertIsNotNone(by_math)
+            caller_bases = [os.path.basename(c["path"]) for c in by_math["callers"]]
+            self.assertIn("DemoCoreService.cs", caller_bases)
+            self.assertIn("DemoVisualSkills.cs", caller_bases)
+            self.assertIn("DemoCoreServiceTests", by_math["testFilter"])
+
+            rendered = query_mod.format_result(by_math)
+            self.assertIn("[DemoPureMath]", rendered)
+            self.assertIn("TestFilter:", rendered)
+
+            # CLI exit codes for valid & missing targets.
+            self.assertEqual(query_mod.main(["--repo", tmp, "DemoCoreService"]), 0)
+            self.assertEqual(query_mod.main(["--repo", tmp, "--skill", "demo_capture", "--json"]), 0)
+            self.assertEqual(query_mod.main(["--repo", tmp, "--hotspots", "2"]), 0)
+            self.assertEqual(query_mod.main(["--repo", tmp, "--cycles"]), 0)
+            self.assertEqual(query_mod.main(["--repo", tmp, "DoesNotExistType"]), 1)
 
 
 if __name__ == "__main__":

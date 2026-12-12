@@ -18,7 +18,7 @@ Load this guide before editing `SkillsForUnity/Editor/Skills/**` or refactoring 
   - `PureMathIsolation`: `*Math.cs` helpers stay free of `UnityEditor` / `UIElements` / `SkillsLogger` couplings.
   - `EncodingTailGuard`: UTF-8 BOM + trailing `// Producer:Betsy` across production `.cs`.
 - **Partial-class rule**: static fields with initializers, static constructors, and `[InitializeOnLoad]` stay in the primary file of each `partial` class so initialization order remains deterministic.
-- **Code graph**: after adding, splitting, or moving C# files, run `python3 .github/scripts/build_code_graph.py . --write` and verify with `--check`.
+- **Code graph**: before editing a multi-file `partial` type or high-fan-in module, query slices, 1–2 hop impact, SCC cycles, and targeted EditMode `-testFilter` via `python3 .github/scripts/query_graph.py <TypeOrFile>` (also `--skill <name>`, `--depth 2`, `--hotspots`, `--cycles`, `--json`). After adding, splitting, or moving C# files, run `python3 .github/scripts/build_code_graph.py . --write` and verify with `--check`.
 
 ## Authoring REST Skills
 

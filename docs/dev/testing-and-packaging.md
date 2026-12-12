@@ -7,6 +7,7 @@ Load this guide before editing `SkillsForUnity/Tests/**`, `SkillsForUnity/unity-
 - **No side-effect regression tests**: never write a test whose failure mode installs a package, compiles scripts, or enters Play Mode (a red guard would mutate the dev project — test such guards through an internal seam, or not at all).
 - **Version gating**: gate Unity-version-specific tests with `#if UNITY_6000_4_OR_NEWER` or `Assert.Ignore`, **never `Assume`** — an `Inconclusive` result exits Unity's batch test runner non-zero and breaks CI with zero failed tests.
 - **Optional-package fixtures**: real optional-package coverage lives in `Tests/Editor/OptionalPackages/` (one fixture per module inheriting `OptionalPackageTestBase`, calling skills by name, reading state back by reflection, ignored when probe package is absent). Each module has a passed-test floor in `.github/optional-package-floors.json`; new optional modules must add both a fixture and a floor.
+- **Targeted `-testFilter` lookup**: run `python3 .github/scripts/query_graph.py <TypeOrFile>` (or `--skill <name>`) to list mapped EditMode fixtures and get a ready-to-paste Unity `-testFilter` string before running a full suite.
 - **Key architectural guard suites** (keep green on both Unity 2022.3 LTS and Unity 6):
   - `ImportWorkerGateTests` — ensures every editor entry point gates `ImportWorkerGate.IsWorkerProcess`.
   - `EntityIdCoverageGuardTests` — verifies every `instanceId` / `xInstanceId` has an `entityId` / `xEntityId` twin.

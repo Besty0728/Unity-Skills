@@ -13,7 +13,7 @@ Audience: agents editing this repository. Agents *calling* the REST API read `Sk
 
 `AI agent → unity_skills.py → HTTP localhost:8090-8100 → SkillsHttpServer (producer-consumer) → SkillRouter (reflects [UnitySkill]) → 62 *Skills.cs / 58 SkillCategory / 71 skills`. `WorkflowManager` = persistent undo/rollback, `RegistryService` = multi-instance discovery. 62 vs 58: `BatchSkills.cs`, `DiagnoseSkills.cs`, `RenderDebugSkills.cs` and `UiRuntimeSkills.cs` share existing categories. The per-category table lives in `README.md`. Use `/skillcheck` to sync counts.
 
-- `SkillsForUnity/Editor/Skills/` holds `Core/`, `Workflow/`, `Services/`, and `Modules/{Scene,Rendering,UI,Animation,Assets,Packages}/` (`*Skills.cs` ×62 primary facades + domain `partial` slices), indexed in `docs/architecture-graph.md` & `docs/code-graph.json`.
+- `SkillsForUnity/Editor/Skills/` holds `Core/`, `Workflow/`, `Services/`, and `Modules/{Scene,Rendering,UI,Animation,Assets,Packages}/` (`*Skills.cs` ×62 primary facades + domain `partial` slices), indexed in `docs/architecture-graph.md` & `docs/code-graph.json` (query slices, impact & EditMode tests via `python3 .github/scripts/query_graph.py <TypeOrFile>`).
 - `SkillsForUnity/unity-skills~/`: shipped template (`SKILL.md`, `agents/openai.yaml`, `scripts/unity_skills.py`, `skills/` with 95 module docs: 56 REST + 39 advisory, `references/`). 39 advisory modules under `unity-skills~/skills/` are documentation only: no REST skills, no C# stub, ever.
 
 ## Scoped guides — load before editing a subsystem

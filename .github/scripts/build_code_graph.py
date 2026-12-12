@@ -1,11 +1,11 @@
 ﻿#!/usr/bin/env python3
 """Static C# Code Graph Generator for UnitySkills.
 
-Zero-dependency Python analyzer that parses production C# files under SkillsForUnity/,
-aggregates partial types, extracts [UnitySkill] entries, computes type/file dependency
-edges, detects strongly connected components (Tarjan SCC), scores architectural hotspots,
-and writes deterministic outputs:
-  - docs/code-graph.json         (machine-readable graph for viewers & AI navigation)
+Zero-dependency Python analyzer that parses production C# files and EditMode tests
+under SkillsForUnity/, aggregates partial types, extracts [UnitySkill] entries and
+method rosters, computes type/file/test dependency edges, detects strongly connected
+components (Tarjan SCC), scores architectural hotspots, and writes deterministic outputs:
+  - docs/code-graph.json         (compact machine-readable graph for query_graph.py)
   - docs/architecture-graph.md   (human-readable Mermaid flowchart + hotspot/cycle summary)
 
 Usage:
@@ -32,9 +32,9 @@ from check_code_architecture import (
 
 GRAPH_JSON_REL = "docs/code-graph.json"
 GRAPH_MD_REL = "docs/architecture-graph.md"
+TESTS_EDITOR_REL = "SkillsForUnity/Tests/Editor"
 
 _NAMESPACE_RE = re.compile(r"\bnamespace\s+([A-Za-z_][A-Za-z0-9_.]*)")
-_USING_RE = re.compile(r"(?m)^\s*using\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*;")
 _TYPE_DECL_RE = re.compile(
     r"\b(?:public|internal|private|protected)\s+"
     r"(?:(?:static|sealed|abstract|unsafe|readonly|ref)\s+)*"
@@ -44,6 +44,10 @@ _TYPE_DECL_RE = re.compile(
     r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
 )
 _SKILL_ATTR_RE = re.compile(r'\[\s*UnitySkill\s*\(\s*"([^"]+)"')
+_TEST_ATTR_RE = re.compile(r"\[\s*(?:TestFixture|Test|TestCase|UnityTest)\b")
+_TEST_SKILL_CALL_RE = re.compile(
+    r'(?:Execute|ExecuteSkill|CallSkill|RunSkill|TryExecute)\s*\(\s*"([a-z][a-z0-9_]+)"'
+)
 _METHOD_RE = re.compile(
     r"(?m)^\s*(?:public|internal|private|protected)\s+"
     r"(?:(?:static|virtual|override|abstract|async|extern|unsafe|new|sealed|readonly)\s+)*"
@@ -81,7 +85,6 @@ _TIER_LABELS = {
 def _strip_brace_depth(masked: str) -> list[tuple[int, str, str, bool]]:
     """Return top-level / namespace-level type declarations (brace depth <= 1)."""
     results = []
-    # Track brace depth before each match so we prefer top-level types over deeply nested DTOs.
     depth_at = {}
     depth = 0
     pos = 0
@@ -96,6 +99,31 @@ def _strip_brace_depth(masked: str) -> list[tuple[int, str, str, bool]]:
         if d <= 1:
             results.append((d, m.group("name"), m.group("kind"), bool(m.group("partial"))))
     return results
+
+
+def _unique_ordered(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _test_editor_files(root: str) -> list[str]:
+    """Repo-relative POSIX paths of EditMode test .cs files under SkillsForUnity/Tests/Editor/."""
+    base = os.path.join(root, TESTS_EDITOR_REL)
+    if not os.path.isdir(base):
+        return []
+    result = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not d.endswith("~"))
+        for f in filenames:
+            if f.endswith(".cs"):
+                rel = os.path.relpath(os.path.join(dirpath, f), root).replace(os.sep, "/")
+                result.append(rel)
+    return sorted(result)
 
 
 def _tarjan_scc(nodes: list[str], adj: dict[str, set[str]]) -> list[list[str]]:
@@ -143,10 +171,11 @@ def _tarjan_scc(nodes: list[str], adj: dict[str, set[str]]) -> list[list[str]]:
 
 
 def build_graph(root: str) -> dict:
-    """Analyze all production C# files under SkillsForUnity/ and build the code graph dict."""
+    """Analyze production C# and EditMode test files under SkillsForUnity/ and build the code graph."""
     files = production_files(root)
     raw_records: list[dict] = []
     type_registry: dict[str, dict] = {}
+    skill_to_types: dict[str, set[str]] = {}
     masked_by_file: dict[str, str] = {}
 
     for rel in files:
@@ -159,10 +188,10 @@ def build_graph(root: str) -> dict:
         loc = count_lines(data)
         ns_match = _NAMESPACE_RE.search(masked)
         namespace = ns_match.group(1) if ns_match else ""
-        usings = sorted(set(_USING_RE.findall(masked)))
         # Extract [UnitySkill("...")] from unmasked source so string literals are intact.
         skills = sorted(set(_SKILL_ATTR_RE.findall(src)))
-        methods = _METHOD_RE.findall(masked)
+        methods_raw = _METHOD_RE.findall(masked)
+        methods_unique = _unique_ordered(methods_raw)
         declared = _strip_brace_depth(masked)
         type_names = sorted({name for _, name, _, _ in declared})
 
@@ -183,10 +212,11 @@ def build_graph(root: str) -> dict:
             if rel not in entry["files"]:
                 entry["files"].append(rel)
             entry["loc"] += loc
-            entry["methods"] += len(methods)
+            entry["methods"] += len(methods_raw)
             for s in skills:
                 if s not in entry["skills"]:
                     entry["skills"].append(s)
+                skill_to_types.setdefault(s, set()).add(name)
 
         raw_records.append({
             "path": rel,
@@ -195,10 +225,10 @@ def build_graph(root: str) -> dict:
             "hardCap": hard_cap(tier),
             "overCap": loc > hard_cap(tier),
             "namespace": namespace,
-            "usings": usings,
             "types": type_names,
             "skills": skills,
-            "methodCount": len(methods),
+            "methodCount": len(methods_raw),
+            "methods": methods_unique,
         })
 
     # Normalize aggregated type registry.
@@ -258,6 +288,43 @@ def build_graph(root: str) -> dict:
         node["hotspotScore"] = hotspot
         nodes.append(node)
 
+    # Index EditMode test fixtures and map them to referenced production types / skills.
+    tests_out: list[dict] = []
+    tested_types: set[str] = set()
+    for trel in _test_editor_files(root):
+        tdata = read_bytes(root, trel)
+        tsrc = decode(tdata)
+        tmasked = mask_cs(tsrc)
+        if not _TEST_ATTR_RE.search(tmasked):
+            continue
+        declared = _strip_brace_depth(tmasked)
+        fixtures = sorted({
+            name for _, name, kind, _ in declared
+            if kind == "class" and not name.endswith("Base")
+        })
+        if not fixtures:
+            fixtures = [os.path.splitext(os.path.basename(trel))[0]]
+
+        target_counts: dict[str, int] = {}
+        for m in _IDENT_RE.finditer(tmasked):
+            ident = m.group(0)
+            if ident in known_types:
+                target_counts[ident] = target_counts.get(ident, 0) + 1
+        for skill_name in _TEST_SKILL_CALL_RE.findall(tsrc):
+            for tname in skill_to_types.get(skill_name, ()):
+                if tname in known_types:
+                    target_counts[tname] = target_counts.get(tname, 0) + 2
+
+        ranked_targets = [
+            name for name, _ in sorted(target_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        tested_types.update(ranked_targets)
+        tests_out.append({
+            "path": trel,
+            "fixtures": fixtures,
+            "targets": ranked_targets,
+        })
+
     # Detect type-level cycles (more meaningful than file-level partial cross-refs).
     type_adj: dict[str, set[str]] = {}
     for (src_t, dst_t) in type_edges_map:
@@ -298,8 +365,10 @@ def build_graph(root: str) -> dict:
         for h in hotspots
     ]
 
+    node_index = {n["path"]: idx for idx, n in enumerate(nodes)}
+    # Compact indexed edges: [srcNodeIdx, dstNodeIdx, weight] cuts JSON size by ~80%.
     edges = [
-        {"from": src_f, "to": dst_f, "weight": w}
+        [node_index[src_f], node_index[dst_f], w]
         for (src_f, dst_f), w in sorted(file_edges_map.items())
     ]
     tier_edges = [
@@ -307,9 +376,10 @@ def build_graph(root: str) -> dict:
         for (st, dt), count in sorted(tier_edges_map.items())
     ]
     types_out = [type_registry[k] for k in sorted(type_registry)]
+    total_fixtures = sum(len(t["fixtures"]) for t in tests_out)
 
     return {
-        "version": 1,
+        "version": 2,
         "summary": {
             "files": len(nodes),
             "loc": sum(n["loc"] for n in nodes),
@@ -319,6 +389,9 @@ def build_graph(root: str) -> dict:
             "overCapFiles": sum(1 for n in nodes if n["overCap"]),
             "fileEdges": len(edges),
             "typeCycles": len(type_cycles),
+            "testFiles": len(tests_out),
+            "testFixtures": total_fixtures,
+            "testedTypes": len(tested_types),
         },
         "tiers": tier_summary,
         "tierEdges": tier_edges,
@@ -326,6 +399,7 @@ def build_graph(root: str) -> dict:
         "cycles": type_cycles,
         "types": types_out,
         "nodes": nodes,
+        "tests": tests_out,
         "edges": edges,
     }
 
@@ -336,7 +410,8 @@ def render_markdown(graph: dict) -> str:
     lines = [
         "# UnitySkills Architecture & Code Graph",
         "",
-        "> Auto-generated by `.github/scripts/build_code_graph.py` (machine-readable data in `docs/code-graph.json`).",
+        "> Auto-generated by `.github/scripts/build_code_graph.py` (compact index in `docs/code-graph.json`).",
+        "> Query partial slices, impact & targeted tests via: `python3 .github/scripts/query_graph.py <TypeOrFile>`",
         "",
         "## Summary",
         "",
@@ -345,6 +420,7 @@ def render_markdown(graph: dict) -> str:
         f"- **Over Hard-Cap Files**: {s['overCapFiles']}",
         f"- **Cross-File Dependency Edges**: {s['fileEdges']}",
         f"- **Type-Level Cycle Groups (SCC)**: {s['typeCycles']}",
+        f"- **EditMode Tests Mapped**: {s['testFiles']} files / {s['testFixtures']} fixtures covering {s['testedTypes']}/{s['types']} types",
         "",
         "## Layered Dependency Flowchart",
         "",
@@ -401,8 +477,50 @@ def render_markdown(graph: dict) -> str:
     return "\n".join(lines)
 
 
+def _dump_compact(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
 def serialize_json(graph: dict) -> str:
-    return json.dumps(graph, indent=2, ensure_ascii=False) + "\n"
+    """Line-oriented compact JSON: one line per record for small size (~200 KB) and clean git diffs."""
+    lines = ["{"]
+    lines.append(f'  "version": {graph["version"]},')
+    lines.append(f'  "summary": {_dump_compact(graph["summary"])},')
+
+    lines.append('  "tiers": {')
+    tier_items = list(graph["tiers"].items())
+    for idx, (k, v) in enumerate(tier_items):
+        comma = "," if idx + 1 < len(tier_items) else ""
+        lines.append(f'    {json.dumps(k)}: {_dump_compact(v)}{comma}')
+    lines.append("  },")
+
+    for section in ("tierEdges", "hotspots", "cycles", "types", "nodes", "tests"):
+        items = graph[section]
+        if not items:
+            lines.append(f'  "{section}": [],')
+            continue
+        lines.append(f'  "{section}": [')
+        for idx, item in enumerate(items):
+            comma = "," if idx + 1 < len(items) else ""
+            lines.append(f"    {_dump_compact(item)}{comma}")
+        lines.append("  ],")
+
+    # Pack indexed edges 12 per line so git diffs stay readable without 4,500 lines of boilerplate.
+    edges = graph["edges"]
+    if not edges:
+        lines.append('  "edges": []')
+    else:
+        lines.append('  "edges": [')
+        chunk_size = 12
+        for start in range(0, len(edges), chunk_size):
+            chunk = edges[start:start + chunk_size]
+            body = ",".join(_dump_compact(e) for e in chunk)
+            comma = "," if start + chunk_size < len(edges) else ""
+            lines.append(f"    {body}{comma}")
+        lines.append("  ]")
+
+    lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -433,7 +551,8 @@ def main(argv: list[str] | None = None) -> int:
         s = graph["summary"]
         print(
             f"Wrote {GRAPH_JSON_REL} and {GRAPH_MD_REL}: "
-            f"{s['files']} files, {s['types']} types, {s['fileEdges']} edges, {s['overCapFiles']} over-cap."
+            f"{s['files']} files, {s['types']} types, {s['fileEdges']} edges, "
+            f"{s['testFiles']} test files, {s['overCapFiles']} over-cap."
         )
         return 0
 
@@ -456,7 +575,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     s = graph["summary"]
-    print(f"Code graph check passed: {s['files']} files, {s['types']} types, {s['fileEdges']} edges.")
+    print(
+        f"Code graph check passed: {s['files']} files, {s['types']} types, "
+        f"{s['fileEdges']} edges, {s['testFiles']} test files."
+    )
     return 0
 
 
