@@ -1,6 +1,7 @@
 ---
 name: unity-skills-eval
-description: Run the UnitySkills evaluation set (a scored benchmark of tasks) on the user's own Unity project. Ask first for scope, track, tier and prompt language, then start a session with the bundled runner and complete its tasks one by one. Use only when the user explicitly asks to run, resume or continue the UnitySkills evaluation or benchmark, types /unity-skills-eval, or pastes an evaluation session prompt. Never use it for ordinary Unity work, Unity questions, or testing the user's own game. 仅当用户明确要求运行或继续 UnitySkills 评测集（跑测评集、评测集测试、UnitySkills 评测），输入 /unity-skills-eval，或贴出评测会话提示时使用；日常 Unity 开发、Unity 问答、测试用户自己的游戏一律不要使用。
+description: Run the UnitySkills evaluation benchmark on this Unity project when explicitly asked (跑测评集 / 评测集测试 / /unity-skills-eval). Never use it for ordinary Unity work or testing the user's game.
+disable-model-invocation: true
 ---
 
 # UnitySkills Evaluation

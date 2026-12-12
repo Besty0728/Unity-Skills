@@ -10,15 +10,17 @@ to invalid SKILL.md files"）。v2.3.0 发布曾因超限 skill 被发现器拒�
 
 校验范围：
   - SkillsForUnity/unity-skills~/SKILL.md（随包顶层入口）
+  - SkillsForUnity/unity-skills-eval~/SKILL.md（随包评测 Skill）
   - .claude/skills/*/SKILL.md 与 .agents/skills/*/SKILL.md（仓库维护者项目 Skill）
+  - 各 Skill 目录下的 agents/openai.yaml（若存在）
 
 校验规则（任一违规即失败）：
-  1. description 长度 ≤ 1024 字符（按字符数，非字节数，含中文）
-  2. name 长度 ≤ 64 字符
-  3. YAML frontmatter 结构合法：以 `---` 开头并正确闭合；`name` 与
-     `description` 两个必填键存在且非空
-  4. 文件开头无 UTF-8 BOM（EF BB BF）
-  5. SkillsForUnity/unity-skills~/skills/ 下（任意深度）不得有名为 SKILL.md 的文件：
+  1. description 长度 ≤ 1024 字符（按字符数，非字节数，含中文）；> 250 字符输出软告警（Claude Code `/skills` 截断提醒）
+  2. name 长度 ≤ 64 字符且符合小写连字符正则 `^[a-z0-9]+(-[a-z0-9]+)*$`
+  3. compatibility（若存在）长度 ≤ 500 字符；正文行数 ≤ 500 行
+  4. YAML frontmatter 结构合法：以 `---` 开头并正确闭合；`name` 与 `description` 两个必填键存在且非空
+  5. 文件开头无 UTF-8 BOM（EF BB BF）；agents/openai.yaml（若存在）须无 BOM 且为合法 YAML（字段 ≤ 1024）
+  6. SkillsForUnity/unity-skills~/skills/ 下（任意深度）不得有名为 SKILL.md 的文件：
      模块入口应叫 MODULE.md，索引应叫 INDEX.md，否则发现器会把它注册成独立 skill
 
 用法：
@@ -28,6 +30,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import sys
 
 try:
@@ -37,10 +40,17 @@ except ImportError:  # pragma: no cover
     raise
 
 MAX_DESCRIPTION_CHARS = 1024
+SOFT_DESCRIPTION_CHARS = 250
 MAX_NAME_CHARS = 64
+MAX_COMPATIBILITY_CHARS = 500
+MAX_BODY_LINES = 500
+MAX_OPENAI_YAML_VALUE_CHARS = 1024
+NAME_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 BOM = b"\xef\xbb\xbf"
 PACKAGE_DIR = os.path.join("SkillsForUnity", "unity-skills~")
+EVAL_PACKAGE_DIR = os.path.join("SkillsForUnity", "unity-skills-eval~")
 ROOT_DOC = "SKILL.md"
+OPENAI_MANIFEST_REL = os.path.join("agents", "openai.yaml")
 
 
 def find_misnamed_skill_docs(repo_root: str) -> list[str]:
@@ -56,16 +66,16 @@ def find_project_skill_docs(repo_root: str) -> list[str]:
     return sorted(paths)
 
 
-def parse_frontmatter(raw_bytes: bytes) -> tuple[bool, dict | None, str | None]:
-    """返回 (结构合法, 解析出的 dict 或 None, 错误信息或 None)。"""
+def parse_frontmatter(raw_bytes: bytes) -> tuple[bool, dict | None, str | None, int]:
+    """返回 (结构合法, 解析出的 dict 或 None, 错误信息或 None, 正文行数)。"""
     text = raw_bytes.decode("utf-8", errors="replace")
     if not text.startswith("---"):
-        return False, None, "文件未以 `---` 开头，frontmatter 缺失"
+        return False, None, "文件未以 `---` 开头，frontmatter 缺失", 0
 
     # 跳过起始 `---` 行，找下一个独占一行的 `---` 作为闭合标记
     lines = text.split("\n")
     if lines[0].strip() != "---":
-        return False, None, "首行不是独立的 `---`"
+        return False, None, "首行不是独立的 `---`", 0
 
     closing_index = None
     for i in range(1, len(lines)):
@@ -74,21 +84,62 @@ def parse_frontmatter(raw_bytes: bytes) -> tuple[bool, dict | None, str | None]:
             break
 
     if closing_index is None:
-        return False, None, "`---` frontmatter 未正确闭合"
+        return False, None, "`---` frontmatter 未正确闭合", 0
 
     yaml_block = "\n".join(lines[1:closing_index])
     try:
         data = yaml.safe_load(yaml_block)
     except yaml.YAMLError as exc:
-        return False, None, f"YAML 解析失败: {exc}"
+        return False, None, f"YAML 解析失败: {exc}", 0
 
     if not isinstance(data, dict):
-        return False, None, "frontmatter 内容不是合法的 YAML 映射"
+        return False, None, "frontmatter 内容不是合法的 YAML 映射", 0
 
-    return True, data, None
+    body_lines = lines[closing_index + 1:]
+    if body_lines and body_lines[-1] == "":
+        body_lines = body_lines[:-1]
+    return True, data, None, len(body_lines)
 
 
-def check_root_doc(path: str, rel_path: str) -> tuple[list[str], int]:
+def _walk_yaml_strings(node: object, prefix: str = "") -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            key = f"{prefix}.{k}" if prefix else str(k)
+            found.extend(_walk_yaml_strings(v, key))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            found.extend(_walk_yaml_strings(v, f"{prefix}[{i}]"))
+    elif isinstance(node, str):
+        found.append((prefix, node))
+    return found
+
+
+def check_openai_manifest(skill_dir: str, repo_root: str) -> list[str]:
+    """校验 Skill 目录下可选的 agents/openai.yaml。"""
+    manifest_path = os.path.join(skill_dir, OPENAI_MANIFEST_REL)
+    if not os.path.isfile(manifest_path):
+        return []
+    rel = os.path.relpath(manifest_path, repo_root).replace(os.sep, "/")
+    violations: list[str] = []
+    with open(manifest_path, "rb") as f:
+        raw = f.read()
+    if raw.startswith(BOM):
+        violations.append(f"{rel}: 文件开头含 UTF-8 BOM，应存为 UTF-8 无 BOM")
+        raw = raw[len(BOM):]
+    try:
+        data = yaml.safe_load(raw.decode("utf-8", errors="replace"))
+    except yaml.YAMLError as exc:
+        return violations + [f"{rel}: YAML 解析失败 — {exc}"]
+    if not isinstance(data, dict):
+        return violations + [f"{rel}: 内容不是合法的 YAML 映射"]
+    for key, val in _walk_yaml_strings(data):
+        if len(val) > MAX_OPENAI_YAML_VALUE_CHARS:
+            violations.append(f"{rel}: 字段 `{key}` 长度 {len(val)} > {MAX_OPENAI_YAML_VALUE_CHARS}")
+    return violations
+
+
+def check_root_doc(path: str, rel_path: str, warnings: list[str] | None = None) -> tuple[list[str], int]:
     """返回 (违规列表, description 字符数)。"""
     violations: list[str] = []
 
@@ -99,17 +150,32 @@ def check_root_doc(path: str, rel_path: str) -> tuple[list[str], int]:
         violations.append(f"{rel_path}: 文件开头含 UTF-8 BOM（EF BB BF），应存为 UTF-8 无 BOM")
         raw_bytes = raw_bytes[len(BOM):]
 
-    structurally_ok, data, err = parse_frontmatter(raw_bytes)
+    structurally_ok, data, err, body_line_count = parse_frontmatter(raw_bytes)
     if not structurally_ok:
         return violations + [f"{rel_path}: frontmatter 结构非法 — {err}"], 0
 
     name = data.get("name")
     description = data.get("description")
+    compatibility = data.get("compatibility")
 
     if not name or not str(name).strip():
         violations.append(f"{rel_path}: frontmatter 缺少必填键 `name` 或为空")
-    elif len(str(name)) > MAX_NAME_CHARS:
-        violations.append(f"{rel_path}: name 长度 {len(str(name))} 字符 > {MAX_NAME_CHARS}")
+    else:
+        name_str = str(name).strip()
+        if len(name_str) > MAX_NAME_CHARS:
+            violations.append(f"{rel_path}: name 长度 {len(name_str)} 字符 > {MAX_NAME_CHARS}")
+        elif not NAME_PATTERN.match(name_str):
+            violations.append(
+                f"{rel_path}: name `{name_str}` 不符合 Agent Skills 小写连字符规范 `^[a-z0-9]+(-[a-z0-9]+)*$`"
+            )
+
+    if compatibility is not None and len(str(compatibility)) > MAX_COMPATIBILITY_CHARS:
+        violations.append(
+            f"{rel_path}: compatibility 长度 {len(str(compatibility))} 字符 > {MAX_COMPATIBILITY_CHARS}"
+        )
+
+    if body_line_count > MAX_BODY_LINES:
+        violations.append(f"{rel_path}: 正文行数 {body_line_count} > {MAX_BODY_LINES}")
 
     if not description or not str(description).strip():
         violations.append(f"{rel_path}: frontmatter 缺少必填键 `description` 或为空")
@@ -120,6 +186,10 @@ def check_root_doc(path: str, rel_path: str) -> tuple[list[str], int]:
         violations.append(
             f"{rel_path}: description 长度 {desc_len} 字符 > {MAX_DESCRIPTION_CHARS}"
             "，会被 Codex/Claude 发现器拒载"
+        )
+    elif desc_len > SOFT_DESCRIPTION_CHARS and warnings is not None:
+        warnings.append(
+            f"{rel_path}: description 长度 {desc_len} 字符 > {SOFT_DESCRIPTION_CHARS}（Claude Code `/skills` 列表将在 250 字符截断）"
         )
     return violations, desc_len
 
@@ -132,13 +202,26 @@ def main() -> int:
         print("[frontmatter-check] 未找到根 SKILL.md，检查扫描路径是否正确", file=sys.stderr)
         return 1
 
+    warnings: list[str] = []
     rel_root = os.path.relpath(root_doc, repo_root).replace(os.sep, "/")
-    violations, desc_len = check_root_doc(root_doc, rel_root)
+    violations, desc_len = check_root_doc(root_doc, rel_root, warnings)
+    violations.extend(check_openai_manifest(os.path.dirname(root_doc), repo_root))
+
+    eval_doc = os.path.join(repo_root, EVAL_PACKAGE_DIR, ROOT_DOC)
+    eval_checked = 0
+    if os.path.isfile(eval_doc):
+        eval_checked = 1
+        rel_eval = os.path.relpath(eval_doc, repo_root).replace(os.sep, "/")
+        eval_violations, _ = check_root_doc(eval_doc, rel_eval, warnings)
+        violations.extend(eval_violations)
+        violations.extend(check_openai_manifest(os.path.dirname(eval_doc), repo_root))
+
     project_docs = find_project_skill_docs(repo_root)
     for path in project_docs:
         rel_path = os.path.relpath(path, repo_root).replace(os.sep, "/")
-        doc_violations, _ = check_root_doc(path, rel_path)
+        doc_violations, _ = check_root_doc(path, rel_path, warnings)
         violations.extend(doc_violations)
+        violations.extend(check_openai_manifest(os.path.dirname(path), repo_root))
     for path in find_misnamed_skill_docs(repo_root):
         rel_path = os.path.relpath(path, repo_root).replace(os.sep, "/")
         violations.append(
@@ -149,8 +232,10 @@ def main() -> int:
     print("🔍 SKILL.md Frontmatter Compliance Check (CI)")
     print("━" * 30)
     print(f"根文档：{rel_root}")
-    print(f"description: {desc_len} 字符（上限 {MAX_DESCRIPTION_CHARS}）")
-    print(f"项目 Skill 文档：{len(project_docs)}")
+    print(f"description: {desc_len} 字符（硬上限 {MAX_DESCRIPTION_CHARS}，建议 ≤ {SOFT_DESCRIPTION_CHARS}）")
+    print(f"评测 Skill 文档：{eval_checked}，项目 Skill 文档：{len(project_docs)}")
+    for w in warnings:
+        print(f"  [WARN] {w}")
 
     if violations:
         print(f"\n🔴 发现 {len(violations)} 项违规")
@@ -161,7 +246,7 @@ def main() -> int:
         return 1
 
     print("\n" + "━" * 30)
-    print("✅ 通过：0 项超限，0 BOM，frontmatter 结构全部合法，skills/ 下无误名 SKILL.md")
+    print("✅ 通过：0 项超限，0 BOM，frontmatter 与 openai.yaml 全部合法，skills/ 下无误名 SKILL.md")
     return 0
 
 

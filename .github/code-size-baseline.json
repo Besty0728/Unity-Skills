@@ -119,10 +119,6 @@
     "max_lines": 2711,
     "tier": "service"
   },
-  "SkillsForUnity/Editor/Skills/SkillInstaller.cs": {
-    "max_lines": 1010,
-    "tier": "core"
-  },
   "SkillsForUnity/Editor/Skills/SkillMisnomers.cs": {
     "max_lines": 1377,
     "tier": "core"

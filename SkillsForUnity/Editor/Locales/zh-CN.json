@@ -1146,6 +1146,8 @@
   "dryrun_policy_explain": "dryRun 即试运行：只检查参数与权限、预览将要做的改动，不会真的修改工程。",
   "agent_codex_install_success_fmt": "安装成功！\n{0}",
   "agent_codex_install_note": "\n\n注意：Antigravity 和 Codex 工作区共享 .agents/skills 路径。",
+  "agent_standard_title": "通用标准 (.agents/skills)",
+  "agent_standard_install_note": "\n\n提示：.agents/skills 为开放标准共享目录，安装一次即可被 Codex、Antigravity、Cursor、Copilot、Gemini CLI、OpenCode 等工具共用。",
   "agent_select_install_dir": "选择安装目录",
   "agent_path_empty": "路径不能为空",
   "agent_config_help": "项目安装：将 Skill 安装到当前 Unity 项目目录\n全局安装：将 Skill 安装到用户目录，所有项目可用\n\n注意：Antigravity 和 Codex 工作区都使用 .agents/skills，安装一次即两边可用",

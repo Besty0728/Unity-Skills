@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEditor;
 using System;
 using System.Collections.Generic;
@@ -30,16 +30,20 @@ namespace UnitySkills
     /// </summary>
     public static class AgentInstructionService
     {
+        internal const string AgentStandard = "Standard";
         internal const string AgentClaudeCode = "ClaudeCode";
         internal const string AgentCodex = "Codex";
         internal const string AgentAntigravity = "Antigravity";
         internal const string AgentCursor = "Cursor";
+        internal const string AgentCopilot = "Copilot";
+        internal const string AgentGeminiCli = "GeminiCli";
         internal const string AgentOpenCode = "OpenCode";
         internal const string AgentKimiCode = "KimiCode";
 
         internal static readonly string[] KnownAgentIds =
         {
-            AgentClaudeCode, AgentCodex, AgentAntigravity, AgentCursor, AgentOpenCode, AgentKimiCode
+            AgentStandard, AgentClaudeCode, AgentCodex, AgentAntigravity,
+            AgentCursor, AgentCopilot, AgentGeminiCli, AgentOpenCode, AgentKimiCode
         };
 
         // Single short English line on purpose: instruction files outlive any panel language choice,
@@ -87,6 +91,8 @@ namespace UnitySkills
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             switch (agentId)
             {
+                case AgentStandard:
+                    return global ? null : Path.Combine(ProjectRoot, "AGENTS.md");
                 case AgentClaudeCode:
                     return global
                         ? Path.Combine(home, ".claude", "CLAUDE.md")
@@ -103,6 +109,12 @@ namespace UnitySkills
                     // No dependable user-level instruction file: ~/.cursor/rules is documented but
                     // widely reported not to auto-load, and global AGENTS.md is unsupported.
                     return global ? null : Path.Combine(ProjectRoot, "AGENTS.md");
+                case AgentCopilot:
+                    return global ? null : Path.Combine(ProjectRoot, "AGENTS.md");
+                case AgentGeminiCli:
+                    return global
+                        ? Path.Combine(home, ".gemini", "GEMINI.md")
+                        : Path.Combine(ProjectRoot, "AGENTS.md");
                 case AgentOpenCode:
                     return global
                         ? Path.Combine(home, ".config", "opencode", "AGENTS.md")

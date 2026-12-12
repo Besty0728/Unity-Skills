@@ -1335,12 +1335,21 @@
     margin-right: 8px;
 }
 
+.agent-icon.brand-standard    { background-color: #7C3AED; color: #FFFFFF; }
 .agent-icon.brand-claudecode  { background-color: #FFF8F4; }
 .agent-icon.brand-codex       { background-color: #ffffff; }
 .agent-icon.brand-antigravity { background-color: #ffffff; }
 .agent-icon.brand-cursor      { background-color: #ffffff; }
+.agent-icon.brand-copilot     { background-color: #1F2937; color: #FFFFFF; }
+.agent-icon.brand-geminicli   { background-color: #2563EB; color: #FFFFFF; }
 .agent-icon.brand-opencode    { background-color: #ffffff; }
 .agent-icon.brand-kimicode    { background-color: #121316; }
+.agent-icon--glyph {
+    -unity-text-align: middle-center;
+    font-size: 13px;
+    -unity-font-style: bold;
+    padding: 0;
+}
 .agent-icon.brand-custom {
     background-color: var(--color-button-bg);
     -unity-text-align: middle-center;

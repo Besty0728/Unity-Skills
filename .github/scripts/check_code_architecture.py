@@ -61,8 +61,6 @@ UI_FACADE_LEGACY = {
 # Production files that predate the BOM rule and carry none. Fix the file, then delete the entry; never add one.
 BOM_LEGACY = {
     "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
-    "SkillsForUnity/Editor/Skills/SkillInstaller.cs",
-    "SkillsForUnity/Editor/Skills/AgentInstructionService.cs",
 }
 
 BOM = b"\xef\xbb\xbf"

@@ -4,28 +4,28 @@
 
 ## Summary
 
-- **Production C# Files**: 239 (164,554 LOC)
-- **Top-Level Types**: 279 (6 partial types aggregated)
-- **Over Hard-Cap Files**: 65
-- **Cross-File Dependency Edges**: 2590
+- **Production C# Files**: 240 (164,626 LOC)
+- **Top-Level Types**: 279 (7 partial types aggregated)
+- **Over Hard-Cap Files**: 64
+- **Cross-File Dependency Edges**: 2595
 - **Type-Level Cycle Groups (SCC)**: 9
 
 ## Layered Dependency Flowchart
 
 ```mermaid
 flowchart TD
-    ui["Editor UI (26 files, 13,191 LOC, overCap=6)"]
-    core["Core / Infra (77 files, 39,876 LOC, overCap=18)"]
-    service["Services / Helpers (55 files, 34,664 LOC, overCap=15)"]
+    ui["Editor UI (26 files, 13,234 LOC, overCap=6)"]
+    core["Core / Infra (78 files, 39,893 LOC, overCap=17)"]
+    service["Services / Helpers (55 files, 34,676 LOC, overCap=15)"]
     skill_facade["Skill Facades (77 files, 73,115 LOC, overCap=24)"]
     versioning["Versioning (4 files, 3,708 LOC, overCap=2)"]
-    core -->|"129 edges"| service
+    core -->|"130 edges"| service
     core -->|"50 edges"| skill_facade
-    service -->|"409 edges"| core
+    service -->|"411 edges"| core
     service -->|"49 edges"| skill_facade
     skill_facade -->|"928 edges"| core
     skill_facade -->|"184 edges"| service
-    ui -->|"172 edges"| core
+    ui -->|"173 edges"| core
     ui -->|"14 edges"| service
     ui -->|"1 edges"| skill_facade
     ui -->|"8 edges"| versioning
@@ -38,9 +38,9 @@ flowchart TD
 
 | Tier | Files | LOC | Soft Cap | Hard Cap | Over Cap |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `ui` (Editor UI) | 26 | 13,191 | 600 | 800 | 6 |
-| `core` (Core / Infra) | 77 | 39,876 | 600 | 800 | 18 |
-| `service` (Services / Helpers) | 55 | 34,664 | 600 | 800 | 15 |
+| `ui` (Editor UI) | 26 | 13,234 | 600 | 800 | 6 |
+| `core` (Core / Infra) | 78 | 39,893 | 600 | 800 | 17 |
+| `service` (Services / Helpers) | 55 | 34,676 | 600 | 800 | 15 |
 | `skill_facade` (Skill Facades) | 77 | 73,115 | 800 | 1000 | 24 |
 | `versioning` (Versioning) | 4 | 3,708 | 600 | 800 | 2 |
 | `runtime` (Runtime) | 0 | 0 | 600 | 800 | 0 |

@@ -29,7 +29,9 @@ namespace UnitySkills
         {
             public string id;          // Used for icon file lookup (icons/<id>.png)
             public string brandClass;  // CSS class on the icon container
+            public string iconGlyph;   // Optional ASCII glyph fallback when no PNG icon exists
             public string nameDisplay;
+            public Func<string> getDisplayName; // Optional localized display name
             public Func<bool> isProjInstalled;
             public Func<bool> isGlobInstalled;
             public Func<bool, string> getPath;   // global → install directory, used for the default version stamp check
@@ -37,6 +39,7 @@ namespace UnitySkills
             public Func<bool, (bool success, string message)> installFunc;
             public Func<bool, (bool success, string message)> uninstallFunc;
             public Func<bool, string, string> getInstallSuccessMsg;
+            public string ResolveDisplayName() => getDisplayName != null ? getDisplayName() : nameDisplay;
         }
 
         private List<AgentConfig> _agentConfigs;
@@ -71,6 +74,20 @@ namespace UnitySkills
         {
             _agentConfigs = new List<AgentConfig>
             {
+                new AgentConfig
+                {
+                    id = "standard", brandClass = "brand-standard", iconGlyph = "S",
+                    nameDisplay = "Standard (.agents/skills)",
+                    getDisplayName = () => SkillsLocalization.Get("agent_standard_title"),
+                    isProjInstalled = () => SkillInstaller.IsStandardProjectInstalled,
+                    isGlobInstalled = () => SkillInstaller.IsStandardGlobalInstalled,
+                    getPath = global => global ? SkillInstaller.StandardGlobalPath : SkillInstaller.StandardProjectPath,
+                    installFunc = SkillInstaller.InstallStandard,
+                    uninstallFunc = SkillInstaller.UninstallStandard,
+                    getInstallSuccessMsg = (global, msg) =>
+                        string.Format(SkillsLocalization.Get("agent_codex_install_success_fmt"), msg)
+                        + SkillsLocalization.Get("agent_standard_install_note")
+                },
                 new AgentConfig
                 {
                     id = "claudecode", brandClass = "brand-claudecode",
@@ -119,6 +136,26 @@ namespace UnitySkills
                 },
                 new AgentConfig
                 {
+                    id = "copilot", brandClass = "brand-copilot", iconGlyph = "GH",
+                    nameDisplay = "GitHub Copilot",
+                    isProjInstalled = () => SkillInstaller.IsCopilotProjectInstalled,
+                    isGlobInstalled = () => SkillInstaller.IsCopilotGlobalInstalled,
+                    getPath = global => global ? SkillInstaller.CopilotGlobalPath : SkillInstaller.CopilotProjectPath,
+                    installFunc = SkillInstaller.InstallCopilot,
+                    uninstallFunc = SkillInstaller.UninstallCopilot
+                },
+                new AgentConfig
+                {
+                    id = "geminicli", brandClass = "brand-geminicli", iconGlyph = "G",
+                    nameDisplay = "Gemini CLI",
+                    isProjInstalled = () => SkillInstaller.IsGeminiCliProjectInstalled,
+                    isGlobInstalled = () => SkillInstaller.IsGeminiCliGlobalInstalled,
+                    getPath = global => global ? SkillInstaller.GeminiCliGlobalPath : SkillInstaller.GeminiCliProjectPath,
+                    installFunc = SkillInstaller.InstallGeminiCli,
+                    uninstallFunc = SkillInstaller.UninstallGeminiCli
+                },
+                new AgentConfig
+                {
                     id = "opencode", brandClass = "brand-opencode",
                     nameDisplay = "OpenCode",
                     isProjInstalled = () => SkillInstaller.IsOpenCodeProjectInstalled,
@@ -134,6 +171,7 @@ namespace UnitySkills
                     isProjInstalled = () => SkillInstaller.IsKimiCodeProjectInstalled,
                     isGlobInstalled = () => SkillInstaller.IsKimiCodeGlobalInstalled,
                     getPath = global => global ? SkillInstaller.KimiCodeGlobalPath : SkillInstaller.KimiCodeProjectPath,
+                    getInstalledVersion = SkillInstaller.ReadKimiCodeInstalledVersion,
                     installFunc = SkillInstaller.InstallKimiCode,
                     uninstallFunc = SkillInstaller.UninstallKimiCode
                 }
@@ -170,7 +208,7 @@ namespace UnitySkills
             head.AddToClassList("agent-card-head");
             // .agent-card-head already declares flex-direction:row + align-items:center in USS.
 
-            var icon = new VisualElement();
+            var icon = new Label();
             icon.AddToClassList("agent-icon");
             icon.AddToClassList(cfg.brandClass);
             var tex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{IconsFolder}/{cfg.id}.png");
@@ -181,9 +219,14 @@ namespace UnitySkills
                 icon.style.backgroundImage = new StyleBackground(tex);
                 icon.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain);
             }
+            else if (!string.IsNullOrEmpty(cfg.iconGlyph))
+            {
+                icon.AddToClassList("agent-icon--glyph");
+                icon.text = cfg.iconGlyph;
+            }
             head.Add(icon);
 
-            var nameLabel = new Label(cfg.nameDisplay);
+            var nameLabel = new Label(cfg.ResolveDisplayName());
             nameLabel.AddToClassList("agent-name");
             head.Add(nameLabel);
 
@@ -573,7 +616,7 @@ namespace UnitySkills
 
             if (!EditorUtility.DisplayDialog(
                 SkillsLocalization.Get("uninstall"),
-                string.Format(SkillsLocalization.Get("uninstall_confirm"), cfg.nameDisplay + scopeText),
+                string.Format(SkillsLocalization.Get("uninstall_confirm"), cfg.ResolveDisplayName() + scopeText),
                 SkillsLocalization.Get("dialog_ok"), SkillsLocalization.Get("dialog_cancel")))
                 return;
 

@@ -1,6 +1,6 @@
 ---
 name: unity-skills
-description: Operate the Unity Editor through a local REST API — create, edit and batch-edit GameObjects, components, scripts, scenes, prefabs, assets and materials, run tests — and answer Unity design questions (architecture, script design, patterns) from bundled advisory docs. Use for any Unity Editor task or Unity design question, in any language.
+description: Operate the Unity Editor via local REST API — create, edit and batch-edit GameObjects, components, scripts, scenes, prefabs, assets and materials, run tests — and answer Unity architecture/design questions in any language.
 compatibility: Unity 2022.3+/6000.x with the UnitySkills package (REST on localhost:8090-8100); Python 3 for the optional client
 ---
 
@@ -62,12 +62,9 @@ Trust write read-backs (`position`, `valueSet`, `material`, `entityId`): **never
 
 **`waitUrl` polling:** After script writes, `asset:refresh` (`compileTriggered:true`) or any job with `result.waitUrl`, GET `base+waitUrl` in Python, retrying `503`/connection errors across reloads while nonterminal or `waitTimedOut:true` until `status=="completed"`.
 
-**Play Mode (`play_scenario:run`):** DryRun (`?mode=dryRun&wire=v2`), POST `/skill/play_scenario` `{"action":"run","executionMode":"play","timeoutSeconds":60,"steps":[...]}` (`steps`=JSON array; >=1 `assert`/`wait_condition`) & poll `result.waitUrl` in **one** script:
-- `{"kind":"wait_frames","frames":2}` (`0` Edit) / `{"kind":"wait_seconds","seconds":0.5}`
-- `{"kind":"read","skill":"component","args":{"action":"get",...}}` (for `assert`) / `{"kind":"invoke","skill":"component","args":{"action":"invoke","path":"...","componentType":"...","methodName":"...","executionMode":"play","arguments":[...]}}` (opt `parameterTypes`, `{"referencePath":"..."}`)
-- `{"kind":"assert","expected":...,"select":"...","tolerance":0.01}` (prev step or ReadOnly `skill`/`args`; `select`=JSONPath; recursive `tolerance`) / `{"kind":"wait_condition","skill":"...","args":{...},"select":"...","expected":...,"tolerance":0.01}` (polls until match/timeout; absent target waits)
+**Play Mode (`play_scenario:run`):** DryRun (`?mode=dryRun&wire=v2`), POST `/skill/play_scenario` `{"action":"run","executionMode":"play","timeoutSeconds":60,"steps":[...]}` (`steps`=JSON array; >=1 `assert`/`wait_condition`) & poll `result.waitUrl` in **one** script. Step kinds: `wait_frames`/`wait_seconds`, `read` (`component:get`), `invoke` (`component:invoke` `executionMode:"play"`), `assert` (`select` JSONPath + `tolerance`), `wait_condition` (polls until match/timeout). Full step schema: [play_scenario](skills/editor/reference/play_scenario.md).
 
-Check `resultData.passed`, `steps` (`actual`/`expected`/`passed`), `logWindow.complete` (brief on pass, full on fail). One pass after final edits; never re-run passing scenarios. More: [play_scenario](skills/editor/reference/play_scenario.md).
+Check `resultData.passed`, `steps` (`actual`/`expected`/`passed`), `logWindow.complete` (brief on pass, full on fail). One pass after final edits; never re-run passing scenarios.
 
 ## Surface profile and errors
 

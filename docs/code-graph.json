@@ -1,36 +1,36 @@
 {
   "version": 1,
   "summary": {
-    "files": 239,
-    "loc": 164554,
+    "files": 240,
+    "loc": 164626,
     "types": 279,
-    "partialTypes": 6,
+    "partialTypes": 7,
     "skills": 71,
-    "overCapFiles": 65,
-    "fileEdges": 2590,
+    "overCapFiles": 64,
+    "fileEdges": 2595,
     "typeCycles": 9
   },
   "tiers": {
     "ui": {
       "label": "Editor UI",
       "files": 26,
-      "loc": 13191,
+      "loc": 13234,
       "softCap": 600,
       "hardCap": 800,
       "overCap": 6
     },
     "core": {
       "label": "Core / Infra",
-      "files": 77,
-      "loc": 39876,
+      "files": 78,
+      "loc": 39893,
       "softCap": 600,
       "hardCap": 800,
-      "overCap": 18
+      "overCap": 17
     },
     "service": {
       "label": "Services / Helpers",
       "files": 55,
-      "loc": 34664,
+      "loc": 34676,
       "softCap": 600,
       "hardCap": 800,
       "overCap": 15
@@ -64,7 +64,7 @@
     {
       "from": "core",
       "to": "service",
-      "fileEdges": 129
+      "fileEdges": 130
     },
     {
       "from": "core",
@@ -74,7 +74,7 @@
     {
       "from": "service",
       "to": "core",
-      "fileEdges": 409
+      "fileEdges": 411
     },
     {
       "from": "service",
@@ -94,7 +94,7 @@
     {
       "from": "ui",
       "to": "core",
-      "fileEdges": 172
+      "fileEdges": 173
     },
     {
       "from": "ui",
@@ -428,8 +428,8 @@
         "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs"
       ],
       "tier": "ui",
-      "loc": 628,
-      "methods": 20,
+      "loc": 671,
+      "methods": 21,
       "skills": []
     },
     {
@@ -469,7 +469,7 @@
         "SkillsForUnity/Editor/Skills/AgentInstructionService.cs"
       ],
       "tier": "service",
-      "loc": 358,
+      "loc": 370,
       "methods": 10,
       "skills": []
     },
@@ -3022,14 +3022,15 @@
     {
       "name": "SkillInstaller",
       "kind": "class",
-      "partial": false,
+      "partial": true,
       "namespace": "UnitySkills",
       "files": [
+        "SkillsForUnity/Editor/Skills/SkillInstaller.Targets.cs",
         "SkillsForUnity/Editor/Skills/SkillInstaller.cs"
       ],
       "tier": "core",
-      "loc": 1010,
-      "methods": 38,
+      "loc": 1027,
+      "methods": 39,
       "skills": []
     },
     {
@@ -4317,7 +4318,7 @@
     {
       "path": "SkillsForUnity/Editor/Skills/AgentInstructionService.cs",
       "tier": "service",
-      "loc": 358,
+      "loc": 370,
       "hardCap": 800,
       "overCap": false,
       "namespace": "UnitySkills",
@@ -4334,9 +4335,9 @@
       ],
       "skills": [],
       "methodCount": 10,
-      "fanOut": 4,
-      "fanIn": 2,
-      "hotspotScore": 0.94
+      "fanOut": 5,
+      "fanIn": 3,
+      "hotspotScore": 1.04
     },
     {
       "path": "SkillsForUnity/Editor/Skills/AllowlistPresets.cs",
@@ -7345,16 +7346,38 @@
       ],
       "skills": [],
       "methodCount": 10,
-      "fanOut": 6,
+      "fanOut": 7,
       "fanIn": 1,
-      "hotspotScore": 1.03
+      "hotspotScore": 1.09
+    },
+    {
+      "path": "SkillsForUnity/Editor/Skills/SkillInstaller.Targets.cs",
+      "tier": "core",
+      "loc": 367,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "System.Collections.Generic",
+        "System.IO",
+        "UnityEngine"
+      ],
+      "types": [
+        "SkillInstaller"
+      ],
+      "skills": [],
+      "methodCount": 7,
+      "fanOut": 2,
+      "fanIn": 3,
+      "hotspotScore": 0.76
     },
     {
       "path": "SkillsForUnity/Editor/Skills/SkillInstaller.cs",
       "tier": "core",
-      "loc": 1010,
+      "loc": 660,
       "hardCap": 800,
-      "overCap": true,
+      "overCap": false,
       "namespace": "UnitySkills",
       "usings": [
         "Newtonsoft.Json",
@@ -7374,10 +7397,10 @@
         "SkillInstaller"
       ],
       "skills": [],
-      "methodCount": 38,
+      "methodCount": 32,
       "fanOut": 4,
       "fanIn": 3,
-      "hotspotScore": 4.42
+      "hotspotScore": 2.64
     },
     {
       "path": "SkillsForUnity/Editor/Skills/SkillMisnomers.cs",
@@ -8728,7 +8751,7 @@
       "skills": [],
       "methodCount": 8,
       "fanOut": 0,
-      "fanIn": 81,
+      "fanIn": 82,
       "hotspotScore": 0.14
     },
     {
@@ -9807,7 +9830,7 @@
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
       "tier": "ui",
-      "loc": 628,
+      "loc": 671,
       "hardCap": 800,
       "overCap": false,
       "namespace": "UnitySkills",
@@ -9823,10 +9846,10 @@
         "AIConfigTabController"
       ],
       "skills": [],
-      "methodCount": 20,
-      "fanOut": 4,
+      "methodCount": 21,
+      "fanOut": 5,
       "fanIn": 1,
-      "hotspotScore": 2.04
+      "hotspotScore": 2.35
     },
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/AnalyticsTabController.cs",
@@ -10561,6 +10584,11 @@
       "from": "SkillsForUnity/Editor/Skills/AgentInstructionService.cs",
       "to": "SkillsForUnity/Editor/Skills/RegistryService.cs",
       "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/Skills/AgentInstructionService.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillInstaller.Targets.cs",
+      "weight": 2
     },
     {
       "from": "SkillsForUnity/Editor/Skills/AgentInstructionService.cs",
@@ -16564,6 +16592,11 @@
     },
     {
       "from": "SkillsForUnity/Editor/Skills/SkillInstallSyncService.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillInstaller.Targets.cs",
+      "weight": 9
+    },
+    {
+      "from": "SkillsForUnity/Editor/Skills/SkillInstallSyncService.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillInstaller.cs",
       "weight": 9
     },
@@ -16573,9 +16606,19 @@
       "weight": 11
     },
     {
+      "from": "SkillsForUnity/Editor/Skills/SkillInstaller.Targets.cs",
+      "to": "SkillsForUnity/Editor/Skills/AgentInstructionService.cs",
+      "weight": 32
+    },
+    {
+      "from": "SkillsForUnity/Editor/Skills/SkillInstaller.Targets.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
+      "weight": 1
+    },
+    {
       "from": "SkillsForUnity/Editor/Skills/SkillInstaller.cs",
       "to": "SkillsForUnity/Editor/Skills/AgentInstructionService.cs",
-      "weight": 31
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/Skills/SkillInstaller.cs",
@@ -16590,7 +16633,7 @@
     {
       "from": "SkillsForUnity/Editor/Skills/SkillInstaller.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
-      "weight": 7
+      "weight": 6
     },
     {
       "from": "SkillsForUnity/Editor/Skills/SkillMisnomers.cs",
@@ -22255,12 +22298,17 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/Localization.cs",
-      "weight": 85
+      "weight": 88
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillInstaller.Targets.cs",
+      "weight": 78
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillInstaller.cs",
-      "weight": 59
+      "weight": 78
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",

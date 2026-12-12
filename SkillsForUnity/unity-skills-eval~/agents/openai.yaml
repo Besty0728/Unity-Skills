@@ -1,0 +1,6 @@
+interface:
+  display_name: "Unity Skills Evaluation"
+  short_description: "Run the UnitySkills benchmark evaluation set on the active Unity project when explicitly requested."
+  default_prompt: "Run the UnitySkills evaluation set after confirming scope, track, tier, and language."
+policy:
+  allow_implicit_invocation: false

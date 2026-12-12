@@ -1,0 +1,7 @@
+interface:
+  display_name: "Unity Skills"
+  short_description: "Automate the Unity Editor via local REST API and answer Unity architecture/design questions."
+  brand_color: "#7C3AED"
+  default_prompt: "Inspect the currently open Unity project via UnitySkills REST API and summarize the active scene."
+policy:
+  allow_implicit_invocation: true

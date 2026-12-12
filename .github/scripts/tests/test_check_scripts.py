@@ -252,6 +252,22 @@ class FrontmatterCheckTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"{root}/skills/x/SKILL.md", result.stdout)
 
+    def test_eval_skill_and_new_rules_are_validated(self):
+        with tempfile.TemporaryDirectory() as repo:
+            write(repo, "SkillsForUnity/unity-skills~/SKILL.md", "---\nname: unity-skills\ndescription: short\n---\nbody\n")
+            write(repo, "SkillsForUnity/unity-skills-eval~/SKILL.md", "---\nname: Bad_Name\ndescription: short\n---\nbody\n")
+            result = run_script("check_skill_frontmatter.py", repo)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Bad_Name", result.stdout)
+
+            write(repo, "SkillsForUnity/unity-skills-eval~/SKILL.md", "---\nname: unity-skills-eval\ndescription: short\n---\nbody\n")
+            write(repo, "SkillsForUnity/unity-skills-eval~/agents/openai.yaml", "policy:\n  allow_implicit_invocation: false\n")
+            result = run_script("check_skill_frontmatter.py", repo)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            write(repo, "SkillsForUnity/unity-skills~/SKILL.md", "---\nname: unity-skills\ndescription: short\ncompatibility: " + "c" * 501 + "\n---\nbody\n")
+            self.assertNotEqual(run_script("check_skill_frontmatter.py", repo).returncode, 0)
+
 
 class ProjectSkillSyncTests(unittest.TestCase):
     NAMES = ("skillcheck", "metacheck", "updateversion", "release")
