@@ -4,7 +4,7 @@ All notable changes to **UnitySkills** will be documented in this file.
 
 ## [3.5.0] - 2026-12-07
 
-> **重整 REST API，加入视觉验证、真实运行时交互和性能诊断** — 71 个 REST Skills 提供 734 个动作，编辑器可按项目实际安装的依赖推荐设计文档。评测题包 2.0.0 覆盖 49 道题。
+> **重整 REST API，加入视觉验证、真实运行时交互和性能诊断** — 71 个 REST Skills 提供 735 个动作，编辑器可按项目实际安装的依赖推荐设计文档。评测题包 2.0.0 覆盖 49 道题。
 
 ### Added
 
@@ -14,6 +14,7 @@ All notable changes to **UnitySkills** will be documented in this file.
 - **资源和构建** — 新增 2D 精灵、图集和 Tilemap 操作，支持编辑 Input Actions 和 Localization 数据。Unity 6 可查询、切换并使用 Build Profile 构建，Unity 2022.3 继续通过 Build Settings 构建。
 - **八道专项评测题** — 覆盖视觉修复、真实点击和键盘输入、Profiler 与 Frame Debugger 诊断，以及 HybridCLR、YooAsset 3.x、Input System 的设计文档路由与编译验证。
 - **Antigravity 评测宿主支持** — 评测框架新增 `--host agy`（含沙盒技能与配置隔离校验及 `stream-json` 去重计费采集），`DC2` 预冻结等待改为与帧率无关的时序判定，Unity 2022.3 与 Unity 6 共 98 项正式门禁（1,808 项检查）全部通过。
+- **全量技能动作三语本地化与建表能力** — `SkillsTabController` 与 `AllowlistPickerWindow` 覆盖全部 71 个 Skill 与 735 个动作的 `en` / `zh-CN` / `ru` 三语描述并支持语言切换即时重建界面；新增 `localization:table_create` 创建 String Table Collection，`localization:locales` 支持自动创建缺失父目录。
 
 ### Changed
 
@@ -44,6 +45,7 @@ All notable changes to **UnitySkills** will be documented in this file.
 - **Localization 撤销与重做** — 重做首次添加的 Locale 时先恢复 Addressables 文件与配置，保留原有分组、条目和 GUID。
 - **组件子树读取与按需紧凑签名** — `component:get` 支持 `includeChildren` 一次读取子树组件，`GET /skills/schema?notes=0&wire=v2` 可省略描述文本仅返回动作参数契约。
 - **运行时场景校验与协议内联** — 修复 `play_scenario` 在预览与计划路径下的动作选择，`unity_skills.py` 新增 `verify_scenario` 与 `--result-file` 一步场景验收；`SKILL.md` 内联高频动作契约与 `play_scenario:run` 步骤语法，避免常见任务额外读取模块文档。
+- **编辑器视觉采样、HTTP 路由与资源/UI/2D 实测修复** — `visual_capture:filmstrip` 在编辑器失焦时临时启用并在结束后恢复 `Application.runInBackground` 以避免阻塞；`visual_capture:screenshot` 的 `game_view` 截图改为同步落盘并返回工程相对路径与实际像素尺寸；修复 `/skills/recommend` 查询串 `+` 号解码；`asset_import:set_settings` 新增 `spriteMode` 并在 3D 工程下默认设为 `Single`；`ui:create` 显式尺寸面板使用居中锚点、批量按钮支持 `label` 参数且在创建/删除 UI 对象后即时刷新 `GameObjectFinder` 缓存，`ui:configure` 支持修改 `fontSize`；`unity_2d:tilemap_query` 改按已绘制瓦片分布分页返回 `totalOccupied` 与 `nextOffset`。
 
 ### 与 3.0.4 的配对实测
 
