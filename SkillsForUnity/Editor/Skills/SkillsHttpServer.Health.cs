@@ -227,7 +227,7 @@ namespace UnitySkills
                     SummaryPageSize = snap.SummaryPageSize,
                     TokenLevel = snap.TokenLevel,
                     PackageRoot = snap.PackageRoot,
-                    ActiveDesignDocs = snap.ActiveDesignDocs ?? AdvisoryRouter.GetActiveDesignDocsSnapshot(),
+                    ActiveDesignDocs = AdvisoryRouter.GetActiveDesignDocsSnapshot(),
                     UnityCli = snap.UnityCli ?? UnityCliService.GetCachedHealthSummary(),
                     Busy = _snapBusy,
                     ActiveJobCount = snap.ActiveJobCount,
