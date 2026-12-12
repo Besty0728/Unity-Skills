@@ -115,7 +115,7 @@ namespace UnitySkills.Tests
                 var snapshot = SkillsHttpServer.CurrentHealthSnapshotForTests;
                 Assert.That(snapshot, Is.Not.Null);
 
-                string json = Task.Run(() => SkillsHttpServer.BuildHealthJson(snapshot, live: false)).GetAwaiter().GetResult();
+                string json = Task.Run(() => SkillsHttpServer.BuildHealthJsonFromSnapshot(snapshot, live: false)).GetAwaiter().GetResult();
                 var body = JObject.Parse(json);
 
                 Assert.That(body["live"]?.Value<bool>(), Is.False);

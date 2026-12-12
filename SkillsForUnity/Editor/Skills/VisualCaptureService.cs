@@ -906,9 +906,11 @@ namespace UnitySkills
                             details: new { windowTitle = targetTitle, windowType = targetType, width = pixelW, height = pixelH, scale });
                     }
 
-                    // Normalize alpha to opaque so partial GUI shader alpha does not produce transparent holes in PNG output.
-                    for (int i = 0; i < pixels.Length; i++)
-                        pixels[i].a = 255;
+                    // On top-origin graphics APIs (Metal, D3D11/D3D12, Vulkan), GUIView.GrabPixels copies
+                    // top-origin backing pixels into RenderTexture row 0, and Texture2D.ReadPixels flips Y on
+                    // readback, leaving the texture vertically inverted unless flipped back here.
+                    // Also normalize alpha to opaque so partial GUI shader alpha never leaves holes in PNG output.
+                    NormalizeEditorWindowPixels(pixels, pixelW, pixelH, flipVertical: SystemInfo.graphicsUVStartsAtTop);
                     tex.SetPixels32(pixels);
                     tex.Apply(false);
 
@@ -1174,6 +1176,42 @@ namespace UnitySkills
                 suggestedFixes: suggestedFixes,
                 retryStrategy: retryStrategy,
                 extra: extra));
+        }
+
+        internal static void NormalizeEditorWindowPixels(Color32[] pixels, int width, int height, bool flipVertical)
+        {
+            if (pixels == null || pixels.Length == 0 || width <= 0 || height <= 0)
+                return;
+
+            if (!flipVertical || height <= 1 || pixels.Length < width * height)
+            {
+                for (int i = 0; i < pixels.Length; i++)
+                    pixels[i].a = 255;
+                return;
+            }
+
+            int halfRows = height / 2;
+            for (int y = 0; y < halfRows; y++)
+            {
+                int topStart = y * width;
+                int bottomStart = (height - 1 - y) * width;
+                for (int x = 0; x < width; x++)
+                {
+                    Color32 top = pixels[topStart + x];
+                    Color32 bottom = pixels[bottomStart + x];
+                    top.a = 255;
+                    bottom.a = 255;
+                    pixels[topStart + x] = bottom;
+                    pixels[bottomStart + x] = top;
+                }
+            }
+
+            if ((height & 1) != 0)
+            {
+                int midStart = halfRows * width;
+                for (int x = 0; x < width; x++)
+                    pixels[midStart + x].a = 255;
+            }
         }
 
         internal static bool HasGraphics => SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;

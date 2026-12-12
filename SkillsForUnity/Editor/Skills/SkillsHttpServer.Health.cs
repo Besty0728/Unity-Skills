@@ -347,7 +347,7 @@ namespace UnitySkills
 
         internal static void RefreshHealthSnapshotForTests(bool full) => RefreshHealthSnapshot(full);
 
-        internal static string BuildHealthJson(HealthSnapshot snap, bool live) =>
+        internal static string BuildHealthJsonFromSnapshot(HealthSnapshot snap, bool live) =>
             BuildHealthJson(HealthVitals.FromSnapshot(snap), live);
 
         /// <summary>

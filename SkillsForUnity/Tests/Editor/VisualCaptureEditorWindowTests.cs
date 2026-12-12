@@ -235,6 +235,26 @@ namespace UnitySkills.Tests.Core
             Assert.That(VisualCaptureService.IsAllZeroPixels(coloredTail), Is.False);
         }
 
+        [Test]
+        public void NormalizeEditorWindowPixels_FlipsRowsAndForcesOpaqueAlpha()
+        {
+            var pixels = new[]
+            {
+                new Color32(10, 20, 30, 0), new Color32(11, 21, 31, 128),
+                new Color32(40, 50, 60, 64), new Color32(41, 51, 61, 200),
+                new Color32(70, 80, 90, 12), new Color32(71, 81, 91, 255),
+            };
+
+            VisualCaptureService.NormalizeEditorWindowPixels(pixels, width: 2, height: 3, flipVertical: true);
+
+            Assert.That(pixels[0], Is.EqualTo(new Color32(70, 80, 90, 255)));
+            Assert.That(pixels[1], Is.EqualTo(new Color32(71, 81, 91, 255)));
+            Assert.That(pixels[2], Is.EqualTo(new Color32(40, 50, 60, 255)));
+            Assert.That(pixels[3], Is.EqualTo(new Color32(41, 51, 61, 255)));
+            Assert.That(pixels[4], Is.EqualTo(new Color32(10, 20, 30, 255)));
+            Assert.That(pixels[5], Is.EqualTo(new Color32(11, 21, 31, 255)));
+        }
+
         private static JObject FindEntry(JArray windows, string title)
         {
             if (windows == null) return null;
