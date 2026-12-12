@@ -7,12 +7,6 @@ namespace UnitySkills
 {
     public static partial class SkillInstaller
     {
-        // Open Agent Skills standard shared path (.agents/skills / ~/.agents/skills):
-        // discovered automatically by Codex, Antigravity, Cursor, GitHub Copilot, Gemini CLI,
-        // OpenCode, Kimi Code, Windsurf, Cline, Roo Code, Kiro, and Goose.
-        public static string StandardProjectPath => Path.Combine(Application.dataPath, "..", ".agents", "skills", SkillFolderName);
-        public static string StandardGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".agents", "skills", SkillFolderName);
-
         // Claude Code path: Claude accepts any folder name
         public static string ClaudeProjectPath => Path.Combine(Application.dataPath, "..", ".claude", "skills", SkillFolderName);
         public static string ClaudeGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "skills", SkillFolderName);
@@ -21,26 +15,18 @@ namespace UnitySkills
         // The workspace path is shared with Codex via .agents/skills (the open Agent Skills standard).
         // ~/.gemini/config/skills is shared by Antigravity App, CLI and IDE. The legacy global path is
         // still discovered by the standalone IDE, but not by the App or CLI.
-        public static string AntigravityProjectPath => StandardProjectPath;
+        public static string AntigravityProjectPath => Path.Combine(Application.dataPath, "..", ".agents", "skills", SkillFolderName);
         public static string AntigravityGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "config", "skills", SkillFolderName);
         internal static string LegacyAntigravityGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity", "skills", SkillFolderName);
 
         // Codex path - https://developers.openai.com/codex/skills
         // Both project and global scopes follow the open .agents/skills standard.
-        public static string CodexProjectPath => StandardProjectPath;
-        public static string CodexGlobalPath => StandardGlobalPath;
+        public static string CodexProjectPath => Path.Combine(Application.dataPath, "..", ".agents", "skills", SkillFolderName);
+        public static string CodexGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".agents", "skills", SkillFolderName);
 
         // Cursor path - https://cursor.com/docs/context/skills
         public static string CursorProjectPath => Path.Combine(Application.dataPath, "..", ".cursor", "skills", SkillFolderName);
         public static string CursorGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cursor", "skills", SkillFolderName);
-
-        // GitHub Copilot (VS Code) path - https://code.visualstudio.com/docs/copilot/customization/agent-skills
-        public static string CopilotProjectPath => Path.Combine(Application.dataPath, "..", ".github", "skills", SkillFolderName);
-        public static string CopilotGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".copilot", "skills", SkillFolderName);
-
-        // Gemini CLI path - https://geminicli.com
-        public static string GeminiCliProjectPath => Path.Combine(Application.dataPath, "..", ".gemini", "skills", SkillFolderName);
-        public static string GeminiCliGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "skills", SkillFolderName);
 
         // OpenCode path - https://opencode.ai/docs/skills
         public static string OpenCodeProjectPath => Path.Combine(Application.dataPath, "..", ".opencode", "skills", SkillFolderName);
@@ -80,8 +66,6 @@ namespace UnitySkills
             }
         }
 
-        public static bool IsStandardProjectInstalled => HasSkill(StandardProjectPath);
-        public static bool IsStandardGlobalInstalled => HasSkill(StandardGlobalPath);
         public static bool IsClaudeProjectInstalled => HasSkill(ClaudeProjectPath);
         public static bool IsClaudeGlobalInstalled => HasSkill(ClaudeGlobalPath);
         public static bool IsAntigravityProjectInstalled => HasSkill(AntigravityProjectPath);
@@ -90,10 +74,6 @@ namespace UnitySkills
         public static bool IsCodexGlobalInstalled => HasSkill(CodexGlobalPath);
         public static bool IsCursorProjectInstalled => HasSkill(CursorProjectPath);
         public static bool IsCursorGlobalInstalled => HasSkill(CursorGlobalPath);
-        public static bool IsCopilotProjectInstalled => HasSkill(CopilotProjectPath);
-        public static bool IsCopilotGlobalInstalled => HasSkill(CopilotGlobalPath);
-        public static bool IsGeminiCliProjectInstalled => HasSkill(GeminiCliProjectPath);
-        public static bool IsGeminiCliGlobalInstalled => HasSkill(GeminiCliGlobalPath);
         public static bool IsOpenCodeProjectInstalled => HasSkill(OpenCodeProjectPath);
         public static bool IsOpenCodeGlobalInstalled => HasSkill(OpenCodeGlobalPath);
         public static bool IsKimiCodeProjectInstalled => HasSkill(KimiCodeProjectPath) || HasSkill(LegacyKimiCodeProjectPath);
@@ -121,12 +101,6 @@ namespace UnitySkills
             var legacy = global ? LegacyKimiCodeGlobalPath : LegacyKimiCodeProjectPath;
             return ReadAntigravityGlobalInstalledVersionAt(target, legacy);
         }
-
-        public static (bool success, string message) InstallStandard(bool global) =>
-            RunInstall(global ? StandardGlobalPath : StandardProjectPath, "Standard (.agents/skills)", AgentInstructionService.AgentStandard, global);
-
-        public static (bool success, string message) UninstallStandard(bool global) =>
-            RunUninstall(global ? StandardGlobalPath : StandardProjectPath, "Standard (.agents/skills)");
 
         public static (bool success, string message) InstallClaude(bool global) =>
             RunInstall(global ? ClaudeGlobalPath : ClaudeProjectPath, "Claude Code", AgentInstructionService.AgentClaudeCode, global);
@@ -184,18 +158,6 @@ namespace UnitySkills
 
         public static (bool success, string message) UninstallCursor(bool global) =>
             RunUninstall(global ? CursorGlobalPath : CursorProjectPath, "Cursor");
-
-        public static (bool success, string message) InstallCopilot(bool global) =>
-            RunInstall(global ? CopilotGlobalPath : CopilotProjectPath, "GitHub Copilot", AgentInstructionService.AgentCopilot, global);
-
-        public static (bool success, string message) UninstallCopilot(bool global) =>
-            RunUninstall(global ? CopilotGlobalPath : CopilotProjectPath, "GitHub Copilot");
-
-        public static (bool success, string message) InstallGeminiCli(bool global) =>
-            RunInstall(global ? GeminiCliGlobalPath : GeminiCliProjectPath, "Gemini CLI", AgentInstructionService.AgentGeminiCli, global);
-
-        public static (bool success, string message) UninstallGeminiCli(bool global) =>
-            RunUninstall(global ? GeminiCliGlobalPath : GeminiCliProjectPath, "Gemini CLI");
 
         public static (bool success, string message) InstallOpenCode(bool global) =>
             RunInstall(global ? OpenCodeGlobalPath : OpenCodeProjectPath, "OpenCode", AgentInstructionService.AgentOpenCode, global);
@@ -322,14 +284,12 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Enumerates all built-in install targets (9 entries x project/global scope).
-        /// Note that Standard, Codex, and Antigravity's project-level paths share .agents/skills; callers that need to
+        /// Enumerates all built-in install targets (6 tools x project/global scope).
+        /// Note that Codex and Antigravity's project-level paths share .agents/skills; callers that need to
         /// de-duplicate by path must handle that themselves.
         /// </summary>
         public static IEnumerable<InstallTarget> EnumerateTargets()
         {
-            yield return MakeTarget(AgentInstructionService.AgentStandard, false, "Standard .agents/skills (Project)", StandardProjectPath, () => IsStandardProjectInstalled, () => InstallStandard(false));
-            yield return MakeTarget(AgentInstructionService.AgentStandard, true, "Standard .agents/skills (Global)", StandardGlobalPath, () => IsStandardGlobalInstalled, () => InstallStandard(true));
             yield return MakeTarget(AgentInstructionService.AgentClaudeCode, false, "Claude Code (Project)", ClaudeProjectPath, () => IsClaudeProjectInstalled, () => InstallClaude(false));
             yield return MakeTarget(AgentInstructionService.AgentClaudeCode, true, "Claude Code (Global)", ClaudeGlobalPath, () => IsClaudeGlobalInstalled, () => InstallClaude(true));
             yield return MakeTarget(AgentInstructionService.AgentCodex, false, "Codex (Project)", CodexProjectPath, () => IsCodexProjectInstalled, () => InstallCodex(false));
@@ -338,10 +298,6 @@ namespace UnitySkills
             yield return MakeTarget(AgentInstructionService.AgentAntigravity, true, "Antigravity (Global)", AntigravityGlobalPath, () => IsAntigravityGlobalInstalled, () => InstallAntigravity(true), ReadAntigravityGlobalInstalledVersion);
             yield return MakeTarget(AgentInstructionService.AgentCursor, false, "Cursor (Project)", CursorProjectPath, () => IsCursorProjectInstalled, () => InstallCursor(false));
             yield return MakeTarget(AgentInstructionService.AgentCursor, true, "Cursor (Global)", CursorGlobalPath, () => IsCursorGlobalInstalled, () => InstallCursor(true));
-            yield return MakeTarget(AgentInstructionService.AgentCopilot, false, "GitHub Copilot (Project)", CopilotProjectPath, () => IsCopilotProjectInstalled, () => InstallCopilot(false));
-            yield return MakeTarget(AgentInstructionService.AgentCopilot, true, "GitHub Copilot (Global)", CopilotGlobalPath, () => IsCopilotGlobalInstalled, () => InstallCopilot(true));
-            yield return MakeTarget(AgentInstructionService.AgentGeminiCli, false, "Gemini CLI (Project)", GeminiCliProjectPath, () => IsGeminiCliProjectInstalled, () => InstallGeminiCli(false));
-            yield return MakeTarget(AgentInstructionService.AgentGeminiCli, true, "Gemini CLI (Global)", GeminiCliGlobalPath, () => IsGeminiCliGlobalInstalled, () => InstallGeminiCli(true));
             yield return MakeTarget(AgentInstructionService.AgentOpenCode, false, "OpenCode (Project)", OpenCodeProjectPath, () => IsOpenCodeProjectInstalled, () => InstallOpenCode(false));
             yield return MakeTarget(AgentInstructionService.AgentOpenCode, true, "OpenCode (Global)", OpenCodeGlobalPath, () => IsOpenCodeGlobalInstalled, () => InstallOpenCode(true));
             yield return MakeTarget(AgentInstructionService.AgentKimiCode, false, "Kimi Code (Project)", KimiCodeProjectPath, () => IsKimiCodeProjectInstalled, () => InstallKimiCode(false), () => ReadKimiCodeInstalledVersion(false));

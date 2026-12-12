@@ -2,7 +2,7 @@
   "version": 1,
   "summary": {
     "files": 362,
-    "loc": 167077,
+    "loc": 166980,
     "types": 280,
     "partialTypes": 53,
     "skills": 71,
@@ -14,7 +14,7 @@
     "ui": {
       "label": "Editor UI",
       "files": 37,
-      "loc": 13475,
+      "loc": 13433,
       "softCap": 600,
       "hardCap": 800,
       "overCap": 0
@@ -22,7 +22,7 @@
     "core": {
       "label": "Core / Infra",
       "files": 106,
-      "loc": 40528,
+      "loc": 40484,
       "softCap": 600,
       "hardCap": 800,
       "overCap": 0
@@ -30,7 +30,7 @@
     "service": {
       "label": "Services / Helpers",
       "files": 80,
-      "loc": 35948,
+      "loc": 35937,
       "softCap": 600,
       "hardCap": 800,
       "overCap": 0
@@ -437,8 +437,8 @@
         "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs"
       ],
       "tier": "ui",
-      "loc": 671,
-      "methods": 21,
+      "loc": 629,
+      "methods": 20,
       "skills": []
     },
     {
@@ -481,7 +481,7 @@
         "SkillsForUnity/Editor/Skills/Services/AgentInstructionService.cs"
       ],
       "tier": "service",
-      "loc": 370,
+      "loc": 359,
       "methods": 10,
       "skills": []
     },
@@ -3101,7 +3101,7 @@
         "SkillsForUnity/Editor/Skills/Services/SkillInstaller.cs"
       ],
       "tier": "core",
-      "loc": 1027,
+      "loc": 983,
       "methods": 39,
       "skills": []
     },
@@ -10169,7 +10169,7 @@
     {
       "path": "SkillsForUnity/Editor/Skills/Services/AgentInstructionService.cs",
       "tier": "service",
-      "loc": 370,
+      "loc": 359,
       "hardCap": 800,
       "overCap": false,
       "namespace": "UnitySkills",
@@ -10188,7 +10188,7 @@
       "methodCount": 10,
       "fanOut": 5,
       "fanIn": 3,
-      "hotspotScore": 1.04
+      "hotspotScore": 1.01
     },
     {
       "path": "SkillsForUnity/Editor/Skills/Services/AsyncJobService.Execution.cs",
@@ -11511,7 +11511,7 @@
     {
       "path": "SkillsForUnity/Editor/Skills/Services/SkillInstaller.Targets.cs",
       "tier": "core",
-      "loc": 367,
+      "loc": 323,
       "hardCap": 800,
       "overCap": false,
       "namespace": "UnitySkills",
@@ -11528,7 +11528,7 @@
       "methodCount": 7,
       "fanOut": 2,
       "fanIn": 3,
-      "hotspotScore": 0.76
+      "hotspotScore": 0.67
     },
     {
       "path": "SkillsForUnity/Editor/Skills/Services/SkillInstaller.cs",
@@ -12909,7 +12909,7 @@
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
       "tier": "ui",
-      "loc": 671,
+      "loc": 629,
       "hardCap": 800,
       "overCap": false,
       "namespace": "UnitySkills",
@@ -12925,10 +12925,10 @@
         "AIConfigTabController"
       ],
       "skills": [],
-      "methodCount": 21,
+      "methodCount": 20,
       "fanOut": 5,
       "fanIn": 1,
-      "hotspotScore": 2.35
+      "hotspotScore": 2.16
     },
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/AnalyticsTabController.cs",
@@ -30825,7 +30825,7 @@
     {
       "from": "SkillsForUnity/Editor/Skills/Services/SkillInstaller.Targets.cs",
       "to": "SkillsForUnity/Editor/Skills/Services/AgentInstructionService.cs",
-      "weight": 32
+      "weight": 23
     },
     {
       "from": "SkillsForUnity/Editor/Skills/Services/SkillInstaller.cs",
@@ -34550,7 +34550,7 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/Core/Localization.cs",
-      "weight": 88
+      "weight": 85
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
@@ -34560,12 +34560,12 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/Services/SkillInstaller.Targets.cs",
-      "weight": 78
+      "weight": 60
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/Services/SkillInstaller.cs",
-      "weight": 78
+      "weight": 60
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/AIConfigTabController.cs",

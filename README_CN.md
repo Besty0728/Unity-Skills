@@ -230,7 +230,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 - OpenAI Codex：`~/.agents/skills/`（全局）或 `.agents/skills/`（工作区，与 Antigravity 共享）
 - Cursor：`~/.cursor/skills/`（全局）或 `.cursor/skills/`（工作区）；也会自动扫描 `.agents/skills/`
 - OpenCode：`~/.config/opencode/skills/`（全局）或 `.opencode/skills/`（工作区）
-- Kimi Code：`~/.kimi-code/skills/`（全局，或 `$KIMI_CODE_HOME/skills/`）或 `.kimi-code/skills/`（项目）；也会自动扫描 `.agents/skills/`
+- Kimi Code：`~/.kimi/skills/`（全局，或 `$KIMI_CODE_HOME/skills/`）或 `.kimi/skills/`（项目，旧 `.kimi-code/skills/` 自动兼容迁移）；也会自动扫描 `.agents/skills/`
 
 #### 🧩 其他支持 Skills 的工具
 若你使用的是其他支持 Skills 的工具，请按照该工具文档指定的 Skills 根目录进行安装。只要满足**标准安装规范**（根目录包含 `SKILL.md` 并保持 `skills/`、`references/` 与 `scripts/` 结构），即可被正确识别。

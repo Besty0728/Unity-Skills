@@ -230,7 +230,7 @@ The following are verified default directories (if the tool has a custom path co
 - OpenAI Codex: `~/.agents/skills/` (global) or `.agents/skills/` (workspace, shared with Antigravity)
 - Cursor: `~/.cursor/skills/` (global) or `.cursor/skills/` (workspace); also auto-discovers `.agents/skills/`
 - OpenCode: `~/.config/opencode/skills/` (global) or `.opencode/skills/` (workspace)
-- Kimi Code: `~/.kimi-code/skills/` (global, or `$KIMI_CODE_HOME/skills/`) or `.kimi-code/skills/` (project); also auto-discovers `.agents/skills/`
+- Kimi Code: `~/.kimi/skills/` (global, or `$KIMI_CODE_HOME/skills/`) or `.kimi/skills/` (project; legacy `.kimi-code/skills/` copies migrate automatically); also auto-discovers `.agents/skills/`
 
 #### 🧩 Other Tools Supporting Skills
 If you're using other tools that support Skills, install according to the Skills root directory specified in that tool's documentation. As long as the **standard installation specification** is met (root directory contains `SKILL.md` and maintains `skills/`, `references/`, and `scripts/` structure), it will be correctly recognized.

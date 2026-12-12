@@ -1146,8 +1146,6 @@
   "dryrun_policy_explain": "dryRun — пробный прогон: только проверяет аргументы и права и показывает будущие изменения, не меняя проект.",
   "agent_codex_install_success_fmt": "Установка успешна!\n{0}",
   "agent_codex_install_note": "\n\nПримечание: Antigravity и Codex в workspace-режиме используют общий путь .agents/skills.",
-  "agent_standard_title": "Стандарт (.agents/skills)",
-  "agent_standard_install_note": "\n\nПримечание: .agents/skills — общая стандартная папка для Codex, Antigravity, Cursor, Copilot, Gemini CLI, OpenCode и других агентов.",
   "agent_select_install_dir": "Выберите каталог установки",
   "agent_path_empty": "Путь не может быть пустым",
   "agent_config_help": "Установка в проект: устанавливает skill в каталог текущего проекта Unity\nГлобальная установка: устанавливает skill в пользовательский каталог, доступно всем проектам\n\nПримечание: Antigravity и Codex в workspace-режиме используют .agents/skills — установка выполняется один раз для обоих",

@@ -573,18 +573,12 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
-        public void StandardAnd2026ToolPaths_FollowOfficialConventions()
+        public void CodexAndKimiCodePaths_FollowOfficialConventions()
         {
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            Assert.That(SkillInstaller.StandardGlobalPath,
+            Assert.That(SkillInstaller.CodexGlobalPath,
                 Is.EqualTo(Path.Combine(home, ".agents", "skills", "unity-skills")));
-            Assert.That(SkillInstaller.CodexGlobalPath, Is.EqualTo(SkillInstaller.StandardGlobalPath));
-            Assert.That(SkillInstaller.CodexProjectPath, Is.EqualTo(SkillInstaller.StandardProjectPath));
-            Assert.That(SkillInstaller.AntigravityProjectPath, Is.EqualTo(SkillInstaller.StandardProjectPath));
-            Assert.That(SkillInstaller.CopilotGlobalPath,
-                Is.EqualTo(Path.Combine(home, ".copilot", "skills", "unity-skills")));
-            Assert.That(SkillInstaller.GeminiCliGlobalPath,
-                Is.EqualTo(Path.Combine(home, ".gemini", "skills", "unity-skills")));
+            Assert.That(SkillInstaller.AntigravityProjectPath, Is.EqualTo(SkillInstaller.CodexProjectPath));
             Assert.That(SkillInstaller.KimiCodeGlobalPath,
                 Is.EqualTo(Path.Combine(SkillInstaller.KimiCodeHome, "skills", "unity-skills")));
             Assert.That(SkillInstaller.LegacyKimiCodeGlobalPath,
@@ -596,21 +590,10 @@ namespace UnitySkills.Tests.Core
         {
             var targets = SkillInstaller.EnumerateTargets().ToList();
 
-            Assert.That(targets.Count, Is.EqualTo(18));
+            Assert.That(targets.Count, Is.EqualTo(12));
             Assert.That(targets.All(target => target.IsInstalled != null && target.Install != null && target.InstalledVersion != null), Is.True);
             Assert.That(targets.All(target => !string.IsNullOrEmpty(target.Path)), Is.True);
-            foreach (var name in new[]
-            {
-                "Standard .agents/skills",
-                "Claude Code",
-                "Codex",
-                "Antigravity",
-                "Cursor",
-                "GitHub Copilot",
-                "Gemini CLI",
-                "OpenCode",
-                "Kimi Code"
-            })
+            foreach (var name in new[] { "Claude Code", "Codex", "Antigravity", "Cursor", "OpenCode", "Kimi Code" })
             {
                 Assert.That(targets.Any(target => target.DisplayName == name + " (Project)"), Is.True, name + " project target missing");
                 Assert.That(targets.Any(target => target.DisplayName == name + " (Global)"), Is.True, name + " global target missing");
