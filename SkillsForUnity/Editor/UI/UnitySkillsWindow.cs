@@ -408,6 +408,7 @@ namespace UnitySkills
 
             EnsureTabVisible(index);
 
+            _skillsController?.OnTabVisibilityChanged(MainTabs[index].Id == MainTabId.Skills);
             // Analytics pulls aggregates on demand (30s cache in SkillTelemetryService),
             // so activating the tab is the natural refresh point — no live tick involved.
             if (MainTabs[index].Id == MainTabId.Analytics) _analyticsController?.OnTabSelected();

@@ -72,14 +72,17 @@
     --color-input-focus: #5b9bff;
     --color-drawer-bg: #1e1f22;
 
-    --color-codex-blue: #4D93F8;
-    --color-codex-violet: #8B5CF6;
+    --color-token-minimal: #10B981;
+    --color-token-standard: #38BDF8;
+    --color-token-full: #FB923C;
     --color-codex-max: #A855F7;
     --color-codex-custom: #94A3B8;
-    --color-codex-blue-bg: rgba(77, 147, 248, 0.16);
-    --color-codex-blue-border: rgba(77, 147, 248, 0.36);
-    --color-codex-violet-bg: rgba(139, 92, 246, 0.16);
-    --color-codex-violet-border: rgba(139, 92, 246, 0.38);
+    --color-token-minimal-bg: rgba(16, 185, 129, 0.16);
+    --color-token-minimal-border: rgba(16, 185, 129, 0.36);
+    --color-token-standard-bg: rgba(56, 189, 248, 0.16);
+    --color-token-standard-border: rgba(56, 189, 248, 0.36);
+    --color-token-full-bg: rgba(251, 146, 60, 0.16);
+    --color-token-full-border: rgba(251, 146, 60, 0.36);
     --color-codex-max-bg: rgba(168, 85, 247, 0.18);
     --color-codex-max-border: rgba(168, 85, 247, 0.42);
     --color-codex-custom-bg: rgba(148, 163, 184, 0.14);
@@ -138,16 +141,19 @@
     --color-input-focus: #2563d9;
     --color-drawer-bg: #e4e6e9;
 
-    --color-codex-blue: #2563EB;
-    --color-codex-violet: #7C3AED;
-    --color-codex-max: #6D28D9;
+    --color-token-minimal: #059669;
+    --color-token-standard: #0284C7;
+    --color-token-full: #EA580C;
+    --color-codex-max: #7C3AED;
     --color-codex-custom: #64748B;
-    --color-codex-blue-bg: rgba(37, 99, 235, 0.12);
-    --color-codex-blue-border: rgba(37, 99, 235, 0.34);
-    --color-codex-violet-bg: rgba(124, 58, 237, 0.12);
-    --color-codex-violet-border: rgba(124, 58, 237, 0.34);
-    --color-codex-max-bg: rgba(109, 40, 217, 0.14);
-    --color-codex-max-border: rgba(109, 40, 217, 0.36);
+    --color-token-minimal-bg: rgba(5, 150, 105, 0.12);
+    --color-token-minimal-border: rgba(5, 150, 105, 0.34);
+    --color-token-standard-bg: rgba(2, 132, 199, 0.12);
+    --color-token-standard-border: rgba(2, 132, 199, 0.34);
+    --color-token-full-bg: rgba(234, 88, 12, 0.12);
+    --color-token-full-border: rgba(234, 88, 12, 0.34);
+    --color-codex-max-bg: rgba(124, 58, 237, 0.14);
+    --color-codex-max-border: rgba(124, 58, 237, 0.36);
     --color-codex-custom-bg: rgba(100, 116, 139, 0.12);
     --color-codex-custom-border: rgba(100, 116, 139, 0.32);
 }
@@ -1998,26 +2004,26 @@
 
 .token-level-value--minimal,
 .token-level-badge--minimal {
-    color: var(--color-codex-blue);
-    background-color: var(--color-codex-blue-bg);
+    color: var(--color-token-minimal);
+    background-color: var(--color-token-minimal-bg);
     border-width: 1px;
-    border-color: var(--color-codex-blue-border);
+    border-color: var(--color-token-minimal-border);
 }
 
 .token-level-value--standard,
 .token-level-badge--standard {
-    color: var(--color-codex-blue);
-    background-color: var(--color-codex-blue-bg);
+    color: var(--color-token-standard);
+    background-color: var(--color-token-standard-bg);
     border-width: 1px;
-    border-color: var(--color-codex-blue-border);
+    border-color: var(--color-token-standard-border);
 }
 
 .token-level-value--full,
 .token-level-badge--full {
-    color: var(--color-codex-violet);
-    background-color: var(--color-codex-violet-bg);
+    color: var(--color-token-full);
+    background-color: var(--color-token-full-bg);
     border-width: 1px;
-    border-color: var(--color-codex-violet-border);
+    border-color: var(--color-token-full-border);
 }
 
 .token-level-value--maximum,
@@ -2087,9 +2093,9 @@
     background-color: var(--color-tab-hover-bg);
 }
 
-.token-level-scale__label--minimal.token-level-scale__label--active { color: var(--color-codex-blue); }
-.token-level-scale__label--standard.token-level-scale__label--active { color: var(--color-codex-blue); }
-.token-level-scale__label--full.token-level-scale__label--active { color: var(--color-codex-violet); }
+.token-level-scale__label--minimal.token-level-scale__label--active { color: var(--color-token-minimal); }
+.token-level-scale__label--standard.token-level-scale__label--active { color: var(--color-token-standard); }
+.token-level-scale__label--full.token-level-scale__label--active { color: var(--color-token-full); }
 .token-level-scale__label--maximum.token-level-scale__label--active { color: var(--color-codex-max); }
 .token-level-scale__label--active { -unity-font-style: normal; }
 

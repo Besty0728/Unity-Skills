@@ -78,7 +78,7 @@ namespace UnitySkills
             uxml.CloneTree(_root);
 
             CacheUiReferences();
-            _tokenLevelWidget = new TokenLevelSliderWidget(_root);
+            _tokenLevelWidget = new TokenLevelSliderWidget(_root, _window);
             BindEvents();
             SkillsModeManager.OnChanged += OnAllowlistChanged;
             RebuildList();
@@ -930,6 +930,11 @@ namespace UnitySkills
                 if (skill != null)
                     RelocalizeDetail(skill, ResolveSelectedAction(_selectedSkillName, _selectedActionName));
             }
+        }
+
+        internal void OnTabVisibilityChanged(bool visible)
+        {
+            _tokenLevelWidget?.SetTabVisible(visible);
         }
 
         public void Dispose()
