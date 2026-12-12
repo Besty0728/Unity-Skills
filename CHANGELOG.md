@@ -15,6 +15,7 @@ All notable changes to **UnitySkills** will be documented in this file.
 - **八道专项评测题** — 覆盖视觉修复、真实点击和键盘输入、Profiler 与 Frame Debugger 诊断，以及 HybridCLR、YooAsset 3.x、Input System 的设计文档路由与编译验证。
 - **Antigravity 评测宿主支持** — 评测框架新增 `--host agy`（含沙盒技能与配置隔离校验及 `stream-json` 去重计费采集），`DC2` 预冻结等待改为与帧率无关的时序判定，Unity 2022.3 与 Unity 6 共 98 项正式门禁（1,808 项检查）全部通过。
 - **全量技能动作三语本地化与建表能力** — `SkillsTabController` 与 `AllowlistPickerWindow` 覆盖全部 71 个 Skill 与 735 个动作的 `en` / `zh-CN` / `ru` 三语描述并支持语言切换即时重建界面；新增 `localization:table_create` 创建 String Table Collection，`localization:locales` 支持自动创建缺失父目录。
+- **Unity CLI 1.0 GA 与 `com.unity.pipeline` 深度集成** — CLI 安装器切换至 1.0 GA 稳定通道；`UnityCliService`、`GET /health`（`unityCli` 摘要）与 CLI 面板支持自动检测并按需安装 `com.unity.pipeline`，新增 `assetsInspect`、`pipelineReadEval`、`playerDebug` 三个可选能力开关（默认关闭）与一键 `unity doctor` 环境自检；`protocol-unity-cli.md`、模块文档及 `unity_skills.py`（`get_cli_capabilities`）同步对齐 1.0 GA 协议契约。
 
 ### Changed
 
