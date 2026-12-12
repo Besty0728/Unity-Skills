@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -12,6 +13,37 @@ namespace UnitySkills.Tests.Core
 {
     public class VisualCaptureTests
     {
+        private readonly List<string> _filmstripJobs = new List<string>();
+        private readonly List<string> _cleanupFiles = new List<string>();
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (var id in _filmstripJobs)
+            {
+                AsyncJobService.Cancel(id);
+                BatchPersistence.RemoveJob(id);
+            }
+            _filmstripJobs.Clear();
+
+            FilmstripService.BackgroundForTests = null;
+            FilmstripService.SetBackgroundForTests = null;
+            FilmstripService.PlayingForTests = null;
+            FilmstripService.PausedForTests = null;
+            FilmstripService.FrameForTests = null;
+            FilmstripService.TimeForTests = null;
+            FilmstripService.ReadFrameForTests = null;
+            FilmstripService.QueuePlayerLoopForTests = null;
+
+            foreach (var assetPath in _cleanupFiles)
+            {
+                AssetDatabase.DeleteAsset(assetPath);
+                if (File.Exists(assetPath))
+                    File.Delete(assetPath);
+            }
+            _cleanupFiles.Clear();
+            BatchPersistence.FlushIfDirty();
+        }
         [Test]
         public void PixelRect_UsesTopLeftCoordinatesAndClipsInsideThePanel()
         {
@@ -188,6 +220,188 @@ namespace UnitySkills.Tests.Core
         {
             var result = ToJson(CameraSkills.VisualCapture("filmstrip", timePoints: new[] { 0f, 1, 1, 2 }));
             Assert.That(result.Value<string>("parameter"), Is.EqualTo("timePoints"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Filmstrip_EnablesRunInBackgroundAndRestoresPriorValueOnCompletion(bool initialBackground)
+        {
+            bool background = initialBackground;
+            bool playing = true;
+            int frame = 1;
+            double time = 0.0;
+            int loopUpdates = 0;
+            string savePath = "Assets/VisualCaptureFilmstrip_" + Guid.NewGuid().ToString("N") + ".png";
+            _cleanupFiles.Add(savePath);
+
+            FilmstripService.BackgroundForTests = () => background;
+            FilmstripService.SetBackgroundForTests = value => background = value;
+            FilmstripService.PlayingForTests = () => playing;
+            FilmstripService.PausedForTests = () => false;
+            FilmstripService.FrameForTests = () => frame;
+            FilmstripService.TimeForTests = () => time;
+            FilmstripService.QueuePlayerLoopForTests = () => loopUpdates++;
+            FilmstripService.ReadFrameForTests = () => CreateSolidTexture(16, 16, Color.cyan);
+
+            var start = ToJson(FilmstripService.Start(savePath, null, 4, 2, null, 256));
+            Assert.That(start.Value<string>("status"), Is.EqualTo("accepted"), start.ToString());
+            string jobId = start.Value<string>("jobId");
+            _filmstripJobs.Add(jobId);
+
+            Assert.That(background, Is.True, "runInBackground must be enabled while filmstrip is active.");
+            Assert.That(loopUpdates, Is.GreaterThanOrEqualTo(1));
+
+            // Frame hasn't advanced yet: waiting tick keeps background enabled and requests PlayerLoop advance.
+            int updatesBeforeWait = loopUpdates;
+            AsyncJobService.Pump(jobId);
+            Assert.That(background, Is.True);
+            Assert.That(loopUpdates, Is.GreaterThan(updatesBeforeWait));
+
+            for (int i = 0; i < 4; i++)
+            {
+                frame += 2;
+                time += 0.1;
+                AsyncJobService.Pump(jobId);
+            }
+
+            var job = AsyncJobService.Get(jobId);
+            Assert.That(job.status, Is.EqualTo("completed"), job.error);
+            Assert.That(background, Is.EqualTo(initialBackground));
+            Assert.That(File.Exists(savePath), Is.True);
+        }
+
+        [TestCase("play_stopped")]
+        [TestCase("timeout")]
+        [TestCase("cancelled")]
+        [TestCase("missing_pixels")]
+        public void Filmstrip_AlwaysRestoresRunInBackgroundOnExit(string exitKind)
+        {
+            bool background = false;
+            bool playing = true;
+            int frame = 1;
+            double time = 0.0;
+            bool returnNullFrame = false;
+            string savePath = "Assets/VisualCaptureFilmstripExit_" + Guid.NewGuid().ToString("N") + ".png";
+            _cleanupFiles.Add(savePath);
+
+            FilmstripService.BackgroundForTests = () => background;
+            FilmstripService.SetBackgroundForTests = value => background = value;
+            FilmstripService.PlayingForTests = () => playing;
+            FilmstripService.PausedForTests = () => false;
+            FilmstripService.FrameForTests = () => frame;
+            FilmstripService.TimeForTests = () => time;
+            FilmstripService.QueuePlayerLoopForTests = () => { };
+            FilmstripService.ReadFrameForTests = () => returnNullFrame ? null : CreateSolidTexture(16, 16, Color.magenta);
+
+            var start = ToJson(FilmstripService.Start(savePath, null, 4, 2, null, 256));
+            string jobId = start.Value<string>("jobId");
+            _filmstripJobs.Add(jobId);
+            Assert.That(background, Is.True);
+
+            switch (exitKind)
+            {
+                case "play_stopped":
+                    playing = false;
+                    AsyncJobService.Pump(jobId);
+                    Assert.That(AsyncJobService.Get(jobId).status, Is.EqualTo("failed"));
+                    break;
+                case "timeout":
+                    time = 151.0;
+                    AsyncJobService.Pump(jobId);
+                    Assert.That(AsyncJobService.Get(jobId).status, Is.EqualTo("failed"));
+                    break;
+                case "cancelled":
+                    AsyncJobService.Cancel(jobId);
+                    Assert.That(AsyncJobService.Get(jobId).status, Is.EqualTo("cancelled"));
+                    break;
+                case "missing_pixels":
+                    frame += 2;
+                    returnNullFrame = true;
+                    AsyncJobService.Pump(jobId);
+                    Assert.That(AsyncJobService.Get(jobId).status, Is.EqualTo("failed"));
+                    break;
+            }
+
+            Assert.That(background, Is.False, $"runInBackground must be restored on {exitKind}.");
+        }
+
+        [Test]
+        public void NormalizeProjectPath_ConvertsProjectAbsolutePathToAssetsRelative()
+        {
+            string projectRoot = Path.GetDirectoryName(Application.dataPath).Replace('\\', '/');
+            string absolute = projectRoot + "/Assets/Screenshots/test.png";
+            Assert.That(VisualCaptureService.NormalizeProjectPath(absolute), Is.EqualTo("Assets/Screenshots/test.png"));
+            Assert.That(VisualCaptureService.NormalizeProjectPath("Assets\\Screenshots\\test.png"), Is.EqualTo("Assets/Screenshots/test.png"));
+        }
+
+        [Test]
+        public void GameViewScreenshot_SynchronouslyWritesVerifiedPngWithNormalizedPathAndActualDimensions()
+        {
+            if (!VisualCaptureService.HasGraphics)
+                Assert.Ignore("Rendering requires a Unity graphics device.");
+
+            var camGo = new GameObject("VisualCaptureGameViewCam_" + Guid.NewGuid().ToString("N"));
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.15f, 0.75f, 0.25f, 1f);
+            cam.depth = 1000f;
+            string filename = "GameViewTest_" + Guid.NewGuid().ToString("N") + ".png";
+            string expectedPath = "Assets/Screenshots/" + filename;
+            _cleanupFiles.Add(expectedPath);
+            var decoded = new Texture2D(2, 2);
+
+            var mode = SkillsModeManager.CurrentMode;
+            try
+            {
+                SkillsModeManager.CurrentMode = SkillsOperatingMode.Bypass;
+                // Default annotate:"none" and synchronous:false must still write synchronously and return Assets/... path.
+                var raw = SkillRouter.Execute("visual_capture", new JObject
+                {
+                    ["action"] = "screenshot",
+                    ["source"] = "game_view",
+                    ["filename"] = filename
+                }.ToString());
+                var envelope = JObject.Parse(raw);
+                Assert.That(envelope.Value<string>("status"), Is.EqualTo("success"), raw);
+
+                var result = (JObject)envelope["result"];
+                string returnedPath = result.Value<string>("path");
+                Assert.That(returnedPath, Is.EqualTo(expectedPath));
+                Assert.That(Path.IsPathRooted(returnedPath), Is.False, "Returned path should be project-relative Assets/...");
+                Assert.That(File.Exists(returnedPath), Is.True, "PNG must already exist on disk before status:success returns.");
+                Assert.That(decoded.LoadImage(File.ReadAllBytes(returnedPath)), Is.True);
+                Assert.That(result.Value<int>("width"), Is.EqualTo(decoded.width));
+                Assert.That(result.Value<int>("height"), Is.EqualTo(decoded.height));
+
+                // Rendered frame from the newly created camera must not be blank black.
+                Color center = decoded.GetPixel(decoded.width / 2, decoded.height / 2);
+                Assert.That(center.g, Is.GreaterThan(0.3f), $"Expected non-blank Edit Mode camera frame, got {center}");
+
+                // Immediate visual_capture:diff must find the newly written PNG without TARGET_NOT_FOUND.
+                var diffEnvelope = JObject.Parse(SkillRouter.Execute("visual_capture", new JObject
+                {
+                    ["action"] = "diff",
+                    ["beforePath"] = returnedPath,
+                    ["afterPath"] = returnedPath
+                }.ToString()));
+                Assert.That(diffEnvelope.Value<string>("status"), Is.EqualTo("success"), diffEnvelope.ToString());
+                Assert.That(diffEnvelope["result"].Value<int>("changedPixels"), Is.Zero);
+            }
+            finally
+            {
+                SkillsModeManager.CurrentMode = mode;
+                Object.DestroyImmediate(decoded);
+                Object.DestroyImmediate(camGo);
+            }
+        }
+
+        private static Texture2D CreateSolidTexture(int width, int height, Color color)
+        {
+            var texture = new Texture2D(width, height, TextureFormat.RGB24, false);
+            var pixels = Enumerable.Repeat(color, width * height).ToArray();
+            texture.SetPixels(pixels);
+            texture.Apply(false);
+            return texture;
         }
 
         private static JObject ToJson(object result) => JObject.FromObject(result);

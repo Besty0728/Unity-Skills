@@ -47,6 +47,23 @@ namespace UnitySkills.Tests.Core
             Assert.That(sparse["c"], Is.EqualTo("3"));
         }
 
+        [Test]
+        public void ParseQueryString_DecodesPlusAsSpaceWhilePreservingPercentEncodedPlus()
+        {
+            var inputSystem = SkillRouter.ParseQueryString("?intent=input+system&wire=v2");
+            Assert.That(inputSystem["intent"], Is.EqualTo("input system"));
+            Assert.That(inputSystem["wire"], Is.EqualTo("v2"));
+
+            var multiWord = SkillRouter.ParseQueryString("?intent=cinemachine+camera+input+system");
+            Assert.That(multiWord["intent"], Is.EqualTo("cinemachine camera input system"));
+
+            var literalPlus = SkillRouter.ParseQueryString("?intent=c%2B%2B");
+            Assert.That(literalPlus["intent"], Is.EqualTo("c++"));
+
+            var repeated = SkillRouter.ReadQueryValues("?intent=input+system&intent=c%2B%2B", "intent");
+            Assert.That(repeated, Is.EqualTo(new[] { "input system", "c++" }));
+        }
+
         [TestCase("/jobs/abc", null)]
         [TestCase("/jobs/abc", "?recentCount=3")]
         [TestCase("/jobs/abc", "?wait=")]

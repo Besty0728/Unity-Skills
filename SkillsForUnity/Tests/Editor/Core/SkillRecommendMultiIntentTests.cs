@@ -43,7 +43,7 @@ namespace UnitySkills.Tests.Core
 
             var intents = multi["intents"] as JArray;
             Assert.That(intents, Is.Not.Null, multi.ToString(Formatting.None));
-            Assert.That(intents.Select(i => (string)i["intent"]), Is.EqualTo(new[] { "create+cube", "set+material+color" }));
+            Assert.That(intents.Select(i => (string)i["intent"]), Is.EqualTo(new[] { "create cube", "set material color" }));
             Assert.That(multi["topN"]?.Value<int>(), Is.EqualTo(3));
 
             foreach (var entry in intents)
@@ -65,7 +65,7 @@ namespace UnitySkills.Tests.Core
             var viaQuery = SkillRouter.GetRecommendations(query);
 
             Assert.That(JObject.Parse(viaQuery)["intents"], Is.Null, "One intent keeps the single-intent shape.");
-            Assert.That(SkillRouter.GetRecommendationsMulti(new[] { "create+cube" }, query), Is.EqualTo(viaQuery));
+            Assert.That(SkillRouter.GetRecommendationsMulti(new[] { "create cube" }, query), Is.EqualTo(viaQuery));
         }
 
         [Test]

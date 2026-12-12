@@ -15,6 +15,34 @@ namespace UnitySkills
         private const string JobKind = "visual_filmstrip";
         private const int Columns = 4;
 
+        internal static Func<bool> BackgroundForTests;
+        internal static Action<bool> SetBackgroundForTests;
+        internal static Func<bool> PlayingForTests;
+        internal static Func<bool> PausedForTests;
+        internal static Func<int> FrameForTests;
+        internal static Func<double> TimeForTests;
+        internal static Func<Texture2D> ReadFrameForTests;
+        internal static Action QueuePlayerLoopForTests;
+
+        private static Session _activeSession;
+
+        private static bool Background => BackgroundForTests?.Invoke() ?? Application.runInBackground;
+        private static void SetBackground(bool value)
+        {
+            if (SetBackgroundForTests != null) SetBackgroundForTests(value);
+            else Application.runInBackground = value;
+        }
+        private static bool IsPlaying => PlayingForTests?.Invoke() ?? EditorApplication.isPlaying;
+        private static bool IsPaused => PausedForTests?.Invoke() ?? EditorApplication.isPaused;
+        private static int CurrentFrame => FrameForTests?.Invoke() ?? Time.frameCount;
+        private static double CurrentTime => TimeForTests?.Invoke() ?? EditorApplication.timeSinceStartup;
+        private static Texture2D CaptureFrame() => ReadFrameForTests != null ? ReadFrameForTests() : VisualCaptureService.ReadGameViewFrame();
+        private static void QueuePlayerLoop()
+        {
+            if (QueuePlayerLoopForTests != null) QueuePlayerLoopForTests();
+            else EditorApplication.QueuePlayerLoopUpdate();
+        }
+
         internal static object Start(string savePath, string filename, int frameCount, int frameInterval,
             float[] timePoints, int maxDimension)
         {
@@ -36,13 +64,32 @@ namespace UnitySkills
 
             if (VisualCaptureService.GetOutputPath(savePath, filename, "filmstrip", out var path) is object pathError)
                 return pathError;
-            if (!EditorApplication.isPlaying || EditorApplication.isPaused)
+            if (!IsPlaying || IsPaused)
                 return VisualCaptureService.Invalid("action", "Filmstrip requires running, unpaused Play Mode.");
-            if (!VisualCaptureService.HasGraphics) return VisualCaptureService.GraphicsUnavailable();
+            if (ReadFrameForTests == null && !VisualCaptureService.HasGraphics)
+                return VisualCaptureService.GraphicsUnavailable();
+
+            if (_activeSession != null)
+            {
+                var existing = _activeSession.JobId != null ? AsyncJobService.Get(_activeSession.JobId) : null;
+                if (existing != null && existing.status != "completed" && existing.status != "failed" && existing.status != "cancelled")
+                    return VisualCaptureService.Invalid("action", "Another filmstrip capture is active; wait or cancel it before starting another.");
+                _activeSession.Dispose();
+            }
 
             var session = new Session(path, frameCount, frameInterval, seconds, maxDimension);
-            var job = AsyncJobService.StartTransientJob(JobKind, "Capturing a Game View filmstrip.", session.Tick);
-            return new { success = true, status = "accepted", jobId = job.jobId, kind = job.kind, waitUrl = AsyncJobService.BuildWaitUrl(job.jobId) };
+            try
+            {
+                session.Begin();
+                var job = AsyncJobService.StartTransientJob(JobKind, "Capturing a Game View filmstrip.", session.Tick, session.Dispose);
+                session.BindJob(job.jobId);
+                return new { success = true, status = "accepted", jobId = job.jobId, kind = job.kind, waitUrl = AsyncJobService.BuildWaitUrl(job.jobId) };
+            }
+            catch
+            {
+                session.Dispose();
+                throw;
+            }
         }
 
         internal static object Compose(string path, JObject[] frames)
@@ -67,16 +114,21 @@ namespace UnitySkills
             return sheet.Write(destination);
         }
 
-        private sealed class Session
+        private sealed class Session : IDisposable
         {
             private readonly string _path;
             private readonly int _count;
             private readonly int _interval;
             private readonly float[] _seconds;
-            private readonly double _start = EditorApplication.timeSinceStartup;
-            private readonly int _firstFrame = Time.frameCount;
+            private readonly double _start;
+            private readonly int _firstFrame;
             private readonly Sheet _sheet;
             private int _lastFrame = -1;
+            private bool _originalRunInBackground;
+            private bool _backgroundGuarded;
+            private bool _disposed;
+
+            internal string JobId { get; private set; }
 
             internal Session(string path, int count, int interval, float[] seconds, int maxDimension)
             {
@@ -84,48 +136,87 @@ namespace UnitySkills
                 _count = count;
                 _interval = interval;
                 _seconds = seconds;
+                _start = CurrentTime;
+                _firstFrame = CurrentFrame;
                 _sheet = new Sheet(count, maxDimension);
             }
 
+            internal void Begin()
+            {
+                // Keep Unity's PlayerLoop advancing even when the Editor window is unfocused.
+                _originalRunInBackground = Background;
+                _backgroundGuarded = true;
+                SetBackground(true);
+                _activeSession = this;
+                QueuePlayerLoop();
+            }
+
+            internal void BindJob(string jobId) => JobId = jobId;
+
             internal void Tick(BatchJobRecord job)
             {
-                if (!EditorApplication.isPlaying)
+                if (_disposed)
+                    return;
+                if (!IsPlaying)
                 {
+                    Dispose();
                     AsyncJobService.FailJob(job.jobId, "Play Mode ended before the filmstrip was complete.");
                     return;
                 }
-                var elapsed = EditorApplication.timeSinceStartup - _start;
+                var elapsed = CurrentTime - _start;
                 if (elapsed >= 150)
                 {
+                    Dispose();
                     AsyncJobService.FailJob(job.jobId, "Timed out waiting for the requested Game View frames.");
                     return;
                 }
-                int currentFrame = Time.frameCount;
-                if (EditorApplication.isPaused || currentFrame <= _lastFrame ||
+
+                SetBackground(true);
+                int currentFrame = CurrentFrame;
+                if (IsPaused || currentFrame <= _lastFrame ||
                     (_seconds != null ? elapsed < _seconds[_sheet.Count] :
                         currentFrame - Math.Max(_lastFrame, _firstFrame) < (_sheet.Count == 0 ? 1 : _interval)))
-                    return;
-
-                var image = VisualCaptureService.ReadGameViewFrame();
-                if (image == null)
                 {
-                    AsyncJobService.FailJob(job.jobId, "Game View pixels are unavailable. Open the Game View during Play Mode.");
+                    QueuePlayerLoop();
                     return;
                 }
+
+                Texture2D image = null;
                 try
                 {
+                    image = CaptureFrame();
+                    if (image == null)
+                    {
+                        Dispose();
+                        AsyncJobService.FailJob(job.jobId, "Game View pixels are unavailable. Open the Game View during Play Mode.");
+                        return;
+                    }
                     _sheet.Append(image, currentFrame, elapsed);
                     _lastFrame = currentFrame;
                 }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
                 finally
                 {
-                    Object.DestroyImmediate(image);
+                    if (image != null) Object.DestroyImmediate(image);
                 }
 
                 if (_sheet.Count == _count)
                 {
-                    var result = (Dictionary<string, object>)_sheet.Write(_path);
-                    AsyncJobService.CompleteJob(job.jobId, "Filmstrip saved.", result);
+                    try
+                    {
+                        var result = (Dictionary<string, object>)_sheet.Write(_path);
+                        Dispose();
+                        AsyncJobService.CompleteJob(job.jobId, "Filmstrip saved.", result);
+                    }
+                    catch
+                    {
+                        Dispose();
+                        throw;
+                    }
                 }
                 else
                 {
@@ -135,6 +226,26 @@ namespace UnitySkills
                     job.progress = _sheet.Count * 100 / _count;
                     job.updatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                     BatchPersistence.UpsertJob(job);
+                    QueuePlayerLoop();
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                try
+                {
+                    if (_backgroundGuarded)
+                    {
+                        _backgroundGuarded = false;
+                        SetBackground(_originalRunInBackground);
+                    }
+                }
+                finally
+                {
+                    if (ReferenceEquals(_activeSession, this))
+                        _activeSession = null;
                 }
             }
         }

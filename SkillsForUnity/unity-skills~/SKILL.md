@@ -38,7 +38,7 @@ Run **one inline Python `urllib.request` script per stage** (1: `/health` + read
 | `gameobject {action:"delete", name}` · `asset {action:"delete", assetPath}` (dryRun first) |
 | `component {action:"add", name, componentType}` |
 | `component {action:"set", name, componentType, propertyName, value}` - vectors/colors `"1,2,3"`; refs `referenceName`/`referencePath`/`assetPath` |
-| `component {action:"get", name, componentType, propertyName/propertyPath, includeChildren, includeHidden}` - C#/Inspector field (`[SerializeField]`; `includeChildren:true` subtree; `includeHidden:true` hidden) |
+| `component {action:"get", name, componentType, propertyName/propertyPath, includeChildren, includeHidden}` - C#/Inspector field (`[SerializeField]`; `includeChildren:true` expands `SerializedProperty` children; `includeHidden:true` hidden) |
 | `material {action:"assign", name, materialPath}` · `scene {action:"save"}` |
 | `script {action:"create", scriptName, folder, content}` - full source; runs directly; wait below |
 

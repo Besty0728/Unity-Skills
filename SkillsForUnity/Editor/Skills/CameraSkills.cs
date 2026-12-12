@@ -490,10 +490,9 @@ namespace UnitySkills
 
                     var targetFilename = !string.IsNullOrWhiteSpace(filename)
                         ? filename
-                        : (!string.IsNullOrWhiteSpace(savePath) ? System.IO.Path.GetFileName(savePath) : "screenshot.png");
-                    return annotation == CaptureAnnotation.None && !synchronous
-                        ? SceneSkills.SceneScreenshot(targetFilename, width, height, returnImage, maxDimension)
-                        : VisualCaptureService.GameViewImage(savePath, targetFilename, annotation, returnImage, maxDimension);
+                        : (string.IsNullOrWhiteSpace(savePath) ? "screenshot.png" : null);
+                    return VisualCaptureService.GameViewImage(savePath, targetFilename, annotation, returnImage,
+                        maxDimension, width, height);
                 }
 
                 case "sceneview_screenshot":
@@ -1069,6 +1068,7 @@ namespace UnitySkills
         {
             var (camera, error) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
+            savePath = VisualCaptureService.NormalizeProjectPath(savePath);
             if (Validate.SafePath(savePath, "savePath") is object pathError) return pathError;
             if (!savePath.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) savePath += ".png";
             return VisualCaptureService.CameraImage(camera, savePath, width, height, annotation, returnImage, maxDimension);
@@ -1142,7 +1142,8 @@ namespace UnitySkills
             // the file shows up in the Project window.
             EditorApplication.delayCall += () => AssetDatabase.Refresh();
 
-            var result = new Dictionary<string, object> { ["success"] = true, ["path"] = path, ["width"] = outW, ["height"] = outH, ["mode"] = mode, ["note"] = note };
+            var normalizedPath = VisualCaptureService.NormalizeProjectPath(path);
+            var result = new Dictionary<string, object> { ["success"] = true, ["path"] = normalizedPath, ["width"] = outW, ["height"] = outH, ["mode"] = mode, ["note"] = note };
             if (returnImage)
             {
                 byte[] pngBytes;

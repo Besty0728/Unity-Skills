@@ -195,7 +195,7 @@ namespace UnitySkills
                 if (eq == 0)
                     continue;
 
-                string key = DecodeQueryComponent(eq < 0 ? pair : pair.Substring(0, eq)).Trim();
+                string key = SkillRouter.DecodeQueryComponent(eq < 0 ? pair : pair.Substring(0, eq)).Trim();
                 if (key.Length == 0)
                     continue;
                 if (RequestLevelQueryKeys.Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase)))
@@ -204,7 +204,7 @@ namespace UnitySkills
                     continue;
                 }
 
-                string value = eq < 0 ? "true" : DecodeQueryComponent(pair.Substring(eq + 1));
+                string value = eq < 0 ? "true" : SkillRouter.DecodeQueryComponent(pair.Substring(eq + 1));
                 var parameter = parameters?.FirstOrDefault(p => string.Equals(p.Name, key, StringComparison.OrdinalIgnoreCase));
                 body[parameter?.Name ?? key] = ConvertQueryValue(value, parameter?.ParameterType, key);
             }
@@ -260,9 +260,6 @@ namespace UnitySkills
             double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out result) &&
             !double.IsNaN(result) && !double.IsInfinity(result);
 
-        private static string DecodeQueryComponent(string component) =>
-            Uri.UnescapeDataString(component.Replace('+', ' '));
-
         private static string EscapeForSingleQuotes(string text) => text.Replace("'", "'\\''");
 
         private static string EscapeForPowerShellSingleQuotes(string text) => text.Replace("'", "''");
@@ -275,7 +272,7 @@ namespace UnitySkills
             {
                 if (pair.Length == 0) return false;
                 int eq = pair.IndexOf('=');
-                return !string.Equals(DecodeQueryComponent(eq < 0 ? pair : pair.Substring(0, eq)).Trim(), key, StringComparison.OrdinalIgnoreCase);
+                return !string.Equals(SkillRouter.DecodeQueryComponent(eq < 0 ? pair : pair.Substring(0, eq)).Trim(), key, StringComparison.OrdinalIgnoreCase);
             });
             return string.Join("&", kept);
         }

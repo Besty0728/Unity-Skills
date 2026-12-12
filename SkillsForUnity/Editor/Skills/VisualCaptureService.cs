@@ -19,12 +19,23 @@ namespace UnitySkills
         private static readonly Type PlayModeView = typeof(EditorWindow).Assembly.GetType("UnityEditor.PlayModeView");
         private static readonly MethodInfo MainPlayModeView = PlayModeView?.GetMethod("GetMainPlayModeView",
             BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly MethodInfo RenderPlayModeView = PlayModeView?.GetMethod("RenderView",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(Vector2), typeof(bool) }, null);
+        private static readonly PropertyInfo PlayModeViewTargetSize = PlayModeView?.GetProperty("targetSize",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly MethodInfo MainPlayModeViewTargetSize = PlayModeView?.GetMethod("GetMainPlayModeViewTargetSize",
+            BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
         private static readonly FieldInfo GameViewTarget = PlayModeView?.GetField("m_TargetTexture",
             BindingFlags.Instance | BindingFlags.NonPublic);
 
         internal static Camera GameViewCamera() => Camera.allCameras
             .Where(camera => camera.targetTexture == null && camera.targetDisplay == 0)
             .OrderByDescending(camera => camera.depth).FirstOrDefault();
+
+        private static Camera[] GameViewCamerasAscending() => Camera.allCameras
+            .Where(camera => camera != null && camera.isActiveAndEnabled && camera.targetTexture == null && camera.targetDisplay == 0)
+            .OrderBy(camera => camera.depth)
+            .ToArray();
 
         internal static object ContactSheet(string preset, CameraSkills.ContactCamera[] cameras, string name, string path, int instanceId,
             string entityId, string savePath, string filename, int width, int height,
@@ -235,7 +246,8 @@ namespace UnitySkills
             }
         }
 
-        internal static object GameViewImage(string savePath, string filename, CaptureAnnotation annotation, bool returnImage, int maxDimension)
+        internal static object GameViewImage(string savePath, string filename, CaptureAnnotation annotation, bool returnImage,
+            int maxDimension, int width = 0, int height = 0)
         {
             if (GetOutputPath(savePath, filename, "screenshot", out string output) is object error)
                 return error;
@@ -243,12 +255,29 @@ namespace UnitySkills
             var camera = GameViewCamera();
             if (camera == null && annotation != CaptureAnnotation.UiRects && annotation != CaptureAnnotation.None)
                 return Invalid("annotate", "Game View annotations for scene geometry require a camera rendering to the main display.");
-            Texture2D image = ReadGameViewFrame();
+
+            Texture2D image = ReadGameViewFrame(forceRender: true);
+            if ((image == null || image.width <= 0 || image.height <= 0) && !EditorApplication.isPlaying)
+            {
+                if (image != null)
+                {
+                    Object.DestroyImmediate(image);
+                    image = null;
+                }
+                image = RenderEditModeGameViewFallback(width, height);
+            }
+
             try
             {
                 if (image == null || image.width <= 0 || image.height <= 0)
                     return Invalid("source", "Game View has no pixels available. Open the Game View and capture a rendered frame.");
-                var fields = new Dictionary<string, object> { ["isPlaying"] = EditorApplication.isPlaying };
+                var fields = new Dictionary<string, object>
+                {
+                    ["isPlaying"] = EditorApplication.isPlaying,
+                    ["note"] = EditorApplication.isPlaying
+                        ? "Game View captured synchronously (live runtime frame)."
+                        : "Game View captured synchronously in Edit Mode."
+                };
                 if (annotation == CaptureAnnotation.None)
                     return WriteImage(image, output, returnImage, maxDimension, fields);
                 return WritePixels(Annotate(image, camera, true, annotation, fields),
@@ -260,15 +289,113 @@ namespace UnitySkills
             }
         }
 
-        internal static RenderTexture CompositedGameView()
+        internal static RenderTexture CompositedGameView(bool forceRender = false)
         {
             // The current backbuffer during an Editor update can belong to any editor window.
             // PlayModeView owns the composited Game View texture, including screen-space overlays.
             var view = MainPlayModeView?.Invoke(null, null) as EditorWindow;
-            return view != null ? GameViewTarget?.GetValue(view) as RenderTexture : null;
+            if (view == null)
+                return null;
+            if (forceRender)
+            {
+                var rendered = ForceRenderPlayModeView(view);
+                if (rendered != null && rendered.IsCreated())
+                    return rendered;
+            }
+            return GameViewTarget?.GetValue(view) as RenderTexture;
         }
 
-        internal static Texture2D ReadGameViewFrame() => ReadGameViewFrame(CompositedGameView());
+        private static RenderTexture ForceRenderPlayModeView(EditorWindow view)
+        {
+            if (view == null || RenderPlayModeView == null)
+                return null;
+            Vector2 targetSize = ResolvePlayModeViewSize(view);
+            if (targetSize.x < 1f || targetSize.y < 1f)
+                return null;
+            var previous = RenderTexture.active;
+            try
+            {
+                return RenderPlayModeView.Invoke(view, new object[] { targetSize, false }) as RenderTexture;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+            }
+        }
+
+        private static Vector2 ResolvePlayModeViewSize(EditorWindow view)
+        {
+            if (PlayModeViewTargetSize?.GetValue(view) is Vector2 viewSize && viewSize.x >= 1f && viewSize.y >= 1f)
+                return viewSize;
+            if (MainPlayModeViewTargetSize?.Invoke(null, null) is Vector2 mainSize && mainSize.x >= 1f && mainSize.y >= 1f)
+                return mainSize;
+            var gameViewSize = Handles.GetMainGameViewSize();
+            if (gameViewSize.x >= 1f && gameViewSize.y >= 1f)
+                return gameViewSize;
+            return new Vector2(Mathf.Max(1f, view.position.width), Mathf.Max(1f, view.position.height));
+        }
+
+        private static Texture2D RenderEditModeGameViewFallback(int requestedWidth, int requestedHeight)
+        {
+            var cameras = GameViewCamerasAscending();
+            if (cameras.Length == 0)
+                return null;
+
+            var viewSize = Handles.GetMainGameViewSize();
+            int width = viewSize.x >= 1f && viewSize.y >= 1f
+                ? Mathf.RoundToInt(viewSize.x)
+                : (requestedWidth > 0 ? requestedWidth : 1280);
+            int height = viewSize.x >= 1f && viewSize.y >= 1f
+                ? Mathf.RoundToInt(viewSize.y)
+                : (requestedHeight > 0 ? requestedHeight : 720);
+            int limit = Mathf.Max(1, Mathf.Min(MaxPngDimension, SystemInfo.maxTextureSize));
+            width = Mathf.Clamp(width, 1, limit);
+            height = Mathf.Clamp(height, 1, limit);
+
+            var target = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32);
+            var oldTargets = new RenderTexture[cameras.Length];
+            var oldActive = RenderTexture.active;
+            Texture2D texture = null;
+            try
+            {
+                if (target == null || target.width != width || target.height != height ||
+                    (!target.IsCreated() && !target.Create()))
+                    return null;
+                for (int i = 0; i < cameras.Length; i++)
+                {
+                    oldTargets[i] = cameras[i].targetTexture;
+                    cameras[i].targetTexture = target;
+                    cameras[i].Render();
+                }
+                RenderTexture.active = target;
+                texture = new Texture2D(width, height, TextureFormat.RGB24, false);
+                texture.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
+                texture.Apply(false);
+                return texture;
+            }
+            catch
+            {
+                if (texture != null) Object.DestroyImmediate(texture);
+                throw;
+            }
+            finally
+            {
+                for (int i = 0; i < cameras.Length; i++)
+                {
+                    if (cameras[i] != null)
+                        cameras[i].targetTexture = oldTargets[i];
+                }
+                RenderTexture.active = oldActive;
+                if (target != null) RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
+        internal static Texture2D ReadGameViewFrame(bool forceRender = false) =>
+            ReadGameViewFrame(CompositedGameView(forceRender));
 
         internal static Texture2D ReadGameViewFrame(RenderTexture source, int superSize = 1, int? maxDimension = null)
         {
@@ -435,11 +562,34 @@ namespace UnitySkills
         private static int ReadBigEndian(byte[] bytes, int index) =>
             (bytes[index] << 24) | (bytes[index + 1] << 16) | (bytes[index + 2] << 8) | bytes[index + 3];
 
+        internal static string NormalizeProjectPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return path;
+            string normalized = path.Replace('\\', '/');
+            string projectRoot = Path.GetDirectoryName(Application.dataPath)?.Replace('\\', '/').TrimEnd('/');
+            if (!string.IsNullOrEmpty(projectRoot))
+            {
+                string prefix = projectRoot + "/";
+                if (normalized.StartsWith(prefix, StringComparison.Ordinal))
+                    return normalized.Substring(prefix.Length);
+                try
+                {
+                    string fullPath = Path.GetFullPath(path).Replace('\\', '/');
+                    string fullRoot = Path.GetFullPath(projectRoot).Replace('\\', '/').TrimEnd('/') + "/";
+                    if (fullPath.StartsWith(fullRoot, StringComparison.Ordinal))
+                        return fullPath.Substring(fullRoot.Length);
+                }
+                catch { }
+            }
+            return normalized;
+        }
+
         internal static object GetOutputPath(string savePath, string filename, string prefix, out string output)
         {
             if (!string.IsNullOrWhiteSpace(savePath))
             {
-                output = savePath.Replace('\\', '/');
+                output = NormalizeProjectPath(savePath);
                 if (Validate.SafePath(output, "savePath") is object error) return error;
                 if (!output.StartsWith("Assets/", StringComparison.Ordinal) || output.EndsWith("/", StringComparison.Ordinal))
                     return Invalid("savePath", "Use a PNG file path under Assets/.");
@@ -459,10 +609,7 @@ namespace UnitySkills
 
         internal static object ResolveInput(string input, string parameter, out string resolved)
         {
-            resolved = input?.Replace('\\', '/');
-            string projectRoot = Path.GetDirectoryName(Application.dataPath).Replace('\\', '/') + "/";
-            if (resolved != null && resolved.StartsWith(projectRoot, StringComparison.Ordinal))
-                resolved = resolved.Substring(projectRoot.Length);
+            resolved = NormalizeProjectPath(input);
             if (Validate.SafePath(resolved, parameter) is object error) return error;
             if (!string.Equals(Path.GetExtension(resolved), ".png", StringComparison.OrdinalIgnoreCase))
                 return Invalid(parameter, "Use a .png file.");
@@ -492,23 +639,51 @@ namespace UnitySkills
         {
             fields ??= new Dictionary<string, object>();
             byte[] bytes = image.EncodeToPNG();
+            int actualWidth = image.width;
+            int actualHeight = image.height;
             if (path != null)
             {
-                Validate.EnsureDirectoryExists(path);
-                File.WriteAllBytes(path, bytes);
-                AssetDatabase.ImportAsset(path);
-                fields["path"] = path;
+                string normalizedPath = NormalizeProjectPath(path);
+                string projectRoot = Path.GetDirectoryName(Application.dataPath);
+                string diskPath = !Path.IsPathRooted(normalizedPath) && !string.IsNullOrEmpty(projectRoot)
+                    ? Path.Combine(projectRoot, normalizedPath)
+                    : normalizedPath;
+                Validate.EnsureDirectoryExists(diskPath);
+                File.WriteAllBytes(diskPath, bytes);
+                var info = new FileInfo(diskPath);
+                if (!info.Exists || info.Length == 0 || info.Length != bytes.Length)
+                    return Invalid("savePath", $"PNG failed to write to disk: {normalizedPath}");
+                if (TryReadPngDimensions(File.ReadAllBytes(diskPath), out int pngWidth, out int pngHeight))
+                {
+                    actualWidth = pngWidth;
+                    actualHeight = pngHeight;
+                }
+                if (normalizedPath.StartsWith("Assets/", StringComparison.Ordinal))
+                    AssetDatabase.ImportAsset(normalizedPath);
+                fields["path"] = normalizedPath;
             }
 
             fields["success"] = true;
-            fields["width"] = image.width;
-            fields["height"] = image.height;
+            fields["width"] = actualWidth;
+            fields["height"] = actualHeight;
             if (!returnImage) return fields;
-            var encoded = ScreenshotImageEncoder.Encode(bytes, image.width, image.height, maxDimension, out var imageError);
+            var encoded = ScreenshotImageEncoder.Encode(bytes, actualWidth, actualHeight, maxDimension, out var imageError);
             if (imageError != null) return imageError;
             foreach (var item in encoded)
                 fields[item.Key] = item.Value;
             return fields;
+        }
+
+        private static bool TryReadPngDimensions(byte[] bytes, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            if (bytes == null || bytes.Length < 24 || !bytes.Take(8).SequenceEqual(PngSignature) ||
+                bytes[12] != 'I' || bytes[13] != 'H' || bytes[14] != 'D' || bytes[15] != 'R')
+                return false;
+            width = ReadBigEndian(bytes, 16);
+            height = ReadBigEndian(bytes, 20);
+            return width > 0 && height > 0;
         }
 
         private static object ValidSize(int width, int height, int dimensionLimit = MaxPngDimension) =>

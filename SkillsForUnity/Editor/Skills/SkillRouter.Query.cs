@@ -68,19 +68,26 @@ namespace UnitySkills
                 string key, val;
                 if (eqIdx < 0)
                 {
-                    key = Uri.UnescapeDataString(pair).Trim();
+                    key = DecodeQueryComponent(pair).Trim();
                     val = "1";
                 }
                 else
                 {
-                    key = Uri.UnescapeDataString(pair.Substring(0, eqIdx)).Trim();
-                    val = Uri.UnescapeDataString(pair.Substring(eqIdx + 1)).Trim();
+                    key = DecodeQueryComponent(pair.Substring(0, eqIdx)).Trim();
+                    val = DecodeQueryComponent(pair.Substring(eqIdx + 1)).Trim();
                 }
 
                 if (!string.IsNullOrEmpty(key))
                     yield return (key, val);
             }
         }
+
+        /// <summary>
+        /// Decodes an application/x-www-form-urlencoded query component by translating '+' to space before
+        /// percent-decoding, so '+' becomes ' ' while '%2B' still decodes to literal '+'.
+        /// </summary>
+        internal static string DecodeQueryComponent(string component) =>
+            string.IsNullOrEmpty(component) ? string.Empty : Uri.UnescapeDataString(component.Replace('+', ' '));
 
         /// <summary>
         /// Splits a raw query (leading '?' already dropped) into its still-encoded pairs. A second '?' separates like '&amp;':

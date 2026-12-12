@@ -1013,6 +1013,32 @@ namespace UnitySkills.Tests
         }
 
         [Test]
+        public void Recommend_DecodesPlusSeparatedIntentForMultiWordAdvisoryDocs()
+        {
+            using (AdvisoryRouter.BeginTestScope(new AdvisoryRouter.ProjectDetectionInput
+            {
+                DocExistsPredicate = _ => true
+            }))
+            {
+                var inputRec = JObject.Parse(SkillRouter.GetRecommendations("?intent=input+system&wire=v2"));
+                Assert.That(inputRec["intent"]?.ToString(), Is.EqualTo("input system"));
+                var inputDocs = inputRec["recommendedDocs"] as JArray;
+                Assert.That(inputDocs, Is.Not.Null.And.Not.Empty);
+                Assert.That(inputDocs.Any(d => d["id"]?.ToString() == "inputsystem-design"), Is.True);
+
+                var combinedRec = JObject.Parse(SkillRouter.GetRecommendations("?intent=cinemachine+camera+input+system&wire=v2"));
+                Assert.That(combinedRec["intent"]?.ToString(), Is.EqualTo("cinemachine camera input system"));
+                var combinedDocs = combinedRec["recommendedDocs"] as JArray;
+                Assert.That(combinedDocs, Is.Not.Null.And.Not.Empty);
+                Assert.That(combinedDocs.Any(d => d["id"]?.ToString() == "cinemachine-design"), Is.True);
+                Assert.That(combinedDocs.Any(d => d["id"]?.ToString() == "inputsystem-design"), Is.True);
+
+                var plusRec = JObject.Parse(SkillRouter.GetRecommendations("?intent=c%2B%2B&wire=v2"));
+                Assert.That(plusRec["intent"]?.ToString(), Is.EqualTo("c++"));
+            }
+        }
+
+        [Test]
         public void Recommend_PrefersAvailableMatchedActionWithinAMixedSkill()
         {
             using (RegisterMultiProbe(SkillCategory.Debug))
