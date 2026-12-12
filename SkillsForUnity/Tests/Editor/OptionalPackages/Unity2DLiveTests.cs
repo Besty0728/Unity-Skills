@@ -36,6 +36,66 @@ namespace UnitySkills.Tests.OptionalPackages
         }
 
         [Test]
+        public void TilemapQueryPaginatesOverOccupiedCellsWithoutGapsOrDuplicates()
+        {
+            EnsureProbeFolder();
+            string path = ProbeFolder + "/Tile.asset";
+            var asset = ScriptableObject.CreateInstance(PackageType("UnityEngine.Tilemaps.Tile"));
+            AssetDatabase.CreateAsset(asset, path);
+            var grid = new GameObject("Grid", typeof(Grid));
+            var go = new GameObject("Sparse Tile Layer", PackageType("UnityEngine.Tilemaps.Tilemap"));
+            go.transform.SetParent(grid.transform);
+
+            // Paint 9 occupied cells across a sparse 7x3 (21-cell) bounding box.
+            Ok(Run("unity_2d:tilemap_paint", new JObject { ["name"] = go.name, ["width"] = 2, ["height"] = 3, ["tilePath"] = path }));
+            Ok(Run("unity_2d:tilemap_paint", new JObject
+            {
+                ["name"] = go.name,
+                ["tilePath"] = path,
+                ["items"] = new JArray(new JObject { ["x"] = 3 }, new JObject { ["x"] = 4, ["y"] = 1 }, new JObject { ["x"] = 6, ["y"] = 2 })
+            }));
+
+            var seen = new System.Collections.Generic.HashSet<string>();
+            int offset = 0;
+            int pageCount = 0;
+            while (true)
+            {
+                var page = Ok(Run("unity_2d:tilemap_query", new JObject { ["name"] = go.name, ["offset"] = offset, ["limit"] = 3 }));
+                Assert.That((int)page["totalOccupied"], Is.EqualTo(9));
+                Assert.That((int)page["offset"], Is.EqualTo(offset));
+                var pageTiles = (JArray)page["tiles"];
+                Assert.That(pageTiles.Count, Is.EqualTo(3));
+
+                foreach (var tile in pageTiles)
+                {
+                    string key = $"{(int)tile["x"]},{(int)tile["y"]},{(int)tile["z"]}";
+                    Assert.That(seen.Add(key), Is.True, $"Duplicate tile returned at {key}");
+                }
+
+                pageCount++;
+                if (pageCount < 3)
+                {
+                    Assert.That((bool)page["hasMore"], Is.True);
+                    Assert.That((int?)page["nextOffset"], Is.EqualTo(offset + 3));
+                    offset = (int)page["nextOffset"];
+                }
+                else
+                {
+                    Assert.That((bool)page["hasMore"], Is.False);
+                    Assert.That(page["nextOffset"].Type, Is.EqualTo(JTokenType.Null));
+                    break;
+                }
+            }
+
+            Assert.That(seen.Count, Is.EqualTo(9));
+
+            var pastEnd = Ok(Run("unity_2d:tilemap_query", new JObject { ["name"] = go.name, ["offset"] = 9, ["limit"] = 3 }));
+            Assert.That((JArray)pastEnd["tiles"], Is.Empty);
+            Assert.That((bool)pastEnd["hasMore"], Is.False);
+            Assert.That(pastEnd["nextOffset"].Type, Is.EqualTo(JTokenType.Null));
+        }
+
+        [Test]
         public void RaycastAndCollisionMatrixUseUnityPhysics()
         {
             if (!PackageManagerHelper.IsPackageInstalled("com.unity.modules.physics2d"))

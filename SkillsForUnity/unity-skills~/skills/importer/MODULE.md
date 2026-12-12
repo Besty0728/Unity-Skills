@@ -17,7 +17,7 @@ Inspect and configure Texture, Sprite, Model, and Audio importers (`asset_import
   - `compression`: `Uncompressed` (`None`), `Compressed` (`Normal`, `NormalQuality`), `CompressedHQ` (`HighQuality`), `CompressedLQ` (`LowQuality`). Per-platform `compressionQuality` is a separate `0..100` integer.
   - `spriteMode`: `Single`, `Multiple`, `Polygon` force `textureType` to `Sprite`; `None` leaves `textureType` unchanged.
   - `animationType`: `None`, `Legacy`, `Generic`, `Human` (alias `Humanoid`).
-- **Operating mode**: Read-only actions (`get_settings`, `get_platform_settings`, `get_animation_clips`, `get_skeleton`, `mesh_info`, `material_mapping`, `find_sources`, `get_source_info`, `clip_info`) are `SemiAuto`. Mutating/execute actions are `FullAuto` and do not delete assets or trigger domain reload.
+- **Operating mode**: Read actions (`get_settings`, `get_platform_settings`, `get_animation_clips`, `get_skeleton`, `mesh_info`, `material_mapping`, `find_sources`, `get_source_info`, `clip_info`) are `SemiAuto`; write/execute actions are `FullAuto`.
 
 ## Pitfalls
 - **Platform texture `format` varies by Unity version**: Unity 6000.x rejects legacy `PVRTC_*` / `ATC_*` names and uses renamed spellings (`ASTC_6x6`, not `ASTC_RGB_6x6`). Read `validValues` from a rejection instead of hard-coding a version table.
@@ -48,9 +48,9 @@ Unified Texture, Sprite, Model, and Audio importer skill (`action` selects the o
 | `reimport` | FullAuto | Yes | Force reimport by `assetPath`, `items` batch, or `searchFilter` + `folder` + `limit` |
 
 Key `set_settings` fields:
-- **Texture**: `textureType`, `maxSize` (32..8192), `filterMode` (`Point|Bilinear|Trilinear`), `compression`, `mipmapEnabled`, `sRGB`, `readable`, `alphaIsTransparency`, `pixelsPerUnit`, `wrapMode` (`Repeat|Clamp|Mirror|MirrorOnce`), `npotScale`.
+- **Texture**: `textureType`, `spriteMode` (`Single|Multiple|Polygon|None`; `textureType="Sprite"` defaults unsliced textures to `Single`), `maxSize` (32..8192), `filterMode` (`Point|Bilinear|Trilinear`), `compression`, `mipmapEnabled`, `sRGB`, `readable`, `alphaIsTransparency`, `pixelsPerUnit`, `wrapMode` (`Repeat|Clamp|Mirror|MirrorOnce`), `npotScale`.
 - **Model**: `globalScale`, `useFileScale`, `meshCompression` (`Off|Low|Medium|High`), `isReadable`, `generateSecondaryUV`, `generateColliders`, `importBlendShapes`, `importCameras`, `importLights`, `animationType`, `importAnimation`, `materialImportMode`.
-- **Audio**: `forceToMono`, `loadInBackground`, `ambisonic`, `loadType` (`DecompressOnLoad|CompressedInMemory|Streaming`), `compressionFormat` (`PCM|Vorbis|ADPCM`), `quality` (`0.0..1.0`), `sampleRateSetting`. Divide the integer percentage from legacy `audio_set_import_settings` by 100. Its `quality:1` becomes `quality:0.01`. Legacy `audio_set_settings` already used normalized values.
+- **Audio**: `forceToMono`, `loadInBackground`, `ambisonic`, `loadType` (`DecompressOnLoad|CompressedInMemory|Streaming`), `compressionFormat` (`PCM|Vorbis|ADPCM`), `quality` (`0.0..1.0`), `sampleRateSetting`. Divide legacy `audio_set_import_settings` integer quality by 100 (`1` -> `0.01`).
 
 ### audio
 

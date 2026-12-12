@@ -526,7 +526,17 @@ namespace UnitySkills
                 else if (importer is TextureImporter)
                 {
                     importerType = "Texture";
-                    ValidateOptionalEnum(validation, GetStringArg(args, "textureType"), "textureType", SkillParamUtil.TextureTypeAliases, typeof(TextureImporterType));
+                    var textureTypeArg = GetStringArg(args, "textureType");
+                    var spriteModeArg = GetStringArg(args, "spriteMode");
+                    ValidateOptionalEnum(validation, textureTypeArg, "textureType", SkillParamUtil.TextureTypeAliases, typeof(TextureImporterType));
+                    ValidateOptionalEnum(validation, spriteModeArg, "spriteMode", null, typeof(SpriteImportMode));
+                    if (!string.IsNullOrWhiteSpace(textureTypeArg) &&
+                        string.Equals(textureTypeArg.Trim(), "Sprite", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(spriteModeArg) &&
+                        string.Equals(spriteModeArg.Trim(), "None", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddSemanticError(validation, "spriteMode", "Invalid value 'None' for parameter 'spriteMode' when textureType is 'Sprite'. Valid values: Single, Multiple, Polygon.");
+                    }
                     ValidateOptionalEnum(validation, GetStringArg(args, "filterMode"), "filterMode", null, typeof(FilterMode));
                     ValidateOptionalEnum(validation, GetStringArg(args, "wrapMode"), "wrapMode", null, typeof(TextureWrapMode));
                     ValidateOptionalEnum(validation, GetStringArg(args, "npotScale"), "npotScale", null, typeof(TextureImporterNPOTScale));

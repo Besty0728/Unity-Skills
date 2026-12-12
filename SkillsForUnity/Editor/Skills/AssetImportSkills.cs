@@ -48,7 +48,7 @@ namespace UnitySkills
             {
                 "assetPath",
                 // Texture
-                "textureType", "maxSize", "filterMode", "compression", "mipmapEnabled", "sRGB", "readable", "alphaIsTransparency", "pixelsPerUnit", "wrapMode", "npotScale",
+                "textureType", "spriteMode", "maxSize", "filterMode", "compression", "mipmapEnabled", "sRGB", "readable", "alphaIsTransparency", "pixelsPerUnit", "wrapMode", "npotScale",
                 // Model
                 "globalScale", "useFileScale", "importBlendShapes", "importVisibility", "importCameras", "importLights",
                 "meshCompression", "optimizeMeshPolygons", "optimizeMeshVertices", "generateSecondaryUV", "generateColliders",
@@ -259,7 +259,7 @@ namespace UnitySkills
                         ? SetSettingsBatch(items)
                         : SetSettingsSingle(
                             assetPath,
-                            textureType, maxSize, filterMode, compression, mipmapEnabled, sRGB, readable, alphaIsTransparency, pixelsPerUnit, wrapMode, npotScale,
+                            textureType, maxSize, filterMode, compression, mipmapEnabled, sRGB, readable, alphaIsTransparency, pixelsPerUnit, wrapMode, npotScale, spriteMode,
                             globalScale, useFileScale, importBlendShapes, importVisibility, importCameras, importLights,
                             meshCompression, optimizeMeshPolygons, optimizeMeshVertices, generateSecondaryUV, generateColliders,
                             keepQuads, weldVertices, importNormals, importTangents, animationType, importAnimation, materialImportMode, importMaterials,
@@ -337,7 +337,7 @@ namespace UnitySkills
 
         private static object SetSettingsSingle(
             string assetPath,
-            string textureType, int? maxSize, string filterMode, string compression, bool? mipmapEnabled, bool? sRGB, bool? readable, bool? alphaIsTransparency, float? pixelsPerUnit, string wrapMode, string npotScale,
+            string textureType, int? maxSize, string filterMode, string compression, bool? mipmapEnabled, bool? sRGB, bool? readable, bool? alphaIsTransparency, float? pixelsPerUnit, string wrapMode, string npotScale, string spriteMode,
             float? globalScale, bool? useFileScale, bool? importBlendShapes, bool? importVisibility, bool? importCameras, bool? importLights,
             string meshCompression, bool? optimizeMeshPolygons, bool? optimizeMeshVertices, bool? generateSecondaryUV, bool? generateColliders,
             bool? keepQuads, bool? weldVertices, string importNormals, string importTangents, string animationType, bool? importAnimation, string materialImportMode, bool? importMaterials,
@@ -353,7 +353,7 @@ namespace UnitySkills
             if (importer is TextureImporter texImporter)
             {
                 return TextureSkills.SetSettings(texImporter, assetPath,
-                    textureType, maxSize, filterMode, compression, mipmapEnabled, sRGB, readable, alphaIsTransparency, pixelsPerUnit, wrapMode, npotScale, targetForError);
+                    textureType, maxSize, filterMode, compression, mipmapEnabled, sRGB, readable, alphaIsTransparency, pixelsPerUnit, wrapMode, npotScale, spriteMode, targetForError);
             }
 
             if (importer is ModelImporter modelImporter)
@@ -383,7 +383,7 @@ namespace UnitySkills
         {
             return BatchExecutor.Execute<BatchImportSettingsItem>(items, item => SetSettingsSingle(
                 item.assetPath,
-                item.textureType, item.maxSize, item.filterMode, item.compression, item.mipmapEnabled, item.sRGB, item.readable, item.alphaIsTransparency, item.pixelsPerUnit, item.wrapMode, item.npotScale,
+                item.textureType, item.maxSize, item.filterMode, item.compression, item.mipmapEnabled, item.sRGB, item.readable, item.alphaIsTransparency, item.pixelsPerUnit, item.wrapMode, item.npotScale, item.spriteMode,
                 item.globalScale, item.useFileScale, item.importBlendShapes, item.importVisibility, item.importCameras, item.importLights,
                 item.meshCompression, item.optimizeMeshPolygons, item.optimizeMeshVertices, item.generateSecondaryUV, item.generateColliders,
                 item.keepQuads, item.weldVertices, item.importNormals, item.importTangents, item.animationType, item.importAnimation, item.materialImportMode, item.importMaterials,
@@ -427,6 +427,7 @@ namespace UnitySkills
             public float? pixelsPerUnit { get; set; }
             public string wrapMode { get; set; }
             public string npotScale { get; set; }
+            public string spriteMode { get; set; }
             // Model
             public float? globalScale { get; set; }
             public bool? useFileScale { get; set; }

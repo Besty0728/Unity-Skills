@@ -42,7 +42,7 @@ namespace UnitySkills
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             RequiresPackages = new[] { TilemapPackage },
             Params = new[] { "name", "path", "instanceId", "entityId", "offset", "limit" },
-            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "bounds", "tiles", "nextOffset" })]
+            RequiresInput = new[] { "gameObject" }, Outputs = new[] { "bounds", "tiles", "totalOccupied", "hasMore", "nextOffset" })]
         [SkillAction("tilemap_paint", "Paint a tile or rectangle at x, y, z, or give items with per-cell tilePath overrides. Width and height define the rectangle.",
             Operation = SkillOperation.Modify, MutatesScene = true, TracksWorkflow = true, SupportsBatchItems = true,
             RequiresPackages = new[] { TilemapPackage },
@@ -196,18 +196,46 @@ namespace UnitySkills
             if (offset < 0) return Bad("offset must be nonnegative.");
             var bounds = map.cellBounds;
             var tiles = new List<object>();
-            long slice = (long)bounds.size.x * bounds.size.y;
-            long total = slice == 0 ? 0 : bounds.size.z > int.MaxValue / slice ? int.MaxValue : slice * bounds.size.z;
-            int cursor = offset;
-            int end = (int)Math.Min(total, (long)offset + MaxCells);
-            for (; cursor < end && tiles.Count < limit; cursor++)
+            int totalOccupied = 0;
+            if (bounds.size.x > 0 && bounds.size.y > 0 && bounds.size.z > 0)
             {
-                var cell = bounds.min + new Vector3Int(cursor % bounds.size.x,
-                    (int)(cursor / bounds.size.x % bounds.size.y), (int)(cursor / slice));
-                var tile = map.GetTile(cell);
-                if (tile != null) tiles.Add(new { cell.x, cell.y, cell.z, name = tile.name, tilePath = AssetDatabase.GetAssetPath(tile) });
+                for (int z = bounds.min.z; z < bounds.max.z; z++)
+                {
+                    for (int y = bounds.min.y; y < bounds.max.y; y++)
+                    {
+                        for (int x = bounds.min.x; x < bounds.max.x; x++)
+                        {
+                            var cell = new Vector3Int(x, y, z);
+                            var tile = map.GetTile(cell);
+                            if (tile == null) continue;
+                            if (totalOccupied >= offset && tiles.Count < limit)
+                            {
+                                tiles.Add(new
+                                {
+                                    cell.x,
+                                    cell.y,
+                                    cell.z,
+                                    name = tile.name,
+                                    tilePath = AssetDatabase.GetAssetPath(tile)
+                                });
+                            }
+                            totalOccupied++;
+                        }
+                    }
+                }
             }
-            return new { bounds = new { min = Coordinates(bounds.min), size = Coordinates(bounds.size) }, tiles, nextOffset = cursor < total ? (int?)cursor : null };
+
+            bool hasMore = offset + tiles.Count < totalOccupied;
+            return new
+            {
+                bounds = new { min = Coordinates(bounds.min), size = Coordinates(bounds.size) },
+                tiles,
+                offset,
+                limit,
+                totalOccupied,
+                hasMore,
+                nextOffset = hasMore ? (int?)(offset + tiles.Count) : null
+            };
         }
 
         private static object Coordinates(Vector3Int point) => new { point.x, point.y, point.z };

@@ -136,12 +136,12 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             Outputs = new[] { "name", "entityId", "instanceId" })]
         [SkillAction("configure",
-            "Configure Text/TMP, Image, Selectable (transition, colors, navigation), and/or full RectTransform properties (anchors, pivot, anchoredPosition3D, sizeDelta, offsets, local transform, width, height, preset). With items, top-level atomic=false keeps successful edits when another item fails.",
+            "Configure Text/TMP (text, fontSize), Image, Selectable (transition, colors, navigation), and/or full RectTransform properties (anchors, pivot, anchoredPosition3D, sizeDelta, offsets, local transform, width, height, preset). With items, top-level atomic=false keeps successful edits when another item fails.",
             Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesScene = true, SupportsBatchItems = true, RiskLevel = "low",
             Params = new[]
             {
-                "text",
+                "text", "fontSize",
                 "type", "fillMethod", "fillAmount", "fillClockwise", "fillOrigin",
                 "preserveAspect", "spritePath", "pixelsPerUnitMultiplier",
                 "transition", "interactable", "navigationMode",
@@ -219,7 +219,7 @@ namespace UnitySkills
             string renderMode = null,
             string text = null,
             string label = null,
-            int? fontSize = null,
+            float? fontSize = null,
             [SkillParam("r/g/b/a: colour channels as 0-1 floats (not 0-255).")]
             float? r = null, float? g = null, float? b = null, float? a = null,
             [SkillParam("width/height: element size on create/set_layout; on configure, sets rect size for current anchors (applied after sizeDeltaX/Y and before offsetMin/offsetMax).")]
@@ -381,7 +381,7 @@ namespace UnitySkills
                         return SkillErrorResponse.Build(SkillErrorCode.SemanticInvalid, "Parameter 'atomic' requires 'items'.");
                     return UIConfigure(
                         name, instanceId, path, entityId,
-                        text,
+                        text, fontSize,
                         type, fillMethod, fillAmount, fillClockwise, fillOrigin,
                         preserveAspect, spritePath, pixelsPerUnitMultiplier,
                         transition, interactable, navigationMode,
@@ -480,6 +480,65 @@ namespace UnitySkills
             return false;
         }
 
+        private static bool SetFontSizeOnComponent(Component comp, float fontSize)
+        {
+            if (comp == null) return false;
+            var fontSizeProp = comp.GetType().GetProperty("fontSize");
+            if (fontSizeProp == null) return false;
+            if (fontSizeProp.PropertyType == typeof(int))
+                fontSizeProp.SetValue(comp, Mathf.RoundToInt(fontSize));
+            else
+                fontSizeProp.SetValue(comp, fontSize);
+            return true;
+        }
+
+        private static bool TryResolveTextComponent(GameObject go, out Component tmpTextComp, out Text legacyTextComp)
+        {
+            tmpTextComp = null;
+            legacyTextComp = null;
+            if (go == null) return false;
+
+            if (IsTMPAvailable()) tmpTextComp = go.GetComponent(_tmpTextType);
+            if (tmpTextComp == null) legacyTextComp = go.GetComponent<Text>();
+            if (tmpTextComp != null || legacyTextComp != null) return true;
+
+            // InputField has both Placeholder and Text children; prefer its textComponent directly.
+            if (IsTMPAvailable() && _tmpInputFieldType != null)
+            {
+                var tmpInput = go.GetComponent(_tmpInputFieldType);
+                if (tmpInput != null)
+                {
+                    tmpTextComp = _tmpInputFieldType.GetProperty("textComponent")?.GetValue(tmpInput) as Component;
+                    if (tmpTextComp != null) return true;
+                }
+            }
+            var legacyInput = go.GetComponent<InputField>();
+            if (legacyInput != null && legacyInput.textComponent != null)
+            {
+                legacyTextComp = legacyInput.textComponent;
+                return true;
+            }
+
+            if (IsTMPAvailable()) tmpTextComp = go.GetComponentInChildren(_tmpTextType, true);
+            if (tmpTextComp == null) legacyTextComp = go.GetComponentInChildren<Text>(true);
+            return tmpTextComp != null || legacyTextComp != null;
+        }
+
+        private static object ValidateOptionalFontSize(float? fontSize)
+        {
+            if (!fontSize.HasValue) return null;
+            if (float.IsNaN(fontSize.Value) || float.IsInfinity(fontSize.Value) || fontSize.Value <= 0f)
+            {
+                return new
+                {
+                    error = $"Invalid value '{fontSize.Value}' for parameter 'fontSize'. Must be a positive finite number.",
+                    errorCode = SkillParamUtil.SemanticInvalidCode,
+                    parameter = "fontSize"
+                };
+            }
+            return null;
+        }
+
         // ==================================================================================
         // Create action & per-type helpers (non-skill C# helpers)
         // ==================================================================================
@@ -487,7 +546,7 @@ namespace UnitySkills
         private static object UICreateSingle(
             string type, string name,
             string parent, string parentName, int parentInstanceId, string parentPath, string parentEntityId,
-            string renderMode, string text, string label, int? fontSize,
+            string renderMode, string text, string label, float? fontSize,
             float? r, float? g, float? b, float? a,
             float? width, float? height, float? posX, float? posY,
             string spritePath, string texturePath,
@@ -516,14 +575,14 @@ namespace UnitySkills
 
                 case "button":
                     return UICreateButton(
-                        name ?? "Button", effectiveParent, text ?? "Button",
+                        name ?? "Button", effectiveParent, text ?? label ?? "Button",
                         width ?? 160f, height ?? 30f,
                         parentEntityId: parentEntityId, parentInstanceId: parentInstanceId, parentPath: parentPath,
                         posX: posX, posY: posY);
 
                 case "text":
                     return UICreateText(
-                        name ?? "Text", effectiveParent, text ?? "New Text", fontSize ?? 14,
+                        name ?? "Text", effectiveParent, text ?? "New Text", fontSize.HasValue ? Mathf.RoundToInt(fontSize.Value) : 14,
                         r ?? 0f, g ?? 0f, b ?? 0f, a ?? 1f,
                         parentEntityId: parentEntityId, parentInstanceId: parentInstanceId, parentPath: parentPath,
                         width: width, height: height, posX: posX, posY: posY);
@@ -787,7 +846,7 @@ namespace UnitySkills
                             parentEntityId: item.parentEntityId, parentInstanceId: item.parentInstanceId, parentPath: item.parentPath,
                             width: item.width, height: item.height, posX: item.posX, posY: item.posY);
                     case "button":
-                        return UICreateButton(item.name ?? "Button", effectiveParent, item.text ?? "Button",
+                        return UICreateButton(item.name ?? "Button", effectiveParent, item.text ?? item.label ?? "Button",
                             item.width ?? 160f, item.height ?? 30f,
                             parentEntityId: item.parentEntityId, parentInstanceId: item.parentInstanceId, parentPath: item.parentPath,
                             posX: item.posX, posY: item.posY);
@@ -1502,10 +1561,11 @@ namespace UnitySkills
         {
             if (width.HasValue || height.HasValue)
             {
-                var sz = rect.sizeDelta;
-                if (width.HasValue) sz.x = width.Value;
-                if (height.HasValue) sz.y = height.Value;
-                rect.sizeDelta = sz;
+                // Explicit dimensions require centered non-stretch anchors so sizeDelta sets actual width/height.
+                rect.anchorMin = new Vector2(0.5f, 0.5f);
+                rect.anchorMax = new Vector2(0.5f, 0.5f);
+                rect.pivot = new Vector2(0.5f, 0.5f);
+                rect.sizeDelta = new Vector2(width ?? 100f, height ?? 100f);
             }
             ApplyOptionalCreatePosition(rect, posX, posY);
         }
@@ -2278,7 +2338,7 @@ namespace UnitySkills
 
         private static object UIConfigure(
             string name, int instanceId, string path, string entityId,
-            string text,
+            string text, float? fontSize,
             string type, string fillMethod, float? fillAmount, bool? fillClockwise, int? fillOrigin,
             bool? preserveAspect, string spritePath, float? pixelsPerUnitMultiplier,
             string transition, bool? interactable, string navigationMode,
@@ -2299,7 +2359,9 @@ namespace UnitySkills
             float? localScaleX, float? localScaleY, float? localScaleZ,
             float? width, float? height)
         {
-            bool wantsText = text != null;
+            if (ValidateOptionalFontSize(fontSize) is object fontSizeErr) return fontSizeErr;
+
+            bool wantsText = text != null || fontSize.HasValue;
             bool wantsImage = !string.IsNullOrEmpty(type) || !string.IsNullOrEmpty(fillMethod) ||
                               fillAmount.HasValue || fillClockwise.HasValue || fillOrigin.HasValue ||
                               preserveAspect.HasValue || !string.IsNullOrEmpty(spritePath) ||
@@ -2327,14 +2389,14 @@ namespace UnitySkills
             {
                 return new
                 {
-                    error = "Provide at least one property to configure (text, Image, Selectable, or RectTransform fields).",
+                    error = "Provide at least one property to configure (text, fontSize, Image, Selectable, or RectTransform fields).",
                     errorCode = SkillErrorCode.MissingParam.ToWireString()
                 };
             }
 
             // Single-aspect fast paths preserve exact legacy return shapes and strict validation.
             if (wantsText && !wantsImage && !wantsSelectable && !wantsRect)
-                return UISetText(name, instanceId, path, text, entityId);
+                return UISetText(name, instanceId, path, text, entityId, fontSize);
             if (wantsImage && !wantsText && !wantsSelectable && !wantsRect)
                 return UISetImage(name, instanceId, path, type, fillMethod, fillAmount, fillClockwise,
                     fillOrigin, preserveAspect, spritePath, pixelsPerUnitMultiplier, entityId);
@@ -2358,13 +2420,8 @@ namespace UnitySkills
 
             Component tmpTextComp = null;
             Text legacyTextComp = null;
-            if (wantsText)
-            {
-                if (IsTMPAvailable()) tmpTextComp = go.GetComponent(_tmpTextType);
-                if (tmpTextComp == null) legacyTextComp = go.GetComponent<Text>();
-                if (tmpTextComp == null && legacyTextComp == null)
-                    return new { error = "No Text component found (checked both TMP and Legacy UI)" };
-            }
+            if (wantsText && !TryResolveTextComponent(go, out tmpTextComp, out legacyTextComp))
+                return new { error = "No Text component found (checked both TMP and Legacy UI)" };
 
             Image imageComp = null;
             Image.Type? imgType = null;
@@ -2423,16 +2480,20 @@ namespace UnitySkills
                 {
                     WorkflowManager.SnapshotObject(tmpTextComp);
                     Undo.RecordObject(tmpTextComp, "Configure UI Text");
-                    SetTextOnComponent(tmpTextComp, text);
-                    result["text"] = text;
+                    if (text != null) SetTextOnComponent(tmpTextComp, text);
+                    if (fontSize.HasValue) SetFontSizeOnComponent(tmpTextComp, fontSize.Value);
+                    if (text != null) result["text"] = text;
+                    if (fontSize.HasValue) result["fontSize"] = fontSize.Value;
                     result["usingTMP"] = true;
                 }
                 else
                 {
                     WorkflowManager.SnapshotObject(legacyTextComp);
                     Undo.RecordObject(legacyTextComp, "Configure UI Text");
-                    legacyTextComp.text = text;
-                    result["text"] = text;
+                    if (text != null) legacyTextComp.text = text;
+                    if (fontSize.HasValue) legacyTextComp.fontSize = Mathf.RoundToInt(fontSize.Value);
+                    if (text != null) result["text"] = text;
+                    if (fontSize.HasValue) result["fontSize"] = legacyTextComp.fontSize;
                     result["usingTMP"] = false;
                 }
             }
@@ -2509,7 +2570,7 @@ namespace UnitySkills
         {
             var result = BatchExecutor.Execute<BatchConfigureItem>(items, item => UIConfigure(
                 item.name, item.instanceId, item.path, item.entityId,
-                item.text,
+                item.text, item.fontSize,
                 item.type, item.fillMethod, item.fillAmount, item.fillClockwise, item.fillOrigin,
                 item.preserveAspect, item.spritePath, item.pixelsPerUnitMultiplier,
                 item.transition, item.interactable, item.navigationMode,
@@ -2551,6 +2612,7 @@ namespace UnitySkills
             public int instanceId { get; set; }
             public string path { get; set; }
             public string text { get; set; }
+            public float? fontSize { get; set; }
             public string type { get; set; }
             public string fillMethod { get; set; }
             public float? fillAmount { get; set; }
@@ -2617,49 +2679,48 @@ namespace UnitySkills
             public float? height { get; set; }
         }
 
-        public static object UISetText(string name = null, int instanceId = 0, string path = null, string text = null, string entityId = null)
+        public static object UISetText(string name = null, int instanceId = 0, string path = null, string text = null, string entityId = null, float? fontSize = null)
         {
+            if (ValidateOptionalFontSize(fontSize) is object fontSizeErr) return fontSizeErr;
+
             var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
-            if (IsTMPAvailable())
-            {
-                var tmpComp = go.GetComponent(_tmpTextType);
-                if (tmpComp != null)
-                {
-                    WorkflowManager.SnapshotObject(tmpComp);
-                    Undo.RecordObject(tmpComp, "Set Text");
-                    SetTextOnComponent(tmpComp, text);
-                    return new
-                    {
-                        success = true,
-                        name = go.name,
-                        entityId = UnityObjectIdUtility.GetEntityId(go),
-                        instanceId = UnityObjectIdUtility.GetObjectId(go),
-                        text,
-                        usingTMP = true
-                    };
-                }
-            }
+            if (!TryResolveTextComponent(go, out var tmpComp, out var textComp))
+                return new { error = "No Text component found (checked both TMP and Legacy UI)" };
 
-            var textComp = go.GetComponent<Text>();
-            if (textComp != null)
+            if (tmpComp != null)
             {
-                WorkflowManager.SnapshotObject(textComp);
-                Undo.RecordObject(textComp, "Set Text");
-                textComp.text = text;
+                WorkflowManager.SnapshotObject(tmpComp);
+                Undo.RecordObject(tmpComp, "Set Text");
+                if (text != null) SetTextOnComponent(tmpComp, text);
+                if (fontSize.HasValue) SetFontSizeOnComponent(tmpComp, fontSize.Value);
                 return new
                 {
                     success = true,
                     name = go.name,
                     entityId = UnityObjectIdUtility.GetEntityId(go),
                     instanceId = UnityObjectIdUtility.GetObjectId(go),
-                    text,
-                    usingTMP = false
+                    text = text ?? (_tmpTextType.GetProperty("text")?.GetValue(tmpComp) as string),
+                    fontSize = _tmpTextType.GetProperty("fontSize")?.GetValue(tmpComp),
+                    usingTMP = true
                 };
             }
 
-            return new { error = "No Text component found (checked both TMP and Legacy UI)" };
+            WorkflowManager.SnapshotObject(textComp);
+            Undo.RecordObject(textComp, "Set Text");
+            if (text != null) textComp.text = text;
+            if (fontSize.HasValue) textComp.fontSize = Mathf.RoundToInt(fontSize.Value);
+            return new
+            {
+                success = true,
+                name = go.name,
+                entityId = UnityObjectIdUtility.GetEntityId(go),
+                instanceId = UnityObjectIdUtility.GetObjectId(go),
+                text = text ?? textComp.text,
+                fontSize = textComp.fontSize,
+                usingTMP = false
+            };
         }
 
         public static object UISetImage(

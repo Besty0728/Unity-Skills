@@ -71,6 +71,7 @@ namespace UnitySkills
             float? pixelsPerUnit = null,
             string wrapMode = null,
             string npotScale = null,
+            string spriteMode = null,
             string targetForError = null)
         {
             // Every enum is parsed before the first assignment and before snapshotting.
@@ -80,6 +81,18 @@ namespace UnitySkills
                 return targetForError != null
                     ? SkillParamUtil.InvalidEnumError<TextureImporterType>(textureType, "textureType", SkillParamUtil.TextureTypeAliases, targetForError)
                     : ttError;
+            if (!SkillParamUtil.TryParseOptionalEnum<SpriteImportMode>(
+                    spriteMode, "spriteMode", out var sm, out var smError))
+                return targetForError != null
+                    ? SkillParamUtil.InvalidEnumError<SpriteImportMode>(spriteMode, "spriteMode", targetForError)
+                    : smError;
+            if (tt.HasValue && tt.Value == TextureImporterType.Sprite && sm.HasValue && sm.Value == SpriteImportMode.None)
+            {
+                var validSpriteModes = new[] { "Single", "Multiple", "Polygon" };
+                return targetForError != null
+                    ? SkillParamUtil.InvalidValueError(spriteMode, "spriteMode", validSpriteModes, targetForError)
+                    : SkillParamUtil.InvalidValueError(spriteMode, "spriteMode", validSpriteModes);
+            }
             if (!SkillParamUtil.TryParseOptionalEnum<FilterMode>(
                     filterMode, "filterMode", out var fm, out var fmError))
                 return targetForError != null
@@ -111,6 +124,25 @@ namespace UnitySkills
             {
                 importer.textureType = tt.Value;
                 changes.Add($"textureType={tt.Value}");
+            }
+            if (sm.HasValue)
+            {
+                if (!tt.HasValue && sm.Value != SpriteImportMode.None && importer.textureType != TextureImporterType.Sprite)
+                {
+                    importer.textureType = TextureImporterType.Sprite;
+                    changes.Add("textureType=Sprite");
+                }
+                importer.spriteImportMode = sm.Value;
+                changes.Add($"spriteMode={sm.Value}");
+            }
+            else if (tt.HasValue && tt.Value == TextureImporterType.Sprite &&
+                     (importer.spriteImportMode == SpriteImportMode.None ||
+                      (importer.spriteImportMode == SpriteImportMode.Multiple && !HasSpriteSlices(importer))))
+            {
+                // Newly imported 3D/URP textures often start as Multiple with 0 slices or None;
+                // default to Single so Sprite sub-assets are created without clobbering sliced sheets.
+                importer.spriteImportMode = SpriteImportMode.Single;
+                changes.Add("spriteMode=Single");
             }
             if (fm.HasValue)
             {
@@ -179,6 +211,7 @@ namespace UnitySkills
                 assetPath,
                 path = assetPath,
                 textureType = importer.textureType.ToString(),
+                spriteMode = importer.spriteImportMode.ToString(),
                 maxSize = importer.maxTextureSize,
                 compression = importer.textureCompression.ToString(),
                 readable = importer.isReadable,
@@ -330,6 +363,40 @@ namespace UnitySkills
                 pixelsPerUnit = importer.spritePixelsPerUnit,
                 textureType = importer.textureType.ToString()
             };
+        }
+
+        private static bool HasSpriteSlices(TextureImporter importer)
+        {
+            if (importer == null) return false;
+
+            var factoriesType = Type.GetType("UnityEditor.U2D.Sprites.SpriteDataProviderFactories, Unity.2D.Sprite.Editor");
+            if (factoriesType != null)
+            {
+                try
+                {
+                    var factories = Activator.CreateInstance(factoriesType);
+                    factoriesType.GetMethod("Init")?.Invoke(factories, null);
+                    var getProvider = factoriesType.GetMethod("GetSpriteEditorDataProviderFromObject", new[] { typeof(UnityEngine.Object) });
+                    var provider = getProvider?.Invoke(factories, new object[] { importer });
+                    if (provider != null)
+                    {
+                        var providerType = provider.GetType();
+                        providerType.GetMethod("InitSpriteEditorDataProvider")?.Invoke(provider, null);
+                        var rects = providerType.GetMethod("GetSpriteRects")?.Invoke(provider, null) as Array;
+                        if (rects != null)
+                            return rects.Length > 0;
+                    }
+                }
+                catch
+                {
+                    // Fall back to TextureImporter.spritesheet below.
+                }
+            }
+
+#pragma warning disable CS0618
+            var sheet = importer.spritesheet;
+#pragma warning restore CS0618
+            return sheet != null && sheet.Length > 0;
         }
     }
 }
