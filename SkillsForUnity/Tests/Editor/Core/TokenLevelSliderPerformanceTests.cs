@@ -16,12 +16,26 @@ namespace UnitySkills.Tests.Core
     public class TokenLevelSliderPerformanceTests
     {
         private TokenLevelSliderWidget _widget;
+        private TokenLevelSettings _savedTokenSettings;
+        private bool _hasSavedTokenSettings;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _savedTokenSettings = SkillsTokenLevel.CurrentSettings;
+            _hasSavedTokenSettings = true;
+        }
 
         [TearDown]
         public void TearDown()
         {
             _widget?.Dispose();
             _widget = null;
+            if (_hasSavedTokenSettings)
+            {
+                SkillsTokenLevel.ApplySettings(_savedTokenSettings);
+                _hasSavedTokenSettings = false;
+            }
         }
 
         [Test]
@@ -203,6 +217,99 @@ namespace UnitySkills.Tests.Core
             Assert.That(((int)valFull.r, (int)valFull.g, (int)valFull.b), Is.EqualTo((251, 146, 60)));
             Assert.That(((int)valMaxDark.r, (int)valMaxDark.g, (int)valMaxDark.b), Is.EqualTo((168, 85, 247)));
             Assert.That(((int)valMaxLight.r, (int)valMaxLight.g, (int)valMaxLight.b), Is.EqualTo((124, 58, 237)));
+        }
+
+        [Test]
+        public void MaximumAnimation_AutoStopsAfterIdleGraceWindow_AndResumesOnHoverOrInteraction()
+        {
+            var root = new VisualElement();
+            var uxml = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
+                "Packages/com.besty.unity-skills/Editor/UI/Tabs/SkillsTab.uxml");
+            uxml?.CloneTree(root);
+
+            SkillsTokenLevel.TryApplyPreset(TokenLevel.Maximum);
+            _widget = new TokenLevelSliderWidget(root);
+
+            var animTimeField = typeof(TokenLevelSliderWidget).GetField("_animTime", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That(animTimeField, Is.Not.Null);
+
+            _widget.MarkInteractionAtForTest(100.0);
+            Assert.That(_widget.ShouldAnimateAt(100.5, ignorePanelAttach: true), Is.True);
+            Assert.That(_widget.OnAnimationTickAt(100.016, ignorePanelAttach: true), Is.True);
+            float t1 = (float)animTimeField.GetValue(_widget);
+            Assert.That(t1, Is.GreaterThan(0f));
+
+            Assert.That(_widget.OnAnimationTickAt(103.900, ignorePanelAttach: true), Is.True);
+            float t2 = (float)animTimeField.GetValue(_widget);
+            Assert.That(t2, Is.GreaterThan(t1));
+
+            // After 4.0s idle grace window with no hover/drag/motion, animation automatically stops.
+            Assert.That(_widget.ShouldAnimateAt(104.050, ignorePanelAttach: true), Is.False);
+            Assert.That(_widget.OnAnimationTickAt(104.050, ignorePanelAttach: true), Is.False);
+            float tStopped = (float)animTimeField.GetValue(_widget);
+            Assert.That(tStopped, Is.EqualTo(t2).Within(1e-6f));
+
+            // Hovering immediately wakes the 60fps animation back up.
+            _widget.SetHoveredForTest(true);
+            Assert.That(_widget.ShouldAnimateAt(110.000, ignorePanelAttach: true), Is.True);
+            Assert.That(_widget.OnAnimationTickAt(110.016, ignorePanelAttach: true), Is.True);
+            float tHover = (float)animTimeField.GetValue(_widget);
+            Assert.That(tHover, Is.GreaterThan(tStopped));
+
+            // Leaving hover after grace window stops animation again.
+            _widget.SetHoveredForTest(false);
+            Assert.That(_widget.ShouldAnimateAt(110.050, ignorePanelAttach: true), Is.False);
+            Assert.That(_widget.OnAnimationTickAt(110.050, ignorePanelAttach: true), Is.False);
+
+            // External preset switch / interaction wakes animation for a fresh 4s window, then settles.
+            _widget.MarkInteractionAtForTest(112.0);
+            Assert.That(_widget.ShouldAnimateAt(112.500, ignorePanelAttach: true), Is.True);
+            Assert.That(_widget.OnAnimationTickAt(112.516, ignorePanelAttach: true), Is.True);
+            Assert.That(_widget.ShouldAnimateAt(116.050, ignorePanelAttach: true), Is.False);
+        }
+
+        [Test]
+        public void CustomState_UsesSampledVibrantBlueFillAndLightBlueTicks_WithZeroEnergy()
+        {
+            Assert.That(((int)TokenLevelSliderWidget.CodexCustomFill32.r, (int)TokenLevelSliderWidget.CodexCustomFill32.g, (int)TokenLevelSliderWidget.CodexCustomFill32.b),
+                Is.EqualTo((2, 133, 255)));
+            Assert.That(((int)TokenLevelSliderWidget.CodexCustomTick32.r, (int)TokenLevelSliderWidget.CodexCustomTick32.g, (int)TokenLevelSliderWidget.CodexCustomTick32.b),
+                Is.EqualTo((101, 169, 255)));
+
+            var root = new VisualElement();
+            var uxml = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
+                "Packages/com.besty.unity-skills/Editor/UI/Tabs/SkillsTab.uxml");
+            uxml?.CloneTree(root);
+
+            // Switch to a Custom combination (Full profile + AutoTruncate + non-preset page size)
+            SkillsTokenLevel.ApplySettings(new TokenLevelSettings(SurfaceProfileKind.Full, true, 15));
+            Assert.That(SkillsTokenLevel.Current, Is.EqualTo(TokenLevel.Custom));
+
+            _widget = new TokenLevelSliderWidget(root);
+            _widget.MarkInteractionAtForTest(200.0);
+            Assert.That(_widget.ShouldAnimateAt(200.1, ignorePanelAttach: true), Is.False,
+                "Custom state must have zero animation energy and zero idle ticks.");
+
+            var vertsField = typeof(TokenLevelSliderWidget).GetField("_scratchVertices", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That(vertsField, Is.Not.Null);
+
+            _widget.BuildSliderMesh(new Rect(0f, 0f, 420f, 48f), isLight: false, isCustom: true, 2f / 3f, 0f, -1,
+                out int vCount, out _);
+
+            var verts = (Vertex[])vertsField.GetValue(_widget);
+            bool sawCustomFillBlue = false;
+            bool sawCustomTickLightBlue = false;
+            for (int i = 0; i < vCount; i++)
+            {
+                Color32 t = verts[i].tint;
+                if (t.r == 2 && t.g == 133 && t.b == 255 && t.a == 255)
+                    sawCustomFillBlue = true;
+                if (t.r == 101 && t.g == 169 && t.b == 255 && t.a == 255)
+                    sawCustomTickLightBlue = true;
+            }
+
+            Assert.That(sawCustomFillBlue, Is.True, "Custom fill pill must use sampled #0285FF blue.");
+            Assert.That(sawCustomTickLightBlue, Is.True, "Reached ticks inside Custom fill must use sampled #65A9FF light blue.");
         }
 
         private static void AssertConvergesWithoutOvershoot(float start, float target)

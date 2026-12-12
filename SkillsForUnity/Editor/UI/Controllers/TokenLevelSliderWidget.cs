@@ -92,6 +92,8 @@ namespace UnitySkills
         private static readonly Color32 CodexViolet32 = new Color32(147, 51, 234, 255);       // #9333EA
         private static readonly Color32 CodexMaxBadgeDark32 = new Color32(168, 85, 247, 255); // #A855F7
         private static readonly Color32 CodexMaxBadgeLight32 = new Color32(124, 58, 237, 255);// #7C3AED
+        internal static readonly Color32 CodexCustomFill32 = new Color32(2, 133, 255, 255);   // #0285FF
+        internal static readonly Color32 CodexCustomTick32 = new Color32(101, 169, 255, 255); // #65A9FF
         private static readonly Color32 MinimalLight32 = new Color32(5, 150, 105, 255);       // #059669
         private static readonly Color32 StandardLight32 = new Color32(2, 132, 199, 255);      // #0284C7
         private static readonly Color32 FullLight32 = new Color32(234, 88, 12, 255);          // #EA580C
@@ -100,7 +102,7 @@ namespace UnitySkills
         private static readonly Color StandardColor = StandardColor32;
         private static readonly Color FullColor = FullColor32;
         private static readonly Color CodexViolet = CodexViolet32;
-        private static readonly Color CodexCustomFill = new Color32(100, 116, 139, 255);      // #64748B
+        private static readonly Color CodexCustomFill = CodexCustomFill32;
 
         // 4-stop energy overlay gradient: #3b1178 (0%), #6d28d9 (30%), #9333ea (62%), #c084fc (100%)
         private static readonly Color EnergyStop0 = new Color32(59, 17, 120, 255);
@@ -517,6 +519,7 @@ namespace UnitySkills
         private void OnTokenLevelChanged()
         {
             if (_disposed) return;
+            MarkInteraction();
             RefreshTokenLevelUi();
         }
 
@@ -562,6 +565,7 @@ namespace UnitySkills
             {
                 _isResizing = false;
                 _effectPausedForResize = false;
+                MarkInteraction();
                 EnsureAnimationState();
                 return;
             }
@@ -810,6 +814,36 @@ namespace UnitySkills
             _lastInteractionTime = EditorApplication.timeSinceStartup;
         }
 
+        internal void MarkInteractionAtForTest(double now)
+        {
+            _lastInteractionTime = now;
+            _lastAnimTimestamp = now;
+        }
+
+        internal void SetHoveredForTest(bool hovered)
+        {
+            _isHovered = hovered;
+        }
+
+        internal static bool ShouldAnimateEnergyState(
+            bool motionSettled,
+            bool isCustom,
+            float pct,
+            bool isDragging,
+            bool pointerActive,
+            bool isHovered,
+            double now,
+            double lastInteractionTime)
+        {
+            if (!motionSettled)
+                return true;
+
+            if (isCustom || CodexEnergyFor(pct) <= 0.001f)
+                return false;
+
+            return isDragging || pointerActive || isHovered || (now - lastInteractionTime < IdleGraceSeconds);
+        }
+
         private bool IsTrackEffectivelyVisible()
         {
             for (var el = _tokenLevelTrack; el != null; el = el.parent)
@@ -822,21 +856,27 @@ namespace UnitySkills
 
         private bool ShouldAnimateNow()
         {
-            if (_disposed || !_isTabVisible || _root.panel == null || _tokenLevelTrack == null || _isResizing || _effectPausedForResize)
+            return ShouldAnimateAt(EditorApplication.timeSinceStartup, ignorePanelAttach: false);
+        }
+
+        internal bool ShouldAnimateAt(double now, bool ignorePanelAttach = false)
+        {
+            if (_disposed || !_isTabVisible || (!ignorePanelAttach && _root.panel == null) || _tokenLevelTrack == null || _isResizing || _effectPausedForResize)
                 return false;
 
-            if (!IsTrackEffectivelyVisible())
+            if (!ignorePanelAttach && !IsTrackEffectivelyVisible())
                 return false;
-
-            if (!CodexMotionSettled(_motion))
-                return true;
 
             bool isCustom = !_pointerActive && SkillsTokenLevel.Current == TokenLevel.Custom;
-            if (isCustom || CodexEnergyFor(_motion.X) <= 0.001f)
-                return false;
-
-            double now = EditorApplication.timeSinceStartup;
-            return EditorApplication.isFocused || _isHovered || _pointerActive || (now - _lastInteractionTime < IdleGraceSeconds);
+            return ShouldAnimateEnergyState(
+                CodexMotionSettled(_motion),
+                isCustom,
+                _motion.X,
+                _isDragging,
+                _pointerActive,
+                _isHovered,
+                now,
+                _lastInteractionTime);
         }
 
         private void EnsureAnimationState()
@@ -862,13 +902,17 @@ namespace UnitySkills
 
         private void OnAnimationTick()
         {
-            if (!ShouldAnimateNow())
+            OnAnimationTickAt(EditorApplication.timeSinceStartup, ignorePanelAttach: false);
+        }
+
+        internal bool OnAnimationTickAt(double now, bool ignorePanelAttach = false)
+        {
+            if (!ShouldAnimateAt(now, ignorePanelAttach))
             {
                 _animationItem?.Pause();
-                return;
+                return false;
             }
 
-            double now = EditorApplication.timeSinceStartup;
             float dt = Mathf.Clamp((float)(now - _lastAnimTimestamp), 0.001f, 0.05f);
             _lastAnimTimestamp = now;
 
@@ -893,8 +937,10 @@ namespace UnitySkills
                 _ownerWindow?.Repaint();
             }
 
-            if (!ShouldAnimateNow())
+            if (!ShouldAnimateAt(now, ignorePanelAttach))
                 _animationItem?.Pause();
+
+            return wasMoving || energy > 0.001f;
         }
 
         private bool IsLightTheme()
@@ -1394,9 +1440,11 @@ namespace UnitySkills
                 float tickX = xCenterLeft + CodexPctFromIndex(i, TierCount) * travel;
                 if (Mathf.Abs(tickX - knobX) <= r * 0.7f) continue;
 
-                bool reached = !isCustom && i <= displayTier;
+                bool reached = isCustom ? tickX <= knobX : i <= displayTier;
                 Color32 tickCol;
-                if (reached)
+                if (isCustom && reached)
+                    tickCol = CodexCustomTick32;
+                else if (reached)
                     tickCol = new Color32(255, 255, 255, 140);
                 else if (isLight)
                     tickCol = new Color32(15, 17, 21, 66);

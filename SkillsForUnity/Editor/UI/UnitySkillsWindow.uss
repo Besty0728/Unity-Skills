@@ -76,7 +76,7 @@
     --color-token-standard: #38BDF8;
     --color-token-full: #FB923C;
     --color-codex-max: #A855F7;
-    --color-codex-custom: #94A3B8;
+    --color-codex-custom: #99CFFF;
     --color-token-minimal-bg: rgba(16, 185, 129, 0.16);
     --color-token-minimal-border: rgba(16, 185, 129, 0.36);
     --color-token-standard-bg: rgba(56, 189, 248, 0.16);
@@ -85,8 +85,8 @@
     --color-token-full-border: rgba(251, 146, 60, 0.36);
     --color-codex-max-bg: rgba(168, 85, 247, 0.18);
     --color-codex-max-border: rgba(168, 85, 247, 0.42);
-    --color-codex-custom-bg: rgba(148, 163, 184, 0.14);
-    --color-codex-custom-border: rgba(148, 163, 184, 0.32);
+    --color-codex-custom-bg: rgba(2, 133, 255, 0.16);
+    --color-codex-custom-border: rgba(2, 133, 255, 0.38);
 }
 
 /* ---------- Theme Variables — Light ---------- */
@@ -145,7 +145,7 @@
     --color-token-standard: #0284C7;
     --color-token-full: #EA580C;
     --color-codex-max: #7C3AED;
-    --color-codex-custom: #64748B;
+    --color-codex-custom: #0066CC;
     --color-token-minimal-bg: rgba(5, 150, 105, 0.12);
     --color-token-minimal-border: rgba(5, 150, 105, 0.34);
     --color-token-standard-bg: rgba(2, 132, 199, 0.12);
@@ -154,8 +154,8 @@
     --color-token-full-border: rgba(234, 88, 12, 0.34);
     --color-codex-max-bg: rgba(124, 58, 237, 0.14);
     --color-codex-max-border: rgba(124, 58, 237, 0.36);
-    --color-codex-custom-bg: rgba(100, 116, 139, 0.12);
-    --color-codex-custom-border: rgba(100, 116, 139, 0.32);
+    --color-codex-custom-bg: rgba(2, 133, 255, 0.12);
+    --color-codex-custom-border: rgba(2, 133, 255, 0.34);
 }
 
 /* ---------- Root Container ---------- */
