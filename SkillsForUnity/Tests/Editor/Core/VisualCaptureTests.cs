@@ -395,6 +395,46 @@ namespace UnitySkills.Tests.Core
             }
         }
 
+        [Test]
+        public void OverlayCanvasRect_UsesCanvasPixelRectForViewportProjection()
+        {
+            var canvasGo = new GameObject("VisualCaptureOverlayCanvas_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var canvas = canvasGo.AddComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                var buttonGo = new GameObject("OverlayButton", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
+                buttonGo.transform.SetParent(canvasGo.transform, false);
+                var rectTransform = (RectTransform)buttonGo.transform;
+                rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+                rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+                rectTransform.sizeDelta = new Vector2(120f, 40f);
+                rectTransform.anchoredPosition = Vector2.zero;
+                Canvas.ForceUpdateCanvases();
+
+                var rect = UiRuntimeSkills.CanvasRect(rectTransform, out var viewport, out var screenSize);
+                if (canvas.pixelRect.width >= 1f && canvas.pixelRect.height >= 1f)
+                {
+                    Assert.That(screenSize, Is.EqualTo(canvas.pixelRect.size));
+                    Assert.That(viewport, Is.EqualTo(canvas.pixelRect));
+                    Assert.That(rect.width, Is.GreaterThan(0f));
+                    Assert.That(rect.height, Is.GreaterThan(0f));
+                    Assert.That(rect.center.x, Is.EqualTo(screenSize.x * 0.5f).Within(1f));
+                    Assert.That(rect.center.y, Is.EqualTo(screenSize.y * 0.5f).Within(1f));
+
+                    var captured = UiRuntimeSkills.CaptureRects().FirstOrDefault(item => item.target == buttonGo);
+                    Assert.That(captured.target, Is.SameAs(buttonGo));
+                    Assert.That(CaptureMarks.TryPixelRect(captured.viewportBounds, new RectInt(0, 0, 353, 362), out var pxRect, out _), Is.True);
+                    Assert.That(pxRect.width, Is.GreaterThan(0));
+                    Assert.That(pxRect.height, Is.GreaterThan(0));
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(canvasGo);
+            }
+        }
+
         private static Texture2D CreateSolidTexture(int width, int height, Color color)
         {
             var texture = new Texture2D(width, height, TextureFormat.RGB24, false);

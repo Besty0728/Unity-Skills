@@ -351,7 +351,7 @@ namespace UnitySkills
             {
                 systemEvent.type = EventType.MouseDrag;
                 Vector2 end = RuntimePanelUtils.ScreenToPanel(target.panel,
-                    new Vector2(node.ScreenCenter.x + delta.x, Screen.height - node.ScreenCenter.y - delta.y));
+                    new Vector2(node.ScreenCenter.x + delta.x, node.ScreenSize.y - node.ScreenCenter.y - delta.y));
                 systemEvent.delta = end - node.PanelCenter;
                 systemEvent.mousePosition = end;
                 Send(PointerMoveEvent.GetPooled(systemEvent));
@@ -422,12 +422,12 @@ namespace UnitySkills
             internal readonly VisualElement Element;
             internal readonly Rect Rect;
             private readonly Rect screenViewport;
-            private readonly Vector2 screenSize;
+            internal readonly Vector2 ScreenSize;
             internal Vector2 PanelCenter => Element.worldBound.center;
-            internal Vector2 ScreenCenter => new Vector2(Rect.center.x, screenSize.y - Rect.center.y);
-            internal Rect ViewportRect => screenSize.x > 0 && screenSize.y > 0
-                ? new Rect(Rect.x / screenSize.x, 1 - Rect.yMax / screenSize.y,
-                    Rect.width / screenSize.x, Rect.height / screenSize.y)
+            internal Vector2 ScreenCenter => new Vector2(Rect.center.x, ScreenSize.y - Rect.center.y);
+            internal Rect ViewportRect => ScreenSize.x > 0 && ScreenSize.y > 0
+                ? new Rect(Rect.x / ScreenSize.x, 1 - Rect.yMax / ScreenSize.y,
+                    Rect.width / ScreenSize.x, Rect.height / ScreenSize.y)
                 : default;
             internal string Name => Element == null ? Target.name : string.IsNullOrEmpty(Element.name) ? Kind : Element.name;
             internal string Path => GameObjectFinder.GetPath(Target) + (Element == null ? "" : "/" + ToolkitPath(Element));
@@ -445,22 +445,30 @@ namespace UnitySkills
             {
                 Target = target;
                 Component = component;
-                Rect = CanvasRect(target.transform as RectTransform, out screenViewport, out screenSize);
+                Rect = CanvasRect(target.transform as RectTransform, out screenViewport, out ScreenSize);
             }
             internal Node(UIDocument document, VisualElement element)
             {
                 Target = document.gameObject;
                 Document = document;
                 Element = element;
-                Rect = ToolkitRect(document, element);
-                screenSize = new Vector2(Screen.width, Screen.height);
-                screenViewport = new Rect(Vector2.zero, screenSize);
+                ScreenSize = ResolveGameViewScreenSize();
+                screenViewport = new Rect(Vector2.zero, ScreenSize);
+                Rect = ToolkitRect(document, element, ScreenSize);
             }
         }
 
-        private static Rect CanvasRect(RectTransform transform, out Rect screenViewport, out Vector2 screenSize)
+        internal static Vector2 ResolveGameViewScreenSize()
         {
-            screenSize = new Vector2(Screen.width, Screen.height);
+            var gameViewSize = Handles.GetMainGameViewSize();
+            if (gameViewSize.x >= 1f && gameViewSize.y >= 1f)
+                return gameViewSize;
+            return new Vector2(Screen.width, Screen.height);
+        }
+
+        internal static Rect CanvasRect(RectTransform transform, out Rect screenViewport, out Vector2 screenSize)
+        {
+            screenSize = ResolveGameViewScreenSize();
             screenViewport = new Rect(Vector2.zero, screenSize);
             if (transform == null) return default;
             var canvas = transform.GetComponentInParent<Canvas>()?.rootCanvas;
@@ -477,6 +485,13 @@ namespace UnitySkills
                 screenViewport = camera.pixelRect;
                 screenSize = new Vector2(screenViewport.width / viewport.width, screenViewport.height / viewport.height);
             }
+            else if (canvas.pixelRect.width >= 1f && canvas.pixelRect.height >= 1f)
+            {
+                // ScreenSpaceOverlay coordinates live in canvas.pixelRect; Screen.width/height during
+                // EditorApplication.update can reflect whichever EditorWindow repainted last.
+                screenViewport = canvas.pixelRect;
+                screenSize = canvas.pixelRect.size;
+            }
             var corners = new Vector3[4];
             transform.GetWorldCorners(corners);
             var min = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
@@ -491,17 +506,17 @@ namespace UnitySkills
             return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
         }
 
-        private static Rect ToolkitRect(UIDocument document, VisualElement element)
+        private static Rect ToolkitRect(UIDocument document, VisualElement element, Vector2 screenSize)
         {
             if (document.panelSettings == null || document.panelSettings.targetTexture != null || document.panelSettings.targetDisplay != 0)
                 return default;
             for (var current = element; current != null; current = current.parent)
                 if (current.resolvedStyle.display == DisplayStyle.None) return default;
             var origin = RuntimePanelUtils.ScreenToPanel(element.panel, Vector2.zero);
-            var end = RuntimePanelUtils.ScreenToPanel(element.panel, new Vector2(Screen.width, Screen.height));
+            var end = RuntimePanelUtils.ScreenToPanel(element.panel, screenSize);
             var span = end - origin;
             if (span.x == 0 || span.y == 0) return default;
-            var scale = new Vector2(Screen.width / span.x, Screen.height / span.y);
+            var scale = new Vector2(screenSize.x / span.x, screenSize.y / span.y);
             var bounds = element.worldBound;
             return new Rect(Vector2.Scale(bounds.position - origin, scale), Vector2.Scale(bounds.size, scale));
         }
