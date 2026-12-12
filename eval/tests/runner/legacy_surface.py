@@ -43,38 +43,59 @@ def _parameters(source, start, skill):
     return set(re.findall(r"\b(?:string|int|float|bool)\??\s+(\w+)", signature))
 
 
+def _iter_cs_files(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for filename in sorted(filenames):
+            if filename.endswith(".cs"):
+                yield filename, os.path.join(dirpath, filename)
+
+
 @lru_cache(maxsize=1)
 def _candidate_registry(root):
     registry = {}
-    for filename in os.listdir(root):
-        if not filename.endswith("Skills.cs"):
+    skill_files = {}
+    for filename, path in _iter_cs_files(root):
+        if not (filename.endswith("Skills.cs") or "Skills." in filename):
             continue
-        with open(os.path.join(root, filename), encoding="utf-8-sig") as stream:
+        with open(path, encoding="utf-8-sig") as stream:
             source = stream.read()
         markers = list(re.finditer(r'\[UnitySkill\("([^"]+)"', source))
         for current, following in zip(markers, markers[1:] + [None]):
             end = following.start() if following else len(source)
-            registry[current[1]] = set(re.findall(r'\[SkillAction\("([^"]+)"', source[current.end():end]))
-    return registry
+            skill_name = current[1]
+            registry.setdefault(skill_name, set()).update(
+                re.findall(r'\[SkillAction\("([^"]+)"', source[current.end():end])
+            )
+            skill_files.setdefault(skill_name, path)
+    return registry, skill_files
 
 
 @lru_cache(maxsize=1)
 def _corrections(root):
-    with open(os.path.join(root, "SkillMisnomers.cs"), encoding="utf-8-sig") as stream:
-        pattern = r'\{\s*"([^"]+)"\s*,\s*\("([^"]+)"\s*,\s*"([^"]+)"\)'
-        return {old: (skill, action) for old, skill, action in re.findall(pattern, stream.read())}
+    pattern = re.compile(
+        r'(?:\{\s*"([^"]+)"\s*,|map\[\s*"([^"]+)"\s*\]\s*=)\s*\(\s*"([^"]+)"\s*,\s*(?:"([^"]+)"|null)\s*\)'
+    )
+    corrections = {}
+    for filename, path in _iter_cs_files(root):
+        if filename != "SkillMisnomers.cs" and not filename.startswith("SkillMisnomers."):
+            continue
+        with open(path, encoding="utf-8-sig") as stream:
+            for brace_old, assign_old, skill, action in pattern.findall(stream.read()):
+                corrections[brace_old or assign_old] = (skill, action or None)
+    return corrections
 
 
 def declarations(surface, synthetic_entity_id=False):
     root = os.path.join(REPO, "SkillsForUnity", "Editor", "Skills")
     with open(os.path.join(os.path.dirname(__file__), "legacy_surface_3_0_4.json"), encoding="utf-8") as stream:
         baseline = json.load(stream)["skills"]
-    registry = _candidate_registry(root)
+    registry, skill_files = _candidate_registry(root)
     corrections = _corrections(root)
     result = {}
     for skill, filename in surface.items():
         if skill in registry:
-            with open(os.path.join(root, filename), encoding="utf-8-sig") as stream:
+            with open(skill_files[skill], encoding="utf-8-sig") as stream:
                 source = stream.read()
             marker = '[UnitySkill("' + skill + '"'
             names = _parameters(source, source.index(marker), skill)
