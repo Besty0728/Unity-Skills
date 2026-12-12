@@ -55,6 +55,7 @@ namespace UnitySkills
             private readonly bool _wasEditor = ProfilerDriver.profileEditor;
             private readonly bool _hadCpu = ProfilerDriver.IsAreaEnabled(ProfilerArea.CPU);
             private readonly List<Counter> _counters = new List<Counter>();
+            private IDisposable _backgroundScope;
             private int _firstIndex;
             private bool _disposed;
 
@@ -66,6 +67,7 @@ namespace UnitySkills
 
             internal void Begin()
             {
+                _backgroundScope = EditorBackgroundKeepAlive.AcquireExecutionScope("profiler_capture");
                 if (!_wasEnabled)
                 {
                     ProfilerDriver.profileEditor = !EditorApplication.isPlaying;
@@ -89,12 +91,16 @@ namespace UnitySkills
                     _counters.Add(new Counter(name, description.UnitType.ToString(), recorder));
                 }
                 _firstIndex = ProfilerDriver.lastFrameIndex + 1;
+                EditorBackgroundKeepAlive.PulseMainThread();
             }
 
             internal void Tick(BatchJobRecord job)
             {
+                if (_disposed)
+                    return;
                 if (!ProfilerDriver.enabled || ProfilerDriver.connectedProfiler != LocalEditorConnection)
                 {
+                    Dispose();
                     AsyncJobService.FailJob(job.jobId, "The local Profiler recording stopped during capture.");
                     return;
                 }
@@ -104,6 +110,7 @@ namespace UnitySkills
                 {
                     if (EditorApplication.timeSinceStartup - _startedAt > 45)
                     {
+                        Dispose();
                         AsyncJobService.FailJob(job.jobId, "Timed out waiting for profiler frames. Check that the editor is rendering frames and the Profiler is connected locally.");
                         return;
                     }
@@ -117,6 +124,7 @@ namespace UnitySkills
                         job.updatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                         BatchPersistence.UpsertJob(job);
                     }
+                    EditorBackgroundKeepAlive.PulseMainThread();
                     return;
                 }
 
@@ -134,6 +142,7 @@ namespace UnitySkills
                 }
                 if (durations.Count == 0)
                 {
+                    Dispose();
                     AsyncJobService.FailJob(job.jobId, "Unity did not expose main-thread hierarchy for the recorded frames.");
                     return;
                 }
@@ -169,14 +178,23 @@ namespace UnitySkills
                 }
                 finally
                 {
-                    if (!_hadCpu)
-                        ProfilerDriver.SetAreaEnabled(ProfilerArea.CPU, false);
-                    if (!_wasEnabled)
+                    try
                     {
-                        ProfilerDriver.enabled = false;
-                        ProfilerDriver.profileEditor = _wasEditor;
+                        var scope = _backgroundScope;
+                        _backgroundScope = null;
+                        scope?.Dispose();
                     }
-                    if (ReferenceEquals(_active, this)) _active = null;
+                    finally
+                    {
+                        if (!_hadCpu)
+                            ProfilerDriver.SetAreaEnabled(ProfilerArea.CPU, false);
+                        if (!_wasEnabled)
+                        {
+                            ProfilerDriver.enabled = false;
+                            ProfilerDriver.profileEditor = _wasEditor;
+                        }
+                        if (ReferenceEquals(_active, this)) _active = null;
+                    }
                 }
             }
         }

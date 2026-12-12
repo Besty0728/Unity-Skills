@@ -24,11 +24,78 @@ namespace UnitySkills
         internal static Func<bool> BackgroundForTests;
         internal static Action<bool> SetBackgroundForTests;
         internal static Func<bool> CompileFailedForTests;
+        private static IDisposable _backgroundScope;
+        private static string _backgroundScopeJobId;
+        private static bool _legacyBackgroundGuarded;
+        private static bool _legacyOriginalBackground;
+        private static bool _lifecycleHooked;
+        private static bool HasLegacyBackgroundHook => BackgroundForTests != null || SetBackgroundForTests != null;
         private static bool Playing => PlayingForTests?.Invoke() ?? EditorApplication.isPlaying;
         private static bool CompileFailed => CompileFailedForTests?.Invoke() ?? EditorUtility.scriptCompilationFailed;
-        private static bool Background => BackgroundForTests?.Invoke() ?? Application.runInBackground;
+        private static bool Background => BackgroundForTests?.Invoke() ?? (EditorBackgroundKeepAlive.GetRunInBackgroundForTests?.Invoke() ?? Application.runInBackground);
         private static void SetPlaying(bool value) { if (SetPlayingForTests != null) SetPlayingForTests(value); else EditorApplication.isPlaying = value; }
         private static void SetBackground(bool value) { if (SetBackgroundForTests != null) SetBackgroundForTests(value); else Application.runInBackground = value; }
+
+        private static void EnsureLifecycleHook()
+        {
+            if (_lifecycleHooked) return;
+            _lifecycleHooked = true;
+            AssemblyReloadEvents.beforeAssemblyReload += ReleaseBackgroundScopeOnly;
+            EditorApplication.quitting += ReleaseBackgroundScopeOnly;
+        }
+
+        private static void AcquireBackground(BatchJobRecord job)
+        {
+            EnsureLifecycleHook();
+            if (HasLegacyBackgroundHook)
+            {
+                if (!_legacyBackgroundGuarded || !string.Equals(_backgroundScopeJobId, job.jobId, StringComparison.Ordinal))
+                {
+                    _legacyOriginalBackground = Background;
+                    _legacyBackgroundGuarded = true;
+                    _backgroundScopeJobId = job.jobId;
+                }
+                SetBackground(true);
+                return;
+            }
+
+            if (_backgroundScope == null || !string.Equals(_backgroundScopeJobId, job.jobId, StringComparison.Ordinal))
+            {
+                _backgroundScope?.Dispose();
+                _backgroundScope = EditorBackgroundKeepAlive.AcquireExecutionScope("play_scenario");
+                _backgroundScopeJobId = job.jobId;
+            }
+        }
+
+        private static void ReleaseBackground(BatchJobRecord job)
+        {
+            if (HasLegacyBackgroundHook)
+            {
+                if (_legacyBackgroundGuarded)
+                {
+                    _legacyBackgroundGuarded = false;
+                    SetBackground(job != null && job.metadata.ContainsKey("originalRunInBackground")
+                        ? Flag(job, "originalRunInBackground")
+                        : _legacyOriginalBackground);
+                }
+                else if (job != null && job.metadata.ContainsKey("originalRunInBackground"))
+                {
+                    SetBackground(Flag(job, "originalRunInBackground"));
+                }
+                _backgroundScopeJobId = null;
+                return;
+            }
+
+            ReleaseBackgroundScopeOnly();
+        }
+
+        private static void ReleaseBackgroundScopeOnly()
+        {
+            var scope = _backgroundScope;
+            _backgroundScope = null;
+            _backgroundScopeJobId = null;
+            scope?.Dispose();
+        }
         private static int Frame => FrameForTests?.Invoke() ?? Time.frameCount;
         private static string Execute(string skill, string args)
         {
@@ -100,7 +167,7 @@ namespace UnitySkills
             Save(job);
             try
             {
-                SetBackground(true);
+                AcquireBackground(job);
                 if (startedPlay) SetPlaying(true);
             }
             catch (Exception ex) { Finish(job, false, "Failed to enter scenario mode: " + ex.Message); }
@@ -220,7 +287,7 @@ namespace UnitySkills
             string stage = Convert.ToString(job.metadata["scenarioStage"]);
             if (stage == "cleanup")
             {
-                SetBackground(Flag(job, "originalRunInBackground"));
+                ReleaseBackground(job);
                 if (Flag(job, "startedPlayMode") && Playing)
                 {
                     SetPlaying(false);
@@ -239,6 +306,7 @@ namespace UnitySkills
                 else Finish(job, false, "Scenario timeout; steps will not be replayed.", "timeout");
                 return;
             }
+            AcquireBackground(job);
             if (stage == "entering_play_mode")
             {
                 if (!Playing) return;
@@ -248,7 +316,6 @@ namespace UnitySkills
                 Save(job); return;
             }
             if ((Convert.ToString(job.metadata["executionMode"]) == "play") != Playing) { Finish(job, false, "Editor mode changed during scenario."); return; }
-            SetBackground(true);
             if (Flag(job, "stepExecuting")) { Finish(job, false, "Step interrupted by domain reload; it is not replayed.", "interrupted"); return; }
             var steps = JArray.Parse(Convert.ToString(job.metadata["steps"]));
             int index = (int)Number(job, "stepIndex");
@@ -416,7 +483,7 @@ namespace UnitySkills
             job.metadata["scenarioStage"] = "cleanup";
             job.metadata["cleanupStartedTicks"] = DateTime.UtcNow.Ticks;
             Save(job);
-            SetBackground(Flag(job, "originalRunInBackground"));
+            ReleaseBackground(job);
             if (Flag(job, "startedPlayMode"))
             {
                 SetPlaying(false);
@@ -470,7 +537,7 @@ namespace UnitySkills
         {
             if (job == null || job.kind != "run_scenario") return;
             CancelChild(job);
-            SetBackground(Flag(job, "originalRunInBackground"));
+            ReleaseBackground(job);
             if (Flag(job, "startedPlayMode")) SetPlaying(false);
             job.resultData["passed"] = false;
             job.resultData["cancelled"] = true;

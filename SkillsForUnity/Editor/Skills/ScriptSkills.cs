@@ -320,6 +320,7 @@ namespace UnitySkills
                 return new { error = $"Failed to delete script: {scriptPath}" };
 
             var job = AsyncJobService.StartScriptMutationJob("script:delete", NormalizePath(scriptPath), checkCompile: false, diagnosticLimit: DefaultDiagnosticLimit, supportsDiagnostics: false, requestStartedUtcTicks: compileRequestStartedUtcTicks, compilationStartsBefore: compilationStartsBefore);
+            EditorBackgroundKeepAlive.PulseMainThread();
             var result = new Dictionary<string, object>
             {
                 ["success"] = true,
@@ -921,6 +922,7 @@ namespace UnitySkills
 
         private static Dictionary<string, object> CreateScriptMutationResult(string scriptPath, string operation, bool checkCompile, int diagnosticLimit, long requestStartedUtcTicks, int compilationStartsBefore)
         {
+            EditorBackgroundKeepAlive.PulseMainThread();
             var normalizedPath = NormalizePath(scriptPath);
             var job = AsyncJobService.StartScriptMutationJob(operation, normalizedPath, checkCompile, diagnosticLimit,
                 requestStartedUtcTicks: requestStartedUtcTicks, compilationStartsBefore: compilationStartsBefore);

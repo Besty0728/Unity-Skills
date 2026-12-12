@@ -24,6 +24,7 @@ namespace UnitySkills
         {
             public TestRunnerApi Api;
             public TestCallbacks Callbacks;
+            public IDisposable BackgroundScope;
         }
 
         private sealed class InternalTestRunnerState
@@ -125,10 +126,12 @@ namespace UnitySkills
             var api = ScriptableObject.CreateInstance<TestRunnerApi>();
             var callbacks = new TestCallbacks(job.jobId);
             api.RegisterCallbacks(callbacks);
+            bool isPlayMode = string.Equals(GetMetadataString(job, "testMode", "EditMode"), "PlayMode", StringComparison.OrdinalIgnoreCase);
             TestRuntimeJobs[job.jobId] = new TestRuntimeContext
             {
                 Api = api,
-                Callbacks = callbacks
+                Callbacks = callbacks,
+                BackgroundScope = isPlayMode ? EditorBackgroundKeepAlive.AcquireExecutionScope("playmode_tests") : null
             };
         }
 
@@ -194,6 +197,14 @@ namespace UnitySkills
             {
                 CleanupTransientJob(id);
                 FailJob(id, "The editor reloaded or closed before this job finished.", "interrupted");
+            }
+
+            foreach (var runtime in TestRuntimeJobs.Values)
+            {
+                var scope = runtime?.BackgroundScope;
+                if (runtime != null)
+                    runtime.BackgroundScope = null;
+                scope?.Dispose();
             }
         }
 
@@ -607,7 +618,10 @@ namespace UnitySkills
             TestRuntimeJobs[job.jobId] = new TestRuntimeContext
             {
                 Api = api,
-                Callbacks = callbacks
+                Callbacks = callbacks,
+                BackgroundScope = mode == TestMode.PlayMode
+                    ? EditorBackgroundKeepAlive.AcquireExecutionScope("playmode_tests")
+                    : null
             };
 
             job.status = "running";
@@ -626,10 +640,19 @@ namespace UnitySkills
             });
             BatchPersistence.UpsertJob(job);
 
-            var runnerJobId = api.Execute(new ExecutionSettings
+            string runnerJobId;
+            try
             {
-                filters = new[] { filterObj }
-            });
+                runnerJobId = api.Execute(new ExecutionSettings
+                {
+                    filters = new[] { filterObj }
+                });
+            }
+            catch
+            {
+                CleanupTestRuntime(job.jobId);
+                throw;
+            }
             if (!string.IsNullOrWhiteSpace(runnerJobId))
             {
                 job.metadata["runnerJobId"] = runnerJobId;
@@ -845,6 +868,7 @@ namespace UnitySkills
             RuntimeScenarioService.NotifyCancelled(job);
             ParticleSkills.NotifySimulateJobCancelled(job);
             CleanupTransientJob(jobId);
+            CleanupTestRuntime(jobId);
 
             job.status = "cancelled";
             job.currentStage = "cancelled";
@@ -1593,10 +1617,22 @@ namespace UnitySkills
             if (!TestRuntimeJobs.TryGetValue(jobId, out var runtime))
                 return;
 
-            runtime.Api?.UnregisterCallbacks(runtime.Callbacks);
-            if (runtime.Api != null)
-                UnityEngine.Object.DestroyImmediate(runtime.Api);
-            TestRuntimeJobs.Remove(jobId);
+            try { runtime.Api?.UnregisterCallbacks(runtime.Callbacks); }
+            finally
+            {
+                try
+                {
+                    if (runtime.Api != null)
+                        UnityEngine.Object.DestroyImmediate(runtime.Api);
+                }
+                finally
+                {
+                    var scope = runtime.BackgroundScope;
+                    runtime.BackgroundScope = null;
+                    try { scope?.Dispose(); }
+                    finally { TestRuntimeJobs.Remove(jobId); }
+                }
+            }
         }
 
         private static void CleanupSmokeRuntime(string jobId)

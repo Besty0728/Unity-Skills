@@ -122,9 +122,10 @@ namespace UnitySkills
             private readonly object _data;
             private string[] _causes;
             private int _totalEvents, _passes, _observedPasses, _subpasses, _index, _details, _extraCalls;
-            private bool _enabled, _requested;
+            private bool _enabled, _requested, _disposed;
             private double _requestedAt;
             private (string target, string pass) _previousPass;
+            private IDisposable _backgroundScope;
 
             internal Capture(FrameDebuggerApi api, EditorWindow view, int maxEvents)
             {
@@ -136,6 +137,7 @@ namespace UnitySkills
 
             internal void Enable()
             {
+                _backgroundScope = EditorBackgroundKeepAlive.AcquireExecutionScope("render_debug");
                 if (_ownsPause) EditorApplication.isPaused = true;
                 _api.Enable.Invoke(null, new object[] { true, ProfilerWindowCapture.LocalEditorConnection });
                 _enabled = true;
@@ -145,9 +147,11 @@ namespace UnitySkills
 
             internal void Tick(BatchJobRecord job)
             {
+                if (_disposed) return;
                 double now = EditorApplication.timeSinceStartup;
                 if (!FrameDebugger.enabled || _view == null)
                 {
+                    Dispose();
                     AsyncJobService.FailJob(job.jobId, "The Frame Debugger capture or Game View closed during inspection.");
                     return;
                 }
@@ -156,7 +160,10 @@ namespace UnitySkills
                     if (!CollectEvents())
                     {
                         if (now - _started > 8)
+                        {
+                            Dispose();
                             AsyncJobService.FailJob(job.jobId, "The Frame Debugger reported no render events. Render a scene in the Game View.");
+                        }
                         else Repaint();
                         return;
                     }
@@ -193,6 +200,7 @@ namespace UnitySkills
 
                 if (_draws.Count > 0 && _details == 0)
                 {
+                    Dispose();
                     AsyncJobService.FailJob(job.jobId, "Unity exposed the frame event list but no draw event details.");
                     return;
                 }
@@ -274,11 +282,13 @@ namespace UnitySkills
             {
                 _api.MarkForRepaint?.Invoke(null, null);
                 _view.Repaint();
-                EditorApplication.QueuePlayerLoopUpdate();
+                EditorBackgroundKeepAlive.PulseMainThread();
             }
 
             public void Dispose()
             {
+                if (_disposed) return;
+                _disposed = true;
                 try
                 {
                     if (_enabled)
@@ -289,8 +299,17 @@ namespace UnitySkills
                 }
                 finally
                 {
-                    if (_ownsPause && EditorApplication.isPlaying) EditorApplication.isPaused = false;
-                    if (_view != null) _view.Repaint();
+                    try
+                    {
+                        var scope = _backgroundScope;
+                        _backgroundScope = null;
+                        scope?.Dispose();
+                    }
+                    finally
+                    {
+                        if (_ownsPause && EditorApplication.isPlaying) EditorApplication.isPaused = false;
+                        if (_view != null) _view.Repaint();
+                    }
                 }
             }
         }

@@ -40,7 +40,7 @@ namespace UnitySkills
         private static void QueuePlayerLoop()
         {
             if (QueuePlayerLoopForTests != null) QueuePlayerLoopForTests();
-            else EditorApplication.QueuePlayerLoopUpdate();
+            else EditorBackgroundKeepAlive.PulseMainThread();
         }
 
         internal static object Start(string savePath, string filename, int frameCount, int frameInterval,
@@ -124,8 +124,9 @@ namespace UnitySkills
             private readonly int _firstFrame;
             private readonly Sheet _sheet;
             private int _lastFrame = -1;
+            private IDisposable _backgroundScope;
             private bool _originalRunInBackground;
-            private bool _backgroundGuarded;
+            private bool _legacyBackgroundGuarded;
             private bool _disposed;
 
             internal string JobId { get; private set; }
@@ -144,9 +145,16 @@ namespace UnitySkills
             internal void Begin()
             {
                 // Keep Unity's PlayerLoop advancing even when the Editor window is unfocused.
-                _originalRunInBackground = Background;
-                _backgroundGuarded = true;
-                SetBackground(true);
+                if (BackgroundForTests != null || SetBackgroundForTests != null)
+                {
+                    _originalRunInBackground = Background;
+                    _legacyBackgroundGuarded = true;
+                    SetBackground(true);
+                }
+                else
+                {
+                    _backgroundScope = EditorBackgroundKeepAlive.AcquireExecutionScope("filmstrip");
+                }
                 _activeSession = this;
                 QueuePlayerLoop();
             }
@@ -171,7 +179,8 @@ namespace UnitySkills
                     return;
                 }
 
-                SetBackground(true);
+                if (_legacyBackgroundGuarded)
+                    SetBackground(true);
                 int currentFrame = CurrentFrame;
                 if (IsPaused || currentFrame <= _lastFrame ||
                     (_seconds != null ? elapsed < _seconds[_sheet.Count] :
@@ -236,11 +245,14 @@ namespace UnitySkills
                 _disposed = true;
                 try
                 {
-                    if (_backgroundGuarded)
+                    if (_legacyBackgroundGuarded)
                     {
-                        _backgroundGuarded = false;
+                        _legacyBackgroundGuarded = false;
                         SetBackground(_originalRunInBackground);
                     }
+                    var scope = _backgroundScope;
+                    _backgroundScope = null;
+                    scope?.Dispose();
                 }
                 finally
                 {

@@ -118,6 +118,8 @@ namespace UnitySkills
             private object _control, _position, _pressed, _released;
             private Vector2 _mousePosition;
             private Delegate _stateChangeListener;
+            private IDisposable _backgroundScope;
+            private IDisposable _inputSettingsScope;
             private bool _listening, _disposed, _pressProcessed, _releaseProcessed, _routedToEditor;
             private int _updates, _releaseAt = -1, _pressFrame;
             private double _pressTime;
@@ -169,6 +171,8 @@ namespace UnitySkills
 
             internal void Press()
             {
+                _backgroundScope = EditorBackgroundKeepAlive.AcquireExecutionScope("input_simulate");
+                _inputSettingsScope = UnfocusedInputSettingsScope.Acquire();
                 var handlerType = _api.StateChanged.EventHandlerType;
                 var handler = StateChangeMethod.MakeGenericMethod(handlerType.GetGenericArguments());
                 var listener = Delegate.CreateDelegate(handlerType, this, handler);
@@ -177,6 +181,7 @@ namespace UnitySkills
                 _api.AfterUpdate.AddEventHandler(null, (Action)AfterUpdate);
                 _listening = true;
                 Send(_pressed, true);
+                EditorBackgroundKeepAlive.PulseMainThread();
             }
 
             private string CurrentUpdate() => Convert.ToString(_api.UpdateType.GetValue(null));
@@ -214,20 +219,28 @@ namespace UnitySkills
             {
                 if (!EditorApplication.isPlaying)
                 {
+                    Dispose();
                     AsyncJobService.FailJob(job.jobId, "Play Mode stopped before the Input System finished processing the virtual input.");
                     return;
                 }
                 if (_routedToEditor || EditorApplication.timeSinceStartup - _startedAt > 30)
                 {
+                    Dispose();
                     AsyncJobService.FailJob(job.jobId, "The Input System did not deliver the virtual input to the player. Focus the Game view and check Input System focus settings before retrying.");
                     return;
                 }
                 if (!_pressProcessed)
+                {
+                    EditorBackgroundKeepAlive.PulseMainThread();
                     return;
+                }
                 if (_releaseAt >= 0)
                 {
                     if (_updates <= _releaseAt || (_released != null && !_releaseProcessed))
+                    {
+                        EditorBackgroundKeepAlive.PulseMainThread();
                         return;
+                    }
                     Dispose();
                     AsyncJobService.CompleteJob(job.jobId, "Virtual input delivered and device removed.",
                         new Dictionary<string, object>
@@ -240,10 +253,16 @@ namespace UnitySkills
                 bool due = _holdMs.HasValue ? (EditorApplication.timeSinceStartup - _pressTime) * 1000 >= _holdMs.Value :
                     Time.frameCount - _pressFrame >= _holdFrames;
                 if (!due)
+                {
+                    EditorBackgroundKeepAlive.PulseMainThread();
                     return;
+                }
                 _releaseAt = _updates;
                 if (_released != null)
+                {
                     Send(_released, false);
+                    EditorBackgroundKeepAlive.PulseMainThread();
+                }
             }
 
             private void Send(object value, bool positionMouse)
@@ -278,8 +297,194 @@ namespace UnitySkills
                         if (_stateChangeListener != null)
                             _api.StateChanged.RemoveEventHandler(null, _stateChangeListener);
                     }
-                    finally { _api.RemoveDevice.Invoke(null, new[] { _device }); }
+                    finally
+                    {
+                        try { _api.RemoveDevice.Invoke(null, new[] { _device }); }
+                        finally
+                        {
+                            var inputScope = _inputSettingsScope;
+                            _inputSettingsScope = null;
+                            try { inputScope?.Dispose(); }
+                            finally
+                            {
+                                var bgScope = _backgroundScope;
+                                _backgroundScope = null;
+                                bgScope?.Dispose();
+                            }
+                        }
+                    }
                 }
+            }
+        }
+
+        /// <summary>
+        /// Reference-counted in-memory scope that configures Input System settings so virtual
+        /// hardware events are routed to the Game view even when the Editor is unfocused.
+        /// Never marks the settings asset dirty or writes it to disk.
+        /// </summary>
+        internal sealed class UnfocusedInputSettingsScope : IDisposable
+        {
+            private const string BackgroundBehaviorProperty = "backgroundBehavior";
+            private const string BackgroundBehaviorTarget = "IgnoreFocus";
+            private const string EditorInputBehaviorProperty = "editorInputBehaviorInPlayMode";
+            private const string EditorInputBehaviorTarget = "AllDeviceInputAlwaysGoesToGameView";
+
+            private static readonly object Sync = new object();
+            private static int _refCount;
+            private static int _generation;
+            private static object _activeSettings;
+            private static PropertyInfo _savedBackgroundProp;
+            private static object _savedBackgroundValue;
+            private static bool _hasSavedBackground;
+            private static PropertyInfo _savedEditorInputProp;
+            private static object _savedEditorInputValue;
+            private static bool _hasSavedEditorInput;
+            private static bool _lifecycleHooked;
+
+            internal static Func<object> SettingsProviderForTests;
+
+            internal static int ActiveRefCount
+            {
+                get { lock (Sync) return _refCount; }
+            }
+
+            private readonly int _tokenGeneration;
+            private bool _disposed;
+
+            private UnfocusedInputSettingsScope(int tokenGeneration)
+            {
+                _tokenGeneration = tokenGeneration;
+            }
+
+            internal static UnfocusedInputSettingsScope Acquire()
+            {
+                lock (Sync)
+                {
+                    EnsureLifecycleHooks();
+                    if (_refCount == 0)
+                    {
+                        _activeSettings = ResolveSettings();
+                        _hasSavedBackground = TryApplyEnumProperty(_activeSettings, BackgroundBehaviorProperty,
+                            BackgroundBehaviorTarget, out _savedBackgroundProp, out _savedBackgroundValue);
+                        _hasSavedEditorInput = TryApplyEnumProperty(_activeSettings, EditorInputBehaviorProperty,
+                            EditorInputBehaviorTarget, out _savedEditorInputProp, out _savedEditorInputValue);
+                    }
+                    _refCount++;
+                    return new UnfocusedInputSettingsScope(_generation);
+                }
+            }
+
+            public void Dispose()
+            {
+                lock (Sync)
+                {
+                    if (_disposed || _tokenGeneration != _generation)
+                        return;
+                    _disposed = true;
+                    if (_refCount > 0)
+                        _refCount--;
+                    if (_refCount == 0)
+                        RestoreLocked();
+                }
+            }
+
+            internal static void ForceRestore()
+            {
+                lock (Sync)
+                {
+                    _generation++;
+                    _refCount = 0;
+                    RestoreLocked();
+                }
+            }
+
+            internal static void ResetForTests()
+            {
+                ForceRestore();
+                SettingsProviderForTests = null;
+            }
+
+            private static object ResolveSettings()
+            {
+                if (SettingsProviderForTests != null)
+                    return SettingsProviderForTests();
+                try
+                {
+                    var inputSystemType = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+                    return inputSystemType?.GetProperty("settings", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+
+            private static bool TryApplyEnumProperty(object settings, string propertyName, string targetEnumName,
+                out PropertyInfo prop, out object originalValue)
+            {
+                prop = null;
+                originalValue = null;
+                if (settings == null)
+                    return false;
+                try
+                {
+                    prop = settings.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
+                    if (prop == null || !prop.CanRead || !prop.CanWrite || !prop.PropertyType.IsEnum)
+                        return false;
+                    if (!Enum.GetNames(prop.PropertyType).Contains(targetEnumName))
+                        return false;
+                    originalValue = prop.GetValue(settings);
+                    var targetValue = Enum.Parse(prop.PropertyType, targetEnumName, ignoreCase: false);
+                    prop.SetValue(settings, targetValue);
+                    return true;
+                }
+                catch
+                {
+                    prop = null;
+                    originalValue = null;
+                    return false;
+                }
+            }
+
+            private static void RestoreLocked()
+            {
+                var settings = _activeSettings;
+                _activeSettings = null;
+                if (settings != null)
+                {
+                    if (_hasSavedBackground && _savedBackgroundProp != null)
+                    {
+                        try { _savedBackgroundProp.SetValue(settings, _savedBackgroundValue); }
+                        catch { }
+                    }
+                    if (_hasSavedEditorInput && _savedEditorInputProp != null)
+                    {
+                        try { _savedEditorInputProp.SetValue(settings, _savedEditorInputValue); }
+                        catch { }
+                    }
+                }
+                _savedBackgroundProp = null;
+                _savedBackgroundValue = null;
+                _hasSavedBackground = false;
+                _savedEditorInputProp = null;
+                _savedEditorInputValue = null;
+                _hasSavedEditorInput = false;
+            }
+
+            private static void EnsureLifecycleHooks()
+            {
+                if (_lifecycleHooked || Internal.ImportWorkerGate.IsWorkerProcess)
+                    return;
+                _lifecycleHooked = true;
+                AssemblyReloadEvents.beforeAssemblyReload += ForceRestore;
+                EditorApplication.quitting += ForceRestore;
+                EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+            }
+
+            private static void OnPlayModeStateChanged(PlayModeStateChange state)
+            {
+                if (state == PlayModeStateChange.ExitingPlayMode)
+                    ForceRestore();
             }
         }
 

@@ -411,6 +411,7 @@ namespace UnitySkills
 
             File.Copy(sourcePath, destinationPath, true);
             AssetDatabase.ImportAsset(destinationPath);
+            EditorBackgroundKeepAlive.PulseMainThread();
 
             if (!overwriting)
             {
@@ -474,7 +475,7 @@ namespace UnitySkills
                 };
             }, item => item.destinationPath ?? item.sourcePath,
             setup: () => AssetDatabase.StartAssetEditing(),
-            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
+            teardown: FinishBatchEdit);
         }
 
         private class BatchImportItem
@@ -541,7 +542,7 @@ namespace UnitySkills
                 };
             }, item => item.sourcePath ?? item.destinationPath,
             setup: () => AssetDatabase.StartAssetEditing(),
-            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
+            teardown: FinishBatchEdit);
         }
 
         private class BatchMoveItem
@@ -601,7 +602,7 @@ namespace UnitySkills
                 return result;
             }, item => item.assetPath,
             setup: () => AssetDatabase.StartAssetEditing(),
-            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
+            teardown: FinishBatchEdit);
         }
 
         private class BatchCopyItem
@@ -721,7 +722,7 @@ namespace UnitySkills
                 };
             }, item => item.assetPath ?? item.path,
             setup: () => AssetDatabase.StartAssetEditing(),
-            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
+            teardown: FinishBatchEdit);
         }
 
         private class BatchDeleteItem
@@ -773,7 +774,7 @@ namespace UnitySkills
                 return new { target = item.folderPath, success = true, path = item.folderPath, guid };
             }, item => item.folderPath,
             setup: () => AssetDatabase.StartAssetEditing(),
-            teardown: () => { AssetDatabase.StopAssetEditing(); AssetDatabase.Refresh(); });
+            teardown: FinishBatchEdit);
         }
 
         private class BatchFolderItem
@@ -794,6 +795,7 @@ namespace UnitySkills
                     AssetDatabase.Refresh();
                 scriptChanges = capture.Paths;
             }
+            EditorBackgroundKeepAlive.PulseMainThread();
 
             bool compileTriggered = scriptChanges.Length > 0 ||
                                     CompilationResultService.CompilationStartCount != compilationStartsBefore ||
@@ -871,6 +873,13 @@ namespace UnitySkills
         #endregion
 
         #region Helpers
+
+        private static void FinishBatchEdit()
+        {
+            AssetDatabase.StopAssetEditing();
+            AssetDatabase.Refresh();
+            EditorBackgroundKeepAlive.PulseMainThread();
+        }
 
         private static void AttachAssetAvailabilityNotice(Dictionary<string, object> result, string assetPath, string scriptMsg, string genericMsg)
         {
