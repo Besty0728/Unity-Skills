@@ -177,7 +177,7 @@ namespace UnitySkills.Tests.Core
         private static Dictionary<Quantity, int> RegistryCounts(string root)
         {
             var skills = SkillRouter.GetAllSkillsSnapshotUnfiltered();
-            var sourceFiles = Directory.GetFiles(Path.Combine(root, "SkillsForUnity", "Editor", "Skills"), "*Skills.cs").Length;
+            var sourceFiles = Directory.GetFiles(Path.Combine(root, "SkillsForUnity", "Editor", "Skills"), "*Skills.cs", SearchOption.AllDirectories).Length;
             return new Dictionary<Quantity, int>
             {
                 [Quantity.Skills] = skills.Select(s => s.Name).Distinct(StringComparer.Ordinal).Count(),

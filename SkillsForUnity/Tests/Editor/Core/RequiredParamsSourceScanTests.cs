@@ -225,7 +225,7 @@ namespace UnitySkills.Tests.Core
             var offenders = new List<string>();
             var pairsChecked = 0;
 
-            foreach (var path in Directory.GetFiles(root, "*.cs").OrderBy(p => p, StringComparer.Ordinal))
+            foreach (var path in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
             {
                 var raw = File.ReadAllText(path);
                 var masked = SourceScanner.Mask(raw);
@@ -314,7 +314,7 @@ namespace UnitySkills.Tests.Core
             var result = new ScanResult();
             // A #if/#else pair declares one skill twice (real body + package stub); their guards are unioned.
             var guardsBySkill = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
-            foreach (var path in Directory.GetFiles(root, "*.cs").OrderBy(p => p, StringComparer.Ordinal))
+            foreach (var path in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
             {
                 var raw = File.ReadAllText(path);
                 var masked = SourceScanner.Mask(raw);

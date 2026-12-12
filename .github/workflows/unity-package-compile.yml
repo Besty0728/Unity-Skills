@@ -97,6 +97,23 @@ jobs:
       - name: Check locale JSONs, key parity, and C# references
         run: python3 .github/scripts/check_locales.py .
 
+  architecture-check:
+    name: Code Architecture Ratchet & Graph Freshness
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+
+      - name: Check C# architecture size ratchet and dependency boundaries
+        run: python3 .github/scripts/check_code_architecture.py .
+
+      - name: Check code graph artifacts are up to date
+        run: python3 .github/scripts/build_code_graph.py . --check
+
   python-tests:
     name: Python Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}

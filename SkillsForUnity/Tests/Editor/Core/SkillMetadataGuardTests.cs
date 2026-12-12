@@ -174,7 +174,8 @@ namespace UnitySkills.Tests.Core
         /// <para>Scans package source directly via <see cref="SourceMask"/> rather than trusting
         /// reflection, since the bug under test is in the declaration itself, and the two could
         /// otherwise cross-check nothing. Method bodies are located by name via
-        /// <c>DeclaringType.Name + ".cs"</c> — every *Skills.cs file's class name matches its file
+        /// <c>DeclaringType.Name + ".cs"</c> plus its <c>DeclaringType.Name + ".*.cs"</c> partials at any
+        /// depth under Editor/Skills — every *Skills.cs file's class name matches its file
         /// name in this codebase, and a #if/#else pair under the same name has all of its bodies
         /// unioned, so a real (non-stub) implementation containing a marker is still caught even when
         /// the stub branch (returning <c>NoXRI()</c> etc.) doesn't.</para>
@@ -195,14 +196,25 @@ namespace UnitySkills.Tests.Core
             var root = GetSkillsSourceRoot();
             Assert.That(Directory.Exists(root), Is.True, $"Skill source directory not found: {root}");
 
+            var sourceFiles = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories)
+                .OrderBy(p => p, StringComparer.Ordinal)
+                .ToList();
             var maskedByType = new Dictionary<string, string>(StringComparer.Ordinal);
             string GetMasked(string typeName)
             {
                 if (maskedByType.TryGetValue(typeName, out var cached))
                     return cached;
 
-                var path = Path.Combine(root, typeName + ".cs");
-                var masked = File.Exists(path) ? SourceMask.Mask(File.ReadAllText(path)) : null;
+                // Primary file plus its partials (Type.cs, Type.Area.cs), at any depth under the skills root.
+                var parts = sourceFiles
+                    .Where(p =>
+                    {
+                        var name = Path.GetFileName(p);
+                        return name == typeName + ".cs" || name.StartsWith(typeName + ".", StringComparison.Ordinal);
+                    })
+                    .Select(p => SourceMask.Mask(File.ReadAllText(p)))
+                    .ToList();
+                var masked = parts.Count > 0 ? string.Join("\n", parts) : null;
                 maskedByType[typeName] = masked;
                 return masked;
             }

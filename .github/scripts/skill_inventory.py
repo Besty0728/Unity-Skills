@@ -1,7 +1,7 @@
 ﻿#!/usr/bin/env python3
 """Skill inventory and C# <-> module-doc consistency audit (backs /skillcheck).
 
-Reads every [UnitySkill(...)] in SkillsForUnity/Editor/Skills/*Skills.cs and every module doc under
+Reads every [UnitySkill(...)] in SkillsForUnity/Editor/Skills/**/*Skills.cs (and *Skills.*.cs partials) and every module doc under
 SkillsForUnity/unity-skills~/skills/, runs the mechanical cross-checks, and reports findings by severity.
 Counts are computed, never hard-coded; --sync-counts rewrites the count anchors in AGENTS.md and the READMEs.
 
@@ -26,6 +26,7 @@ from decimal import Decimal, InvalidOperation
 from dataclasses import dataclass, field
 
 SKILLS_DIR = "SkillsForUnity/Editor/Skills"
+SKILL_SOURCE_RE = re.compile(r"^\w+Skills(\.\w+)*\.cs$")
 PACKAGE_DIR = "SkillsForUnity/unity-skills~"
 DOCS_DIR = PACKAGE_DIR + "/skills"
 ROOT_DOC = "SKILL.md"  # the only SKILL.md; discovery registers it
@@ -596,7 +597,10 @@ def parse_skill_file(path: str, rel: str, all_classes: dict[str, dict[str, str]]
 
 def load_code_skills(root: str, findings: list[Finding]) -> tuple[dict[str, CodeSkill], dict[str, int], list[str]]:
     skills_root = os.path.join(root, SKILLS_DIR)
-    files = sorted(glob.glob(os.path.join(skills_root, "*Skills.cs")))
+    # Recursive: skills may live in subdirectories and in partial files (FooSkills.Area.cs). Only the primary
+    # FooSkills.cs files count as source modules; infra partials (SkillsHttpServer.Batch.cs) never match the pattern.
+    files = sorted(os.path.join(d, f) for d, _, names in os.walk(skills_root) for f in names if SKILL_SOURCE_RE.match(f))
+    primary = [p for p in files if p.endswith("Skills.cs")]
     # Item classes may live in another file than the batch skill that uses them; index them for the fallback.
     all_classes: dict[str, dict[str, str]] = {}
     for path in files:
@@ -627,7 +631,7 @@ def load_code_skills(root: str, findings: list[Finding]) -> tuple[dict[str, Code
     counts = {
         "attributes": attribute_total,
         "skills": len(unique),
-        "source_files": len(files),
+        "source_files": len(primary),
         "actions": sum(len(s.actions) for s in unique.values()),
         "multi_action_skills": sum(1 for s in unique.values() if s.has_actions),
     }

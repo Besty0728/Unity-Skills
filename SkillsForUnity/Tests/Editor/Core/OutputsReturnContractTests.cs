@@ -301,7 +301,7 @@ namespace UnitySkills.Tests.Core
             var root = GetSkillsSourceRoot();
             Assert.That(Directory.Exists(root), Is.True, $"技能源码目录不存在: {root}");
 
-            var files = Directory.GetFiles(root, "*.cs")
+            var files = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories)
                 .OrderBy(x => x, StringComparer.Ordinal)
                 .Select(x => new SourceFile(x))
                 .ToList();

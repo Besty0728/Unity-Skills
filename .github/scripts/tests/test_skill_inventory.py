@@ -778,6 +778,55 @@ class CliTests(unittest.TestCase):
             self.assertTrue(any(x["code"] == "ghost-skill" for x in data["findings"]))
 
 
+class RecursiveDiscoveryTests(unittest.TestCase):
+    PARTIAL_CS = """namespace UnitySkills
+{
+    public static partial class FooSkills
+    {
+        [UnitySkill("foo_extra", "Extra", Category = SkillCategory.GameObject, Operation = SkillOperation.Query)]
+        public static object FooExtra() { return new { success = true }; }
+    }
+}
+"""
+    INFRA_CS = """namespace UnitySkills
+{
+    public static partial class SkillsHttpServer
+    {
+        [UnitySkill("infra_not_a_module", "Infra", Category = SkillCategory.Scene, Operation = SkillOperation.Query)]
+        public static object Infra() { return null; }
+    }
+}
+"""
+
+    def audit(self, **extra: str) -> inv.Audit:
+        f = Fixture()
+        f.files.update(extra)
+        return f.audit()
+
+    def test_skills_in_subdirectory_and_partials_are_discovered(self):
+        base = self.audit()
+        files = dict(Fixture().files)
+        moved = files.pop(f"{inv.SKILLS_DIR}/FooSkills.cs")
+        audit = self.audit(**{
+            f"{inv.SKILLS_DIR}/FooSkills.cs": "",
+            f"{inv.SKILLS_DIR}/Modules/Foo/FooSkills.cs": moved,
+            f"{inv.SKILLS_DIR}/Modules/Foo/FooSkills.Extra.cs": self.PARTIAL_CS,
+            f"{inv.SKILLS_DIR}/SkillsHttpServer.Batch.cs": self.INFRA_CS,
+        })
+        self.assertEqual(set(audit.skills), set(base.skills) | {"foo_extra"})
+        self.assertNotIn("infra_not_a_module", audit.skills)
+        self.assertIn("Modules/Foo/FooSkills.Extra.cs", audit.skills["foo_extra"].file)
+
+    def test_source_file_count_counts_primary_modules_only(self):
+        base = self.audit()
+        audit = self.audit(**{
+            f"{inv.SKILLS_DIR}/Modules/Foo/FooSkills.Extra.cs": self.PARTIAL_CS,
+            f"{inv.SKILLS_DIR}/Deep/Er/BarSkills.cs": "namespace UnitySkills { public static class BarSkills { } }\n",
+        })
+        self.assertEqual(base.counts["files"], 1)
+        self.assertEqual(audit.counts["files"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
 
