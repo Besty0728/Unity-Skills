@@ -104,7 +104,7 @@
     "tier": "skill_facade"
   },
   "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs": {
-    "max_lines": 880,
+    "max_lines": 879,
     "tier": "core"
   },
   "SkillsForUnity/Editor/Skills/ScriptSkills.cs": {
@@ -222,30 +222,6 @@
   "SkillsForUnity/Editor/Skills/YooAssetSkills.cs": {
     "max_lines": 2727,
     "tier": "skill_facade"
-  },
-  "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs": {
-    "max_lines": 1888,
-    "tier": "ui"
-  },
-  "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs": {
-    "max_lines": 1038,
-    "tier": "ui"
-  },
-  "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs": {
-    "max_lines": 1397,
-    "tier": "ui"
-  },
-  "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs": {
-    "max_lines": 952,
-    "tier": "ui"
-  },
-  "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.cs": {
-    "max_lines": 2006,
-    "tier": "ui"
-  },
-  "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs": {
-    "max_lines": 1278,
-    "tier": "ui"
   },
   "SkillsForUnity/Editor/Versioning/LocalGitSync.cs": {
     "max_lines": 1746,

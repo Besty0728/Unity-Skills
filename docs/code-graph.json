@@ -1,28 +1,28 @@
 {
   "version": 1,
   "summary": {
-    "files": 240,
-    "loc": 164626,
-    "types": 279,
-    "partialTypes": 7,
+    "files": 251,
+    "loc": 164858,
+    "types": 280,
+    "partialTypes": 12,
     "skills": 71,
-    "overCapFiles": 64,
-    "fileEdges": 2595,
-    "typeCycles": 9
+    "overCapFiles": 58,
+    "fileEdges": 2678,
+    "typeCycles": 8
   },
   "tiers": {
     "ui": {
       "label": "Editor UI",
-      "files": 26,
-      "loc": 13234,
+      "files": 37,
+      "loc": 13474,
       "softCap": 600,
       "hardCap": 800,
-      "overCap": 6
+      "overCap": 0
     },
     "core": {
       "label": "Core / Infra",
       "files": 78,
-      "loc": 39893,
+      "loc": 39892,
       "softCap": 600,
       "hardCap": 800,
       "overCap": 17
@@ -38,7 +38,7 @@
     "skill_facade": {
       "label": "Skill Facades",
       "files": 77,
-      "loc": 73115,
+      "loc": 73108,
       "softCap": 800,
       "hardCap": 1000,
       "overCap": 24
@@ -69,7 +69,7 @@
     {
       "from": "core",
       "to": "skill_facade",
-      "fileEdges": 50
+      "fileEdges": 49
     },
     {
       "from": "service",
@@ -84,7 +84,7 @@
     {
       "from": "skill_facade",
       "to": "core",
-      "fileEdges": 928
+      "fileEdges": 929
     },
     {
       "from": "skill_facade",
@@ -94,22 +94,17 @@
     {
       "from": "ui",
       "to": "core",
-      "fileEdges": 173
+      "fileEdges": 227
     },
     {
       "from": "ui",
       "to": "service",
-      "fileEdges": 14
-    },
-    {
-      "from": "ui",
-      "to": "skill_facade",
-      "fileEdges": 1
+      "fileEdges": 20
     },
     {
       "from": "ui",
       "to": "versioning",
-      "fileEdges": 8
+      "fileEdges": 9
     },
     {
       "from": "versioning",
@@ -189,16 +184,6 @@
       "hotspotScore": 22.2
     },
     {
-      "path": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
-      "tier": "ui",
-      "loc": 1888,
-      "hardCap": 800,
-      "methodCount": 93,
-      "fanOut": 15,
-      "fanIn": 1,
-      "hotspotScore": 18.64
-    },
-    {
       "path": "SkillsForUnity/Editor/Skills/BatchSkills.cs",
       "tier": "skill_facade",
       "loc": 2058,
@@ -207,16 +192,6 @@
       "fanOut": 25,
       "fanIn": 3,
       "hotspotScore": 17.9
-    },
-    {
-      "path": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "tier": "ui",
-      "loc": 1397,
-      "hardCap": 800,
-      "methodCount": 41,
-      "fanOut": 44,
-      "fanIn": 1,
-      "hotspotScore": 16.85
     },
     {
       "path": "SkillsForUnity/Editor/Skills/SkillsHttpServer.Batch.cs",
@@ -249,16 +224,6 @@
       "hotspotScore": 15.96
     },
     {
-      "path": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.cs",
-      "tier": "ui",
-      "loc": 2006,
-      "hardCap": 800,
-      "methodCount": 85,
-      "fanOut": 5,
-      "fanIn": 1,
-      "hotspotScore": 15.04
-    },
-    {
       "path": "SkillsForUnity/Editor/Skills/NetcodeSkills.cs",
       "tier": "skill_facade",
       "loc": 2138,
@@ -285,17 +250,7 @@
       "hardCap": 800,
       "methodCount": 74,
       "fanOut": 17,
-      "fanIn": 42,
-      "hotspotScore": 13.34
-    },
-    {
-      "path": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
-      "tier": "ui",
-      "loc": 1278,
-      "hardCap": 800,
-      "methodCount": 54,
-      "fanOut": 31,
-      "fanIn": 11,
+      "fanIn": 43,
       "hotspotScore": 13.34
     },
     {
@@ -327,6 +282,46 @@
       "fanOut": 17,
       "fanIn": 0,
       "hotspotScore": 12.73
+    },
+    {
+      "path": "SkillsForUnity/Editor/Skills/ConsoleLogHistoryService.cs",
+      "tier": "service",
+      "loc": 1682,
+      "hardCap": 800,
+      "methodCount": 84,
+      "fanOut": 5,
+      "fanIn": 3,
+      "hotspotScore": 12.51
+    },
+    {
+      "path": "SkillsForUnity/Editor/Skills/AdvisoryRouter.cs",
+      "tier": "core",
+      "loc": 2122,
+      "hardCap": 800,
+      "methodCount": 48,
+      "fanOut": 5,
+      "fanIn": 6,
+      "hotspotScore": 11.01
+    },
+    {
+      "path": "SkillsForUnity/Editor/Versioning/LocalGitSync.cs",
+      "tier": "versioning",
+      "loc": 1746,
+      "hardCap": 800,
+      "methodCount": 75,
+      "fanOut": 1,
+      "fanIn": 4,
+      "hotspotScore": 10.69
+    },
+    {
+      "path": "SkillsForUnity/Editor/Skills/WorkflowStore.cs",
+      "tier": "service",
+      "loc": 1577,
+      "hardCap": 800,
+      "methodCount": 71,
+      "fanOut": 5,
+      "fanIn": 6,
+      "hotspotScore": 10.45
     }
   ],
   "cycles": [
@@ -362,7 +357,6 @@
       "PlayCaptureService",
       "PrefabAssetEditor",
       "ProjectSkills",
-      "RenderPipelineSkillsCommon",
       "RestoreConflict",
       "RestoreOutcome",
       "RuntimeScenarioService",
@@ -385,17 +379,26 @@
       "WorkflowStateHash"
     ],
     [
+      "AIConfigTabController",
+      "AllowlistPickerWindow",
+      "AnalyticsTabController",
+      "EvaluationTabController",
+      "FooterController",
+      "HistoryTabController",
       "PendingApprovalBannerController",
       "PermissionUiHelpers",
-      "SettingsDrawerController"
+      "SettingsDrawerController",
+      "ShortcutActions",
+      "ShortcutsSettingsController",
+      "SkillsTabController",
+      "TopbarController",
+      "UISkillsFont",
+      "UnityCliWindow",
+      "UnitySkillsWindow"
     ],
     [
       "AgentInstructionService",
       "SkillInstaller"
-    ],
-    [
-      "AllowlistPickerWindow",
-      "UISkillsFont"
     ],
     [
       "AssetImportSkills",
@@ -1382,13 +1385,16 @@
     {
       "name": "EvaluationTabController",
       "kind": "class",
-      "partial": false,
+      "partial": true,
       "namespace": "UnitySkills",
       "files": [
+        "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+        "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Results.cs",
+        "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
         "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs"
       ],
       "tier": "ui",
-      "loc": 1888,
+      "loc": 1949,
       "methods": 93,
       "skills": []
     },
@@ -1625,11 +1631,11 @@
       "partial": false,
       "namespace": "UnitySkills",
       "files": [
-        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs"
+        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs"
       ],
       "tier": "ui",
-      "loc": 1038,
-      "methods": 63,
+      "loc": 480,
+      "methods": 31,
       "skills": []
     },
     {
@@ -1638,23 +1644,24 @@
       "partial": false,
       "namespace": "UnitySkills",
       "files": [
-        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs"
+        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs"
       ],
       "tier": "ui",
-      "loc": 1038,
-      "methods": 63,
+      "loc": 480,
+      "methods": 31,
       "skills": []
     },
     {
       "name": "HistoryTabController",
       "kind": "class",
-      "partial": false,
+      "partial": true,
       "namespace": "UnitySkills",
       "files": [
+        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
         "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs"
       ],
       "tier": "ui",
-      "loc": 1038,
+      "loc": 1054,
       "methods": 63,
       "skills": []
     },
@@ -1664,11 +1671,11 @@
       "partial": false,
       "namespace": "UnitySkills",
       "files": [
-        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs"
+        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs"
       ],
       "tier": "ui",
-      "loc": 1038,
-      "methods": 63,
+      "loc": 480,
+      "methods": 31,
       "skills": []
     },
     {
@@ -1677,11 +1684,11 @@
       "partial": false,
       "namespace": "UnitySkills",
       "files": [
-        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs"
+        "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs"
       ],
       "tier": "ui",
-      "loc": 1038,
-      "methods": 63,
+      "loc": 480,
+      "methods": 31,
       "skills": []
     },
     {
@@ -2172,11 +2179,11 @@
       "partial": false,
       "namespace": "UnitySkills",
       "files": [
-        "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs"
+        "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs"
       ],
       "tier": "ui",
-      "loc": 1278,
-      "methods": 54,
+      "loc": 576,
+      "methods": 24,
       "skills": []
     },
     {
@@ -2369,7 +2376,7 @@
         "SkillsForUnity/Editor/Skills/ProjectSkills.cs"
       ],
       "tier": "skill_facade",
-      "loc": 560,
+      "loc": 553,
       "methods": 25,
       "skills": [
         "project"
@@ -2480,7 +2487,7 @@
         "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs"
       ],
       "tier": "core",
-      "loc": 880,
+      "loc": 879,
       "methods": 38,
       "skills": []
     },
@@ -2493,7 +2500,7 @@
         "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs"
       ],
       "tier": "core",
-      "loc": 880,
+      "loc": 879,
       "methods": 38,
       "skills": []
     },
@@ -2719,13 +2726,15 @@
     {
       "name": "SettingsDrawerController",
       "kind": "class",
-      "partial": false,
+      "partial": true,
       "namespace": "UnitySkills",
       "files": [
+        "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+        "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
         "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs"
       ],
       "tier": "ui",
-      "loc": 1397,
+      "loc": 1421,
       "methods": 41,
       "skills": []
     },
@@ -3334,13 +3343,14 @@
     {
       "name": "SkillsTabController",
       "kind": "class",
-      "partial": false,
+      "partial": true,
       "namespace": "UnitySkills",
       "files": [
+        "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
         "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs"
       ],
       "tier": "ui",
-      "loc": 952,
+      "loc": 967,
       "methods": 34,
       "skills": []
     },
@@ -3537,14 +3547,29 @@
     {
       "name": "TokenLevelSliderWidget",
       "kind": "class",
-      "partial": false,
+      "partial": true,
       "namespace": "UnitySkills",
       "files": [
+        "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.Interaction.cs",
+        "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.MeshRenderer.cs",
         "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.cs"
       ],
       "tier": "ui",
-      "loc": 2006,
-      "methods": 85,
+      "loc": 1741,
+      "methods": 81,
+      "skills": []
+    },
+    {
+      "name": "TokenSliderCodexMath",
+      "kind": "class",
+      "partial": false,
+      "namespace": "UnitySkills",
+      "files": [
+        "SkillsForUnity/Editor/UI/Controllers/TokenSliderCodexMath.cs"
+      ],
+      "tier": "ui",
+      "loc": 376,
+      "methods": 25,
       "skills": []
     },
     {
@@ -3652,7 +3677,7 @@
         "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs"
       ],
       "tier": "core",
-      "loc": 880,
+      "loc": 879,
       "methods": 38,
       "skills": []
     },
@@ -3665,7 +3690,7 @@
         "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs"
       ],
       "tier": "core",
-      "loc": 880,
+      "loc": 879,
       "methods": 38,
       "skills": []
     },
@@ -3796,11 +3821,11 @@
       "partial": false,
       "namespace": "UnitySkills",
       "files": [
-        "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs"
+        "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs"
       ],
       "tier": "ui",
-      "loc": 1278,
-      "methods": 54,
+      "loc": 576,
+      "methods": 24,
       "skills": []
     },
     {
@@ -3812,8 +3837,8 @@
         "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs"
       ],
       "tier": "ui",
-      "loc": 1278,
-      "methods": 54,
+      "loc": 715,
+      "methods": 30,
       "skills": []
     },
     {
@@ -3918,7 +3943,7 @@
         "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs"
       ],
       "tier": "core",
-      "loc": 880,
+      "loc": 879,
       "methods": 38,
       "skills": []
     },
@@ -5035,7 +5060,7 @@
       "skills": [],
       "methodCount": 5,
       "fanOut": 14,
-      "fanIn": 5,
+      "fanIn": 6,
       "hotspotScore": 0.41
     },
     {
@@ -5305,7 +5330,7 @@
       "skills": [],
       "methodCount": 25,
       "fanOut": 20,
-      "fanIn": 10,
+      "fanIn": 11,
       "hotspotScore": 2.43
     },
     {
@@ -5413,7 +5438,7 @@
       "skills": [],
       "methodCount": 4,
       "fanOut": 2,
-      "fanIn": 1,
+      "fanIn": 3,
       "hotspotScore": 0.11
     },
     {
@@ -5434,7 +5459,7 @@
       "skills": [],
       "methodCount": 12,
       "fanOut": 4,
-      "fanIn": 1,
+      "fanIn": 2,
       "hotspotScore": 0.51
     },
     {
@@ -5466,7 +5491,7 @@
       "skills": [],
       "methodCount": 25,
       "fanOut": 3,
-      "fanIn": 1,
+      "fanIn": 3,
       "hotspotScore": 1.69
     },
     {
@@ -5494,7 +5519,7 @@
       "skills": [],
       "methodCount": 42,
       "fanOut": 5,
-      "fanIn": 5,
+      "fanIn": 8,
       "hotspotScore": 3.62
     },
     {
@@ -5840,7 +5865,7 @@
       "skills": [],
       "methodCount": 13,
       "fanOut": 3,
-      "fanIn": 20,
+      "fanIn": 28,
       "hotspotScore": 0.74
     },
     {
@@ -6058,7 +6083,7 @@
       "skills": [],
       "methodCount": 30,
       "fanOut": 3,
-      "fanIn": 17,
+      "fanIn": 18,
       "hotspotScore": 2.56
     },
     {
@@ -6790,7 +6815,7 @@
     {
       "path": "SkillsForUnity/Editor/Skills/ProjectSkills.cs",
       "tier": "skill_facade",
-      "loc": 560,
+      "loc": 553,
       "hardCap": 1000,
       "overCap": false,
       "namespace": "UnitySkills",
@@ -6811,9 +6836,9 @@
         "project"
       ],
       "methodCount": 25,
-      "fanOut": 18,
-      "fanIn": 7,
-      "hotspotScore": 2.77
+      "fanOut": 19,
+      "fanIn": 5,
+      "hotspotScore": 2.82
     },
     {
       "path": "SkillsForUnity/Editor/Skills/PythonLocator.cs",
@@ -6842,7 +6867,7 @@
       "skills": [],
       "methodCount": 21,
       "fanOut": 2,
-      "fanIn": 1,
+      "fanIn": 3,
       "hotspotScore": 1.3
     },
     {
@@ -6934,7 +6959,7 @@
     {
       "path": "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs",
       "tier": "core",
-      "loc": 880,
+      "loc": 879,
       "hardCap": 800,
       "overCap": true,
       "namespace": "UnitySkills",
@@ -6960,9 +6985,9 @@
       ],
       "skills": [],
       "methodCount": 38,
-      "fanOut": 3,
-      "fanIn": 14,
-      "hotspotScore": 3.69
+      "fanOut": 2,
+      "fanIn": 16,
+      "hotspotScore": 3.52
     },
     {
       "path": "SkillsForUnity/Editor/Skills/RuntimeScenarioService.cs",
@@ -7441,7 +7466,7 @@
       "skills": [],
       "methodCount": 0,
       "fanOut": 0,
-      "fanIn": 70,
+      "fanIn": 73,
       "hotspotScore": 0.04
     },
     {
@@ -7929,7 +7954,7 @@
       "skills": [],
       "methodCount": 10,
       "fanOut": 36,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 7.51
     },
     {
@@ -7956,7 +7981,7 @@
       "skills": [],
       "methodCount": 11,
       "fanOut": 10,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 1.56
     },
     {
@@ -7983,7 +8008,7 @@
       "skills": [],
       "methodCount": 5,
       "fanOut": 1,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 0.42
     },
     {
@@ -8010,7 +8035,7 @@
       "skills": [],
       "methodCount": 4,
       "fanOut": 0,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 0.15
     },
     {
@@ -8037,7 +8062,7 @@
       "skills": [],
       "methodCount": 27,
       "fanOut": 10,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 5.14
     },
     {
@@ -8064,7 +8089,7 @@
       "skills": [],
       "methodCount": 19,
       "fanOut": 8,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 2.65
     },
     {
@@ -8091,7 +8116,7 @@
       "skills": [],
       "methodCount": 23,
       "fanOut": 12,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 2.77
     },
     {
@@ -8118,7 +8143,7 @@
       "skills": [],
       "methodCount": 74,
       "fanOut": 17,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 13.34
     },
     {
@@ -8145,7 +8170,7 @@
       "skills": [],
       "methodCount": 25,
       "fanOut": 23,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 6.75
     },
     {
@@ -8172,7 +8197,7 @@
       "skills": [],
       "methodCount": 4,
       "fanOut": 11,
-      "fanIn": 42,
+      "fanIn": 43,
       "hotspotScore": 0.78
     },
     {
@@ -8202,7 +8227,7 @@
       "skills": [],
       "methodCount": 21,
       "fanOut": 9,
-      "fanIn": 63,
+      "fanIn": 64,
       "hotspotScore": 4.92
     },
     {
@@ -8751,7 +8776,7 @@
       "skills": [],
       "methodCount": 8,
       "fanOut": 0,
-      "fanIn": 82,
+      "fanIn": 85,
       "hotspotScore": 0.14
     },
     {
@@ -8781,7 +8806,7 @@
       "skills": [],
       "methodCount": 60,
       "fanOut": 18,
-      "fanIn": 19,
+      "fanIn": 23,
       "hotspotScore": 10.12
     },
     {
@@ -8803,7 +8828,7 @@
       "skills": [],
       "methodCount": 22,
       "fanOut": 16,
-      "fanIn": 19,
+      "fanIn": 20,
       "hotspotScore": 3.8
     },
     {
@@ -8824,7 +8849,7 @@
       "skills": [],
       "methodCount": 8,
       "fanOut": 13,
-      "fanIn": 3,
+      "fanIn": 5,
       "hotspotScore": 0.83
     },
     {
@@ -9173,7 +9198,7 @@
       "skills": [],
       "methodCount": 0,
       "fanOut": 1,
-      "fanIn": 80,
+      "fanIn": 81,
       "hotspotScore": 0.49
     },
     {
@@ -9382,7 +9407,7 @@
       "skills": [],
       "methodCount": 23,
       "fanOut": 5,
-      "fanIn": 67,
+      "fanIn": 68,
       "hotspotScore": 3.05
     },
     {
@@ -9404,7 +9429,7 @@
       "skills": [],
       "methodCount": 9,
       "fanOut": 3,
-      "fanIn": 67,
+      "fanIn": 68,
       "hotspotScore": 0.27
     },
     {
@@ -9428,7 +9453,7 @@
       "skills": [],
       "methodCount": 25,
       "fanOut": 4,
-      "fanIn": 67,
+      "fanIn": 68,
       "hotspotScore": 1.57
     },
     {
@@ -9460,7 +9485,7 @@
       "skills": [],
       "methodCount": 44,
       "fanOut": 11,
-      "fanIn": 70,
+      "fanIn": 71,
       "hotspotScore": 6.99
     },
     {
@@ -9490,7 +9515,7 @@
       "skills": [],
       "methodCount": 25,
       "fanOut": 5,
-      "fanIn": 70,
+      "fanIn": 71,
       "hotspotScore": 2.1
     },
     {
@@ -9514,7 +9539,7 @@
       "skills": [],
       "methodCount": 12,
       "fanOut": 6,
-      "fanIn": 67,
+      "fanIn": 68,
       "hotspotScore": 0.98
     },
     {
@@ -9539,7 +9564,7 @@
       "skills": [],
       "methodCount": 20,
       "fanOut": 3,
-      "fanIn": 67,
+      "fanIn": 68,
       "hotspotScore": 1.28
     },
     {
@@ -9565,7 +9590,7 @@
       "skills": [],
       "methodCount": 43,
       "fanOut": 23,
-      "fanIn": 67,
+      "fanIn": 68,
       "hotspotScore": 10.21
     },
     {
@@ -9592,7 +9617,7 @@
       "skills": [],
       "methodCount": 40,
       "fanOut": 13,
-      "fanIn": 67,
+      "fanIn": 68,
       "hotspotScore": 4.85
     },
     {
@@ -9632,7 +9657,7 @@
       "skills": [],
       "methodCount": 13,
       "fanOut": 1,
-      "fanIn": 43,
+      "fanIn": 47,
       "hotspotScore": 1.05
     },
     {
@@ -9876,11 +9901,11 @@
       "hotspotScore": 1.71
     },
     {
-      "path": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
+      "path": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
       "tier": "ui",
-      "loc": 1888,
+      "loc": 493,
       "hardCap": 800,
-      "overCap": true,
+      "overCap": false,
       "namespace": "UnitySkills",
       "usings": [
         "Newtonsoft.Json",
@@ -9899,10 +9924,97 @@
         "EvaluationTabController"
       ],
       "skills": [],
-      "methodCount": 93,
-      "fanOut": 15,
+      "methodCount": 18,
+      "fanOut": 8,
       "fanIn": 1,
-      "hotspotScore": 18.64
+      "hotspotScore": 1.91
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Results.cs",
+      "tier": "ui",
+      "loc": 524,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "Newtonsoft.Json",
+        "Newtonsoft.Json.Linq",
+        "System",
+        "System.Collections.Generic",
+        "System.Globalization",
+        "System.IO",
+        "System.Text",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements",
+        "UnitySkills.Internal"
+      ],
+      "types": [
+        "EvaluationTabController"
+      ],
+      "skills": [],
+      "methodCount": 29,
+      "fanOut": 5,
+      "fanIn": 1,
+      "hotspotScore": 2.1
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "tier": "ui",
+      "loc": 433,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "Newtonsoft.Json",
+        "Newtonsoft.Json.Linq",
+        "System",
+        "System.Collections.Generic",
+        "System.Globalization",
+        "System.IO",
+        "System.Text",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements",
+        "UnitySkills.Internal"
+      ],
+      "types": [
+        "EvaluationTabController"
+      ],
+      "skills": [],
+      "methodCount": 29,
+      "fanOut": 9,
+      "fanIn": 1,
+      "hotspotScore": 2.06
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
+      "tier": "ui",
+      "loc": 499,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "Newtonsoft.Json",
+        "Newtonsoft.Json.Linq",
+        "System",
+        "System.Collections.Generic",
+        "System.Globalization",
+        "System.IO",
+        "System.Text",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements",
+        "UnitySkills.Internal"
+      ],
+      "types": [
+        "EvaluationTabController"
+      ],
+      "skills": [],
+      "methodCount": 17,
+      "fanOut": 13,
+      "fanIn": 1,
+      "hotspotScore": 2.37
     },
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/FooterController.cs",
@@ -9926,11 +10038,11 @@
       "hotspotScore": 0.54
     },
     {
-      "path": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
+      "path": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
       "tier": "ui",
-      "loc": 1038,
+      "loc": 480,
       "hardCap": 800,
-      "overCap": true,
+      "overCap": false,
       "namespace": "UnitySkills",
       "usings": [
         "System",
@@ -9950,10 +10062,36 @@
         "HistoryVerb"
       ],
       "skills": [],
-      "methodCount": 63,
-      "fanOut": 31,
+      "methodCount": 31,
+      "fanOut": 14,
+      "fanIn": 2,
+      "hotspotScore": 2.79
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
+      "tier": "ui",
+      "loc": 574,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "System.Collections.Generic",
+        "System.IO",
+        "System.Linq",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements",
+        "UnitySkills.Internal"
+      ],
+      "types": [
+        "HistoryTabController"
+      ],
+      "skills": [],
+      "methodCount": 32,
+      "fanOut": 32,
       "fanIn": 1,
-      "hotspotScore": 11.42
+      "hotspotScore": 5.31
     },
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/PendingApprovalBannerController.cs",
@@ -9973,16 +10111,16 @@
       ],
       "skills": [],
       "methodCount": 8,
-      "fanOut": 5,
+      "fanOut": 6,
       "fanIn": 1,
-      "hotspotScore": 0.61
+      "hotspotScore": 0.65
     },
     {
-      "path": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
+      "path": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
       "tier": "ui",
-      "loc": 1397,
+      "loc": 366,
       "hardCap": 800,
-      "overCap": true,
+      "overCap": false,
       "namespace": "UnitySkills",
       "usings": [
         "System",
@@ -9996,10 +10134,58 @@
         "SettingsDrawerController"
       ],
       "skills": [],
-      "methodCount": 41,
-      "fanOut": 44,
+      "methodCount": 13,
+      "fanOut": 19,
       "fanIn": 1,
-      "hotspotScore": 16.85
+      "hotspotScore": 2.06
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "tier": "ui",
+      "loc": 299,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "System.Collections.Generic",
+        "System.Linq",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements"
+      ],
+      "types": [
+        "SettingsDrawerController"
+      ],
+      "skills": [],
+      "methodCount": 16,
+      "fanOut": 7,
+      "fanIn": 1,
+      "hotspotScore": 1.07
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
+      "tier": "ui",
+      "loc": 756,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "System.Collections.Generic",
+        "System.Linq",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements"
+      ],
+      "types": [
+        "SettingsDrawerController"
+      ],
+      "skills": [],
+      "methodCount": 12,
+      "fanOut": 30,
+      "fanIn": 1,
+      "hotspotScore": 5.76
     },
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/ShortcutsSettingsController.cs",
@@ -10026,11 +10212,11 @@
       "hotspotScore": 0.89
     },
     {
-      "path": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
+      "path": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
       "tier": "ui",
-      "loc": 952,
+      "loc": 384,
       "hardCap": 800,
-      "overCap": true,
+      "overCap": false,
       "namespace": "UnitySkills",
       "usings": [
         "System",
@@ -10045,17 +10231,85 @@
         "SkillsTabController"
       ],
       "skills": [],
-      "methodCount": 34,
-      "fanOut": 21,
+      "methodCount": 22,
+      "fanOut": 17,
       "fanIn": 1,
-      "hotspotScore": 6.96
+      "hotspotScore": 2.23
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
+      "tier": "ui",
+      "loc": 583,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "System.Collections.Generic",
+        "System.Linq",
+        "System.Reflection",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements"
+      ],
+      "types": [
+        "SkillsTabController"
+      ],
+      "skills": [],
+      "methodCount": 12,
+      "fanOut": 22,
+      "fanIn": 1,
+      "hotspotScore": 3.57
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.Interaction.cs",
+      "tier": "ui",
+      "loc": 482,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements"
+      ],
+      "types": [
+        "TokenLevelSliderWidget"
+      ],
+      "skills": [],
+      "methodCount": 33,
+      "fanOut": 3,
+      "fanIn": 1,
+      "hotspotScore": 1.87
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.MeshRenderer.cs",
+      "tier": "ui",
+      "loc": 698,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "UnityEngine",
+        "UnityEngine.UIElements"
+      ],
+      "types": [
+        "TokenLevelSliderWidget"
+      ],
+      "skills": [],
+      "methodCount": 21,
+      "fanOut": 2,
+      "fanIn": 1,
+      "hotspotScore": 2.05
     },
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.cs",
       "tier": "ui",
-      "loc": 2006,
+      "loc": 561,
       "hardCap": 800,
-      "overCap": true,
+      "overCap": false,
       "namespace": "UnitySkills",
       "usings": [
         "System",
@@ -10068,10 +10322,30 @@
         "TokenLevelSliderWidget"
       ],
       "skills": [],
-      "methodCount": 85,
-      "fanOut": 5,
+      "methodCount": 27,
+      "fanOut": 4,
       "fanIn": 1,
-      "hotspotScore": 15.04
+      "hotspotScore": 2.07
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/Controllers/TokenSliderCodexMath.cs",
+      "tier": "ui",
+      "loc": 376,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "UnityEngine"
+      ],
+      "types": [
+        "TokenSliderCodexMath"
+      ],
+      "skills": [],
+      "methodCount": 25,
+      "fanOut": 0,
+      "fanIn": 2,
+      "hotspotScore": 1.06
     },
     {
       "path": "SkillsForUnity/Editor/UI/Controllers/TopbarController.cs",
@@ -10202,9 +10476,9 @@
       ],
       "skills": [],
       "methodCount": 7,
-      "fanOut": 3,
+      "fanOut": 4,
       "fanIn": 1,
-      "hotspotScore": 0.28
+      "hotspotScore": 0.3
     },
     {
       "path": "SkillsForUnity/Editor/UI/TabVisibilitySettings.cs",
@@ -10223,7 +10497,7 @@
       "skills": [],
       "methodCount": 5,
       "fanOut": 1,
-      "fanIn": 2,
+      "fanIn": 3,
       "hotspotScore": 0.08
     },
     {
@@ -10266,9 +10540,9 @@
       ],
       "skills": [],
       "methodCount": 8,
-      "fanOut": 4,
-      "fanIn": 5,
-      "hotspotScore": 0.38
+      "fanOut": 5,
+      "fanIn": 6,
+      "hotspotScore": 0.41
     },
     {
       "path": "SkillsForUnity/Editor/UI/UISkillsFontAssetBaker.cs",
@@ -10333,7 +10607,7 @@
       "skills": [],
       "methodCount": 2,
       "fanOut": 0,
-      "fanIn": 4,
+      "fanIn": 5,
       "hotspotScore": 0.06
     },
     {
@@ -10358,11 +10632,11 @@
       "hotspotScore": 0.13
     },
     {
-      "path": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "path": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
       "tier": "ui",
-      "loc": 1278,
+      "loc": 576,
       "hardCap": 800,
-      "overCap": true,
+      "overCap": false,
       "namespace": "UnitySkills",
       "usings": [
         "System",
@@ -10376,14 +10650,39 @@
       ],
       "types": [
         "PermissionUiHelpers",
-        "UnitySkillsAuditWindow",
+        "UnitySkillsAuditWindow"
+      ],
+      "skills": [],
+      "methodCount": 24,
+      "fanOut": 5,
+      "fanIn": 6,
+      "hotspotScore": 2.12
+    },
+    {
+      "path": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "tier": "ui",
+      "loc": 715,
+      "hardCap": 800,
+      "overCap": false,
+      "namespace": "UnitySkills",
+      "usings": [
+        "System",
+        "System.Collections.Generic",
+        "System.Linq",
+        "System.Reflection",
+        "UnityEditor",
+        "UnityEngine",
+        "UnityEngine.UIElements",
+        "UnitySkills.Internal"
+      ],
+      "types": [
         "UnitySkillsWindow"
       ],
       "skills": [],
-      "methodCount": 54,
-      "fanOut": 31,
-      "fanIn": 11,
-      "hotspotScore": 13.34
+      "methodCount": 30,
+      "fanOut": 37,
+      "fanIn": 12,
+      "hotspotScore": 7.19
     },
     {
       "path": "SkillsForUnity/Editor/UI/VectorGlyphs.cs",
@@ -10403,7 +10702,7 @@
       "skills": [],
       "methodCount": 6,
       "fanOut": 0,
-      "fanIn": 5,
+      "fanIn": 6,
       "hotspotScore": 0.2
     },
     {
@@ -10520,7 +10819,7 @@
       "skills": [],
       "methodCount": 19,
       "fanOut": 1,
-      "fanIn": 2,
+      "fanIn": 3,
       "hotspotScore": 1.12
     }
   ],
@@ -15492,6 +15791,11 @@
     },
     {
       "from": "SkillsForUnity/Editor/Skills/ProjectSkills.cs",
+      "to": "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs",
+      "weight": 4
+    },
+    {
+      "from": "SkillsForUnity/Editor/Skills/ProjectSkills.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillErrorCode.cs",
       "weight": 1
     },
@@ -15739,11 +16043,6 @@
       "from": "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs",
       "to": "SkillsForUnity/Editor/Skills/GameObjectFinder.cs",
       "weight": 3
-    },
-    {
-      "from": "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs",
-      "to": "SkillsForUnity/Editor/Skills/ProjectSkills.cs",
-      "weight": 4
     },
     {
       "from": "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs",
@@ -22351,29 +22650,134 @@
       "weight": 2
     },
     {
-      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
       "to": "SkillsForUnity/Editor/Skills/EvaluationMarker.cs",
-      "weight": 7
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+      "to": "SkillsForUnity/Editor/Skills/EvaluationModeGuard.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+      "to": "SkillsForUnity/Editor/Skills/EvaluationState.cs",
+      "weight": 13
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+      "to": "SkillsForUnity/Editor/Skills/Localization.cs",
+      "weight": 95
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+      "to": "SkillsForUnity/Editor/Skills/PythonLocator.cs",
+      "weight": 5
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillModeEnum.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsModeManager.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowModels.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Results.cs",
+      "to": "SkillsForUnity/Editor/Skills/EvaluationRunnerService.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Results.cs",
+      "to": "SkillsForUnity/Editor/Skills/EvaluationState.cs",
+      "weight": 13
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Results.cs",
+      "to": "SkillsForUnity/Editor/Skills/Localization.cs",
+      "weight": 74
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Results.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillModeEnum.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Results.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowModels.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/Skills/EvaluationMarker.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/Skills/EvaluationModeGuard.cs",
+      "weight": 9
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/Skills/EvaluationRunnerService.cs",
+      "weight": 10
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/Skills/EvaluationState.cs",
+      "weight": 29
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/Skills/Localization.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/Skills/PythonLocator.cs",
+      "weight": 5
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowModels.cs",
+      "weight": 4
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "to": "SkillsForUnity/Editor/UI/EditorUiScheduler.cs",
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
-      "to": "SkillsForUnity/Editor/Skills/EvaluationModeGuard.cs",
-      "weight": 12
+      "to": "SkillsForUnity/Editor/Skills/EvaluationMarker.cs",
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/EvaluationRunnerService.cs",
-      "weight": 21
+      "weight": 8
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/EvaluationState.cs",
-      "weight": 71
+      "weight": 16
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/Localization.cs",
-      "weight": 174
+      "weight": 4
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
@@ -22382,38 +22786,33 @@
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
-      "to": "SkillsForUnity/Editor/Skills/ProjectSkills.cs",
-      "weight": 1
+      "to": "SkillsForUnity/Editor/Skills/PythonLocator.cs",
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
-      "to": "SkillsForUnity/Editor/Skills/PythonLocator.cs",
-      "weight": 15
+      "to": "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs",
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillModeEnum.cs",
-      "weight": 6
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
-      "weight": 2
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsModeManager.cs",
-      "weight": 4
+      "weight": 2
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowModels.cs",
-      "weight": 10
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
-      "to": "SkillsForUnity/Editor/UI/EditorUiScheduler.cs",
-      "weight": 1
+      "weight": 4
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
@@ -22511,9 +22910,79 @@
       "weight": 2
     },
     {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/Localization.cs",
+      "weight": 41
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Capture.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Checkpoints.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Persistence.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Checkpoint.cs",
+      "weight": 9
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Conflicts.cs",
+      "weight": 9
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Merge.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Scope.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowManager.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/Skills/WorkflowModels.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/UI/UiVisibility.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "to": "SkillsForUnity/Editor/UI/VectorGlyphs.cs",
+      "weight": 2
+    },
+    {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/Localization.cs",
-      "weight": 57
+      "weight": 16
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
@@ -22578,7 +23047,7 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
-      "weight": 4
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
@@ -22593,57 +23062,62 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Capture.cs",
-      "weight": 21
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Checkpoints.cs",
-      "weight": 21
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Persistence.cs",
-      "weight": 21
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Checkpoint.cs",
-      "weight": 23
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Conflicts.cs",
-      "weight": 23
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Merge.cs",
-      "weight": 21
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Scope.cs",
-      "weight": 21
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.cs",
-      "weight": 21
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowManager.cs",
-      "weight": 21
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowModels.cs",
-      "weight": 36
+      "weight": 35
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/WorkflowStore.cs",
       "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
+      "weight": 38
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
@@ -22653,7 +23127,7 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/UI/UiVisibility.cs",
-      "weight": 3
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
@@ -22663,7 +23137,7 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs",
       "to": "SkillsForUnity/Editor/UI/VectorGlyphs.cs",
-      "weight": 4
+      "weight": 2
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/PendingApprovalBannerController.cs",
@@ -22687,8 +23161,143 @@
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/PendingApprovalBannerController.cs",
+      "to": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/PendingApprovalBannerController.cs",
       "to": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/ConfirmationTokenService.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/DryRunPolicyService.cs",
       "weight": 5
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/Localization.cs",
+      "weight": 14
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillModeEnum.cs",
+      "weight": 9
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Execute.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Gates.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Metadata.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Query.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Recommend.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Registry.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Responses.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Schema.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Validation.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Workflow.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsModeManager.cs",
+      "weight": 15
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/UI/AllowlistPickerWindow.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/UI/TabVisibilitySettings.cs",
+      "weight": 6
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "to": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "to": "SkillsForUnity/Editor/Skills/Localization.cs",
+      "weight": 11
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "to": "SkillsForUnity/Editor/Skills/PackageManagerHelper.cs",
+      "weight": 10
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "to": "SkillsForUnity/Editor/UI/SelfUpdateFeedback.cs",
+      "weight": 5
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "to": "SkillsForUnity/Editor/Versioning/LocalGitSync.cs",
+      "weight": 9
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "to": "SkillsForUnity/Editor/Versioning/LocalSelfUpdateService.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "to": "SkillsForUnity/Editor/Versioning/VersionCheckService.cs",
+      "weight": 11
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
@@ -22698,12 +23307,12 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/Skills/ConfirmationTokenService.cs",
-      "weight": 2
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/Skills/DryRunPolicyService.cs",
-      "weight": 11
+      "weight": 6
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
@@ -22713,12 +23322,12 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/Skills/Localization.cs",
-      "weight": 97
+      "weight": 72
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/Skills/PackageManagerHelper.cs",
-      "weight": 13
+      "weight": 3
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
@@ -22728,62 +23337,7 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillModeEnum.cs",
-      "weight": 13
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Execute.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Gates.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Metadata.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Query.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Recommend.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Registry.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Responses.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Schema.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Validation.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Workflow.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillRouter.cs",
-      "weight": 2
+      "weight": 4
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
@@ -22863,17 +23417,12 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
-      "weight": 5
+      "weight": 4
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsModeManager.cs",
-      "weight": 23
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/UI/AllowlistPickerWindow.cs",
-      "weight": 1
+      "weight": 8
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
@@ -22882,33 +23431,23 @@
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/UI/SelfUpdateFeedback.cs",
-      "weight": 5
+      "to": "SkillsForUnity/Editor/UI/TabVisibilitySettings.cs",
+      "weight": 15
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/UI/TabVisibilitySettings.cs",
-      "weight": 21
+      "to": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
-      "weight": 6
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Versioning/LocalGitSync.cs",
-      "weight": 9
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
-      "to": "SkillsForUnity/Editor/Versioning/LocalSelfUpdateService.cs",
       "weight": 2
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
       "to": "SkillsForUnity/Editor/Versioning/VersionCheckService.cs",
-      "weight": 14
+      "weight": 3
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/ShortcutsSettingsController.cs",
@@ -22926,69 +23465,149 @@
       "weight": 8
     },
     {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
       "to": "SkillsForUnity/Editor/Skills/Localization.cs",
-      "weight": 33
+      "weight": 18
     },
     {
-      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillModeEnum.cs",
       "weight": 3
     },
     {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Execute.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Gates.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Metadata.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Query.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Recommend.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Registry.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Responses.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Schema.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Validation.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.Workflow.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillRouter.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsModeManager.cs",
+      "weight": 5
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsSurfaceProfile.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/Skills/UnitySkillAttribute.cs",
+      "weight": 22
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
+      "to": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "weight": 7
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
+      "to": "SkillsForUnity/Editor/Skills/Localization.cs",
+      "weight": 15
+    },
+    {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Execute.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Gates.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Metadata.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Query.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Recommend.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Registry.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Responses.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Schema.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Validation.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.Workflow.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillRouter.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
@@ -22998,17 +23617,27 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsModeManager.cs",
-      "weight": 17
+      "weight": 12
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsSurfaceProfile.cs",
-      "weight": 4
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/Skills/UnitySkillAttribute.cs",
-      "weight": 30
+      "weight": 8
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.Interaction.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.MeshRenderer.cs",
+      "weight": 2
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
@@ -23023,12 +23652,37 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
-      "weight": 12
+      "weight": 5
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.cs",
       "to": "SkillsForUnity/Editor/UI/VectorGlyphs.cs",
       "weight": 8
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.Interaction.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsTokenLevel.cs",
+      "weight": 12
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.Interaction.cs",
+      "to": "SkillsForUnity/Editor/UI/EditorUiScheduler.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.Interaction.cs",
+      "to": "SkillsForUnity/Editor/UI/UiVisibility.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.MeshRenderer.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsTokenLevel.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.MeshRenderer.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/TokenSliderCodexMath.cs",
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.cs",
@@ -23043,17 +23697,12 @@
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsTokenLevel.cs",
-      "weight": 46
+      "weight": 32
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.cs",
-      "to": "SkillsForUnity/Editor/UI/EditorUiScheduler.cs",
-      "weight": 2
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/Controllers/TokenLevelSliderWidget.cs",
-      "to": "SkillsForUnity/Editor/UI/UiVisibility.cs",
-      "weight": 1
+      "to": "SkillsForUnity/Editor/UI/Controllers/TokenSliderCodexMath.cs",
+      "weight": 27
     },
     {
       "from": "SkillsForUnity/Editor/UI/Controllers/TopbarController.cs",
@@ -23242,8 +23891,13 @@
     },
     {
       "from": "SkillsForUnity/Editor/UI/ShortcutActions.cs",
+      "to": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/ShortcutActions.cs",
       "to": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
-      "weight": 2
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/TabVisibilitySettings.cs",
@@ -23267,8 +23921,13 @@
     },
     {
       "from": "SkillsForUnity/Editor/UI/UISkillsFont.cs",
+      "to": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UISkillsFont.cs",
       "to": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
-      "weight": 2
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/UI/UISkillsFontAssetBaker.cs",
@@ -23301,19 +23960,39 @@
       "weight": 1
     },
     {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "to": "SkillsForUnity/Editor/Skills/Localization.cs",
+      "weight": 28
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillModeEnum.cs",
+      "weight": 3
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsAuditLog.cs",
+      "weight": 4
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "to": "SkillsForUnity/Editor/Skills/SkillsModeManager.cs",
+      "weight": 1
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/UISkillsFont.cs",
+      "weight": 1
+    },
+    {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
       "to": "SkillsForUnity/Editor/Skills/Localization.cs",
-      "weight": 42
+      "weight": 14
     },
     {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
       "to": "SkillsForUnity/Editor/Skills/ProjectPrefs.cs",
       "weight": 1
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillModeEnum.cs",
-      "weight": 3
     },
     {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
@@ -23372,13 +24051,8 @@
     },
     {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
-      "to": "SkillsForUnity/Editor/Skills/SkillsAuditLog.cs",
-      "weight": 4
-    },
-    {
-      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
       "to": "SkillsForUnity/Editor/Skills/SkillsModeManager.cs",
-      "weight": 3
+      "weight": 2
     },
     {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
@@ -23397,12 +24071,32 @@
     },
     {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Rendering.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Results.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.Tracking.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
       "to": "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs",
       "weight": 2
     },
     {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
       "to": "SkillsForUnity/Editor/UI/Controllers/FooterController.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/HistoryTabController.Preview.cs",
       "weight": 2
     },
     {
@@ -23417,7 +24111,22 @@
     },
     {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Permissions.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.Updates.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
       "to": "SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs",
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/Controllers/SkillsTabController.Details.cs",
       "weight": 2
     },
     {
@@ -23453,7 +24162,12 @@
     {
       "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
       "to": "SkillsForUnity/Editor/UI/UISkillsFont.cs",
-      "weight": 3
+      "weight": 2
+    },
+    {
+      "from": "SkillsForUnity/Editor/UI/UnitySkillsWindow.cs",
+      "to": "SkillsForUnity/Editor/UI/UnitySkillsAuditWindow.cs",
+      "weight": 1
     },
     {
       "from": "SkillsForUnity/Editor/Versioning/LocalGitSync.cs",

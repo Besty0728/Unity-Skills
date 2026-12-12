@@ -109,20 +109,13 @@ namespace UnitySkills
         /// <summary>Detects the render pipeline currently used by the project.</summary>
         public static RenderPipelineType DetectRenderPipeline()
         {
-            var currentRP = GraphicsSettings.currentRenderPipeline;
-            
-            if (currentRP == null)
-                return RenderPipelineType.BuiltIn;
-            
-            var rpTypeName = currentRP.GetType().Name;
-            
-            if (rpTypeName.Contains("Universal") || rpTypeName.Contains("URP"))
-                return RenderPipelineType.URP;
-            
-            if (rpTypeName.Contains("HDRender") || rpTypeName.Contains("HDRP"))
-                return RenderPipelineType.HDRP;
-            
-            return RenderPipelineType.Custom;
+            return RenderPipelineSkillsCommon.DetectPipeline() switch
+            {
+                RenderPipelineSupport.URP => RenderPipelineType.URP,
+                RenderPipelineSupport.HDRP => RenderPipelineType.HDRP,
+                RenderPipelineSupport.Custom => RenderPipelineType.Custom,
+                _ => RenderPipelineType.BuiltIn
+            };
         }
 
         /// <summary>Gets the recommended default shader for the current render pipeline.</summary>

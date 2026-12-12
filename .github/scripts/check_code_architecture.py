@@ -53,10 +53,8 @@ VERSIONING_DIR = SOURCE_ROOT + "/Editor/Versioning/"
 VERSIONING_ONLY_TYPES = ("LocalGitSync", "GitCliRunner")
 
 # Verified legacy callers of a *Skills facade from Editor/UI/**: repo-relative path -> facade types it may keep using.
-# New UI code must go through a service instead; this table only ever shrinks.
-UI_FACADE_LEGACY = {
-    "SkillsForUnity/Editor/UI/Controllers/EvaluationTabController.cs": {"ProjectSkills"},
-}
+# New UI code must go through a service instead; this table only ever shrinks (cleared in Wave 2).
+UI_FACADE_LEGACY: dict[str, set[str]] = {}
 
 # Production files that predate the BOM rule and carry none. Fix the file, then delete the entry; never add one.
 BOM_LEGACY = {

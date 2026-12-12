@@ -60,13 +60,12 @@ namespace UnitySkills
 
         public static RenderPipelineSupport DetectPipeline()
         {
-            return ProjectSkills.DetectRenderPipeline() switch
-            {
-                ProjectSkills.RenderPipelineType.URP => RenderPipelineSupport.URP,
-                ProjectSkills.RenderPipelineType.HDRP => RenderPipelineSupport.HDRP,
-                ProjectSkills.RenderPipelineType.Custom => RenderPipelineSupport.Custom,
-                _ => RenderPipelineSupport.BuiltIn
-            };
+            var currentRP = GraphicsSettings.currentRenderPipeline;
+            if (currentRP == null) return RenderPipelineSupport.BuiltIn;
+            var rpTypeName = currentRP.GetType().Name;
+            if (rpTypeName.Contains("Universal") || rpTypeName.Contains("URP")) return RenderPipelineSupport.URP;
+            if (rpTypeName.Contains("HDRender") || rpTypeName.Contains("HDRP")) return RenderPipelineSupport.HDRP;
+            return RenderPipelineSupport.Custom;
         }
 
         public static string ResolveAssetSavePath(string savePath, string defaultName, string extension = ".asset")
