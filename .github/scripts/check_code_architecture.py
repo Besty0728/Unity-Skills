@@ -56,10 +56,8 @@ VERSIONING_ONLY_TYPES = ("LocalGitSync", "GitCliRunner")
 # New UI code must go through a service instead; this table only ever shrinks (cleared in Wave 2).
 UI_FACADE_LEGACY: dict[str, set[str]] = {}
 
-# Production files that predate the BOM rule and carry none. Fix the file, then delete the entry; never add one.
-BOM_LEGACY = {
-    "SkillsForUnity/Editor/Skills/SkillsLogger.cs",
-}
+# Production files that predate the BOM rule and carry none. Fix the file, then delete the entry; never add one (cleared in Wave 4).
+BOM_LEGACY: set[str] = set()
 
 BOM = b"\xef\xbb\xbf"
 TAIL = b"\n\n// Producer:Betsy\n"

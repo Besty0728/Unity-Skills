@@ -1,12 +1,4 @@
 {
-  "SkillsForUnity/Editor/Skills/AdvisoryRouter.cs": {
-    "max_lines": 2122,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/BatchPersistence.cs": {
-    "max_lines": 867,
-    "tier": "core"
-  },
   "SkillsForUnity/Editor/Skills/BatchSkills.cs": {
     "max_lines": 2058,
     "tier": "skill_facade"
@@ -23,10 +15,6 @@
     "max_lines": 2283,
     "tier": "skill_facade"
   },
-  "SkillsForUnity/Editor/Skills/ClientProcessResolver.cs": {
-    "max_lines": 2105,
-    "tier": "core"
-  },
   "SkillsForUnity/Editor/Skills/ComponentSkills.cs": {
     "max_lines": 1952,
     "tier": "skill_facade"
@@ -35,17 +23,9 @@
     "max_lines": 1780,
     "tier": "skill_facade"
   },
-  "SkillsForUnity/Editor/Skills/EditorBackgroundKeepAlive.cs": {
-    "max_lines": 837,
-    "tier": "core"
-  },
   "SkillsForUnity/Editor/Skills/EventSkills.cs": {
     "max_lines": 1222,
     "tier": "skill_facade"
-  },
-  "SkillsForUnity/Editor/Skills/GameObjectFinder.cs": {
-    "max_lines": 1364,
-    "tier": "core"
   },
   "SkillsForUnity/Editor/Skills/GameObjectSkills.cs": {
     "max_lines": 1532,
@@ -87,49 +67,9 @@
     "max_lines": 1512,
     "tier": "skill_facade"
   },
-  "SkillsForUnity/Editor/Skills/RenderPipelineSkillsCommon.cs": {
-    "max_lines": 879,
-    "tier": "core"
-  },
   "SkillsForUnity/Editor/Skills/ScriptSkills.cs": {
     "max_lines": 1155,
     "tier": "skill_facade"
-  },
-  "SkillsForUnity/Editor/Skills/SkillMisnomers.cs": {
-    "max_lines": 1377,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillRouter.Execute.cs": {
-    "max_lines": 871,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillRouter.Recommend.cs": {
-    "max_lines": 1068,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillRouter.Schema.cs": {
-    "max_lines": 1472,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillRouter.Validation.cs": {
-    "max_lines": 947,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillRouter.cs": {
-    "max_lines": 1158,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillsHttpServer.Batch.cs": {
-    "max_lines": 1187,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillsHttpServer.cs": {
-    "max_lines": 895,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillsModeManager.cs": {
-    "max_lines": 1208,
-    "tier": "core"
   },
   "SkillsForUnity/Editor/Skills/TerrainSkills.cs": {
     "max_lines": 1069,
@@ -146,14 +86,6 @@
   "SkillsForUnity/Editor/Skills/UIToolkitSkills.cs": {
     "max_lines": 3321,
     "tier": "skill_facade"
-  },
-  "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Checkpoint.cs": {
-    "max_lines": 1153,
-    "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.cs": {
-    "max_lines": 1238,
-    "tier": "core"
   },
   "SkillsForUnity/Editor/Skills/XRSkills.cs": {
     "max_lines": 1668,

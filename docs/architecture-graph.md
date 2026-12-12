@@ -4,10 +4,10 @@
 
 ## Summary
 
-- **Production C# Files**: 279 (165,363 LOC)
-- **Top-Level Types**: 280 (24 partial types aggregated)
-- **Over Hard-Cap Files**: 41
-- **Cross-File Dependency Edges**: 2996
+- **Production C# Files**: 306 (165,868 LOC)
+- **Top-Level Types**: 280 (31 partial types aggregated)
+- **Over Hard-Cap Files**: 24
+- **Cross-File Dependency Edges**: 3802
 - **Type-Level Cycle Groups (SCC)**: 9
 
 ## Layered Dependency Flowchart
@@ -15,17 +15,17 @@
 ```mermaid
 flowchart TD
     ui["Editor UI (37 files, 13,475 LOC, overCap=0)"]
-    core["Core / Infra (80 files, 40,427 LOC, overCap=17)"]
-    service["Services / Helpers (76 files, 34,562 LOC, overCap=0)"]
+    core["Core / Infra (105 files, 40,412 LOC, overCap=0)"]
+    service["Services / Helpers (78 files, 35,082 LOC, overCap=0)"]
     skill_facade["Skill Facades (77 files, 73,108 LOC, overCap=24)"]
     versioning["Versioning (9 files, 3,791 LOC, overCap=0)"]
-    core -->|"178 edges"| service
-    core -->|"50 edges"| skill_facade
-    service -->|"481 edges"| core
+    core -->|"211 edges"| service
+    core -->|"51 edges"| skill_facade
+    service -->|"679 edges"| core
     service -->|"53 edges"| skill_facade
-    skill_facade -->|"931 edges"| core
-    skill_facade -->|"289 edges"| service
-    ui -->|"227 edges"| core
+    skill_facade -->|"1186 edges"| core
+    skill_facade -->|"308 edges"| service
+    ui -->|"287 edges"| core
     ui -->|"28 edges"| service
     ui -->|"15 edges"| versioning
     versioning -->|"7 edges"| core
@@ -38,8 +38,8 @@ flowchart TD
 | Tier | Files | LOC | Soft Cap | Hard Cap | Over Cap |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `ui` (Editor UI) | 37 | 13,475 | 600 | 800 | 0 |
-| `core` (Core / Infra) | 80 | 40,427 | 600 | 800 | 17 |
-| `service` (Services / Helpers) | 76 | 34,562 | 600 | 800 | 0 |
+| `core` (Core / Infra) | 105 | 40,412 | 600 | 800 | 0 |
+| `service` (Services / Helpers) | 78 | 35,082 | 600 | 800 | 0 |
 | `skill_facade` (Skill Facades) | 77 | 73,108 | 800 | 1000 | 24 |
 | `versioning` (Versioning) | 9 | 3,791 | 600 | 800 | 0 |
 | `runtime` (Runtime) | 0 | 0 | 600 | 800 | 0 |
@@ -48,25 +48,25 @@ flowchart TD
 
 | Rank | File | Tier | LOC / Cap | Methods | Fan-Out | Fan-In | Score |
 | ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| 1 | `SkillsForUnity/Editor/Skills/YooAssetSkills.cs` | `skill_facade` | 2727 / 1000 | 134 | 18 | 0 | 28.36 |
-| 2 | `SkillsForUnity/Editor/Skills/UIToolkitSkills.cs` | `skill_facade` | 3321 / 1000 | 77 | 19 | 0 | 25.57 |
-| 3 | `SkillsForUnity/Editor/Skills/PerceptionSkills.cs` | `skill_facade` | 3232 / 1000 | 70 | 22 | 1 | 25.21 |
-| 4 | `SkillsForUnity/Editor/Skills/UISkills.cs` | `skill_facade` | 3451 / 1000 | 62 | 19 | 0 | 23.98 |
-| 5 | `SkillsForUnity/Editor/Skills/BatchSkills.cs` | `skill_facade` | 2058 / 1000 | 79 | 29 | 3 | 19.14 |
-| 6 | `SkillsForUnity/Editor/Skills/SkillsHttpServer.Batch.cs` | `core` | 1187 / 800 | 22 | 65 | 6 | 17.58 |
-| 7 | `SkillsForUnity/Editor/Skills/HybridCLRSkills.cs` | `skill_facade` | 2217 / 1000 | 67 | 20 | 0 | 16.29 |
-| 8 | `SkillsForUnity/Editor/Skills/ClientProcessResolver.cs` | `core` | 2105 / 800 | 94 | 3 | 10 | 16.18 |
-| 9 | `SkillsForUnity/Editor/Skills/NetcodeSkills.cs` | `skill_facade` | 2138 / 1000 | 57 | 21 | 0 | 14.97 |
-| 10 | `SkillsForUnity/Editor/Skills/ComponentSkills.cs` | `skill_facade` | 1952 / 1000 | 58 | 24 | 19 | 14.64 |
-| 11 | `SkillsForUnity/Editor/Skills/SkillRouter.Schema.cs` | `core` | 1472 / 800 | 74 | 18 | 47 | 13.62 |
-| 12 | `SkillsForUnity/Editor/Skills/CinemachineSkills.cs` | `skill_facade` | 2283 / 1000 | 45 | 18 | 0 | 13.58 |
-| 13 | `SkillsForUnity/Editor/Skills/MaterialSkills.cs` | `skill_facade` | 2080 / 1000 | 44 | 22 | 2 | 13.52 |
-| 14 | `SkillsForUnity/Editor/Skills/DOTweenSkills.cs` | `skill_facade` | 1780 / 1000 | 72 | 18 | 0 | 12.99 |
-| 15 | `SkillsForUnity/Editor/Skills/WorkflowSkills.cs` | `skill_facade` | 982 / 1000 | 44 | 56 | 1 | 11.39 |
+| 1 | `SkillsForUnity/Editor/Skills/PerceptionSkills.cs` | `skill_facade` | 3232 / 1000 | 70 | 34 | 1 | 31.03 |
+| 2 | `SkillsForUnity/Editor/Skills/YooAssetSkills.cs` | `skill_facade` | 2727 / 1000 | 134 | 20 | 0 | 29.18 |
+| 3 | `SkillsForUnity/Editor/Skills/UIToolkitSkills.cs` | `skill_facade` | 3321 / 1000 | 77 | 24 | 0 | 28.06 |
+| 4 | `SkillsForUnity/Editor/Skills/UISkills.cs` | `skill_facade` | 3451 / 1000 | 62 | 23 | 0 | 26.06 |
+| 5 | `SkillsForUnity/Editor/Skills/BatchSkills.cs` | `skill_facade` | 2058 / 1000 | 79 | 34 | 3 | 20.68 |
+| 6 | `SkillsForUnity/Editor/Skills/HybridCLRSkills.cs` | `skill_facade` | 2217 / 1000 | 67 | 22 | 0 | 16.96 |
+| 7 | `SkillsForUnity/Editor/Skills/NetcodeSkills.cs` | `skill_facade` | 2138 / 1000 | 57 | 26 | 0 | 16.57 |
+| 8 | `SkillsForUnity/Editor/Skills/ComponentSkills.cs` | `skill_facade` | 1952 / 1000 | 58 | 29 | 20 | 16.10 |
+| 9 | `SkillsForUnity/Editor/Skills/MaterialSkills.cs` | `skill_facade` | 2080 / 1000 | 44 | 27 | 2 | 15.08 |
+| 10 | `SkillsForUnity/Editor/Skills/CinemachineSkills.cs` | `skill_facade` | 2283 / 1000 | 45 | 22 | 0 | 14.95 |
+| 11 | `SkillsForUnity/Editor/Skills/DOTweenSkills.cs` | `skill_facade` | 1780 / 1000 | 72 | 23 | 0 | 14.33 |
+| 12 | `SkillsForUnity/Editor/Skills/WorkflowSkills.cs` | `skill_facade` | 982 / 1000 | 44 | 70 | 1 | 13.45 |
+| 13 | `SkillsForUnity/Editor/Skills/BehaviorSkills.cs` | `skill_facade` | 1801 / 1000 | 41 | 23 | 0 | 11.71 |
+| 14 | `SkillsForUnity/Editor/Skills/QFrameworkSkills.cs` | `skill_facade` | 1512 / 1000 | 51 | 24 | 0 | 10.81 |
+| 15 | `SkillsForUnity/Editor/Skills/GameObjectSkills.cs` | `skill_facade` | 1532 / 1000 | 38 | 25 | 3 | 10.19 |
 
 ## Type-Level Cycle Groups (SCC)
 
-1. **51 types**: `AsyncJobService`, `BatchExecutor`, `BatchJobService`, `BatchSkills`, `BuildPlayerService`, `BuildProfileService`, `CameraSkills`, `CaptureAnnotation`, `CleanerSkills`, `CompilationResultService`, `ComponentInvocationService`, `ComponentSkills` ... (+39 more)
+1. **53 types**: `AsyncJobService`, `BatchExecutor`, `BatchJobService`, `BatchSkills`, `BuildPlayerService`, `BuildProfileService`, `CameraSkills`, `CaptureAnnotation`, `CleanerSkills`, `CompilationResultService`, `ComponentInvocationService`, `ComponentSkills` ... (+41 more)
 2. **16 types**: `AIConfigTabController`, `AllowlistPickerWindow`, `AnalyticsTabController`, `EvaluationTabController`, `FooterController`, `HistoryTabController`, `PendingApprovalBannerController`, `PermissionUiHelpers`, `SettingsDrawerController`, `ShortcutActions`, `ShortcutsSettingsController`, `SkillsTabController` ... (+4 more)
 3. **2 types**: `AgentInstructionService`, `SkillInstaller`
 4. **2 types**: `AssetImportSkills`, `AudioSkills`
