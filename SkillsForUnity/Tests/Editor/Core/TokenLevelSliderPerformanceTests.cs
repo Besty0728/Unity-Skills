@@ -48,9 +48,25 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
-        public void AnimationIntervalMs_TargetsSixtyFpsViaSafeScheduler()
+        public void AnimationIntervalMs_RunsAtNativePanelCadenceViaAnimateVisual()
         {
-            Assert.That(TokenLevelSliderWidget.AnimationIntervalMs, Is.EqualTo(16));
+            Assert.That(TokenLevelSliderWidget.AnimationIntervalMs, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void EditorUiScheduler_AnimateVisual_AutoPausesWhenCallbackReturnsFalse()
+        {
+            var el = new VisualElement();
+            int calls = 0;
+            var item = EditorUiScheduler.AnimateVisual(el, () =>
+            {
+                calls++;
+                return false;
+            }, TokenLevelSliderWidget.AnimationIntervalMs);
+
+            Assert.That(item, Is.Not.Null);
+            Assert.That(calls, Is.EqualTo(0));
+            item.Pause();
         }
 
         [Test]

@@ -61,6 +61,67 @@ namespace UnitySkills
 
             return element.schedule.Execute(OnTick).Every(intervalMs);
         }
+
+        /// <summary>
+        /// High-frequency visual animation scheduler around <c>VisualElement.schedule.Execute(...).Every(intervalMs)</c>.
+        ///
+        /// Unlike <see cref="RepeatSafe"/>, <see cref="AnimateVisual"/> runs directly on the UI Toolkit panel
+        /// tick without bouncing through <see cref="EditorApplication.delayCall"/> — eliminating the ~150 ms
+        /// Editor idle-timer throttle and 16 ms-&gt;20 ms quantization so canvas animations (<c>MarkDirtyRepaint()</c>)
+        /// run at the panel's native 60+ FPS cadence.
+        ///
+        /// HARD CONTRACT: <paramref name="onFrame"/> MUST ONLY update pure numeric state and call
+        /// <c>MarkDirtyRepaint()</c>. It MUST NEVER mutate the visual tree (<c>.text</c>, class lists,
+        /// inline styles, or hierarchy) directly — route any such updates through <see cref="RepeatSafe"/>
+        /// or <see cref="DelaySafe"/> (issue #44). Returning <c>false</c> pauses the scheduled item.
+        /// </summary>
+        public static IVisualElementScheduledItem AnimateVisual(VisualElement element, Func<bool> onFrame, long intervalMs = 1)
+        {
+            IVisualElementScheduledItem item = null;
+
+            void OnFrame()
+            {
+                if (element?.panel == null) return;
+                try
+                {
+                    if (!onFrame())
+                        item?.Pause();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Guard against mid-render state transitions (issue #44).
+                }
+                catch (MissingReferenceException)
+                {
+                    // Guard against disposed UnityEngine objects.
+                }
+            }
+
+            item = element.schedule.Execute(OnFrame).Every(Math.Max(1L, intervalMs));
+            return item;
+        }
+
+        /// <summary>
+        /// Schedules a single visual-tree-safe callback on <see cref="EditorApplication.delayCall"/>
+        /// with the same panel-attachment and exception guards as <see cref="RepeatSafe"/> (issue #44).
+        /// </summary>
+        public static void DelaySafe(VisualElement element, Action body)
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (element?.panel == null) return;
+                try
+                {
+                    body();
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                catch (MissingReferenceException)
+                {
+                }
+            };
+        }
     }
 }
 

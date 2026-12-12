@@ -67,7 +67,7 @@ namespace UnitySkills
         internal const float MotionEpsX = 0.0015f;
         internal const float MotionEpsV = 0.02f;
 
-        internal const long AnimationIntervalMs = 16; // ~60 fps via EditorUiScheduler.RepeatSafe
+        internal const long AnimationIntervalMs = 1; // Every panel tick via EditorUiScheduler.AnimateVisual (no 150ms delayCall throttle or 20ms quantization)
         internal const int MaxVertexBudget = 2048;
         internal const int MaxIndexBudget = 6144;
 
@@ -172,6 +172,7 @@ namespace UnitySkills
         private double _lastInteractionTime;
         private bool _isResizing;
         private bool _effectPausedForResize;
+        private bool _badgeSyncQueued;
         private bool _disposed;
 
         public TokenLevelSliderWidget(VisualElement root, EditorWindow ownerWindow = null)
@@ -551,6 +552,7 @@ namespace UnitySkills
             _resizeQuietItem = null;
             _isResizing = false;
             _effectPausedForResize = false;
+            _badgeSyncQueued = false;
         }
 
         private void OnTrackGeometryChanged(GeometryChangedEvent evt)
@@ -886,7 +888,7 @@ namespace UnitySkills
                 if (_animationItem == null)
                 {
                     _lastAnimTimestamp = EditorApplication.timeSinceStartup;
-                    _animationItem = EditorUiScheduler.RepeatSafe(_root, AnimationIntervalMs, OnAnimationTick);
+                    _animationItem = EditorUiScheduler.AnimateVisual(_root, OnAnimationTick, AnimationIntervalMs);
                 }
                 else
                 {
@@ -900,9 +902,21 @@ namespace UnitySkills
             }
         }
 
-        private void OnAnimationTick()
+        private bool OnAnimationTick()
         {
-            OnAnimationTickAt(EditorApplication.timeSinceStartup, ignorePanelAttach: false);
+            return OnAnimationTickAt(EditorApplication.timeSinceStartup, ignorePanelAttach: false);
+        }
+
+        private void QueueBadgeSync()
+        {
+            if (_badgeSyncQueued || _disposed || _root.panel == null) return;
+            _badgeSyncQueued = true;
+            EditorUiScheduler.DelaySafe(_root, () =>
+            {
+                _badgeSyncQueued = false;
+                if (_disposed) return;
+                UpdatePreviewVisuals();
+            });
         }
 
         internal bool OnAnimationTickAt(double now, bool ignorePanelAttach = false)
@@ -913,14 +927,23 @@ namespace UnitySkills
                 return false;
             }
 
-            float dt = Mathf.Clamp((float)(now - _lastAnimTimestamp), 0.001f, 0.05f);
+            double rawDt = now - _lastAnimTimestamp;
+            if (rawDt <= 0.0)
+                return true;
+
+            float dt = Mathf.Clamp((float)rawDt, 0f, 0.05f);
             _lastAnimTimestamp = now;
 
             bool wasMoving = !CodexMotionSettled(_motion);
             if (wasMoving)
             {
                 CodexMotionStep(ref _motion, dt);
-                UpdatePreviewVisuals();
+                // Mutating label text / class lists / inline color directly inside Every(...)
+                // risks issue #44 mid-render exceptions; defer to delayCall when attached to a live panel.
+                if (_root.panel != null)
+                    QueueBadgeSync();
+                else
+                    UpdatePreviewVisuals();
             }
 
             bool isCustom = !_pointerActive && SkillsTokenLevel.Current == TokenLevel.Custom;
@@ -932,15 +955,13 @@ namespace UnitySkills
             }
 
             if (wasMoving || energy > 0.001f)
-            {
                 _tokenLevelTrack?.MarkDirtyRepaint();
-                _ownerWindow?.Repaint();
-            }
 
-            if (!ShouldAnimateAt(now, ignorePanelAttach))
+            bool keepGoing = ShouldAnimateAt(now, ignorePanelAttach);
+            if (!keepGoing)
                 _animationItem?.Pause();
 
-            return wasMoving || energy > 0.001f;
+            return keepGoing;
         }
 
         private bool IsLightTheme()
@@ -1977,6 +1998,7 @@ namespace UnitySkills
             _resizeSettleItem = null;
             _resizeQuietItem = null;
             _effectPausedForResize = false;
+            _badgeSyncQueued = false;
         }
     }
 }
