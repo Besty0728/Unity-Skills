@@ -1763,6 +1763,7 @@
   "localization:check": "Check Unity Localization package installation and version",
   "localization:locales": "List registered locales or add a new Locale asset",
   "localization:table_list": "List localization string table collections and tables",
+  "localization:table_create": "Create a new string table collection under Assets/",
   "localization:entry_get": "Read translations for a key across locale tables",
   "localization:entry_set": "Write key translations into a locale string table",
   "localization:audit_missing": "Audit missing or empty translations across locales",

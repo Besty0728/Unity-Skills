@@ -1763,6 +1763,7 @@
   "localization:check": "Проверка установки и версии Unity Localization",
   "localization:locales": "Список локалей или добавление нового ассета Locale",
   "localization:table_list": "Список коллекций и таблиц строковой локализации",
+  "localization:table_create": "Создать новую коллекцию таблиц строк в Assets/",
   "localization:entry_get": "Просмотр переводов ключа по таблицам локалей",
   "localization:entry_set": "Запись перевода ключа в таблицу строк локали",
   "localization:audit_missing": "Поиск отсутствующих или пустых переводов в локалях",

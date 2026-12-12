@@ -1763,6 +1763,7 @@
   "localization:check": "检查 Unity Localization 包安装状态与版本",
   "localization:locales": "列出已注册语言或添加新的 Locale 资产",
   "localization:table_list": "列出多语言文本表集合及已有语言表",
+  "localization:table_create": "创建新的多语言文本表集合",
   "localization:entry_get": "读取指定键在各语言表中的翻译内容",
   "localization:entry_set": "向指定语言表写入键与翻译文本（支持批量）",
   "localization:audit_missing": "检查所有已注册语言中缺失或为空的翻译词条",

@@ -48,6 +48,10 @@ namespace UnitySkills
             Params = new[] { "mode", "locale", "assetPath" }, Outputs = new[] { "locales" })]
         [SkillAction("table_list", "List string table collections and their existing locale tables.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, Outputs = new[] { "tables" })]
+        [SkillAction("table_create", "Create a new string table collection under Assets/ for the requested or project locales.",
+            Operation = SkillOperation.Create, TracksWorkflow = true, MutatesAssets = true, SkipAutoPresnapshot = true,
+            Params = new[] { "tableName", "savePath", "localeCodes" }, RequiredParams = new[] { "tableName" },
+            Outputs = new[] { "tableName", "guid", "assetPath", "sharedDataPath", "locales", "entryCount", "created" })]
         [SkillAction("entry_get", "Read translations for a shared key in one or all existing locale tables.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Params = new[] { "table", "key", "locale" }, RequiredParams = new[] { "table", "key" }, Outputs = new[] { "entries" })]
@@ -68,6 +72,9 @@ namespace UnitySkills
             [SkillParam("Translation rows with locale, key, value and optional table overriding the top-level table.")] EntryWrite[] items = null,
             [SkillParam("Locale mode: list or add.")] string mode = "list",
             [SkillParam("New Locale asset path under Assets/.")] string assetPath = null,
+            [SkillParam("New string table collection name for table_create.")] string tableName = null,
+            [SkillParam("Folder under Assets/ for table_create.")] string savePath = "Assets/Localization/Tables",
+            [SkillParam("Optional locale codes for table_create; defaults to all project locales.")] string[] localeCodes = null,
             int limit = 100, string name = null, string path = null, string entityId = null, int instanceId = 0)
         {
             var settings = SkillsCommon.FindTypeByName(SettingsType);
@@ -90,6 +97,8 @@ namespace UnitySkills
                         return ManageLocales(settings, mode, locale, assetPath);
                     case "table_list":
                         return new { tables = Collections(settings).Select(DescribeCollection).ToArray() };
+                    case "table_create":
+                        return CreateTableCollection(settings, tableName, savePath, localeCodes);
                     case "entry_get":
                         return GetEntry(settings, table, key, locale);
                     case "entry_set":
@@ -128,10 +137,261 @@ namespace UnitySkills
                 return Bad("Use a new Assets/*.asset path for the Locale.");
             if (File.Exists(path) || AssetDatabase.LoadMainAssetAtPath(path) != null)
                 return Bad($"An asset already exists at '{path}'.");
-            if (!AssetDatabase.IsValidFolder(Path.GetDirectoryName(path)?.Replace('\\', '/')))
-                return Bad("Create the Locale's parent folder first.");
+
+            string parentFolder = Path.GetDirectoryName(path)?.Replace('\\', '/');
+            if (string.IsNullOrEmpty(parentFolder))
+                return Bad("Use a new Assets/*.asset path for the Locale.");
+            if (File.Exists(parentFolder))
+                return Bad($"Parent path '{parentFolder}' is an existing file, not a folder.");
+            if (Locales(settings).Any(item => Equal(LocaleCode(item, "Identifier"), code)))
+                return Bad($"Locale '{code}' is already registered.");
 
             var localeType = SkillsCommon.FindTypeByName(RuntimeNamespace + "Locale");
+            var scope = BeginAddressablesScope("Register Localization Locale");
+            var createdFolders = new List<string>();
+            bool committed = false;
+            try
+            {
+                createdFolders = EnsureAssetFolderExists(parentFolder);
+                var locale = (Object)Method(localeType, "CreateLocale", typeof(string)).Invoke(null, new object[] { code });
+                AssetDatabase.CreateAsset(locale, path);
+                Method(settings, "AddLocale", localeType, typeof(bool)).Invoke(null, new object[] { locale, true });
+                var locales = Locales(settings);
+                if (!locales.Contains(locale))
+                    return Bad($"Unity Localization could not register Locale '{code}'.");
+                AssetDatabase.SaveAssets();
+
+                CommitAddressablesScope(scope, createdFolders, new[] { locale }, excludeAddressablesPath: path);
+                var result = new { locales = locales.Select(DescribeLocale).ToArray() };
+                // On failure, let the asset deletion callback see the live Locale before Unity Undo can destroy it.
+                Undo.RegisterCreatedObjectUndo(locale, "Create Localization Locale");
+                Undo.CollapseUndoOperations(scope.UndoGroup);
+                committed = true;
+                return result;
+            }
+            finally
+            {
+                if (!committed)
+                    RollbackAddressablesScope(scope, new[] { path }, createdFolders, invalidateLocales: true);
+            }
+        }
+
+        private static object CreateTableCollection(Type settings, string tableName, string savePath, string[] localeCodes)
+        {
+            if (Validate.Required(tableName, "tableName") is object missingName) return missingName;
+            if (string.IsNullOrWhiteSpace(tableName) || tableName != tableName.Trim())
+                return BadParam("tableName", "tableName cannot be blank or have leading/trailing whitespace.");
+            if ((tableName.Contains('[') && tableName.Contains(']')) ||
+                tableName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                return BadParam("tableName", $"tableName '{tableName}' contains characters not allowed in Localization table names.");
+            if (FindCollection(settings, tableName) != null)
+                return new
+                {
+                    error = $"String table collection '{tableName}' already exists.",
+                    errorCode = SkillParamUtil.SemanticInvalidCode,
+                    parameter = "tableName",
+                    retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                    relatedSkills = new[] { "localization:table_list" }
+                };
+
+            string folder = string.IsNullOrWhiteSpace(savePath)
+                ? "Assets/Localization/Tables"
+                : savePath.Trim().Replace('\\', '/');
+            while (folder.Length > "Assets".Length && folder.EndsWith("/", StringComparison.Ordinal))
+                folder = folder.Substring(0, folder.Length - 1);
+            if (Validate.SafePath(folder, "savePath") is object savePathError) return savePathError;
+            if (!folder.Equals("Assets", StringComparison.OrdinalIgnoreCase) &&
+                !folder.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                return BadParam("savePath", $"savePath '{folder}' must be under Assets/.");
+            if (File.Exists(folder))
+                return BadParam("savePath", $"savePath '{folder}' points to an existing file, expected a folder under Assets/.");
+
+            var projectLocales = Locales(settings);
+            if (projectLocales.Length == 0)
+            {
+                return new
+                {
+                    error = "No project locales are registered. Add at least one Locale before creating a string table collection.",
+                    errorCode = SkillParamUtil.SemanticInvalidCode,
+                    retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                    relatedSkills = new[] { "localization:locales" },
+                    suggestedFixes = new[]
+                    {
+                        new SuggestedFix
+                        {
+                            action = "fix_param",
+                            skill = "localization",
+                            args = new { action = "locales", mode = "add", locale = "en", assetPath = "Assets/Localization/Locales/en.asset" },
+                            reason = "Register at least one Locale with localization:locales (mode: \"add\") first."
+                        }
+                    }
+                };
+            }
+
+            var selectedLocales = ResolveSelectedLocales(projectLocales, localeCodes, out var localeError);
+            if (localeError != null) return localeError;
+
+            var localeType = SkillsCommon.FindTypeByName(RuntimeNamespace + "Locale");
+            var listType = typeof(List<>).MakeGenericType(localeType);
+            var localeList = (IList)Activator.CreateInstance(listType);
+            foreach (var item in selectedLocales)
+                localeList.Add(item);
+
+            var createMethod = Method(settings, "CreateStringTableCollection",
+                typeof(string), typeof(string), typeof(IList<>).MakeGenericType(localeType));
+            if (createMethod == null)
+                return Bad("The installed Localization package does not expose CreateStringTableCollection.");
+
+            var scope = BeginAddressablesScope("Create Localization String Table Collection");
+            var createdFolders = new List<string>();
+            var createdAssetPaths = new List<string>();
+            bool committed = false;
+            try
+            {
+                createdFolders = EnsureAssetFolderExists(folder);
+                var collection = (Object)createMethod.Invoke(null, new object[] { tableName, folder, localeList });
+                if (collection == null)
+                    return Bad($"Unity Localization could not create string table collection '{tableName}'.");
+
+                var sharedData = (Object)Property(collection, "SharedData");
+                var tables = Tables(collection);
+                var createdAssets = new List<Object>();
+                if (sharedData != null) createdAssets.Add(sharedData);
+                createdAssets.AddRange(tables);
+                createdAssets.Add(collection);
+
+                foreach (var asset in createdAssets)
+                {
+                    string assetPath = AssetDatabase.GetAssetPath(asset);
+                    if (!string.IsNullOrEmpty(assetPath))
+                        createdAssetPaths.Add(assetPath);
+                }
+
+                AssetDatabase.SaveAssets();
+                CommitAddressablesScope(scope, createdFolders, createdAssets, excludeAddressablesPath: null);
+                Undo.CollapseUndoOperations(scope.UndoGroup);
+                committed = true;
+
+                return new
+                {
+                    tableName = (string)Property(collection, "TableCollectionName"),
+                    guid = sharedData != null ? Property(sharedData, "TableCollectionNameGuid")?.ToString() : null,
+                    assetPath = AssetDatabase.GetAssetPath(collection),
+                    sharedDataPath = sharedData != null ? AssetDatabase.GetAssetPath(sharedData) : null,
+                    locales = tables.Select(table => new
+                    {
+                        locale = LocaleCode(table),
+                        assetPath = AssetDatabase.GetAssetPath(table)
+                    }).ToArray(),
+                    entryCount = 0,
+                    created = true
+                };
+            }
+            finally
+            {
+                if (!committed)
+                    RollbackAddressablesScope(scope, createdAssetPaths, createdFolders, invalidateLocales: false);
+            }
+        }
+
+        private static List<Object> ResolveSelectedLocales(Object[] projectLocales, string[] localeCodes, out object error)
+        {
+            error = null;
+            if (localeCodes == null)
+                return projectLocales.ToList();
+
+            if (localeCodes.Length == 0)
+            {
+                error = BadParam("localeCodes", "Provide at least one locale code or omit localeCodes to use all project locales.");
+                return null;
+            }
+
+            var availableCodes = projectLocales.Select(item => LocaleCode(item, "Identifier")).ToArray();
+            var resolved = new List<Object>(localeCodes.Length);
+            var seen = new HashSet<Object>();
+            foreach (string rawCode in localeCodes)
+            {
+                if (string.IsNullOrWhiteSpace(rawCode))
+                {
+                    error = BadParam("localeCodes", "localeCodes entries cannot be null or whitespace.");
+                    return null;
+                }
+
+                string code = rawCode.Trim();
+                var match = projectLocales.FirstOrDefault(item => Equal(LocaleCode(item, "Identifier"), code));
+                if (match == null)
+                {
+                    error = new
+                    {
+                        error = $"Locale '{code}' is not registered in the project.",
+                        errorCode = SkillParamUtil.SemanticInvalidCode,
+                        parameter = "localeCodes",
+                        validValues = availableCodes,
+                        retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                        relatedSkills = new[] { "localization:locales" },
+                        suggestedFixes = new[]
+                        {
+                            new SuggestedFix
+                            {
+                                action = "fix_param",
+                                skill = "localization",
+                                args = new { action = "locales", mode = "add", locale = code, assetPath = $"Assets/Localization/Locales/{code}.asset" },
+                                reason = $"Register locale '{code}' with localization:locales (mode: \"add\") or choose one of the registered locales."
+                            }
+                        }
+                    };
+                    return null;
+                }
+
+                if (seen.Add(match))
+                    resolved.Add(match);
+            }
+
+            return resolved;
+        }
+
+        private static List<string> EnsureAssetFolderExists(string folderPath)
+        {
+            var created = new List<string>();
+            if (string.IsNullOrEmpty(folderPath) || AssetDatabase.IsValidFolder(folderPath))
+                return created;
+
+            var parts = folderPath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0 || !string.Equals(parts[0], "Assets", StringComparison.OrdinalIgnoreCase))
+                return created;
+
+            string current = "Assets";
+            for (int i = 1; i < parts.Length; i++)
+            {
+                string next = current + "/" + parts[i];
+                if (!AssetDatabase.IsValidFolder(next))
+                {
+                    if (Directory.Exists(next))
+                        AssetDatabase.ImportAsset(next);
+                    else
+                    {
+                        string guid = AssetDatabase.CreateFolder(current, parts[i]);
+                        if (!string.IsNullOrEmpty(guid))
+                            created.Add(next);
+                    }
+                }
+                current = next;
+            }
+            return created;
+        }
+
+        private sealed class AddressablesTransactionScope
+        {
+            public Dictionary<string, string> PreviousConfig;
+            public Object Addressables;
+            public string[] Folders;
+            public HashSet<string> PreviousPaths;
+            public ObjectSnapshot[] PreviousAssets;
+            public int UndoGroup;
+        }
+
+        private static AddressablesTransactionScope BeginAddressablesScope(string undoName)
+        {
             var previousConfig = AddressablesConfigKeys.ToDictionary(key => key, CaptureConfig);
             var addressables = ReadAddressableSettings();
             string groupsFolder = (addressables?.GetType().GetProperty("GroupFolder")?.GetValue(addressables) as string)?.Replace('\\', '/');
@@ -145,68 +405,75 @@ namespace UnitySkills
 
             Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
-            bool committed = false;
-            try
+            // Localization's asset postprocessor can mutate Addressables during CreateAsset without recording Undo.
+            if (existingAssets.Length > 0)
+                Undo.RecordObjects(existingAssets, undoName);
+
+            return new AddressablesTransactionScope
             {
-                if (Locales(settings).Any(item => Equal(LocaleCode(item, "Identifier"), code)))
-                    return Bad($"Locale '{code}' is already registered.");
+                PreviousConfig = previousConfig,
+                Addressables = addressables,
+                Folders = folders,
+                PreviousPaths = previousPaths,
+                PreviousAssets = previousAssets,
+                UndoGroup = undoGroup
+            };
+        }
 
-                // Localization's asset postprocessor can register the Locale during CreateAsset without recording Undo.
-                if (existingAssets.Length > 0)
-                    Undo.RecordObjects(existingAssets, "Register Localization Locale");
-                var locale = (Object)Method(localeType, "CreateLocale", typeof(string)).Invoke(null, new object[] { code });
-                AssetDatabase.CreateAsset(locale, path);
-                Method(settings, "AddLocale", localeType, typeof(bool)).Invoke(null, new object[] { locale, true });
-                var locales = Locales(settings);
-                if (!locales.Contains(locale))
-                    return Bad($"Unity Localization could not register Locale '{code}'.");
-                AssetDatabase.SaveAssets();
+        private static void CommitAddressablesScope(AddressablesTransactionScope scope, IEnumerable<string> createdFolders,
+            IEnumerable<Object> createdAssets, string excludeAddressablesPath)
+        {
+            foreach (var snapshot in scope.PreviousAssets)
+                if (snapshot.liveTarget != null && EditorJsonUtility.ToJson(snapshot.liveTarget) != snapshot.originalJson)
+                    WorkflowManager.AddCapturedObjectSnapshot(snapshot);
 
-                foreach (var snapshot in previousAssets)
-                    if (snapshot.liveTarget != null && EditorJsonUtility.ToJson(snapshot.liveTarget) != snapshot.originalJson)
-                        WorkflowManager.AddCapturedObjectSnapshot(snapshot);
-
-                foreach (string createdPath in CreatedAddressablesPaths(folders, previousPaths))
-                {
-                    if (Equal(createdPath, path))
-                        continue;
-                    if (AssetDatabase.IsValidFolder(createdPath))
-                        WorkflowManager.SnapshotCreatedFolder(createdPath);
-                    else
-                        WorkflowManager.SnapshotCreatedAsset(AssetDatabase.LoadMainAssetAtPath(createdPath));
-                }
-                // On redo, restore the Addressables assets before importing the Locale that depends on them.
-                WorkflowManager.SnapshotCreatedAsset(locale);
-                foreach (var config in previousConfig)
-                    if (CaptureConfig(config.Key) != config.Value)
-                        WorkflowManager.SnapshotSetting(ConfigSnapshotKey(config.Key), config.Value, "Addressables: " + config.Key);
-
-                var result = new { locales = locales.Select(DescribeLocale).ToArray() };
-                // On failure, let the asset deletion callback see the live Locale before Unity Undo can destroy it.
-                Undo.RegisterCreatedObjectUndo(locale, "Create Localization Locale");
-                Undo.CollapseUndoOperations(undoGroup);
-                committed = true;
-                return result;
-            }
-            finally
+            foreach (string createdPath in CreatedAddressablesPaths(scope.Folders, scope.PreviousPaths))
             {
-                if (!committed)
-                {
-                    if (addressables == null)
-                        DetachAddressablesPostprocessor(ReadAddressableSettings());
-                    Undo.FlushUndoRecordObjects();
-                    Undo.RevertAllDownToGroup(undoGroup);
-                    foreach (var config in previousConfig)
-                        if (CaptureConfig(config.Key) != config.Value)
-                            RestoreConfig(config.Key, config.Value);
-                    foreach (string createdPath in CreatedAddressablesPaths(folders, previousPaths).Reverse())
-                        AssetDatabase.DeleteAsset(createdPath);
-                    if (File.Exists(path))
-                        AssetDatabase.DeleteAsset(path);
-                    InvalidateLocaleCache();
-                    AssetDatabase.SaveAssets();
-                }
+                if (excludeAddressablesPath != null && Equal(createdPath, excludeAddressablesPath))
+                    continue;
+                if (AssetDatabase.IsValidFolder(createdPath))
+                    WorkflowManager.SnapshotCreatedFolder(createdPath);
+                else
+                    WorkflowManager.SnapshotCreatedAsset(AssetDatabase.LoadMainAssetAtPath(createdPath));
             }
+
+            if (createdFolders != null)
+                foreach (string folder in createdFolders)
+                    WorkflowManager.SnapshotCreatedFolder(folder);
+
+            if (createdAssets != null)
+                foreach (var asset in createdAssets)
+                    if (asset != null)
+                        WorkflowManager.SnapshotCreatedAsset(asset);
+
+            foreach (var config in scope.PreviousConfig)
+                if (CaptureConfig(config.Key) != config.Value)
+                    WorkflowManager.SnapshotSetting(ConfigSnapshotKey(config.Key), config.Value, "Addressables: " + config.Key);
+        }
+
+        private static void RollbackAddressablesScope(AddressablesTransactionScope scope, IEnumerable<string> createdAssetPaths,
+            IEnumerable<string> createdFolders, bool invalidateLocales)
+        {
+            if (scope.Addressables == null)
+                DetachAddressablesPostprocessor(ReadAddressableSettings());
+            Undo.FlushUndoRecordObjects();
+            Undo.RevertAllDownToGroup(scope.UndoGroup);
+            foreach (var config in scope.PreviousConfig)
+                if (CaptureConfig(config.Key) != config.Value)
+                    RestoreConfig(config.Key, config.Value);
+            foreach (string createdPath in CreatedAddressablesPaths(scope.Folders, scope.PreviousPaths).Reverse())
+                AssetDatabase.DeleteAsset(createdPath);
+            if (createdAssetPaths != null)
+                foreach (string assetPath in createdAssetPaths.Reverse())
+                    if (!string.IsNullOrEmpty(assetPath) && (File.Exists(assetPath) || AssetDatabase.LoadMainAssetAtPath(assetPath) != null))
+                        AssetDatabase.DeleteAsset(assetPath);
+            if (createdFolders != null)
+                foreach (string folder in createdFolders.Reverse())
+                    if (AssetDatabase.IsValidFolder(folder))
+                        AssetDatabase.DeleteAsset(folder);
+            if (invalidateLocales)
+                InvalidateLocaleCache();
+            AssetDatabase.SaveAssets();
         }
 
         private static string ConfigSnapshotKey(string key) => "localization.addressables." + key;
@@ -542,6 +809,13 @@ namespace UnitySkills
             collections.FirstOrDefault(item => Equal((string)Property(item, "TableCollectionName"), name) ||
                 Equal(Property(Property(item, "SharedData"), "TableCollectionNameGuid").ToString(), name));
         private static object Bad(string error) => new { error, errorCode = SkillParamUtil.SemanticInvalidCode };
+        private static object BadParam(string parameter, string error) => new
+        {
+            error,
+            errorCode = SkillParamUtil.SemanticInvalidCode,
+            parameter,
+            retryStrategy = SkillErrorResponse.RetryFixAndRetry
+        };
     }
 }
 

@@ -46,11 +46,13 @@ namespace UnitySkills.Tests.OptionalPackages
         public void RemoveTestLocales()
         {
             var type = PackageType("UnityEngine.Localization.Locale");
-            foreach (var code in new[] { First, Second })
+            var remove = Settings.GetMethod("RemoveLocale", new[] { type, typeof(bool) });
+            var locales = ((IEnumerable)Settings.GetMethod("GetLocales").Invoke(null, null)).Cast<Object>().ToArray();
+            foreach (var locale in locales)
             {
-                var locale = AssetDatabase.LoadAssetAtPath($"{ProbeFolder}/{code}.asset", type);
-                if (locale != null) Settings.GetMethod("RemoveLocale", new[] { type, typeof(bool) })
-                    .Invoke(null, new object[] { locale, false });
+                string path = AssetDatabase.GetAssetPath(locale);
+                if (!string.IsNullOrEmpty(path) && path.StartsWith(ProbeFolder + "/", StringComparison.OrdinalIgnoreCase))
+                    remove.Invoke(null, new object[] { locale, false });
             }
         }
 
@@ -60,6 +62,33 @@ namespace UnitySkills.Tests.OptionalPackages
             var result = AddLocale(First);
             var locale = result["locales"].Single(entry => (string)entry["code"] == First);
             Assert.That((string)locale["assetPath"], Is.EqualTo($"{ProbeFolder}/{First}.asset"));
+        }
+
+        [Test]
+        public void AddLocale_AutoCreatesMissingParentFolders()
+        {
+            WithIsolatedWorkflow(root =>
+            {
+                string nestedPath = $"{ProbeFolder}/Nested/Locales/{First}.asset";
+                Assert.That(AssetDatabase.IsValidFolder($"{ProbeFolder}/Nested"), Is.False);
+
+                var result = Ok(Run("localization:locales", new JObject
+                {
+                    ["mode"] = "add",
+                    ["locale"] = First,
+                    ["assetPath"] = nestedPath
+                }));
+
+                Assert.That(AssetDatabase.IsValidFolder($"{ProbeFolder}/Nested/Locales"), Is.True);
+                var locale = result["locales"].Single(entry => (string)entry["code"] == First);
+                Assert.That((string)locale["assetPath"], Is.EqualTo(nestedPath));
+
+                var step = WorkflowManager.History.tasks.Last();
+                WorkflowManager.OverrideRootForTests(root);
+                AssertRestored(WorkflowManager.UndoTask(step.id));
+                Assert.That(AssetDatabase.LoadMainAssetAtPath(nestedPath), Is.Null);
+                Assert.That(AssetDatabase.IsValidFolder($"{ProbeFolder}/Nested"), Is.False);
+            });
         }
 
         [TestCase(false), TestCase(true), Order(0)]
@@ -305,6 +334,105 @@ namespace UnitySkills.Tests.OptionalPackages
             Assert.That(evt.GetPersistentTarget(0), Is.SameAs(ComponentNamed(go, "TextMeshProUGUI")));
             var localized = Member(listener, "StringReference");
             Assert.That(Member(Member(localized, "TableEntryReference"), "KeyId"), Is.GreaterThan(0L));
+        }
+
+        [Test]
+        public void TableCreate_AutoCreatesParentFolder_AndSupportsEntrySetAndEntryGet()
+        {
+            if (NativeLocaleCodes().Length == 0)
+            {
+                var noLocales = Run("localization:table_create", new JObject
+                {
+                    ["tableName"] = Collection,
+                    ["savePath"] = $"{ProbeFolder}/NoLocaleTables"
+                });
+                AssertError(noLocales);
+                Assert.That((string)noLocales["errorCode"], Is.EqualTo("SEMANTIC_INVALID"));
+                Assert.That(noLocales.ToString(), Does.Contain("localization:locales"));
+            }
+
+            AddLocale(First);
+            AddLocale(Second);
+
+            string tablesFolder = $"{ProbeFolder}/Nested/Tables";
+            Assert.That(AssetDatabase.IsValidFolder(tablesFolder), Is.False);
+
+            var created = Ok(Run("localization:table_create", new JObject
+            {
+                ["tableName"] = Collection,
+                ["savePath"] = tablesFolder,
+                ["localeCodes"] = new JArray(First, Second)
+            }));
+
+            Assert.That(AssetDatabase.IsValidFolder(tablesFolder), Is.True);
+            Assert.That((bool)created["created"], Is.True);
+            Assert.That((int)created["entryCount"], Is.EqualTo(0));
+            Assert.That((string)created["tableName"], Is.EqualTo(Collection));
+            Assert.That((string)created["guid"], Is.Not.Null.And.Not.Empty);
+            Assert.That((string)created["assetPath"], Does.StartWith(tablesFolder + "/"));
+            Assert.That((string)created["sharedDataPath"], Does.StartWith(tablesFolder + "/"));
+            Assert.That(created["locales"].Select(row => (string)row["locale"]), Is.EquivalentTo(new[] { First, Second }));
+
+            Ok(Run("localization:entry_set", new JObject
+            {
+                ["table"] = Collection,
+                ["locale"] = First,
+                ["key"] = "welcome",
+                ["value"] = "Hello"
+            }));
+
+            var read = Ok(Run("localization:entry_get", new JObject
+            {
+                ["table"] = Collection,
+                ["key"] = "welcome",
+                ["locale"] = First
+            }));
+            Assert.That((string)read["entries"].Single()["value"], Is.EqualTo("Hello"));
+            Assert.That((bool)read["entries"].Single()["exists"], Is.True);
+        }
+
+        [Test]
+        public void TableCreate_DefaultsToAllProjectLocales_WhenLocaleCodesOmitted()
+        {
+            AddLocale(First);
+            AddLocale(Second);
+            var expected = NativeLocaleCodes();
+
+            var created = Ok(Run("localization:table_create", new JObject
+            {
+                ["tableName"] = Collection,
+                ["savePath"] = $"{ProbeFolder}/DefaultLocaleTables"
+            }));
+
+            Assert.That(created["locales"].Select(row => (string)row["locale"]), Is.EquivalentTo(expected));
+        }
+
+        [Test]
+        public void TableCreate_RejectsDuplicateCollectionName_AndUnknownLocaleCode()
+        {
+            AddLocale(First);
+
+            Ok(Run("localization:table_create", new JObject
+            {
+                ["tableName"] = Collection,
+                ["savePath"] = $"{ProbeFolder}/Tables"
+            }));
+
+            var duplicate = Run("localization:table_create", new JObject
+            {
+                ["tableName"] = Collection,
+                ["savePath"] = $"{ProbeFolder}/Tables"
+            });
+            AssertSemanticInvalid(duplicate, "tableName");
+            Assert.That((string)duplicate["error"], Does.Contain("already exists"));
+
+            var unknownLocale = Run("localization:table_create", new JObject
+            {
+                ["tableName"] = Collection + " Secondary",
+                ["savePath"] = $"{ProbeFolder}/Tables",
+                ["localeCodes"] = new JArray("x-nonexistent-locale")
+            });
+            AssertSemanticInvalid(unknownLocale, "localeCodes");
         }
     }
 }
