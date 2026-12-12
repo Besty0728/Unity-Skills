@@ -54,6 +54,7 @@ All notable changes to **UnitySkills** will be documented in this file.
 - **运行时场景校验与协议内联** — 修复 `play_scenario` 在预览与计划路径下的动作选择，`unity_skills.py` 新增 `verify_scenario` 与 `--result-file` 一步场景验收；`SKILL.md` 内联高频动作契约与 `play_scenario:run` 步骤语法，避免常见任务额外读取模块文档。
 - **编辑器视觉采样、HTTP 路由与资源/UI/2D 实测修复** — `visual_capture:filmstrip` 在编辑器失焦时临时启用并在结束后恢复 `Application.runInBackground` 以避免阻塞；`visual_capture:screenshot` 的 `game_view` 截图改为同步落盘并返回工程相对路径与实际像素尺寸；修复 `/skills/recommend` 查询串 `+` 号解码；`asset_import:set_settings` 新增 `spriteMode` 并在 3D 工程下默认设为 `Single`；`ui:create` 显式尺寸面板使用居中锚点、批量按钮支持 `label` 参数且在创建/删除 UI 对象后即时刷新 `GameObjectFinder` 缓存，`ui:configure` 支持修改 `fontSize`；`unity_2d:tilemap_query` 改按已绘制瓦片分布分页返回 `totalOccupied` 与 `nextOffset`。
 - **非 Game View 焦点下 UI 坐标与标注偏移** — `UiRuntimeSkills` 对 `ScreenSpaceOverlay` Canvas 优先取 `canvas.pixelRect` 作为投影视口，UI Toolkit 改用 `Handles.GetMainGameViewSize()` 替代易被其他编辑器窗口尺寸污染的 `Screen.width/height`，修复后台或抓取 `Inspector` 等窗口后 `visual_capture:screenshot(annotate="ui_rects")` 标注丢失及 `ui_runtime:inspect_live` 坐标偏移的问题。
+- **非 Repaint 上下文下 Game View 截图返回旧帧** — `VisualCaptureService.ReadGameViewFrame(forceRender: true)` 改为通过原生 `GUIView.RepaintImmediately()` 触发真实 `PlayModeView` 重绘（非激活 `DockArea` 页签临时切页读回像素后自动还原），修复 Unity 2022.3 与 Unity 6 在 `EditorApplication.update`、后台非激活页签或 EditMode 测试中直接调用 `PlayModeView.RenderView` 导致返回旧缓存帧或黑屏的问题。
 
 ### 与 3.0.4 的配对实测
 

@@ -333,9 +333,14 @@ namespace UnitySkills
             if (targetSize.x < 1f || targetSize.y < 1f)
                 return null;
             var previous = RenderTexture.active;
+            var previousEvent = Event.current;
+            // PlayModeView.RenderView early-returns stale m_TargetTexture unless Event.current.type == EventType.Repaint.
+            bool overrideEvent = previousEvent == null || previousEvent.type != EventType.Repaint;
             try
             {
-                return RenderPlayModeView.Invoke(view, new object[] { targetSize, false }) as RenderTexture;
+                if (overrideEvent)
+                    Event.current = new Event { type = EventType.Repaint };
+                return RenderPlayModeView.Invoke(view, new object[] { Vector2.zero, false }) as RenderTexture;
             }
             catch
             {
@@ -343,6 +348,8 @@ namespace UnitySkills
             }
             finally
             {
+                if (overrideEvent)
+                    Event.current = previousEvent;
                 RenderTexture.active = previous;
             }
         }
@@ -414,8 +421,70 @@ namespace UnitySkills
             }
         }
 
-        internal static Texture2D ReadGameViewFrame(bool forceRender = false) =>
-            ReadGameViewFrame(CompositedGameView(forceRender));
+        internal static Texture2D ReadGameViewFrame(bool forceRender = false)
+        {
+            var view = MainPlayModeView?.Invoke(null, null) as EditorWindow;
+            if (view == null)
+                return null;
+            if (!forceRender)
+                return ReadGameViewFrame(GameViewTarget?.GetValue(view) as RenderTexture);
+
+            // Drive a genuine native GUIView repaint so PlayModeView.RenderView executes inside a real OnGUI Repaint
+            // pass (both EventType.Repaint and SavedGUIState are valid). If Game View is an inactive DockArea tab,
+            // temporarily activate it, read back m_TargetTexture pixels before restoring, then restore the prior tab.
+            object parent = EditorWindowParentField?.GetValue(view);
+            bool canRepaint = parent != null && GuiViewType != null && GuiViewType.IsInstanceOfType(parent) &&
+                GuiViewRepaintImmediatelyMethod != null;
+            bool switchedTab = false;
+            int previousSelected = -1;
+            IList dockPanes = null;
+
+            try
+            {
+                if (canRepaint)
+                {
+                    object actualView = HostViewActualViewProp?.GetValue(parent);
+                    if (actualView != null && !ReferenceEquals(actualView, view) &&
+                        DockAreaType != null && DockAreaType.IsInstanceOfType(parent) &&
+                        DockAreaPanesField != null && DockAreaSelectedProp != null)
+                    {
+                        dockPanes = DockAreaPanesField.GetValue(parent) as IList;
+                        int targetIndex = dockPanes != null ? dockPanes.IndexOf(view) : -1;
+                        if (targetIndex >= 0)
+                        {
+                            previousSelected = (int)DockAreaSelectedProp.GetValue(parent);
+                            DockAreaSelectedProp.SetValue(parent, targetIndex);
+                            switchedTab = true;
+                        }
+                    }
+
+                    view.Repaint();
+                    GuiViewRepaintImmediatelyMethod.Invoke(parent, null);
+                }
+
+                var target = GameViewTarget?.GetValue(view) as RenderTexture;
+                if (target != null && target.IsCreated())
+                    return ReadGameViewFrame(target);
+            }
+            catch
+            {
+                // Fall back to direct target read / Edit Mode offscreen camera fallback below.
+            }
+            finally
+            {
+                if (switchedTab && dockPanes != null && previousSelected >= 0 && previousSelected < dockPanes.Count)
+                {
+                    try
+                    {
+                        DockAreaSelectedProp.SetValue(parent, previousSelected);
+                        GuiViewRepaintImmediatelyMethod?.Invoke(parent, null);
+                    }
+                    catch { }
+                }
+            }
+
+            return ReadGameViewFrame(CompositedGameView(forceRender: true));
+        }
 
         internal static Texture2D ReadGameViewFrame(RenderTexture source, int superSize = 1, int? maxDimension = null)
         {

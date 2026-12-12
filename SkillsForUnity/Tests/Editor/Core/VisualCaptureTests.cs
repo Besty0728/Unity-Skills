@@ -343,6 +343,7 @@ namespace UnitySkills.Tests.Core
             var camGo = new GameObject("VisualCaptureGameViewCam_" + Guid.NewGuid().ToString("N"));
             var cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.cullingMask = 0;
             cam.backgroundColor = new Color(0.15f, 0.75f, 0.25f, 1f);
             cam.depth = 1000f;
             string filename = "GameViewTest_" + Guid.NewGuid().ToString("N") + ".png";
@@ -373,9 +374,30 @@ namespace UnitySkills.Tests.Core
                 Assert.That(result.Value<int>("width"), Is.EqualTo(decoded.width));
                 Assert.That(result.Value<int>("height"), Is.EqualTo(decoded.height));
 
-                // Rendered frame from the newly created camera must not be blank black.
+                // Rendered frame from the newly created camera must reflect fresh green render, not a stale/blank frame.
                 Color center = decoded.GetPixel(decoded.width / 2, decoded.height / 2);
-                Assert.That(center.g, Is.GreaterThan(0.3f), $"Expected non-blank Edit Mode camera frame, got {center}");
+                Assert.That(center.g, Is.GreaterThan(0.55f), $"Expected fresh green Edit Mode camera frame, got {center}");
+                Assert.That(center.r, Is.LessThan(0.35f), $"Expected green (low red) Edit Mode camera frame, got {center}");
+
+                // Switch camera to red and re-capture immediately to prove PlayModeView re-renders outside OnGUI Repaint.
+                cam.backgroundColor = new Color(0.85f, 0.12f, 0.12f, 1f);
+                string filename2 = "GameViewTestRed_" + Guid.NewGuid().ToString("N") + ".png";
+                string expectedPath2 = "Assets/Screenshots/" + filename2;
+                _cleanupFiles.Add(expectedPath2);
+                var raw2 = SkillRouter.Execute("visual_capture", new JObject
+                {
+                    ["action"] = "screenshot",
+                    ["source"] = "game_view",
+                    ["filename"] = filename2
+                }.ToString());
+                var envelope2 = JObject.Parse(raw2);
+                Assert.That(envelope2.Value<string>("status"), Is.EqualTo("success"), raw2);
+                string returnedPath2 = ((JObject)envelope2["result"]).Value<string>("path");
+                Assert.That(returnedPath2, Is.EqualTo(expectedPath2));
+                Assert.That(decoded.LoadImage(File.ReadAllBytes(returnedPath2)), Is.True);
+                Color center2 = decoded.GetPixel(decoded.width / 2, decoded.height / 2);
+                Assert.That(center2.r, Is.GreaterThan(0.65f), $"Expected updated red Edit Mode camera frame, got {center2}");
+                Assert.That(center2.g, Is.LessThan(0.30f), $"Expected red (low green) Edit Mode camera frame, got {center2}");
 
                 // Immediate visual_capture:diff must find the newly written PNG without TARGET_NOT_FOUND.
                 var diffEnvelope = JObject.Parse(SkillRouter.Execute("visual_capture", new JObject

@@ -5,7 +5,7 @@
 
 ## Summary
 
-- **Production C# Files**: 362 (166,995 LOC)
+- **Production C# Files**: 362 (167,064 LOC)
 - **Top-Level Types**: 280 (53 partial types aggregated)
 - **Over Hard-Cap Files**: 0
 - **Cross-File Dependency Edges**: 4521
@@ -18,7 +18,7 @@
 flowchart TD
     ui["Editor UI (37 files, 13,433 LOC, overCap=0)"]
     core["Core / Infra (106 files, 40,484 LOC, overCap=0)"]
-    service["Services / Helpers (80 files, 35,937 LOC, overCap=0)"]
+    service["Services / Helpers (80 files, 36,006 LOC, overCap=0)"]
     skill_facade["Skill Facades (130 files, 73,350 LOC, overCap=0)"]
     versioning["Versioning (9 files, 3,791 LOC, overCap=0)"]
     core -->|"211 edges"| service
@@ -41,7 +41,7 @@ flowchart TD
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `ui` (Editor UI) | 37 | 13,433 | 600 | 800 | 0 |
 | `core` (Core / Infra) | 106 | 40,484 | 600 | 800 | 0 |
-| `service` (Services / Helpers) | 80 | 35,937 | 600 | 800 | 0 |
+| `service` (Services / Helpers) | 80 | 36,006 | 600 | 800 | 0 |
 | `skill_facade` (Skill Facades) | 130 | 73,350 | 800 | 1000 | 0 |
 | `versioning` (Versioning) | 9 | 3,791 | 600 | 800 | 0 |
 | `runtime` (Runtime) | 0 | 0 | 600 | 800 | 0 |
