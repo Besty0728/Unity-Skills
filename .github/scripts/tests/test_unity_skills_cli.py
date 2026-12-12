@@ -427,6 +427,100 @@ class SignatureTests(unittest.TestCase):
         self.assertIn("--no-notes requires --signatures", output.getvalue())
 
 
+class CliConfigAndCapabilitiesTests(unittest.TestCase):
+    def setUp(self):
+        self.cli = load_cli()
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_cli_config(self, payload: dict) -> str:
+        config_dir = Path(self.tmp.name) / "Library" / "UnitySkills"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "cli_config.json").write_text(json.dumps(payload), encoding="utf-8")
+        return self.tmp.name
+
+    def test_missing_or_disabled_cli_config_returns_none_and_disabled_capabilities(self):
+        self.assertIsNone(self.cli.get_cli_config(self.tmp.name))
+        caps = self.cli.get_cli_capabilities(self.tmp.name)
+        self.assertFalse(caps["enabled"])
+        self.assertFalse(caps["pipelineInstalled"])
+        self.assertEqual(caps["pipelineVersion"], "")
+        self.assertEqual(caps["projectPath"], os.path.abspath(self.tmp.name))
+        self.assertTrue(all(v is False for v in caps["features"].values()))
+        self.assertTrue(all(v is False for v in caps["effectiveFeatures"].values()))
+
+        self.write_cli_config({"enabled": False, "cliPath": "/usr/local/bin/unity"})
+        self.assertIsNone(self.cli.get_cli_config(self.tmp.name))
+        self.assertFalse(self.cli.get_cli_capabilities(self.tmp.name)["enabled"])
+
+    def test_legacy_cli_config_normalizes_pipeline_fields_and_new_feature_defaults(self):
+        self.write_cli_config({
+            "schemaVersion": 1,
+            "enabled": True,
+            "cliPath": "/Users/me/.unity/bin/unity",
+            "cliVersion": "1.0.0-beta.17",
+            "projectPath": "/stale/path/Project",
+            "editorVersion": "6000.0.32f1",
+            "features": {"coldStart": True, "openArgs": True, "cliTest": True},
+        })
+        cfg = self.cli.get_cli_config(self.tmp.name)
+        self.assertIsNotNone(cfg)
+        self.assertEqual(cfg["projectPath"], os.path.abspath(self.tmp.name))
+        self.assertFalse(cfg["pipelineInstalled"])
+        self.assertEqual(cfg["pipelineVersion"], "")
+        self.assertEqual(cfg["features"], {
+            "coldStart": True,
+            "openArgs": True,
+            "cliTest": True,
+            "cliRun": False,
+            "cliBuild": False,
+            "assetsInspect": False,
+            "pipelineReadEval": False,
+            "playerDebug": False,
+        })
+
+    def test_capabilities_enforce_unity6_and_pipeline_installed_for_pipeline_features(self):
+        base = {
+            "schemaVersion": 1,
+            "enabled": True,
+            "cliPath": "/Users/me/.unity/bin/unity",
+            "cliVersion": "1.0.0",
+            "pipelineVersion": "1.0.1",
+            "features": {
+                "coldStart": True,
+                "openArgs": True,
+                "cliTest": True,
+                "cliRun": False,
+                "cliBuild": False,
+                "assetsInspect": True,
+                "pipelineReadEval": True,
+                "playerDebug": True,
+            },
+        }
+        # Unity 6 + pipelineInstalled=True enables all three new features.
+        self.write_cli_config({**base, "editorVersion": "6000.3.9f1", "pipelineInstalled": True})
+        caps_u6 = self.cli.get_cli_capabilities(self.tmp.name)
+        self.assertTrue(caps_u6["enabled"])
+        self.assertTrue(caps_u6["pipelineInstalled"])
+        self.assertEqual(caps_u6["pipelineVersion"], "1.0.1")
+        self.assertTrue(caps_u6["effectiveFeatures"]["assetsInspect"])
+        self.assertTrue(caps_u6["effectiveFeatures"]["pipelineReadEval"])
+        self.assertTrue(caps_u6["effectiveFeatures"]["playerDebug"])
+
+        # Unity 2022.3 LTS or missing pipeline blocks pipelineReadEval and playerDebug, keeping assetsInspect.
+        for editor_ver, installed in (("2022.3.62f2", True), ("6000.3.9f1", False)):
+            with self.subTest(editor_ver=editor_ver, installed=installed):
+                self.write_cli_config({**base, "editorVersion": editor_ver, "pipelineInstalled": installed})
+                caps = self.cli.get_cli_capabilities(self.tmp.name)
+                self.assertTrue(caps["features"]["pipelineReadEval"])
+                self.assertTrue(caps["features"]["playerDebug"])
+                self.assertTrue(caps["effectiveFeatures"]["assetsInspect"])
+                self.assertFalse(caps["effectiveFeatures"]["pipelineReadEval"])
+                self.assertFalse(caps["effectiveFeatures"]["playerDebug"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

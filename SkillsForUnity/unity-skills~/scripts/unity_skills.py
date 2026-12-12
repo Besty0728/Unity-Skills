@@ -2283,10 +2283,40 @@ def wait_for_unity(timeout: float = 10.0, check_interval: float = 1.0) -> bool:
 # Unity CLI integration (opt-in via the UnitySkills panel)
 # ============================================================
 
+_CLI_FEATURE_DEFAULTS: Dict[str, bool] = {
+    'coldStart': True,
+    'openArgs': True,
+    'cliTest': True,
+    'cliRun': False,
+    'cliBuild': False,
+    'assetsInspect': False,
+    'pipelineReadEval': False,
+    'playerDebug': False,
+}
+
+_PIPELINE_GATED_FEATURES = ('pipelineReadEval', 'playerDebug')
+
+
+def _is_unity6_editor(editor_version: str) -> bool:
+    if not isinstance(editor_version, str) or not editor_version:
+        return False
+    major = editor_version.strip().split('.', 1)[0]
+    return major.isdigit() and int(major) >= 6000
+
+
+def _normalize_cli_features(raw_features: Any) -> Dict[str, bool]:
+    source = raw_features if isinstance(raw_features, dict) else {}
+    normalized: Dict[str, bool] = {}
+    for key, default in _CLI_FEATURE_DEFAULTS.items():
+        normalized[key] = bool(source[key]) if key in source else default
+    return normalized
+
+
 def get_cli_config(project_root: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Read the Unity CLI binding config written by the UnitySkills panel.
 
-    Returns the parsed dict from <project_root>/Library/UnitySkills/cli_config.json,
+    Returns the parsed dict from <project_root>/Library/UnitySkills/cli_config.json
+    with normalized pipelineInstalled, pipelineVersion, and features fields,
     or None if the file is missing/unreadable OR 'enabled' is false — None means
     "Unity CLI is OFF for this project", so callers can gate on a single check.
     project_root defaults to the current working directory.
@@ -2296,15 +2326,67 @@ def get_cli_config(project_root: Optional[str] = None) -> Optional[Dict[str, Any
     try:
         with open(path, 'r', encoding='utf-8') as f:
             cfg = json.load(f)
-        if not cfg.get('enabled') or not cfg.get('cliPath'):
+        if not isinstance(cfg, dict) or not cfg.get('enabled') or not cfg.get('cliPath'):
             return None
         # projectPath in the file is a snapshot taken at bind time; if the project
         # was moved/renamed since, that stale path could point elsewhere. The
         # directory we actually found the config under is authoritative.
         cfg['projectPath'] = os.path.abspath(root)
+        cfg['pipelineInstalled'] = bool(cfg.get('pipelineInstalled', False))
+        pipeline_version = cfg.get('pipelineVersion')
+        cfg['pipelineVersion'] = pipeline_version if isinstance(pipeline_version, str) else ''
+        raw_features = cfg.get('features') if isinstance(cfg.get('features'), dict) else {}
+        merged_features = dict(raw_features)
+        merged_features.update(_normalize_cli_features(raw_features))
+        cfg['features'] = merged_features
         return cfg
     except (OSError, ValueError):
         return None
+
+
+def get_cli_capabilities(project_path: Optional[str] = None) -> Dict[str, Any]:
+    """Return a normalized Unity CLI & com.unity.pipeline capability summary for a project.
+
+    Missing or disabled cli_config.json returns enabled=False and all feature
+    flags False. When enabled, pipelineReadEval and playerDebug in
+    effectiveFeatures require Unity 6 (6000.0+) and pipelineInstalled=True.
+    """
+    root = os.path.abspath(project_path or os.getcwd())
+    cfg = get_cli_config(root)
+    if cfg is None:
+        disabled_features = {k: False for k in _CLI_FEATURE_DEFAULTS}
+        return {
+            'enabled': False,
+            'cliPath': '',
+            'cliVersion': '',
+            'projectPath': root,
+            'editorVersion': '',
+            'pipelineInstalled': False,
+            'pipelineVersion': '',
+            'features': dict(disabled_features),
+            'effectiveFeatures': dict(disabled_features),
+        }
+
+    editor_version = cfg.get('editorVersion') if isinstance(cfg.get('editorVersion'), str) else ''
+    cli_version = cfg.get('cliVersion') if isinstance(cfg.get('cliVersion'), str) else ''
+    pipeline_installed = bool(cfg.get('pipelineInstalled', False))
+    features = _normalize_cli_features(cfg.get('features'))
+    pipeline_ready = pipeline_installed and _is_unity6_editor(editor_version)
+    effective = {
+        key: (value and pipeline_ready if key in _PIPELINE_GATED_FEATURES else value)
+        for key, value in features.items()
+    }
+    return {
+        'enabled': True,
+        'cliPath': cfg['cliPath'],
+        'cliVersion': cli_version,
+        'projectPath': cfg['projectPath'],
+        'editorVersion': editor_version,
+        'pipelineInstalled': pipeline_installed,
+        'pipelineVersion': cfg['pipelineVersion'],
+        'features': features,
+        'effectiveFeatures': effective,
+    }
 
 
 # A cold-started Editor that never gets focus can sit idle without ticking its update loop, so the UnitySkills server

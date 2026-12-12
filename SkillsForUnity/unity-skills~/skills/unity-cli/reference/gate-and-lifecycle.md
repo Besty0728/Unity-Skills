@@ -2,39 +2,53 @@
 
 ## Gate: read this first
 
-Before using any command, check the binding config:
+Before using any command, check the binding config (or `GET /health` → `unityCli` when REST is live):
 
 ```
 <projectRoot>/Library/UnitySkills/cli_config.json
 ```
 
-- File missing, unreadable, or `enabled: false`: **Unity CLI is OFF for this project. Ignore the module entirely.** Do not suggest installing the CLI unprompted; the user opts in via `Window > UnitySkills → AI Config → Unity CLI Setup…`.
-- `enabled: true`: use `cliPath` as the executable (it may not be on your PATH). Respect the per-feature switches in `features`:
+- File missing, unreadable, or `enabled: false`: **Unity CLI is OFF for this project. Ignore the module entirely.** Do not suggest installing the CLI unprompted; the user opts in via `Window > UnitySkills → Unity CLI`.
+- `enabled: true`: use `cliPath` as the executable (it may not be on your PATH). Respect `pipelineInstalled`, `pipelineVersion`, and the per-feature switches in `features`:
 
 ```json
 {
   "schemaVersion": 1,
   "enabled": true,
   "cliPath": "/Users/me/.unity/bin/unity",
-  "cliVersion": "1.0.0-beta.17",
+  "cliVersion": "1.0.0",
   "projectPath": "/path/to/Project",
-  "editorVersion": "6000.0.32f1",
-  "boundAt": "2026-07-26T09:00:00Z",
-  "features": { "coldStart": true, "openArgs": true, "cliTest": true, "cliRun": false, "cliBuild": false }
+  "editorVersion": "6000.3.9f1",
+  "boundAt": "2026-11-15T09:00:00Z",
+  "pipelineInstalled": true,
+  "pipelineVersion": "1.0.1",
+  "features": {
+    "coldStart": true,
+    "openArgs": true,
+    "cliTest": true,
+    "cliRun": false,
+    "cliBuild": false,
+    "assetsInspect": false,
+    "pipelineReadEval": false,
+    "playerDebug": false
+  }
 }
 ```
 
-Configs written by older plugin versions may lack the `cliRun` / `cliBuild` keys. For these two, **a missing key means OFF** (the first three keep their original semantics). Both also default to off on fresh binds; the user enables them per project in the panel.
+Configs written by older plugin versions may lack `pipelineInstalled`, `pipelineVersion`, `cliRun`, `cliBuild`, `assetsInspect`, `pipelineReadEval`, or `playerDebug`. For these fields, **a missing boolean key means `false`** and a missing `pipelineVersion` means `""` (the first three keys keep their original semantics). All five opt-in flags also default to off on fresh binds; the user enables them per project in the panel. `pipelineReadEval` and `playerDebug` additionally require **Unity 6 (`6000.0+`)** and **`pipelineInstalled: true`**.
 
-The global registry (`~/.unity_skills/registry.json`) also carries `cliBound` / `cliPath` per running instance. Use it for **liveness checks only, never as authorization**: the ONLY thing that authorizes CLI use for a project is that project's own `cli_config.json`. Do not cold-start any project whose own config you have not read, even if it appears in the registry. `projectPath` inside the config is a bind-time snapshot; the directory you actually found the config under is authoritative (helper `get_cli_config()` already rewrites it). Never `open` the stored path if it differs from the real project root.
+When the UnitySkills REST server is running, `GET /health` mirrors the same cached state under `unityCli`:
+`{ "bound": bool, "cliVersion": string, "pipelineInstalled": bool, "pipelineVersion": string, "features": { "coldStart", "openArgs", "cliTest", "cliRun", "cliBuild", "assetsInspect", "pipelineReadEval", "playerDebug" } }` (zero subprocesses spawned).
+
+The global registry (`~/.unity_skills/registry.json`) also carries `cliBound` / `cliPath` per running instance. Use it for **liveness checks only, never as authorization**: the ONLY thing that authorizes CLI use for a project is that project's own `cli_config.json`. Do not cold-start any project whose own config you have not read, even if it appears in the registry. `projectPath` inside the config is a bind-time snapshot; the directory you actually found the config under is authoritative (helpers `get_cli_config()` and `get_cli_capabilities()` already rewrite it). Never `open` the stored path if it differs from the real project root.
 
 ## Version discipline
 
-Unity CLI is **experimental (beta)** and changes every release. This module is verified against **`1.0.0-beta.17`** (no stable release yet; beta.7 was withdrawn the day it shipped). `cliVersion` in the config is only a **bind-time snapshot**.
+This module is verified against **Unity CLI `1.0.0` GA** (plus `beta3`–`beta17` behavior history) and **`com.unity.pipeline` `1.0.1`**. `cliVersion` in the config is only a **bind-time snapshot**.
 
-- Before using a command whose semantics changed recently, read `<cliPath> version --format json` (beta9+; with `UNITY_FORMAT=json` set, even `--version` prints a JSON object) and `<cliPath> <command> --help`. **`--help` is always the final authority** for the binary on disk. Since beta14 its footer lists every exit code.
+- Before using a command whose semantics changed recently, read `<cliPath> version --format json --no-banner` (beta9+; with `UNITY_FORMAT=json` set, even `--version` prints a JSON object) and `<cliPath> <command> --help`. **`--help` is always the final authority** for the binary on disk. Since beta14 its footer lists every exit code.
 - Search instead of guessing flags: `<cliPath> commands --grep <term>` (10–50 KB as JSON for one term). **Never** run bare `commands --json` (1.4 MB).
-- If a command errors unexpectedly, run `<cliPath> doctor --format json` first (`--tail <n>` for more log) and re-check `--help`.
+- If a command errors unexpectedly, run `<cliPath> doctor --format json --no-banner` first (`--tail <n>` for more log) and re-check `--help`.
 - Never modify the server or config to work around a CLI quirk.
 - Which commands you may run at all: see [../MODULE.md](../MODULE.md).
 
