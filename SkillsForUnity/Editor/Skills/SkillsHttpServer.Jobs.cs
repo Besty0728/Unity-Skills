@@ -36,7 +36,11 @@ namespace UnitySkills
 
             try
             {
-                TryBuildJobsSnapshotResponse(req.Path, req.RawQuery, out int statusCode, out string json);
+                if (!TryBuildJobsSnapshotResponse(req.Path, req.RawQuery, out int statusCode, out string json) &&
+                    string.IsNullOrEmpty(json))
+                {
+                    json = BuildNotExecutedResponse(_domainReloadPending);
+                }
                 WriteRawJsonResponse(req.Context, req.RequestId, req.AgentId, statusCode, json);
                 Interlocked.Increment(ref _totalRequestsProcessed);
             }

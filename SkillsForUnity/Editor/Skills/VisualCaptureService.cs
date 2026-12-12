@@ -769,7 +769,8 @@ namespace UnitySkills
                     retryStrategy: SkillErrorResponse.RetryFindAndRetry);
             }
 
-            if (GuiViewGrabPixelsMethod == null || GuiViewRepaintImmediatelyMethod == null)
+            if (GuiViewType == null || !GuiViewType.IsInstanceOfType(parent) ||
+                GuiViewGrabPixelsMethod == null || GuiViewRepaintImmediatelyMethod == null)
             {
                 return BuildStructuredError(
                     SkillErrorCode.UnsupportedUnityVersion,
