@@ -52,6 +52,7 @@ namespace UnitySkills
             public string PackageRoot;
             // Active *-design docs for packages/libraries detected in the current project (domain-load cached).
             public IReadOnlyList<AdvisoryRouter.ActiveDesignDoc> ActiveDesignDocs;
+            public UnityCliService.CliHealthSummary UnityCli;
 
             /// <summary>Thread-safe snapshot reader: reads only cached static fields, zero Unity API.</summary>
             public static HealthVitals FromSnapshot() => new HealthVitals
@@ -74,6 +75,7 @@ namespace UnitySkills
                 TokenLevel = _snapTokenLevel,
                 PackageRoot = _snapPackageRoot,
                 ActiveDesignDocs = AdvisoryRouter.GetActiveDesignDocsSnapshot(),
+                UnityCli = _snapUnityCli ?? UnityCliService.GetCachedHealthSummary(),
             };
 
             /// <summary>Main thread only — reads the Unity API, EditorPrefs, and permission sets.</summary>
@@ -101,6 +103,7 @@ namespace UnitySkills
                     TokenLevel = SkillsTokenLevel.Current.ToString().ToLowerInvariant(),
                     PackageRoot = DomainPackageRoot(),
                     ActiveDesignDocs = AdvisoryRouter.GetActiveDesignDocs(),
+                    UnityCli = UnityCliService.GetHealthSummary(),
                 };
             }
         }
@@ -157,6 +160,7 @@ namespace UnitySkills
                 _snapSummaryPageSize = vitals.SummaryPageSize;
                 _snapTokenLevel = vitals.TokenLevel;
                 _snapPackageRoot = vitals.PackageRoot;
+                _snapUnityCli = vitals.UnityCli;
                 _snapReady = true;
             }
             catch (Exception ex)
@@ -295,6 +299,7 @@ namespace UnitySkills
                 // true  = answered from a live main-thread read (standard GET /health via _lightQueue).
                 // false = built from the cached snapshot struct (HealthVitals.FromSnapshot).
                 live,
+                unityCli = v.UnityCli ?? UnityCliService.GetCachedHealthSummary(),
                 note = "If you get 'Connection Refused', Unity may be reloading scripts. Wait 2-3 seconds and retry."
             };
 

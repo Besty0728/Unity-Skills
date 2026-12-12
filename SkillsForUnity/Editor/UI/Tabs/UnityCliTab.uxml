@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements"
          xsi="http://www.w3.org/2001/XMLSchema-instance" engine="UnityEngine.UIElements"
          editor="UnityEditor.UIElements"
@@ -9,7 +9,7 @@
         <ui:VisualElement name="cli-header" class="cli-header">
             <ui:VisualElement class="cli-header-row">
                 <ui:Label name="cli-header-title" class="cli-header-title" text="Unity CLI" />
-                <ui:Label name="cli-beta-chip" class="cli-beta-chip" text="BETA" />
+                <ui:Label name="cli-beta-chip" class="cli-beta-chip" text="1.0 GA" />
                 <ui:VisualElement class="flex-spacer" style="flex-grow: 1;" />
                 <ui:Label name="cli-status-badge" class="cli-status unknown" text="…" />
             </ui:VisualElement>
@@ -36,6 +36,19 @@
                     <ui:Button name="cli-docs-btn" class="mini-btn cli-btn" text="Docs" />
                 </ui:VisualElement>
             </ui:VisualElement>
+            <ui:VisualElement name="cli-doctor-row" class="cli-row cli-doctor-row">
+                <ui:Button name="cli-doctor-btn" class="mini-btn cli-btn cli-doctor-btn" text="Run Doctor" />
+                <ui:Label name="cli-doctor-result" class="cli-doctor-result is-hidden" text="" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="cli-pipeline-section" class="cli-section">
+            <ui:VisualElement class="cli-section-head">
+                <ui:Label name="cli-pipeline-title" class="cli-section-title" text="Unity Pipeline" />
+                <ui:VisualElement class="flex-spacer" style="flex-grow: 1;" />
+                <ui:Label name="cli-pipeline-badge" class="cli-status unknown" text="…" />
+            </ui:VisualElement>
+            <ui:Label name="cli-pipeline-info" class="cli-hint" text="" />
         </ui:VisualElement>
 
         <ui:VisualElement name="cli-bind-section" class="cli-section">
@@ -61,6 +74,9 @@
             <ui:Toggle name="cli-feat-test" class="cli-feature-toggle" />
             <ui:Toggle name="cli-feat-run" class="cli-feature-toggle" />
             <ui:Toggle name="cli-feat-build" class="cli-feature-toggle" />
+            <ui:Toggle name="cli-feat-assets-inspect" class="cli-feature-toggle" />
+            <ui:Toggle name="cli-feat-pipeline-eval" class="cli-feature-toggle" />
+            <ui:Toggle name="cli-feat-player-debug" class="cli-feature-toggle" />
         </ui:VisualElement>
 
         <ui:Label name="cli-help-box" class="cli-footnote" />

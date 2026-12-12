@@ -99,6 +99,11 @@
     border-color: var(--color-muted);
 }
 
+.cli-status.warning {
+    color: var(--color-warning);
+    border-color: var(--color-warning);
+}
+
 /* ---------- Rows / fields ---------- */
 
 .cli-row {
@@ -142,6 +147,33 @@
     flex-grow: 1;
     margin-right: 2px;
     font-size: 10px;
+}
+
+.cli-doctor-row {
+    margin-top: 2px;
+    margin-bottom: 2px;
+    align-items: center;
+}
+
+.cli-doctor-btn {
+    margin-left: 0;
+    flex-shrink: 0;
+}
+
+.cli-doctor-result {
+    margin-left: 8px;
+    font-size: 10px;
+    color: var(--color-text-secondary);
+    white-space: normal;
+    flex-grow: 1;
+}
+
+.cli-doctor-result.is-ok {
+    color: var(--color-success);
+}
+
+.cli-doctor-result.is-fail {
+    color: var(--color-error);
 }
 
 /* ---------- Feature toggles ---------- */

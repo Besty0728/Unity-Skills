@@ -176,6 +176,7 @@ namespace UnitySkills
         private static volatile bool _snapSummaryAutoTruncate;
         private static volatile int _snapSummaryPageSize = SkillRouter.DefaultSummaryPageSize;
         private static volatile string _snapTokenLevel;
+        private static volatile UnityCliService.CliHealthSummary _snapUnityCli;
         // Tracks whether at least one full snapshot refresh has completed on the main thread.
         private static volatile bool _snapReady;
         // Set from any thread by the SkillsModeManager.OnChanged / SkillsSurfaceProfile.OnChanged / SkillRouter.SummarySettingsChanged
@@ -699,6 +700,7 @@ namespace UnitySkills
                     SkillsSurfaceProfile.OnChanged += OnPermissionStateChanged;
                     SkillRouter.SummarySettingsChanged += OnPermissionStateChanged;
                     DryRunPolicyService.OnChanged += OnPermissionStateChanged;
+                    UnityCliService.OnConfigChanged += OnPermissionStateChanged;
                     _modeHookInstalled = true;
                 }
 
