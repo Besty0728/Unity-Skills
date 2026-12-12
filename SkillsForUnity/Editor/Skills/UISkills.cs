@@ -662,8 +662,7 @@ namespace UnitySkills
             go.AddComponent<GraphicRaycaster>();
             canvas.renderMode = mode;
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Canvas");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Canvas");
 
             return new
             {
@@ -696,8 +695,7 @@ namespace UnitySkills
             var image = go.AddComponent<Image>();
             image.color = new Color(r, g, b, a);
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Panel");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Panel");
 
             return new
             {
@@ -739,8 +737,7 @@ namespace UnitySkills
 
             AddTextComponent(textGo, text, 14, Color.black, TextAnchor.MiddleCenter);
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Button");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Button");
 
             return new
             {
@@ -771,8 +768,7 @@ namespace UnitySkills
 
             AddTextComponent(go, text, fontSize, new Color(r, g, b, a));
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Text");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Text");
 
             return new
             {
@@ -817,8 +813,7 @@ namespace UnitySkills
             if (r.HasValue || g.HasValue || b.HasValue || a.HasValue)
                 image.color = new Color(r ?? 1f, g ?? 1f, b ?? 1f, a ?? 1f);
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Image");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Image");
 
             return new
             {
@@ -1051,8 +1046,7 @@ namespace UnitySkills
                 inputField.placeholder = placeholderText;
             }
 
-            Undo.RegisterCreatedObjectUndo(go, "Create InputField");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create InputField");
 
             return new
             {
@@ -1129,8 +1123,7 @@ namespace UnitySkills
 
             slider.handleRect = handleRect;
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Slider");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Slider");
 
             return new
             {
@@ -1196,8 +1189,7 @@ namespace UnitySkills
 
             AddTextComponent(labelGo, label, 14, Color.black);
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Toggle");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Toggle");
 
             return new
             {
@@ -1369,8 +1361,7 @@ namespace UnitySkills
                 ((Dropdown)dropdownComp).AddOptions(optionList);
             }
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Dropdown");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Dropdown");
 
             return new
             {
@@ -1434,8 +1425,7 @@ namespace UnitySkills
             scrollRect.content = contentRect;
             scrollRect.viewport = viewportRect;
 
-            Undo.RegisterCreatedObjectUndo(go, "Create ScrollView");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create ScrollView");
 
             return new
             {
@@ -1480,8 +1470,7 @@ namespace UnitySkills
             if (r.HasValue || g.HasValue || b.HasValue || a.HasValue)
                 rawImage.color = new Color(r ?? 1f, g ?? 1f, b ?? 1f, a ?? 1f);
 
-            Undo.RegisterCreatedObjectUndo(go, "Create RawImage");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create RawImage");
 
             return new
             {
@@ -1543,8 +1532,7 @@ namespace UnitySkills
             scrollbar.numberOfSteps = numberOfSteps;
             scrollbar.direction = dir;
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Scrollbar");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Scrollbar");
 
             return new
             {
@@ -1555,6 +1543,15 @@ namespace UnitySkills
                 parent = parentGo.name,
                 direction = scrollbar.direction.ToString()
             };
+        }
+
+        private static void RegisterCreatedUiObject(GameObject go, string undoName)
+        {
+            Undo.RegisterCreatedObjectUndo(go, undoName);
+            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            // UI skills can be called outside the HTTP dispatch loop (direct SkillRouter.Execute or intra-batch),
+            // so invalidate the scene-traversal cache immediately when UI objects enter the scene.
+            GameObjectFinder.InvalidateCache();
         }
 
         private static void ApplyOptionalCreateRect(RectTransform rect, float? width, float? height, float? posX, float? posY)
@@ -3228,6 +3225,7 @@ namespace UnitySkills
             if (!WorkflowManager.DeleteSceneObject(go))
                 return new { error = $"Failed to capture and delete: {deletedName}" };
 
+            GameObjectFinder.InvalidateCache();
             return new { success = true, deleted = deletedName };
         }
 
@@ -3254,6 +3252,7 @@ namespace UnitySkills
                     if (!WorkflowManager.DeleteSceneObject(go))
                         return new { error = "Failed to capture and delete object" };
 
+                    GameObjectFinder.InvalidateCache();
                     return new { target = deletedName, deleted = deletedName, success = true };
                 }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString(), atomic: true);
             }
@@ -3314,8 +3313,7 @@ namespace UnitySkills
             go.AddComponent<CanvasScaler>();
             go.AddComponent<GraphicRaycaster>();
 
-            Undo.RegisterCreatedObjectUndo(go, "Create Canvas");
-            WorkflowManager.SnapshotObject(go, SnapshotType.Created);
+            RegisterCreatedUiObject(go, "Create Canvas");
 
             return go;
         }
