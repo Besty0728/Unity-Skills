@@ -3,10 +3,6 @@
     "max_lines": 2122,
     "tier": "core"
   },
-  "SkillsForUnity/Editor/Skills/AsyncJobService.cs": {
-    "max_lines": 2280,
-    "tier": "service"
-  },
   "SkillsForUnity/Editor/Skills/BatchPersistence.cs": {
     "max_lines": 867,
     "tier": "core"
@@ -35,10 +31,6 @@
     "max_lines": 1952,
     "tier": "skill_facade"
   },
-  "SkillsForUnity/Editor/Skills/ConsoleLogHistoryService.cs": {
-    "max_lines": 1682,
-    "tier": "service"
-  },
   "SkillsForUnity/Editor/Skills/DOTweenSkills.cs": {
     "max_lines": 1780,
     "tier": "skill_facade"
@@ -46,10 +38,6 @@
   "SkillsForUnity/Editor/Skills/EditorBackgroundKeepAlive.cs": {
     "max_lines": 837,
     "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/EditorChangeTrackerService.cs": {
-    "max_lines": 1263,
-    "tier": "service"
   },
   "SkillsForUnity/Editor/Skills/EventSkills.cs": {
     "max_lines": 1222,
@@ -91,10 +79,6 @@
     "max_lines": 3232,
     "tier": "skill_facade"
   },
-  "SkillsForUnity/Editor/Skills/PrefabAssetEditor.cs": {
-    "max_lines": 972,
-    "tier": "service"
-  },
   "SkillsForUnity/Editor/Skills/ProBuilderSkills.cs": {
     "max_lines": 1592,
     "tier": "skill_facade"
@@ -111,33 +95,9 @@
     "max_lines": 1155,
     "tier": "skill_facade"
   },
-  "SkillsForUnity/Editor/Skills/SerializedPropertySkillUtility.cs": {
-    "max_lines": 1041,
-    "tier": "service"
-  },
-  "SkillsForUnity/Editor/Skills/ShaderGraphReflectionHelper.cs": {
-    "max_lines": 2711,
-    "tier": "service"
-  },
   "SkillsForUnity/Editor/Skills/SkillMisnomers.cs": {
     "max_lines": 1377,
     "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillPlanningService.Asset.cs": {
-    "max_lines": 917,
-    "tier": "service"
-  },
-  "SkillsForUnity/Editor/Skills/SkillPlanningService.Component.cs": {
-    "max_lines": 927,
-    "tier": "service"
-  },
-  "SkillsForUnity/Editor/Skills/SkillPlanningService.GameObject.cs": {
-    "max_lines": 1050,
-    "tier": "service"
-  },
-  "SkillsForUnity/Editor/Skills/SkillPlanningService.SceneWorld.cs": {
-    "max_lines": 945,
-    "tier": "service"
   },
   "SkillsForUnity/Editor/Skills/SkillRouter.Execute.cs": {
     "max_lines": 871,
@@ -158,10 +118,6 @@
   "SkillsForUnity/Editor/Skills/SkillRouter.cs": {
     "max_lines": 1158,
     "tier": "core"
-  },
-  "SkillsForUnity/Editor/Skills/SkillTelemetryService.cs": {
-    "max_lines": 1158,
-    "tier": "service"
   },
   "SkillsForUnity/Editor/Skills/SkillsHttpServer.Batch.cs": {
     "max_lines": 1187,
@@ -191,18 +147,6 @@
     "max_lines": 3321,
     "tier": "skill_facade"
   },
-  "SkillsForUnity/Editor/Skills/UnityCliService.cs": {
-    "max_lines": 949,
-    "tier": "service"
-  },
-  "SkillsForUnity/Editor/Skills/VisualCaptureService.cs": {
-    "max_lines": 1227,
-    "tier": "service"
-  },
-  "SkillsForUnity/Editor/Skills/WorkflowManager.Capture.cs": {
-    "max_lines": 840,
-    "tier": "service"
-  },
   "SkillsForUnity/Editor/Skills/WorkflowManager.Restore.Checkpoint.cs": {
     "max_lines": 1153,
     "tier": "core"
@@ -211,10 +155,6 @@
     "max_lines": 1238,
     "tier": "core"
   },
-  "SkillsForUnity/Editor/Skills/WorkflowStore.cs": {
-    "max_lines": 1577,
-    "tier": "service"
-  },
   "SkillsForUnity/Editor/Skills/XRSkills.cs": {
     "max_lines": 1668,
     "tier": "skill_facade"
@@ -222,13 +162,5 @@
   "SkillsForUnity/Editor/Skills/YooAssetSkills.cs": {
     "max_lines": 2727,
     "tier": "skill_facade"
-  },
-  "SkillsForUnity/Editor/Versioning/LocalGitSync.cs": {
-    "max_lines": 1746,
-    "tier": "versioning"
-  },
-  "SkillsForUnity/Editor/Versioning/LocalSelfUpdateService.cs": {
-    "max_lines": 1195,
-    "tier": "versioning"
   }
 }
