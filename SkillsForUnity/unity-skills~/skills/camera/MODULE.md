@@ -1,11 +1,11 @@
 # Unity Camera & Visual Capture Skills
 
-Manage Game Cameras, Scene View navigation/shading, and persistent Scene View bookmarks through `camera`, and capture Game Camera, Game View, or Scene View screenshots through `visual_capture`. Per-action parameters come from `GET /skills/schema?names=camera,visual_capture&wire=v2` (or `&action=<act>` for a single action). Execution, dryRun, and verification rules: root [SKILL.md](../../SKILL.md).
+Manage Game Cameras, Scene View navigation/shading, and persistent Scene View bookmarks through `camera`, and capture Game Camera, Game View, Scene View, or EditorWindow screenshots through `visual_capture`. Per-action parameters come from `GET /skills/schema?names=camera,visual_capture&wire=v2` (or `&action=<act>` for a single action). Execution, dryRun, and verification rules: root [SKILL.md](../../SKILL.md).
 
 ## When to use
 - Creating, inspecting, configuring, listing, or deleting Game Cameras (`camera`)
 - Framing, orbiting, shading, or bookmarking the Editor Scene View (`camera`)
-- Capturing and annotating camera, Game View, or Scene View PNGs, comparing pixels, and collecting multiple angles or Play Mode frames (`visual_capture`)
+- Capturing and annotating camera, Game View, Scene View, or EditorWindow PNGs, diffing pixels, and collecting angles or Play Mode frames (`visual_capture`)
 
 ## Rules
 - `camera:get_info` returns Game Camera properties when any target locator (`name`/`entityId`/`instanceId`/`path`) is passed, and returns the Editor Scene View viewport camera when `sceneView=true` or no target locator is supplied.
@@ -47,9 +47,12 @@ Query `GET /skills/schema?names=visual_capture&action=<act>&wire=v2` for exact p
 |--------|------|------------------------|
 | `screenshot` | FullAuto | `source` (`camera` or `game_view`; auto-inferred), camera locator, `savePath`/`filename`, `width`, `height`, `annotate`, `returnImage` |
 | `sceneview_screenshot` | FullAuto | `filename` (under `Assets/Screenshots/`), `includeOverlays` (default `true`), `annotate`, `returnImage` |
-| `contact_sheet` | FullAuto | `preset` (`4-view` or `6-view`) frames the scene or specified scene object. Alternatively pass 4–6 `cameras` entries, each with a camera locator and optional `label`. `width`/`height` determine each panel's aspect ratio. |
-| `diff` | FullAuto | Compare equal-sized PNGs at `beforePath` and `afterPath`. A pixel changes if any RGBA channel differs by more than `threshold` (0–255). Supply `savePath` or `returnImage` for a highlighted PNG. |
-| `filmstrip` | FullAuto | In running Play Mode, capture `frameCount` (4–8) at `frameInterval` rendered frames, or pass 4–8 increasing `timePoints` in elapsed seconds (0–120). Poll `GET /jobs/{jobId}` for the saved PNG and frame metadata. |
+| `contact_sheet` | FullAuto | `preset` (`4-view`/`6-view`, target locator or scene) or 4–6 `cameras` (`label`). `width`/`height` set panel aspect. |
+| `diff` | FullAuto | Compare equal-size PNGs (`beforePath`, `afterPath`, `threshold` 0–255). Pass `savePath` or `returnImage` for a diff PNG. |
+| `filmstrip` | FullAuto | In Play Mode, sample `frameCount` (4–8) every `frameInterval` frames or `timePoints` (0–120s). Poll `GET /jobs/{jobId}`. |
+| `editor_window` | FullAuto | `windowTitle`/`windowType` (exact then substring), `listWindows`, `activateTab`, `restoreTab`, `savePath`/`filename`, `returnImage`, `maxDimension` |
+
+- `editor_window` works on Unity 2022.3+ and Unity 6 without OS screen-recording permission or window focus; returns structured errors in `-batchmode` or on minimized/zero-size windows.
 
 - `annotate` accepts `none`, `bounds` (renderers), `ui_rects` (UGUI and UI Toolkit controls in the Game View), `colliders`, or `navmesh` (bounds per area). Annotated Scene View captures use its offscreen camera. Capture the composited Game View for screen-space UI. Set `synchronous=true` if the PNG must be available when the call returns.
 - `marks` entries include the mark number, name, entity ID when available, and clipping status. `occludedBy` names a center-point raycast blocker when one is found. The camera test uses colliders. The UI test uses the active EventSystem or UI Toolkit's runtime screen-panel order. Marks are capped at 64 per panel with `marksTruncated` when the cap is exceeded.

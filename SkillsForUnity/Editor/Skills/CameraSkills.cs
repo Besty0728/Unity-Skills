@@ -140,7 +140,7 @@ namespace UnitySkills
             "sceneview_control", "sceneview_shading", "bookmark", "bookmark_set", "bookmark_goto", "bookmark_list", "bookmark_delete"
         };
         private static readonly string[] ValidVisualCaptureActions =
-            { "screenshot", "sceneview_screenshot", "contact_sheet", "diff", "filmstrip" };
+            { "screenshot", "sceneview_screenshot", "contact_sheet", "diff", "filmstrip", "editor_window" };
         private static readonly string[] ValidSceneViewModes = { "get_info", "set_transform", "look_at", "align_to_object" };
         private static readonly string[] ValidBookmarkOps = { "set", "goto", "list" };
         private static readonly string[] ValidScreenshotSources = { "camera", "game_view" };
@@ -373,10 +373,10 @@ namespace UnitySkills
         }
 
         [UnitySkill("visual_capture",
-            "Capture and compare Unity views. Render camera screenshots, Scene View and Game View, annotate visible objects, compose a multi-angle contact sheet or Play Mode filmstrip, and diff PNG pixels.",
+            "Capture and compare Unity views. Render camera screenshots, Scene View, Game View, and EditorWindow panels, annotate visible objects, compose a multi-angle contact sheet or Play Mode filmstrip, and diff PNG pixels.",
             Category = SkillCategory.Camera,
             Operation = SkillOperation.Execute,
-            Tags = new[] { "screenshot", "capture", "render", "png", "gameview", "scene-view", "visual" },
+            Tags = new[] { "screenshot", "capture", "render", "png", "gameview", "scene-view", "editor-window", "visual" },
             Outputs = new[] { "path", "width", "height" },
             MutatesAssets = true,
             RiskLevel = "low")]
@@ -408,8 +408,14 @@ namespace UnitySkills
             Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, MutatesAssets = true, LongRunning = true,
             Params = new[] { "frameCount", "frameInterval", "timePoints", "filename", "savePath", "maxDimension" },
             Outputs = new[] { "status", "jobId", "kind", "waitUrl" })]
+        [SkillAction("editor_window",
+            "Capture an EditorWindow (Console, Inspector, Profiler, custom windows, etc.) via GUIView.GrabPixels, or list open windows when listWindows=true or windowTitle/windowType are omitted. Works unfocused without OS screen-recording permission.",
+            Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto,
+            MutatesAssets = true, RiskLevel = "low",
+            Params = new[] { "windowTitle", "windowType", "listWindows", "activateTab", "restoreTab", "savePath", "filename", "returnImage", "maxDimension" },
+            Outputs = new[] { "action", "windowTitle", "windowType", "width", "height", "scale", "path", "imageBase64", "imageWidth", "imageHeight", "imageBytes", "count", "windows" })]
         public static object VisualCapture(
-            [SkillParam("Action: screenshot, sceneview_screenshot, contact_sheet, diff, or filmstrip.")]
+            [SkillParam("Action: screenshot, sceneview_screenshot, contact_sheet, diff, filmstrip, or editor_window.")]
             string action,
             [SkillParam("Capture source for screenshot: 'camera' (offscreen RenderTexture from a Game Camera) or 'game_view' (composited Game View). Defaults to 'camera' if a camera locator is supplied, otherwise 'game_view'.")]
             string source = null,
@@ -445,7 +451,17 @@ namespace UnitySkills
             [SkillParam("Four to eight increasing elapsed times in seconds, overriding frameCount and frameInterval.")]
             float[] timePoints = null,
             [SkillParam("Capture the Game View PNG synchronously from the current composited frame.")]
-            bool synchronous = false)
+            bool synchronous = false,
+            [SkillParam("Target EditorWindow title text (case-insensitive exact then substring match) for action='editor_window'.")]
+            string windowTitle = null,
+            [SkillParam("Target EditorWindow C# type name (short or full, case-insensitive exact then substring match) for action='editor_window'.")]
+            string windowType = null,
+            [SkillParam("When true on action='editor_window' (or when both windowTitle and windowType are omitted), list open EditorWindows instead of capturing.")]
+            bool listWindows = false,
+            [SkillParam("When true (default), temporarily select an inactive docked tab before capturing action='editor_window'.")]
+            bool activateTab = true,
+            [SkillParam("When true (default), restore the previously selected DockArea tab after capturing an inactive tab.")]
+            bool restoreTab = true)
         {
             if (Validate.Required(action, "action") is object actionErr)
                 return actionErr;
@@ -509,6 +525,10 @@ namespace UnitySkills
                     return VisualCaptureService.Diff(beforePath, afterPath, threshold, savePath, returnImage, maxDimension);
                 case "filmstrip":
                     return FilmstripService.Start(savePath, filename, frameCount, frameInterval, timePoints, maxDimension);
+                case "editor_window":
+                    return VisualCaptureService.EditorWindowImage(
+                        windowTitle, windowType, listWindows, activateTab, restoreTab,
+                        savePath, filename, returnImage, maxDimension);
                 default:
                     return SkillParamUtil.InvalidValueError(action, "action", ValidVisualCaptureActions);
             }
