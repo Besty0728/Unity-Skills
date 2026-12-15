@@ -149,7 +149,11 @@ namespace UnitySkills
                             if (!WantsLiveHealth(url.Query) && healthSnap != null)
                             {
                                 Interlocked.Increment(ref _totalRequestsReceived);
-                                string healthJson = BuildHealthJson(HealthVitals.FromSnapshot(healthSnap), live: false);
+                                bool summary = !string.IsNullOrEmpty(url.Query) &&
+                                    WantsResponseSummary(SkillRouter.ParseQueryString(url.Query));
+                                string healthJson = summary
+                                    ? BuildHealthSummaryFromSnapshot(healthSnap, live: false)
+                                    : BuildHealthJsonFromSnapshot(healthSnap, live: false);
                                 WriteRawJsonResponse(
                                     context,
                                     $"req_{Interlocked.Increment(ref _requestIdCounter):X8}",

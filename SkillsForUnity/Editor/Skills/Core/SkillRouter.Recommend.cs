@@ -133,6 +133,11 @@ namespace UnitySkills
             var options = ReadRecommendOptions(queryString);
             bool shareSchema = options.Wire == WireV2 && options.IncludeSchema && options.SchemaScope == RecommendSchemaScope.Shared;
             bool topSchema = options.UseTopSchema;
+            // Only reuse identical projections inside this request. Neither policy nor
+            // package visibility can leak into the next request.
+            var signatures = options.Wire == WireV2 && options.IncludeSchema && !shareSchema && !topSchema
+                ? new Dictionary<(string skill, string actions), object>()
+                : null;
             var perIntent = distinct.Select(intent =>
             {
                 var ranked = RankIntent(intent, options.TopN, context);
@@ -143,7 +148,7 @@ namespace UnitySkills
                     expandedKeywords = ranked.ExpandedKeywords,
                     totalMatches = ranked.TotalMatches,
                     recommendedDocs = docs != null && docs.Count > 0 ? docs : null,
-                    results = BuildRecommendationEntries(ranked, options, inlineSchema: !shareSchema && !topSchema)
+                    results = BuildRecommendationEntries(ranked, options, inlineSchema: !shareSchema && !topSchema, signatures: signatures)
                 };
             }).ToList();
 
@@ -163,8 +168,8 @@ namespace UnitySkills
                     surfaceProfileHint = SkillsSurfaceProfile.IsFull ? null : SurfaceProfilePrunedHint,
                     intents = perIntent,
                     schemas = topSchema
-                        ? ShareRecommendationSchemas(perIntent.SelectMany(entry => entry.results.Take(1)), firstActionOnly: true)
-                        : shareSchema ? ShareRecommendationSchemas(perIntent.SelectMany(entry => entry.results)) : null
+                        ? ShareRecommendationSchemas(perIntent.SelectMany(entry => entry.results.Take(1)), omitNotes: options.OmitNotes, firstActionOnly: true)
+                        : shareSchema ? ShareRecommendationSchemas(perIntent.SelectMany(entry => entry.results), options.OmitNotes) : null
                 }, _jsonSettingsV2);
             }
 
@@ -240,7 +245,7 @@ namespace UnitySkills
                     surfaceProfileHint = SkillsSurfaceProfile.IsFull ? null : SurfaceProfilePrunedHint,
                     recommendedDocs = hasDocs ? recommendedDocs : null,
                     results = entries,
-                    schemas = options.UseTopSchema ? ShareRecommendationSchemas(entries.Take(1), firstActionOnly: true) : null
+                    schemas = options.UseTopSchema ? ShareRecommendationSchemas(entries.Take(1), omitNotes: options.OmitNotes, firstActionOnly: true) : null
                 }, _jsonSettingsV2);
             }
 
@@ -316,15 +321,17 @@ namespace UnitySkills
             public readonly bool IncludeSchema;
             public readonly int Wire;
             public readonly RecommendSchemaScope SchemaScope;
+            public readonly bool OmitNotes;
 
             public bool UseTopSchema => Wire == WireV2 && IncludeSchema && SchemaScope == RecommendSchemaScope.Top;
 
-            public RecommendOptions(int topN, bool includeSchema, int wire, RecommendSchemaScope schemaScope)
+            public RecommendOptions(int topN, bool includeSchema, int wire, RecommendSchemaScope schemaScope, bool omitNotes)
             {
                 TopN = topN;
                 IncludeSchema = includeSchema;
                 Wire = wire;
                 SchemaScope = schemaScope;
+                OmitNotes = omitNotes;
             }
         }
 
@@ -343,7 +350,8 @@ namespace UnitySkills
                 else if (scope.Equals("shared", StringComparison.OrdinalIgnoreCase)) schemaScope = RecommendSchemaScope.Shared;
                 else if (scope.Equals("top", StringComparison.OrdinalIgnoreCase)) schemaScope = RecommendSchemaScope.Top;
             }
-            return new RecommendOptions(topN, includeSchema, ResolveWireVersion(filters), schemaScope);
+            bool omitNotes = filters.TryGetValue("notes", out var notes) && notes == "0";
+            return new RecommendOptions(topN, includeSchema, ResolveWireVersion(filters), schemaScope, omitNotes);
         }
 
         private static string RecommendSchemaScopeWire(RecommendOptions options, bool shareSchema) =>
@@ -392,10 +400,67 @@ namespace UnitySkills
             public List<string> MissingPackages;
         }
 
+        // Keep ASCII identifiers together but split at script boundaries, including short tokens like UI and GC.
+        private static string[] IntentWords(string intent)
+        {
+            var words = new List<string>();
+            string text = intent.ToLowerInvariant();
+            int start = 0;
+            for (int i = 0; i <= text.Length; i++)
+            {
+                bool separator = i == text.Length || char.IsWhiteSpace(text[i]) ||
+                    text[i] == '+' || text[i] == '_' || text[i] == ',' || text[i] == '，';
+                if (!separator && (i == start || (text[i] < 128) == (text[start] < 128)))
+                    continue;
+                if (i > start)
+                    words.Add(text.Substring(start, i - start));
+                start = separator ? i + 1 : i;
+            }
+            return words.ToArray();
+        }
+
+        // Compound concepts supply stronger evidence than incidental words in descriptions.
+        // Only visible actions receive these hints, and package and surface rules still apply.
+        private static HashSet<(string resource, string action)> ActionHints(string[] keywords)
+        {
+            var words = new HashSet<string>(keywords, StringComparer.OrdinalIgnoreCase);
+            var hints = new HashSet<(string, string)>();
+            bool Has(string word) => words.Contains(word);
+            if (Has("script") && (Has("content") || Has("source")) &&
+                (Has("read") || Has("inspect") || Has("show")) && !Has("create"))
+                hints.Add(("script", "read"));
+            if (Has("filmstrip"))
+                hints.Add(("visual_capture", "filmstrip"));
+            if ((Has("diff") || Has("compare")) &&
+                (Has("screenshot") || Has("screenshots") || Has("png") || Has("images")))
+                hints.Add(("visual_capture", "diff"));
+            if (Has("editor") && Has("window") && (Has("screenshot") || Has("capture")))
+                hints.Add(("visual_capture", "editor_window"));
+            if (Has("ui") || Has("button") || Has("ugui"))
+            {
+                if (!Has("create") && (Has("interact") || Has("click") || (Has("runtime") && Has("scroll"))))
+                    hints.Add(("ui_runtime", "interact"));
+                else if ((Has("runtime") || Has("live") || Has("occlusion")) &&
+                         (Has("inspect") || Has("query") || Has("occlusion")))
+                    hints.Add(("ui_runtime", "inspect_live"));
+            }
+            if ((Has("cpu") || Has("gc") || Has("allocations")) &&
+                (Has("capture") || Has("sample") || Has("profile")))
+                hints.Add(("profiler", "capture_window"));
+            if (Has("tilemap") && (Has("query") || Has("read") || Has("inspect")))
+                hints.Add(("unity_2d", "tilemap_query"));
+            if ((Has("profile") || Has("profiles")) && Has("build") && Has("list"))
+                hints.Add(("project", "build_profile_list"));
+            if (Has("physics") && Has("raycast") && !Has("2d"))
+                hints.Add(("physics", "raycast"));
+            return hints;
+        }
+
         private static RankedIntent RankIntent(string intent, int topN, RecommendContext context)
         {
-            var rawKeywords = intent.ToLowerInvariant().Split(new[] { ' ', '+', '_', ',' }, StringSplitOptions.RemoveEmptyEntries);
+            var rawKeywords = IntentWords(intent);
             var keywords = ExpandIntent(rawKeywords);
+            var hints = ActionHints(keywords);
             var rawSet = new HashSet<string>(rawKeywords, StringComparer.OrdinalIgnoreCase);
             // Text-scoring vocabulary: no stopwords; operation verbs only as whole name tokens (handled inline below).
             var textKeywords = keywords.Where(k => !_intentStopwords.Contains(k)).ToArray();
@@ -421,8 +486,11 @@ namespace UnitySkills
             // Input for intent alignment (see ApplyIntentAlignment). Drawn from the raw intent words rather than the synonym-expanded set:
             // expansion exists to loosen keyword matching, and letting it decide "does the caller want to observe or to change"
             // would count verbs the caller never wrote (材质 -> material, hierarchy -> parent/child/gameobject).
-            bool readIntent = rawKeywords.Any(_readIntentVerbs.Contains);
-            bool writeIntent = rawKeywords.Any(_writeIntentVerbs.Contains);
+            bool readIntent = rawKeywords.Any(_readIntentVerbs.Contains) ||
+                matchedOps.Contains(SkillOperation.Query) || keywords.Contains("inspect");
+            bool writeIntent = rawKeywords.Any(_writeIntentVerbs.Contains) ||
+                matchedOps.Contains(SkillOperation.Modify) || matchedOps.Contains(SkillOperation.Create) ||
+                matchedOps.Contains(SkillOperation.Delete);
             bool sampleIntent = rawKeywords.Any(_sampleIntentWords.Contains);
             if (matchedOps.Contains(SkillOperation.Create) && explicitCats.Count == 0 && !sampleIntent &&
                 !hintedCats.Contains(SkillCategory.Component) && textKeywords.Any(IsPrimitiveShapeKeyword))
@@ -527,6 +595,11 @@ namespace UnitySkills
                                 aScore += 3;
                         }
 
+                        if (hints.Count > 0 && hints.Contains((s.Name, a.Action)))
+                        {
+                            aScore += 8;
+                            aTags.Insert(0, "concept:" + a.Action);
+                        }
                         if (aScore > 0)
                         {
                             if (readIntent != writeIntent)
@@ -617,7 +690,16 @@ namespace UnitySkills
                     // Only adjusts skills that already matched something. Applying the read-intent bonus to zero-score skills
                     // would pull every read-only skill in the registry into the results based on intent alone.
                     score = ApplyIntentAlignment(s, topMatchedAction, score, readIntent, writeIntent, sampleIntent, missingPackages != null, matchedOn);
-                    context.HealthBySkill.TryGetValue(s.Name, out var health);
+                    SkillTelemetryService.RecommendationHealth health = null;
+                    if (topMatchedAction != null)
+                    {
+                        if (!context.HealthBySkill.TryGetValue(s.Name + ":" + topMatchedAction.Action, out health))
+                            context.HealthBySkill.TryGetValue(s.Name, out health);
+                    }
+                    else if (!context.HealthBySkill.TryGetValue("@group:" + s.Name, out health))
+                    {
+                        context.HealthBySkill.TryGetValue(s.Name, out health);
+                    }
                     var adjustedScore = Math.Max(1, score - (health?.Penalty ?? 0));
                     scored.Add(new RankedRecommendation
                     {

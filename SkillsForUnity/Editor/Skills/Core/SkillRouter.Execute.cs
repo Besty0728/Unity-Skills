@@ -30,8 +30,13 @@ namespace UnitySkills
         /// <paramref name="dryRunGate"/> is non-null only for POST /skill/{name}: that is the one caller the dryRun policy
         /// gates. The panel, tests, /skills/batch steps and approval replays pass null and are never gated here.
         /// </summary>
-        internal static string Execute(string name, string json, bool captureDiff, DryRunGateContext dryRunGate)
+        internal static string Execute(string name, string json, bool captureDiff, DryRunGateContext dryRunGate) =>
+            Execute(name, json, captureDiff, dryRunGate, out _);
+
+        internal static string Execute(string name, string json, bool captureDiff, DryRunGateContext dryRunGate,
+            out string action, bool briefErrors = false)
         {
+            action = null;
             // Cleared before any return, so an early one (SKILL_NOT_FOUND) never hands the previous call's time to telemetry.
             _lastWorkflowEndMs = null;
             Initialize();
@@ -58,11 +63,11 @@ namespace UnitySkills
                 if (legacyImport != null) return legacyImport;
                 resolutionNotes = MergeResolutionNotes(resolutionNotes);
                 var resolvedAction = validation.ResolvedAction;
+                action = resolvedAction?.Action;
                 var policy = validation.EffectivePolicy ?? skill.ResolvePolicy();
 
-                // A failed validation answers with the full correction report: the first failing bucket still picks the
-                // errorCode and message (same order as always), while details carries every bucket and the parameter list,
-                // so one response is enough to fix everything. Nothing has been touched yet, so these returns need no unwinding.
+                // The first failing bucket selects the error code. A summary retains every nonempty bucket
+                // but skips building the full parameter table. No mutation has taken place yet.
                 if (validation.UnknownParams.Count > 0)
                 {
                     var fixes = BuildUnknownParamFixes(name, validation.UnknownParams);
@@ -70,7 +75,7 @@ namespace UnitySkills
                         SkillErrorCode.UnknownParam,
                         $"Unknown parameters: {string.Join(", ", ExtractValidationParameterNames(validation.UnknownParams))}",
                         skill: name,
-                        details: new
+                        details: briefErrors ? BriefValidationDetails(skill, validation) : new
                         {
                             unknownParams = validation.UnknownParams.ToArray(),
                             allowedParams = GetEffectiveParameterNames(skill, resolvedAction),
@@ -88,7 +93,7 @@ namespace UnitySkills
                                          string.Equals(validation.MissingParams[0], "action", StringComparison.OrdinalIgnoreCase)
                         ? $"Missing required parameter: action. Allowed actions: {string.Join(", ", validation.AllowedActions)}"
                         : $"Missing required parameter: {validation.MissingParams[0]}";
-                    object missingDetails = validation.AllowedActions != null
+                    object missingDetails = briefErrors ? BriefValidationDetails(skill, validation) : validation.AllowedActions != null
                         ? (object)new
                         {
                             missingParams = validation.MissingParams.ToArray(),
@@ -119,7 +124,7 @@ namespace UnitySkills
                     var message = SkillResultHelper.TryGetMemberValue(firstTypeError, "error", out var errorValue) && errorValue != null
                         ? errorValue.ToString()
                         : "Parameter type mismatch";
-                    object typeDetails = validation.AllowedActions != null
+                    object typeDetails = briefErrors ? BriefValidationDetails(skill, validation) : validation.AllowedActions != null
                         ? (object)new
                         {
                             typeErrors = validation.TypeErrors.ToArray(),
@@ -147,7 +152,12 @@ namespace UnitySkills
                 if (validation.SemanticErrors.Count > 0)
                 {
                     var actionFixes = BuildInvalidActionFixes(name, validation.SemanticErrors);
-                    object semanticDetails = validation.AllowedActions != null
+                    var semanticMessage = ExtractValidationMessage(validation.SemanticErrors[0], "Semantic validation failed");
+                    var classification = SkillErrorClassifier.Classify(semanticMessage);
+                    bool targetMissing = resolvedAction != null && classification.Code == SkillErrorCode.TargetNotFound;
+                    object semanticDetails = briefErrors && !targetMissing
+                        ? BriefValidationDetails(skill, validation)
+                        : validation.AllowedActions != null
                         ? (object)new
                         {
                             semanticErrors = validation.SemanticErrors.ToArray(),
@@ -165,9 +175,6 @@ namespace UnitySkills
                             validation = BuildValidationBlock(validation),
                             parameters = BuildParameterReport(skill, resolvedAction)
                         };
-                    var semanticMessage = ExtractValidationMessage(validation.SemanticErrors[0], "Semantic validation failed");
-                    var classification = SkillErrorClassifier.Classify(semanticMessage);
-                    bool targetMissing = resolvedAction != null && classification.Code == SkillErrorCode.TargetNotFound;
                     var extra = targetMissing
                         ? SkillErrorResponse.WithTargetNotFoundInstance(SkillErrorCode.TargetNotFound, null, SkillErrorResponse.CurrentInstanceLabel())
                         : null;

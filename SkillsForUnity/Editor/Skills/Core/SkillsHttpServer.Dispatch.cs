@@ -236,7 +236,8 @@ namespace UnitySkills
             {
                 RefreshHealthSnapshot(full: true);
                 job.StatusCode = 200;
-                job.ResponseJson = BuildHealthJson(HealthVitals.FromLive(), live: true);
+                job.ResponseJson = SerializeHealth(HealthVitals.FromLive(), live: true,
+                    summary: WantsResponseSummary(SkillRouter.ParseQueryString(job.QueryString)));
                 return;
             }
 
@@ -362,6 +363,7 @@ namespace UnitySkills
                 }
 
                 var skillQs = SkillRouter.ParseQueryString(job.QueryString);
+                bool responseSummary = WantsResponseSummary(skillQs);
                 if (!TryResolveRequestMode(job, skillQs, skillName, out var mode))
                     return;
                 if (!TryResolveDiff(job, skillQs, skillName, mode, out var captureDiff))
@@ -369,6 +371,7 @@ namespace UnitySkills
 
                 var skillSw = System.Diagnostics.Stopwatch.StartNew();
                 long? workflowMs = null;
+                string resolvedAction = null;
                 // Early check: BeginResolve fired back at accept time, but if the main thread dequeued this job
                 // almost instantly the background worker's ~8ms coalescing window + syscall round may not have
                 // finished yet. A second, guaranteed-fresh check happens right before RecordSkillTelemetry below.
@@ -393,7 +396,8 @@ namespace UnitySkills
                             var dryRunGate = new DryRunGateContext(
                                 skillQs.TryGetValue(DryRunPolicyService.TokenQueryKey, out var dryRunToken) ? dryRunToken : null,
                                 QueryWithout(job.QueryString, DryRunPolicyService.TokenQueryKey));
-                            job.ResponseJson = SkillRouter.Execute(skillName, job.Body, captureDiff, dryRunGate);
+                            job.ResponseJson = SkillRouter.Execute(skillName, job.Body, captureDiff, dryRunGate,
+                                out resolvedAction, responseSummary);
                             workflowMs = SkillRouter.ConsumeLastWorkflowEndMs();
                             break;
                     }
@@ -422,7 +426,7 @@ namespace UnitySkills
                 // a known-stale one; DryRun/Plan never ran the skill, so nothing to log here for them.
                 if (mode == SkillRouter.RequestMode.Execute)
                     SkillsLogger.LogAgent(job.AgentId, skillName);
-                RecordSkillTelemetry(mode, skillName, job.AgentId, job.ResponseJson, job.Body, skillSw.ElapsedMilliseconds, job.RemotePort, job.AgentIdIsExplicit, workflowMs);
+                RecordSkillTelemetry(mode, skillName, job.AgentId, job.ResponseJson, job.Body, skillSw.ElapsedMilliseconds, job.RemotePort, job.AgentIdIsExplicit, workflowMs, resolvedAction);
                 return;
             }
 
@@ -491,6 +495,70 @@ namespace UnitySkills
                     }
                 },
                 retryStrategy: SkillErrorResponse.RetryFixAndRetry);
+        }
+
+        /// <summary>Whether this request explicitly opts into a compact response.</summary>
+        private static bool WantsResponseSummary(Dictionary<string, string> query) =>
+            query != null && query.TryGetValue("summary", out var flag) &&
+            (flag == "1" || string.Equals(flag, "true", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// Keeps one compact write receipt only for a known object creation. Unknown,
+        /// read-only, long-running, reload, play-mode and rolled-back results remain complete. This runs after the loop,
+        /// so the original result stayed available to every later $ref substitution and rollback check.
+        /// </summary>
+        private static void ProjectBatchResultsForSummary(JObject response, JArray steps, JObject batchParams)
+        {
+            if (!(response?["results"] is JArray results) || steps == null) return;
+            foreach (var entry in results.OfType<JObject>())
+            {
+                string status = entry["status"]?.Value<string>();
+                if (!string.Equals(status, "success", StringComparison.Ordinal))
+                    continue;
+                int index = entry["index"]?.Value<int>() ?? -1;
+                if (index < 0 || index >= steps.Count) continue;
+                string skillName = GetBatchStepSkillName(steps[index]);
+                var args = GetBatchStepArgs(steps[index]) as JObject;
+                if (!string.Equals(skillName, "gameobject", StringComparison.OrdinalIgnoreCase) || args == null ||
+                    !string.Equals(BatchAction(args, batchParams), "create", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                // Never discard a list, unknown payload, asynchronous continuation, ambiguity or failed writeback.
+                if (entry["resolutionNotes"] != null ||
+                    !(entry["result"] is JObject result) || result["success"]?.Type != JTokenType.Boolean ||
+                    !result.Value<bool>("success") || result["jobId"] != null || result["waitUrl"] != null ||
+                    result["readBack"]?.Type == JTokenType.Boolean && !result.Value<bool>("readBack") ||
+                    result["warnings"] != null || result["resolutionNotes"] != null)
+                    continue;
+                // Keep the full writeback when the caller supplied a transform or custom options.
+                bool hasParent = false;
+                bool hasCustomArg = false;
+                foreach (var p in args.Properties())
+                {
+                    if (string.Equals(p.Name, "parentName", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(p.Name, "parentPath", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(p.Name, "parentEntityId", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(p.Name, "parentInstanceId", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasParent = true;
+                        continue;
+                    }
+                    if (!string.Equals(p.Name, "action", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(p.Name, "name", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(p.Name, "primitiveType", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(p.Name, "verbose", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasCustomArg = true;
+                        break;
+                    }
+                }
+                if (hasCustomArg || result["path"] == null || result["entityId"] == null)
+                    continue;
+                var receipt = new JObject { ["entityId"] = result["entityId"], ["path"] = result["path"] };
+                // Parenting inherits a world transform; keep position so callers can still verify placement.
+                if (hasParent && result["position"] != null)
+                    receipt["position"] = result["position"];
+                entry["result"] = receipt;
+            }
         }
 
         private static bool IsAllowedWhileCompiling(string skillName, string body)
@@ -565,7 +633,7 @@ namespace UnitySkills
         /// lightweight string probe; only a failed call is parsed (top-level errorCode/error), and its args are summarized
         /// for the target field. Fully isolated: a telemetry failure must never alter the business response already computed by the caller.
         /// </summary>
-        private static void RecordSkillTelemetry(SkillRouter.RequestMode mode, string skillName, string agentId, string responseJson, string argsJson, long durationMs, int remotePort = -1, bool agentIdIsExplicit = false, long? workflowMs = null)
+        private static void RecordSkillTelemetry(SkillRouter.RequestMode mode, string skillName, string agentId, string responseJson, string argsJson, long durationMs, int remotePort = -1, bool agentIdIsExplicit = false, long? workflowMs = null, string action = null)
         {
             try
             {
@@ -585,7 +653,7 @@ namespace UnitySkills
                 // agentId here is only the fallback (whatever RefineAgentId's early, possibly-too-soon check
                 // produced) -- SkillTelemetryService re-checks ClientProcessResolver again at flush time,
                 // ~200ms later, which is what actually catches most single-digit-ms skill calls.
-                SkillTelemetryService.Record(skillName, agentId, modeStr, ok, errorCode, durationMs, remotePort, agentIdIsExplicit, error, target, workflowMs);
+                SkillTelemetryService.RecordAction(skillName, action, agentId, modeStr, ok, errorCode, durationMs, remotePort, agentIdIsExplicit, error, target, workflowMs);
             }
             catch { /* telemetry is best-effort — never surface to the caller */ }
         }
@@ -597,7 +665,7 @@ namespace UnitySkills
         /// remotePort/agentIdIsExplicit are forwarded to SkillTelemetryService.Record for the same flush-time
         /// late-binding as the single-skill path (see RecordSkillTelemetry).
         /// </summary>
-        private static void RecordBatchStep(string skillName, string agentId, bool dryRun, bool ok, string errorCode, long durationMs, int remotePort = -1, bool agentIdIsExplicit = false, string argsJson = null, JToken failure = null, long? workflowMs = null)
+        private static void RecordBatchStep(string skillName, string agentId, bool dryRun, bool ok, string errorCode, long durationMs, int remotePort = -1, bool agentIdIsExplicit = false, string argsJson = null, JToken failure = null, long? workflowMs = null, string action = null)
         {
             try
             {
@@ -608,9 +676,9 @@ namespace UnitySkills
                     error = SkillTelemetryService.SanitizeError(SkillTelemetryService.ErrorMessageOf(failure));
                     target = SkillTelemetryService.SanitizeTarget(argsJson);
                 }
-                SkillTelemetryService.Record(
+                SkillTelemetryService.RecordAction(
                     string.IsNullOrWhiteSpace(skillName) ? "(malformed)" : skillName,
-                    agentId,
+                    action, agentId,
                     dryRun ? "batch_step_dryRun" : "batch_step",
                     ok, errorCode, durationMs, remotePort, agentIdIsExplicit, error, target, workflowMs);
             }

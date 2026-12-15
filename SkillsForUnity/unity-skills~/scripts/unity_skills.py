@@ -21,7 +21,6 @@ import re
 import subprocess
 import tempfile
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -953,7 +952,8 @@ class UnitySkills:
     def call(self, skill_name: str, verbose: bool = False, wait_for_job: bool = False,
              job_timeout: float = 60.0, _retries: int = 3, _retry_delay: float = 2.0,
              timeout: Optional[int] = None, *, dry_run_token: Optional[str] = None,
-             retry_dry_run_required: bool = False, _raw_response: bool = False, **kwargs) -> Dict[str, Any]:
+             retry_dry_run_required: bool = False, _raw_response: bool = False,
+             job_summary: Union[bool, str] = False, **kwargs) -> Dict[str, Any]:
         """
         Call a skill on this instance with automatic retry on connection errors and on the
         server's structured "wait and retry" responses (COMPILING/RATE_LIMIT/QUEUE_FULL/
@@ -962,6 +962,8 @@ class UnitySkills:
         Args:
             skill_name: Skill name or RESOURCE:ACTION selector (e.g. "component:get")
             verbose: Whether to return verbose output
+            job_summary: With wait_for_job=True, use compact job reads. This never changes
+                the submitted skill arguments. Read get_job(job_id) for omitted evidence.
             _retries: Number of retries on connection error or transient server error (default 3)
             _retry_delay: Base delay between transport-error retries in seconds (default 2.0),
                 uses progressive backoff. Retries triggered by a structured server error use
@@ -1012,9 +1014,7 @@ class UnitySkills:
                 normalized.update(result)
             else:
                 normalized['result'] = result
-            if wait_for_job and isinstance(normalized, dict) and normalized.get('jobId'):
-                return self.wait_for_job(normalized['jobId'], timeout=job_timeout)
-            return normalized
+            data = normalized
         elif data.get('status') == 'error':
             normalized = {
                 'success': False,
@@ -1030,14 +1030,17 @@ class UnitySkills:
             if outcome.get('outcome_unknown'):
                 normalized['requestOutcomeUnknown'] = True
             return normalized
-        else:
-            if wait_for_job and isinstance(data, dict) and data.get('jobId'):
-                return self.wait_for_job(data['jobId'], timeout=job_timeout)
-            return data
+        if wait_for_job and data.get('jobId'):
+            summary_mode = _normalize_job_summary(job_summary)
+            if summary_mode is not None:
+                return self.wait_for_job(data['jobId'], timeout=job_timeout,
+                                         summary=True if summary_mode == '1' else summary_mode)
+            return self.wait_for_job(data['jobId'], timeout=job_timeout)
+        return data
 
-    def signatures(self, *selectors: str) -> Dict[str, Any]:
-        """Read compact v2 signatures for the given selectors on this Editor."""
-        return get_skill_signatures(list(selectors), notes=False, client=self)
+    def signatures(self, *selectors: str, notes: bool = True, full: bool = False) -> Dict[str, Any]:
+        """Read exact signatures for the given selectors on this Editor."""
+        return get_skill_signatures(list(selectors), notes=notes, full=full, client=self)
 
     def dry_run_skill(self, skill_name: str, timeout: Optional[int] = None,
                       _retries: int = 3, _retry_delay: float = 2.0, **kwargs) -> Dict[str, Any]:
@@ -1242,10 +1245,10 @@ class UnitySkills:
                     'transportError': 'connection', 'retryable': True}
 
     def get_job_logs(self, job_id: str, limit: int = 100) -> Dict[str, Any]:
-        """Read structured logs via the main-thread job snapshot queue, bound to this Editor."""
+        """Read structured logs from the job snapshot bound to this Editor."""
         return self._read_job(f"/jobs/{job_id}/logs", {'limit': int(limit)})
 
-    def wait_for_job(self, job_id: str, timeout: float = 60.0) -> Dict[str, Any]:
+    def wait_for_job(self, job_id: str, timeout: float = 60.0, summary: Union[bool, str] = False) -> Dict[str, Any]:
         """Wait for a job to finish, polling GET /jobs/{id} until terminal or `timeout`.
 
         Polls the lightweight /jobs/{id} snapshot so the Unity main thread can advance
@@ -1260,7 +1263,12 @@ class UnitySkills:
         job reached `completed` (stricter than the old job_wait, which always returned
         success=True for any found job — a failed/cancelled job now reports success=False).
         """
-        snapshot = self.poll_job(job_id, interval=0.5, timeout=timeout)
+        summary_mode = _normalize_job_summary(summary)
+        if summary_mode is not None:
+            snapshot = self.poll_job(job_id, interval=0.5, timeout=timeout,
+                                     summary=True if summary_mode == '1' else summary_mode)
+        else:
+            snapshot = self.poll_job(job_id, interval=0.5, timeout=timeout)
         if not isinstance(snapshot, dict):
             return snapshot or {'success': False, 'error': 'wait_for_job returned no snapshot'}
 
@@ -1281,17 +1289,163 @@ class UnitySkills:
             'progressStage': snapshot.get('progressStage'),
             'lastTransportError': snapshot.get('lastTransportError'),
         }
+        if summary_mode is not None:
+            compact_snapshot = dict(snapshot)
+            compact_snapshot.pop('resultData', None)
+            result['snapshot'] = compact_snapshot
         if snapshot.get('_pollTimeout'):
             result['timedOut'] = True
-        if result.get('reportId'):
+        if result.get('reportId') and summary_mode != '1':
             report = self.call('batch_job', action='report', reportId=result['reportId'])
             if isinstance(report, dict) and report.get('success'):
                 result['report'] = report
         return result
 
-    def get_job(self, job_id: str, _timeout: float = HEALTH_TIMEOUT) -> Dict[str, Any]:
-        """Read the original Editor's job, following only its registry port migration."""
-        return self._read_job(f"/jobs/{quote(job_id, safe='')}", timeout=_timeout)
+    def get_job(self, job_id: str, _timeout: float = HEALTH_TIMEOUT, summary: Union[bool, str] = False) -> Dict[str, Any]:
+        """Read the original Editor's job; summary=True or 'scenario' requests a compact terminal result."""
+        summary_mode = _normalize_job_summary(summary)
+        if summary_mode == '1':
+            params = {'summary': 1}
+        elif summary_mode == 'scenario':
+            params = {'summary': 'scenario'}
+        else:
+            params = None
+        snapshot = self._read_job(f"/jobs/{quote(job_id, safe='')}", params=params, timeout=_timeout)
+        return self._compact_job_snapshot(snapshot) if summary_mode == '1' else snapshot
+
+    def _compact_job_snapshot(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        """Bound unprojected job payloads without starving verdicts, errors or job-specific outputs."""
+        if not isinstance(snapshot, dict) or snapshot.get('resultData') is None:
+            return snapshot
+        result_data = snapshot.get('resultData')
+        if isinstance(result_data, dict) and result_data.get('summaryOnly') is True:
+            return snapshot
+
+        limits = {'items': 20, 'depth': 6, 'string': 1200}
+        truncated = {'flag': False}
+
+        def copy_bounded(value, node_limit=48, item_limit=20):
+            budget = {'nodes': node_limit}
+
+            def walk(item, depth=0):
+                budget['nodes'] -= 1
+                if budget['nodes'] < 0 or depth > limits['depth']:
+                    truncated['flag'] = True
+                    return None
+                if isinstance(item, str):
+                    if len(item) > limits['string']:
+                        truncated['flag'] = True
+                        return item[:limits['string']] + '…'
+                    return item
+                if isinstance(item, dict):
+                    output = {}
+                    for index, (k, v) in enumerate(item.items()):
+                        if index >= item_limit or budget['nodes'] <= 0:
+                            truncated['flag'] = True
+                            output['_truncated'] = True
+                            break
+                        output[k] = walk(v, depth + 1)
+                    return output
+                if isinstance(item, (list, tuple)):
+                    output = []
+                    for elem in item[:item_limit]:
+                        if budget['nodes'] <= 0:
+                            break
+                        output.append(walk(elem, depth + 1))
+                    if len(item) > len(output):
+                        truncated['flag'] = True
+                        output.append({'_truncated': True})
+                    return output
+                return item
+
+            return walk(value)
+
+        compact = {'summaryOnly': True}
+        instance_id = self._expected_instance_id
+        detail_url = f"/jobs/{quote(str(snapshot.get('jobId', '')), safe='')}?summary=0"
+        if instance_id:
+            detail_url += f"&expectInstance={quote(instance_id, safe='')}"
+        compact['detailsUrl'] = detail_url
+        if snapshot.get('kind') == 'test_discovery':
+            compact['detailsHint'] = 'Call test:discovery_result with this jobId and a limit to read discovered tests.'
+        if isinstance(result_data, dict):
+            handled = set()
+            scalar_keys = (
+                'passed', 'success', 'compiled', 'domainLoaded', 'healthy', 'cancelled',
+                'executionUncertain', 'interrupted', 'failureCount', 'totalCount', 'count',
+                'returned', 'passedCount', 'failedCount', 'completedCount', 'operation', 'path',
+                'totalTests', 'passedTests', 'failedTests', 'skippedTests', 'inconclusiveTests',
+                'otherTests', 'lastActual', 'errorCount', 'uniqueErrorCount', 'errorsTruncated',
+                'observedSeconds', 'stoppedEarly', 'screenshotPath',
+                'packageId', 'requestedVersion', 'installed', 'installedVersion',
+                'retainedTransitively', 'note',
+                'platform', 'outputPath', 'result', 'totalErrors', 'totalWarnings', 'totalSize',
+                'totalTimeSeconds', 'buildGuid', 'exceptionType',
+                'eventCount', 'drawCalls', 'drawCallCountIsLowerBound', 'renderPasses',
+                'renderPassCountSource', 'subpasses', 'drawEvents', 'detailedDrawEvents',
+                'detailsTruncated', 'doneSteps', 'totalSteps', 'framesCompleted', 'frameCount',
+                'isPaused',
+            )
+            # Priority 1: scalars and verdicts get dedicated budgets and are never starved.
+            for key in scalar_keys:
+                if key in result_data and result_data[key] is not None:
+                    handled.add(key)
+                    compact[key] = copy_bounded(result_data[key], node_limit=12)
+
+            # Priority 2: compilation verdict and top-level failure/invocation evidence before large lists.
+            for key in ('compilation', 'error', 'cleanupError', 'exception', 'lastConditionActual',
+                        'returnValue', 'refOut', 'signature', 'retainedByPackages'):
+                if key in result_data and result_data[key] is not None:
+                    handled.add(key)
+                    compact[key] = copy_bounded(result_data[key], node_limit=48)
+
+            # Priority 3: log coverage, failed steps/assertions, and bounded diagnostic lists.
+            for key in ('logWindow', 'failureLogWindow'):
+                window = result_data.get(key)
+                if isinstance(window, dict):
+                    handled.add(key)
+                    compact[key] = {k: copy_bounded(window[k], node_limit=8) for k in
+                                    ('complete', 'totalMatched', 'hasMore', 'dropped', 'cursor') if k in window}
+                    if key == 'failureLogWindow' and window.get('logs'):
+                        compact[key]['logs'] = copy_bounded(window['logs'], node_limit=48)
+
+            for key in ('steps', 'assertions'):
+                steps = result_data.get(key)
+                if not isinstance(steps, list):
+                    continue
+                handled.add(key)
+                compact['stepEvidenceMode'] = 'failed_only'
+                failures = []
+                step_budget = 120
+                for item in steps:
+                    if isinstance(item, dict) and (item.get('passed') is False or item.get('error') is not None):
+                        if len(failures) >= limits['items'] or step_budget <= 0:
+                            truncated['flag'] = True
+                            break
+                        projected = copy_bounded(item, node_limit=min(24, step_budget))
+                        step_budget -= 6
+                        failures.append(projected)
+                if failures:
+                    compact[key] = failures
+
+            for key in ('failedTestNames', 'failedTestDetails', 'failureItems',
+                        'errors', 'compileErrors', 'diagnostics', 'topDrawCalls',
+                        'batchBreaks', 'filmstrip'):
+                if key in result_data and result_data[key] is not None:
+                    handled.add(key)
+                    compact[key] = copy_bounded(result_data[key], node_limit=48)
+
+            omitted = [k for k, v in result_data.items() if v is not None and k not in handled]
+            if omitted:
+                compact['omittedFields'] = omitted[:10] + (['...'] if len(omitted) > 10 else [])
+                truncated['flag'] = True
+        else:
+            compact['evidenceUnavailable'] = True
+        if truncated['flag']:
+            compact['truncated'] = True
+        result = dict(snapshot)
+        result['resultData'] = compact
+        return result
 
     def list_jobs(self, limit: int = 50) -> Dict[str, Any]:
         return self._read_job('/jobs', {'limit': int(limit)})
@@ -1323,7 +1477,8 @@ class UnitySkills:
                        mode: Optional[str] = None, timeout: Optional[int] = None,
                        _retries: int = 3, _retry_delay: float = 2.0, *,
                        dry_run_token: Optional[str] = None,
-                       retry_dry_run_required: bool = False) -> Dict[str, Any]:
+                       retry_dry_run_required: bool = False,
+                       wire: Optional[str] = None, summary: bool = False) -> Dict[str, Any]:
         """POST /skills/batch -- run (or preview) a sequence of skill steps in one HTTP call.
 
         Only the top-level body keys the server accepts are ever sent (``steps``,
@@ -1348,6 +1503,9 @@ class UnitySkills:
                 batch; it serves execute and transactional alike).
             retry_dry_run_required: Opt-in, as in call(): on ``DRYRUN_REQUIRED`` resend once with
                 the fresh token the rejection carries.
+            wire: Optional explicit wire format (for example ``"v2"``). Omitted by default
+                so the server keeps its v1 batch envelope.
+            summary: When True, requests the compact successful batch response projection.
 
         Shares call()'s retry contract (see _post_skill_with_retries): transport errors
         and the server's structured "wait and retry" responses (COMPILING/RATE_LIMIT/
@@ -1371,6 +1529,10 @@ class UnitySkills:
             params['diff'] = '1'
         if dry_run_token:
             params['dryRunToken'] = dry_run_token
+        if wire:
+            params['wire'] = wire
+        if summary:
+            params['summary'] = '1'
         qs = f"?{urlencode(params)}" if params else ""
 
         body: Dict[str, Any] = {'steps': steps}
@@ -1458,7 +1620,7 @@ class UnitySkills:
             return data
 
     def poll_job(self, job_id: str, interval: float = 0.5, timeout: float = 300.0,
-                 on_progress=None, max_interval: float = 5.0) -> Dict[str, Any]:
+                 on_progress=None, max_interval: float = 5.0, summary: Union[bool, str] = False) -> Dict[str, Any]:
         """
         Poll GET /jobs/{id} until the job reaches a terminal state or timeout elapses.
         Uses instance-bound, short reads; wait_for_job delegates to this same poll loop.
@@ -1473,13 +1635,18 @@ class UnitySkills:
 
         Returns the final snapshot dict (with `terminal=True` on natural completion).
         """
+        summary_mode = _normalize_job_summary(summary)
         deadline = time.monotonic() + max(0.0, timeout)
         last_snapshot = None
         last_error = None
         cur = max(0.05, interval)
         while True:
             remaining = max(0.01, deadline - time.monotonic())
-            snapshot = self.get_job(job_id, _timeout=min(HEALTH_TIMEOUT, remaining))
+            if summary_mode is not None:
+                snapshot = self.get_job(job_id, _timeout=min(HEALTH_TIMEOUT, remaining),
+                                        summary=True if summary_mode == '1' else summary_mode)
+            else:
+                snapshot = self.get_job(job_id, _timeout=min(HEALTH_TIMEOUT, remaining))
             if isinstance(snapshot, dict):
                 if snapshot.get('jobId') == job_id and snapshot.get('status') not in ('error', None):
                     last_snapshot = snapshot
@@ -1636,17 +1803,35 @@ def get_job_logs(job_id: str, limit: int = 100) -> Dict[str, Any]:
     return _get_default_client().get_job_logs(job_id, limit=limit)
 
 
-def wait_for_job(job_id: str, timeout: float = 60.0) -> Dict[str, Any]:
+def _normalize_job_summary(summary: Union[bool, str, None]) -> Optional[str]:
+    """Validate job summary option: False/None (full), True ('1'), or 'scenario'."""
+    if summary is False or summary is None:
+        return None
+    if summary is True:
+        return '1'
+    if isinstance(summary, str) and summary.strip().lower() == 'scenario':
+        return 'scenario'
+    raise ValueError("summary must be a bool or 'scenario'")
+
+
+def wait_for_job(job_id: str, timeout: float = 60.0, summary: Union[bool, str] = False) -> Dict[str, Any]:
     """Wait for a UnitySkills job and include the final batch report when available.
 
     Polls GET /jobs/{id} until the job is terminal or `timeout` elapses. The Unity
     main thread remains free between polls. `timeout` defaults to 60s.
     """
+    summary_mode = _normalize_job_summary(summary)
+    if summary_mode is not None:
+        return _get_default_client().wait_for_job(job_id, timeout=timeout,
+                                                  summary=True if summary_mode == '1' else summary_mode)
     return _get_default_client().wait_for_job(job_id, timeout=timeout)
 
 
-def get_job(job_id: str) -> Dict[str, Any]:
-    """Lightweight GET /jobs/{id} snapshot — preferred for high-frequency progress polling."""
+def get_job(job_id: str, summary: Union[bool, str] = False) -> Dict[str, Any]:
+    """Read a job snapshot; summary=True or 'scenario' requests a compact terminal result."""
+    summary_mode = _normalize_job_summary(summary)
+    if summary_mode is not None:
+        return _get_default_client().get_job(job_id, summary=True if summary_mode == '1' else summary_mode)
     return _get_default_client().get_job(job_id)
 
 
@@ -1660,8 +1845,14 @@ def get_job_progress(job_id: str, offset: int = 0) -> Dict[str, Any]:
     return _get_default_client().get_job_progress(job_id, offset=offset)
 
 
-def poll_job(job_id: str, interval: float = 0.5, timeout: float = 300.0, on_progress=None) -> Dict[str, Any]:
-    """Block until a job reaches a terminal state, polling GET /jobs/{id} every `interval` seconds."""
+def poll_job(job_id: str, interval: float = 0.5, timeout: float = 300.0, on_progress=None,
+             summary: Union[bool, str] = False) -> Dict[str, Any]:
+    """Poll until terminal; summary=True or 'scenario' requests compact terminal result snapshots."""
+    summary_mode = _normalize_job_summary(summary)
+    if summary_mode is not None:
+        return _get_default_client().poll_job(job_id, interval=interval, timeout=timeout,
+                                              on_progress=on_progress,
+                                              summary=True if summary_mode == '1' else summary_mode)
     return _get_default_client().poll_job(job_id, interval=interval, timeout=timeout, on_progress=on_progress)
 
 
@@ -1674,7 +1865,8 @@ def get_meta(force_refresh: bool = False) -> Dict[str, Any]:
 def execute_batch(steps: List[Dict[str, Any]], dry_run: bool = False,
                    continue_on_error: Optional[bool] = None, diff: bool = False,
                    mode: Optional[str] = None, *, dry_run_token: Optional[str] = None,
-                   retry_dry_run_required: bool = False) -> Dict[str, Any]:
+                   retry_dry_run_required: bool = False, wire: Optional[str] = None,
+                   summary: bool = False) -> Dict[str, Any]:
     """Execute (or dry-run) a batch of skill steps via POST /skills/batch.
 
     Example:
@@ -1685,7 +1877,8 @@ def execute_batch(steps: List[Dict[str, Any]], dry_run: bool = False,
     """
     return _get_default_client().execute_batch(
         steps, dry_run=dry_run, continue_on_error=continue_on_error, diff=diff, mode=mode,
-        dry_run_token=dry_run_token, retry_dry_run_required=retry_dry_run_required)
+        dry_run_token=dry_run_token, retry_dry_run_required=retry_dry_run_required,
+        wire=wire, summary=summary)
 
 
 def diagnose(error_limit: int = 20, include_warnings: bool = True, include_recent_jobs: bool = True) -> Dict[str, Any]:
@@ -2088,6 +2281,11 @@ def search_skills(query: str, category: str = None, limit: int = 20) -> List[Dic
 _schema_cache: Dict[str, Dict[str, Any]] = {}
 _SCHEMA_CACHE_TTL = 300.0  # seconds
 
+# HttpListener's default request target/query limits vary by platform. Keep named
+# signature queries below the common 2 KiB query-string ceiling (including the
+# fixed wire parameters) so a long selector list can be split safely.
+_SIGNATURE_QUERY_LIMIT = 1800
+
 
 def get_skill_schema(force_refresh: bool = False) -> Dict[str, Any]:
     """Get the canonical machine-readable skill schema (memory + disk cached).
@@ -2118,7 +2316,7 @@ def _read_signature_schema(client: UnitySkills, action: str, names: List[str], *
         query["action"] = action
     if not notes:
         query["notes"] = "0"
-    # Each concurrent read owns its HTTP session; keep the same Editor and retry behavior.
+    # Each read owns its HTTP session while staying pinned to the same Editor.
     reader = UnitySkills(url=client.url, agent_id=client.agent_id, timeout=client.timeout)
     reader._fixed_endpoint = getattr(client, '_fixed_endpoint', False)
     reader._pin_instance({"id": client._expected_instance_id})
@@ -2128,7 +2326,7 @@ def _read_signature_schema(client: UnitySkills, action: str, names: List[str], *
             data = response.json()
     except (requests.exceptions.RequestException, ValueError) as exc:
         return None, {"error": str(exc)}
-    if not response.ok and isinstance(data, dict):
+    if isinstance(data, dict) and (not response.ok or data.get("errorCode") or data.get("status") == "error"):
         return None, data
     if (not response.ok or not isinstance(data, dict) or data.get("wire") != "v2"
             or data.get("manifestType") != "schema" or data.get("filtered") is not True
@@ -2137,16 +2335,44 @@ def _read_signature_schema(client: UnitySkills, action: str, names: List[str], *
     return data, None
 
 
+def _signature_query_chunks(selectors: List[str], notes: bool,
+                            action: Optional[str] = None) -> Tuple[List[List[str]], List[str]]:
+    """Split exact selectors under the conservative request-query limit."""
+    def encoded_length(items: List[str]) -> int:
+        query = {"names": ",".join(items), "wire": "v2"}
+        if action:
+            query["action"] = action
+        if not notes:
+            query["notes"] = "0"
+        return len(urlencode(query))
+
+    chunks: List[List[str]] = []
+    errors: List[str] = []
+    current: List[str] = []
+    for selector in selectors:
+        if encoded_length([selector]) > _SIGNATURE_QUERY_LIMIT:
+            errors.append(selector)
+            continue
+        candidate = current + [selector]
+        if encoded_length(candidate) <= _SIGNATURE_QUERY_LIMIT:
+            current = candidate
+        else:
+            chunks.append(current)
+            current = [selector]
+    if current:
+        chunks.append(current)
+    return chunks, errors
+
+
 def get_skill_signatures(selectors: Union[str, List[str]], *, full: bool = False, notes: bool = True,
                          client: Optional[UnitySkills] = None) -> Dict[str, Any]:
     """Read exact v2 signatures for NAME or RESOURCE:ACTION selectors from one Editor.
 
-    By default, same-action queries share a GET and other queries run concurrently.
-    Set notes=False for one GET without descriptions and tags. This option requires
-    an Editor that supports RESOURCE:ACTION in names= and the notes=0 projection.
+    Selectors are combined into one GET per bounded query chunk using the 3.5
+    RESOURCE:ACTION selector syntax. Set notes=False to omit descriptions and tags.
     The compact view merges actions of each resource. Set full=True for the original
-    scoped response envelopes. Missing or hidden selectors and server errors are
-    reported per selector.
+    response-envelope list. Missing or hidden selectors and server errors are reported
+    per selector without triggering an unfiltered schema fetch.
     """
     keys = [selectors] if isinstance(selectors, str) else selectors
     if not keys or any(not isinstance(key, str) or not _SKILL_SELECTOR.fullmatch(key.strip())
@@ -2164,37 +2390,48 @@ def get_skill_signatures(selectors: Union[str, List[str]], *, full: bool = False
     except (ValueError, OSError) as exc:
         return {"status": "error", "error": str(exc)}
 
-    if notes:
+    def read_groups(grouped):
+        # Map each name on the wire back to every requested selector it covers.
         groups = {}
-        for name, action in selected.values():
-            groups.setdefault("" if name in unscoped else action, set()).add(name)
-        with ThreadPoolExecutor(max_workers=min(4, len(groups))) as pool:
-            pending = {action: pool.submit(_read_signature_schema, client, action, sorted(names))
-                       for action, names in groups.items()}
-            responses = {action: request.result() for action, request in pending.items()}
-    else:
-        responses = {"": _read_signature_schema(client, "", list(selected), notes=False)}
+        for key, (name, action) in selected.items():
+            group = action if grouped and name not in unscoped else ""
+            groups.setdefault(group, {}).setdefault(name if grouped else key, []).append(key)
 
-    entries = {action: {entry["name"].lower(): entry for entry in data["skills"]
-                        if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
-               for action, (data, _) in responses.items() if data is not None}
+        resolved, payloads = {}, []
+        for action, requests_by_name in groups.items():
+            names = sorted(requests_by_name) if grouped else list(requests_by_name)
+            chunks, oversized = _signature_query_chunks(names, notes, action)
+            for name in oversized:
+                for key in requests_by_name[name]:
+                    resolved[key] = (None, {"error": "Selector exceeds the supported schema query length"})
+            for chunk in chunks:
+                data, error = _read_signature_schema(client, action, chunk, notes=notes)
+                entries = {}
+                if data is not None:
+                    payloads.append(data)
+                    entries = {item["name"].lower(): item for item in data["skills"]
+                               if isinstance(item, dict) and isinstance(item.get("name"), str)}
+                for item in chunk:
+                    for key in requests_by_name[item]:
+                        resolved[key] = (entries.get(selected[key][0]), error)
+        return resolved, payloads
+
+    # Preserve the original action-grouped envelope list when explicitly requested.
+    resolved, payloads = read_groups(full and notes)
     merged, errors = {}, {}
     for key, (name, action) in selected.items():
-        group = action if notes and name not in unscoped else ""
-        _, error = responses[group]
-        entry = entries.get(group, {}).get(name)
+        entry, error = resolved[key]
         actions = entry.get("actions") if entry else None
         if error is not None:
             errors[key] = error
         elif entry is None or (action and (not isinstance(actions, dict) or action not in actions)):
             errors[key] = {"error": f"No visible signature for '{key}'"}
-        elif action and name not in unscoped:
+        elif not action:
+            merged[name] = entry
+        elif name not in unscoped or name not in merged or resolved[name][0] is None:
             skill = merged.setdefault(name, {**entry, "actions": {}})
             skill["actions"][action] = actions[action]
-        else:
-            merged[name] = entry
 
-    payloads = [data for data, _ in responses.values() if data is not None]
     result = {"status": ("partial" if merged else "error") if errors else "success"}
     if full:
         result["responses"] = payloads
@@ -2210,7 +2447,8 @@ def get_skill_signatures(selectors: Union[str, List[str]], *, full: bool = False
 
 
 def find_skills(intent: Union[str, List[str]], top_n: int = 10, include_schema: bool = False,
-                 wire: Optional[str] = None, schema_scope: Optional[str] = None) -> Dict[str, Any]:
+                 wire: Optional[str] = None, schema_scope: Optional[str] = None, *,
+                 notes: bool = True) -> Dict[str, Any]:
     """Server-side intent-based skill recommendation (GET /skills/recommend).
 
     The root SKILL.md suggests this when you need to find an action. It uses
@@ -2228,6 +2466,8 @@ def find_skills(intent: Union[str, List[str]], top_n: int = 10, include_schema: 
         wire: Optional wire-format override, e.g. "v2" to request the slimmer v2 envelope
             (a "flags" array instead of six boolean fields, defaults omitted).
         schema_scope: Optional v2 schema scope (top, matched, shared or full).
+        notes: With wire="v2" and include_schema=True, set False to omit signature descriptions
+            for familiar parameters. Rankings, policies and outputs are retained.
     """
     try:
         client = _get_default_client()
@@ -2238,6 +2478,8 @@ def find_skills(intent: Union[str, List[str]], top_n: int = 10, include_schema: 
             params["wire"] = wire
         if schema_scope:
             params["schemaScope"] = schema_scope
+        if notes is False and include_schema and wire == "v2":
+            params["notes"] = "0"
         return _get_with_retries(client, f"/skills/recommend?{urlencode(params, doseq=True)}").json()
     except Exception as e:
         return {"status": "error", "error": str(e)}
@@ -2868,6 +3110,10 @@ def main():
                         help=f'With --scenario, bound job polling time (default {DEFAULT_SCENARIO_JOB_TIMEOUT:g} seconds)')
     parser.add_argument('--batch-mode', type=str, default=None, choices=['dryRun', 'transactional'],
                         help='With --batch: query-string mode override (dryRun validates without executing; transactional is all-or-nothing)')
+    parser.add_argument('--batch-wire', choices=['v1', 'v2'], default=None,
+                        help='With --batch: explicitly select the response wire format (default: server v1)')
+    parser.add_argument('--batch-summary', action='store_true',
+                        help='With --batch: request the compact response projection (?summary=1)')
     parser.add_argument('--diff', action='store_true', help='With --batch: request ?diff=1 (net sceneDiff on a successful response)')
     parser.add_argument('--dry-run-token', type=str, default=None, metavar='TOKEN',
                         help='Send ?dryRunToken=TOKEN (from a dryRun or a DRYRUN_REQUIRED response of the same arguments) with the skill call or --batch')
@@ -2945,7 +3191,8 @@ def main():
         steps = batch_body.get('steps', [])
         continue_on_error = batch_body.get('continueOnError')
         result = execute_batch(steps, continue_on_error=continue_on_error, diff=args.diff, mode=args.batch_mode,
-                               dry_run_token=args.dry_run_token)
+                               dry_run_token=args.dry_run_token, wire=args.batch_wire,
+                               summary=args.batch_summary)
         _print_cli_result(result, args.result_file)
         return
 

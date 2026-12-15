@@ -236,6 +236,20 @@ namespace UnitySkills.Tests.Core
             Assert.That(body["hint"], Is.Null);
         }
 
+        [TestCase("2026-12-14T14:06:37.5860380Z")]
+        [TestCase("2026-12-14T22:06:37.0000000+08:00")]
+        public void Response_PreservesDateLikeAssertionValues(string literal)
+        {
+            string snapshot = new JObject
+            {
+                ["terminal"] = true,
+                ["resultData"] = new JObject { ["actual"] = literal }
+            }.ToString();
+            var (status, json) = Respond(Run(10, new FakeClock(), _ => Answer(200, snapshot)), reloadPending: false);
+            Assert.That(status, Is.EqualTo(200));
+            Assert.That(json, Does.Contain(literal));
+        }
+
         [Test]
         public void Response_TimedOut_SaysToCallTheSameUrlAgain()
         {

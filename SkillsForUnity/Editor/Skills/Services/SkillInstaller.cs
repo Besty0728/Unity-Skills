@@ -450,6 +450,38 @@ namespace UnitySkills
                 $"Please reinstall the package.");
         }
 
+        // Only run on a manual update. Shared installs can come from a different beta with the same version.
+        internal static bool TemplateDiffers(string targetPath, bool withEvalSkill = true) =>
+            FolderDiffers(GetSkillTemplateRoot(), targetPath) ||
+            (withEvalSkill && FolderDiffers(GetEvalSkillTemplateRoot(), EvalSkillFolderPath(targetPath)));
+
+        private static bool FolderDiffers(string sourceRoot, string targetRoot)
+        {
+            var previous = ReadInstallManifest(targetRoot);
+            var shipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
+            {
+                string relativePath = Path.GetRelativePath(sourceRoot, file);
+                if (ShouldSkipTemplatePath(relativePath))
+                    continue;
+
+                shipped.Add(ToManifestPath(relativePath));
+                string destination = Path.Combine(targetRoot, relativePath);
+                if (!File.Exists(destination))
+                    return true;
+
+                // Compare the bytes the installer would write, including LF normalization and BOM removal.
+                var expected = IsTextTemplate(file)
+                    ? SkillsCommon.Utf8NoBom.GetBytes(ReadTemplateText(file))
+                    : File.ReadAllBytes(file);
+                if (!expected.SequenceEqual(File.ReadAllBytes(destination)))
+                    return true;
+            }
+
+            // Retired entries trigger the normal hash-guarded cleanup. Untracked local files are irrelevant.
+            return previous != null && previous.files.Keys.Any(key => !shipped.Contains(key));
+        }
+
         /// <summary>Copies the template and returns each written file's manifest path and content hash.</summary>
         private static Dictionary<string, string> CopyTemplateDirectory(string sourceRoot, string targetRoot, Encoding encoding)
         {
@@ -634,25 +666,30 @@ namespace UnitySkills
                 return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", string.Empty);
         }
 
-        private static void WriteTemplateFile(string sourceFile, string destinationFile, Encoding encoding)
+        private static bool IsTextTemplate(string sourceFile)
         {
             string extension = Path.GetExtension(sourceFile);
-            bool isTextTemplate =
+            return
                 extension.Equals(".md", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".py", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".json", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".yaml", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".yml", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".txt", StringComparison.OrdinalIgnoreCase);
+        }
 
-            if (!isTextTemplate)
+        private static string ReadTemplateText(string file) =>
+            File.ReadAllText(file, Encoding.UTF8).Replace("\r\n", "\n");
+
+        private static void WriteTemplateFile(string sourceFile, string destinationFile, Encoding encoding)
+        {
+            if (!IsTextTemplate(sourceFile))
             {
                 File.Copy(sourceFile, destinationFile, true);
                 return;
             }
 
-            var content = File.ReadAllText(sourceFile, Encoding.UTF8).Replace("\r\n", "\n");
-            File.WriteAllText(destinationFile, content, encoding);
+            File.WriteAllText(destinationFile, ReadTemplateText(sourceFile), encoding);
         }
     }
 }

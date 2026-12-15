@@ -173,6 +173,20 @@ namespace UnitySkills.Tests.Core
                 Assert.That(page["offset"]?.Value<int>(), Is.EqualTo(1));
                 Assert.That(page["nextOffset"]?.Value<int>(), Is.EqualTo(2));
                 Assert.That(page["totalMatched"]?.Value<int>(), Is.EqualTo(3));
+
+                // The skill's own limit applies before response paging. Its truncated flag must survive even when
+                // the wrapper has reached the last page of the limited result set.
+                var limitedPage = Run("prefab", new JObject
+                {
+                    ["action"] = "find_instances", ["prefabPath"] = prefabPath,
+                    ["limit"] = 2, ["pageOffset"] = 1, ["pageLimit"] = 1
+                });
+                Assert.That(limitedPage["totalMatched"]?.Value<int>(), Is.EqualTo(3));
+                Assert.That(limitedPage["truncated"]?.Value<bool>(), Is.True, limitedPage.ToString(Formatting.None));
+                Assert.That(limitedPage["isTruncated"]?.Value<bool>(), Is.True, limitedPage.ToString(Formatting.None));
+                Assert.That(limitedPage["showing"]?.Value<int>(), Is.EqualTo(1));
+                Assert.That(limitedPage["nextOffset"], Is.Null,
+                    "There is no next page in the skill-limited array, although the skill reports more matches.");
             }
             finally
             {
@@ -181,6 +195,38 @@ namespace UnitySkills.Tests.Core
                 if (createdTemp)
                     AssetDatabase.DeleteAsset("Assets/Temp");
             }
+        }
+
+        [Test]
+        public void ExplicitPages_UseNextOffsetAndTraverseEveryResultOnce()
+        {
+            SkillRouter.SummaryAutoTruncate = false;
+            var found = new System.Collections.Generic.List<string>();
+            int? offset = 0;
+
+            while (offset.HasValue)
+            {
+                Assert.That(offset.Value, Is.LessThan(ProbeCount));
+                var page = FindProbes(new JObject
+                {
+                    ["pageOffset"] = offset.Value,
+                    ["pageLimit"] = 2,
+                    ["verbose"] = true
+                });
+                Assert.That(page["isTruncated"]?.Value<bool>(), Is.True, page.ToString(Formatting.None));
+                Assert.That(page["totalCount"]?.Value<int>(), Is.EqualTo(ProbeCount));
+                Assert.That(page["showing"]?.Value<int>(), Is.EqualTo(Names(page["objects"]).Length));
+                Assert.That(page["showing"].Value<int>(), Is.Positive);
+                found.AddRange(Names(page["objects"]));
+                offset = page["nextOffset"]?.Value<int>();
+                if (offset.HasValue)
+                    Assert.That(offset.Value, Is.EqualTo(page["offset"].Value<int>() + page["showing"].Value<int>()));
+            }
+
+            Assert.That(found, Has.Count.EqualTo(ProbeCount));
+            Assert.That(found.Distinct().Count(), Is.EqualTo(ProbeCount), "Pages must not repeat results.");
+            Assert.That(found.OrderBy(name => name), Is.EqualTo(Enumerable.Range(0, ProbeCount)
+                .Select(index => $"{Probe}_{index}").OrderBy(name => name)), "Pages must not skip results.");
         }
 
         [Test]

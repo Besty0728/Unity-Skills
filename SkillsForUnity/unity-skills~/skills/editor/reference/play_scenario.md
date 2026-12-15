@@ -23,7 +23,7 @@ Poll the job until terminal. `resultData.passed` is true only after assertion su
 
 ### Build a request and read its evidence
 
-This request waits for three direct children under a known parent. Replace `Demo/Output` with its exact hierarchy path. Build both JSON-string parameters with `json.dumps` so each string is escaped once at its own level.
+This request waits for three direct children under a known parent. Replace `Demo/Output` with its exact hierarchy path. Encode `queryJson` once. Keep `steps` as an array so the same file works with REST and `editor.verify_scenario`.
 
 ```bash
 python3 - 'Demo/Output' > scenario.json <<'PY'
@@ -42,16 +42,16 @@ steps = [{
     "select": "totalMatched",
     "expected": 3,
 }]
-print(json.dumps({"action": "run", "timeoutSeconds": 15, "steps": json.dumps(steps)}))
+print(json.dumps({"action": "run", "timeoutSeconds": 15, "steps": steps}))
 PY
 ```
 
-Send `scenario.json` to the pinned `POST /skill/play_scenario` endpoint using the applicable dry-run and permission rules. Follow `result.waitUrl` on the same Editor and save the terminal response as `scenario-result.json`. This projection preserves the complete response on failure.
+For REST, first POST `scenario.json` to `/skill/play_scenario?mode=dryRun&wire=v2` on the pinned Editor, even in bypass. Check `valid` and `authorization.allowed`. If permitted, POST the identical body once to `/skill/play_scenario` with any required tokens. Follow `result.waitUrl` on that Editor and save the terminal response as `scenario-result.json`. Keep the complete response on failure.
 
 ```bash
 jq 'if .resultData.passed == true then
       {status, passed: .resultData.passed, logCoverage: .resultData.logWindow.complete,
-       steps: [.resultData.steps[] | {index, actual, passed}]}
+       steps: [.resultData.steps[] | {index, actual, expected, passed}]}
     else . end' scenario-result.json
 ```
 

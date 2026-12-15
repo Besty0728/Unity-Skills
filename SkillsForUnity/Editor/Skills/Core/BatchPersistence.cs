@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -23,12 +22,22 @@ namespace UnitySkills
         private static bool _dirty;
         [ThreadStatic] private static int _transientScopeDepth;
 
-        // Thread-safe immutable job snapshot store for lock-free HTTP-thread reads.
-        private static readonly ConcurrentDictionary<string, ImmutableJobSnapshot> _jobSnapshots =
-            new ConcurrentDictionary<string, ImmutableJobSnapshot>(StringComparer.OrdinalIgnoreCase);
-        private static volatile ImmutableJobSnapshot[] _orderedJobsSnapshot = Array.Empty<ImmutableJobSnapshot>();
-        private static volatile bool _hasSnapshot;
-        private static int _activeJobCount;
+        // Writers build the entire index under SyncRoot. HTTP readers always see a complete generation.
+        private sealed class JobIndex
+        {
+            public readonly Dictionary<string, ImmutableJobSnapshot> ById;
+            public readonly ImmutableJobSnapshot[] Ordered;
+            public readonly int Active;
+
+            public JobIndex(Dictionary<string, ImmutableJobSnapshot> byId, ImmutableJobSnapshot[] ordered, int active)
+            {
+                ById = byId;
+                Ordered = ordered;
+                Active = active;
+            }
+        }
+
+        private static volatile JobIndex _published;
         private static long _snapshotVersion;
         private static readonly object _snapshotSignalLock = new object();
         private static readonly ManualResetEventSlim _snapshotChanged = new ManualResetEventSlim(false);
@@ -301,7 +310,7 @@ namespace UnitySkills
             EnsureLoaded();
             lock (SyncRoot)
             {
-                _state.jobs.RemoveAll(j => j.jobId == job.jobId);
+                _state.jobs.RemoveAll(j => string.Equals(j.jobId, job.jobId, StringComparison.OrdinalIgnoreCase));
                 CompactJob(job);
                 _state.jobs.Add(job);
                 _state.jobs = _state.jobs
@@ -309,7 +318,7 @@ namespace UnitySkills
                     .Take(100)
                     .ToList();
                 _dirty = true;
-                UpsertSnapshotLocked(job);
+                PublishJobsLocked(job);
             }
         }
 
@@ -338,34 +347,30 @@ namespace UnitySkills
             {
                 _state.jobs.RemoveAll(j => string.Equals(j.jobId, jobId, StringComparison.OrdinalIgnoreCase));
                 _dirty = true;
-                if (!string.IsNullOrEmpty(jobId))
-                    _jobSnapshots.TryRemove(jobId, out _);
-                RebuildOrderedSnapshotsLocked();
-                NotifySnapshotChanged();
+                PublishJobsLocked();
             }
         }
 
-        internal static bool HasSnapshot => _hasSnapshot;
+        internal static bool HasSnapshot => _published != null;
         internal static long SnapshotVersion => Interlocked.Read(ref _snapshotVersion);
-        internal static int ActiveJobCount => Volatile.Read(ref _activeJobCount);
+        internal static int ActiveJobCount => _published?.Active ?? 0;
 
         internal static ImmutableJobSnapshot GetJobSnapshot(string jobId)
         {
             if (string.IsNullOrEmpty(jobId))
                 return null;
-            return _jobSnapshots.TryGetValue(jobId, out var snap) ? snap : null;
+            var index = _published;
+            return index != null && index.ById.TryGetValue(jobId, out var snap) ? snap : null;
         }
 
         internal static ImmutableJobSnapshot[] ListJobSnapshots(int limit)
         {
             int clamped = Math.Max(1, limit);
-            var ordered = _orderedJobsSnapshot;
+            var ordered = _published?.Ordered;
             if (ordered == null || ordered.Length == 0)
                 return Array.Empty<ImmutableJobSnapshot>();
-            if (ordered.Length <= clamped)
-                return ordered;
-            var slice = new ImmutableJobSnapshot[clamped];
-            Array.Copy(ordered, 0, slice, 0, clamped);
+            var slice = new ImmutableJobSnapshot[Math.Min(ordered.Length, clamped)];
+            Array.Copy(ordered, slice, slice.Length);
             return slice;
         }
 
@@ -400,65 +405,32 @@ namespace UnitySkills
             }
         }
 
-        private static void RebuildSnapshotsLocked()
+        private static void RebuildSnapshotsLocked() => PublishJobsLocked(rebuild: true);
+
+        // A save may follow in-place record changes. On incremental updates reuse unchanged snapshots
+        // but rebuild membership from the retained job list so evicted IDs cannot survive the 100-job cap.
+        private static void PublishJobsLocked(BatchJobRecord changed = null, bool rebuild = false)
         {
-            _jobSnapshots.Clear();
-            if (_state?.jobs != null)
-            {
-                foreach (var job in _state.jobs)
-                {
-                    if (job == null || string.IsNullOrEmpty(job.jobId))
-                        continue;
-                    var snap = ImmutableJobSnapshot.FromRecord(job);
-                    if (snap != null)
-                        _jobSnapshots[snap.jobId] = snap;
-                }
-            }
-
-            RebuildOrderedSnapshotsLocked();
-            _hasSnapshot = true;
-            NotifySnapshotChanged();
-        }
-
-        private static void UpsertSnapshotLocked(BatchJobRecord job)
-        {
-            if (job != null && !string.IsNullOrEmpty(job.jobId))
-            {
-                var snap = ImmutableJobSnapshot.FromRecord(job);
-                if (snap != null)
-                    _jobSnapshots[snap.jobId] = snap;
-            }
-
-            RebuildOrderedSnapshotsLocked();
-            _hasSnapshot = true;
-            NotifySnapshotChanged();
-        }
-
-        private static void RebuildOrderedSnapshotsLocked()
-        {
-            if (_state?.jobs == null || _state.jobs.Count == 0)
-            {
-                _orderedJobsSnapshot = Array.Empty<ImmutableJobSnapshot>();
-                Volatile.Write(ref _activeJobCount, 0);
-                return;
-            }
-
-            var list = new List<ImmutableJobSnapshot>(_state.jobs.Count);
+            var previous = rebuild ? null : _published;
+            var jobs = _state.jobs;
+            var byId = new Dictionary<string, ImmutableJobSnapshot>(jobs.Count, StringComparer.OrdinalIgnoreCase);
+            var ordered = new List<ImmutableJobSnapshot>(jobs.Count);
             int active = 0;
-            foreach (var job in _state.jobs)
+            foreach (var job in jobs)
             {
                 if (job == null || string.IsNullOrEmpty(job.jobId))
                     continue;
-                if (_jobSnapshots.TryGetValue(job.jobId, out var snap))
-                {
-                    list.Add(snap);
-                    if (!snap.terminal)
-                        active++;
-                }
+                if (previous == null || ReferenceEquals(job, changed) ||
+                    !previous.ById.TryGetValue(job.jobId, out var snap))
+                    snap = ImmutableJobSnapshot.FromRecord(job);
+                byId[job.jobId] = snap;
+                ordered.Add(snap);
+                if (!snap.terminal)
+                    active++;
             }
-            list.Sort((a, b) => b.updatedAt.CompareTo(a.updatedAt));
-            _orderedJobsSnapshot = list.ToArray();
-            Volatile.Write(ref _activeJobCount, active);
+            ordered.Sort((a, b) => b.updatedAt.CompareTo(a.updatedAt));
+            _published = new JobIndex(byId, ordered.ToArray(), active);
+            NotifySnapshotChanged();
         }
 
         private static void NotifySnapshotChanged()
@@ -593,10 +565,7 @@ namespace UnitySkills
             {
                 _state = null;
                 _dirty = false;
-                _jobSnapshots.Clear();
-                _orderedJobsSnapshot = Array.Empty<ImmutableJobSnapshot>();
-                _hasSnapshot = false;
-                Volatile.Write(ref _activeJobCount, 0);
+                _published = null;
                 NotifySnapshotChanged();
             }
             EnsureLoaded();
@@ -607,10 +576,7 @@ namespace UnitySkills
             private readonly string _oldDirectory;
             private readonly BatchStorageState _oldState;
             private readonly bool _oldDirty;
-            private readonly KeyValuePair<string, ImmutableJobSnapshot>[] _oldSnapshots;
-            private readonly ImmutableJobSnapshot[] _oldOrdered;
-            private readonly bool _oldHasSnapshot;
-            private readonly int _oldActiveJobCount;
+            private readonly JobIndex _oldIndex;
 
             internal TestScope(string directory)
             {
@@ -619,18 +585,12 @@ namespace UnitySkills
                     _oldDirectory = _storageDirectoryForTests;
                     _oldState = _state;
                     _oldDirty = _dirty;
-                    _oldSnapshots = _jobSnapshots.ToArray();
-                    _oldOrdered = _orderedJobsSnapshot;
-                    _oldHasSnapshot = _hasSnapshot;
-                    _oldActiveJobCount = Volatile.Read(ref _activeJobCount);
+                    _oldIndex = _published;
 
                     _storageDirectoryForTests = directory;
                     _state = null;
                     _dirty = false;
-                    _jobSnapshots.Clear();
-                    _orderedJobsSnapshot = Array.Empty<ImmutableJobSnapshot>();
-                    _hasSnapshot = false;
-                    Volatile.Write(ref _activeJobCount, 0);
+                    _published = null;
                     NotifySnapshotChanged();
                 }
             }
@@ -642,15 +602,7 @@ namespace UnitySkills
                     _storageDirectoryForTests = _oldDirectory;
                     _state = _oldState;
                     _dirty = _oldDirty;
-                    _jobSnapshots.Clear();
-                    if (_oldSnapshots != null)
-                    {
-                        foreach (var kv in _oldSnapshots)
-                            _jobSnapshots[kv.Key] = kv.Value;
-                    }
-                    _orderedJobsSnapshot = _oldOrdered ?? Array.Empty<ImmutableJobSnapshot>();
-                    _hasSnapshot = _oldHasSnapshot;
-                    Volatile.Write(ref _activeJobCount, _oldActiveJobCount);
+                    _published = _oldIndex;
                     NotifySnapshotChanged();
                 }
             }

@@ -350,12 +350,18 @@ namespace UnitySkills
         internal static string BuildHealthJsonFromSnapshot(HealthSnapshot snap, bool live) =>
             BuildHealthJson(HealthVitals.FromSnapshot(snap), live);
 
+        internal static string BuildHealthSummaryFromSnapshot(HealthSnapshot snap, bool live) =>
+            SerializeHealth(HealthVitals.FromSnapshot(snap), live, summary: true);
+
+        private static string BuildHealthJson(HealthVitals v, bool live) =>
+            SerializeHealth(v, live, summary: false);
+
         /// <summary>
         /// Serializes the /health payload from the supplied vitals and atomic queue/liveness counters.
         /// Live <c>GET /health</c> requests call this on the Unity main thread via <c>_lightQueue</c>; keeping the
         /// serializer pure allows snapshot-based callers and tests to reuse the exact same wire shape.
         /// </summary>
-        private static string BuildHealthJson(HealthVitals v, bool live)
+        private static string SerializeHealth(HealthVitals v, bool live, bool summary)
         {
             long tick = Interlocked.Read(ref _mainThreadTickUtc);
             long idleMs = tick == 0
@@ -373,6 +379,56 @@ namespace UnitySkills
                 isGuide ? "Guide profile: the write skills of GameObject / Component / Material / Scene (and the Sample primitives) are hidden and answer SURFACE_EXCLUDED. Read SKILL_GUIDE.md and instruct the user through the Editor steps; read-only skills there and every other module still work."
                 : profile == SkillsSurfaceProfile.WireNoSceneAuthoring ? "noSceneAuthoring profile: scene-authoring write skills are hidden and answer SURFACE_EXCLUDED. Do the rest of the task normally; if it genuinely needs scene authoring, say so and let the user switch the profile back to full."
                 : null;
+
+            // Keep both paths on the same snapshot. Omit idle/disabled metadata while conditionally
+            // surfacing active design docs, bound Unity CLI, pending approvals, allowlist and slow-reload warnings.
+            if (summary)
+            {
+                var serializer = JsonSerializer.Create(_jsonSettings);
+                var compact = JObject.FromObject(new
+                {
+                    status = "ok",
+                    service = "UnitySkills",
+                    version = SkillsLogger.Version,
+                    unityVersion = v.UnityVersion,
+                    instanceId = v.InstanceId,
+                    projectName = v.ProjectName,
+                    port = _port,
+                    serverRunning = _isRunning,
+                    currentMode = v.CurrentMode,
+                    panelApprovalRequired = v.PanelApprovalRequired,
+                    dryRunPolicy = v.DryRunPolicy,
+                    surfaceProfile = v.SurfaceProfile,
+                    surfaceProfileHint,
+                    tokenLevel = v.TokenLevel,
+                    summaryAutoTruncate = v.SummaryAutoTruncate,
+                    summaryPageSize = v.SummaryPageSize,
+                    compilation = new
+                    {
+                        isCompiling = v.IsCompiling,
+                        isUpdating = v.IsUpdating,
+                        domainReloadPending = _domainReloadPending
+                    },
+                    workflowRecoveryMode = WorkflowManager.IsHistoryRecoveryMode,
+                    mainThreadIdleMs = idleMs,
+                    busy = v.Busy || _snapBusy,
+                    activeJobCount = v.ActiveJobCount,
+                    editorFocused = v.EditorFocused,
+                    live,
+                    summaryOnly = true
+                }, serializer);
+                if (v.ActiveDesignDocs != null && v.ActiveDesignDocs.Count > 0)
+                    compact["activeDesignDocs"] = JArray.FromObject(v.ActiveDesignDocs, serializer);
+                if (v.PendingCount > 0) compact["pendingCount"] = v.PendingCount;
+                if (allowlistCount > 0) compact["allowlistCount"] = allowlistCount;
+                var reload = DomainReloadStats.Current;
+                if (reload != null && reload.restartRecommended)
+                    compact["domainReload"] = JObject.FromObject(reload, serializer);
+                var cli = v.UnityCli ?? UnityCliService.GetCachedHealthSummary();
+                if (cli != null && cli.bound)
+                    compact["unityCli"] = JObject.FromObject(cli, serializer);
+                return JsonConvert.SerializeObject(compact, _jsonSettings);
+            }
 
             var payload = new
             {

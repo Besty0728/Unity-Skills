@@ -2,9 +2,9 @@
 
 All notable changes to **UnitySkills** will be documented in this file.
 
-## [3.5.0] - 2026-12-07
+## [3.5.0] - 2026-12-15
 
-> **重整 REST API，加入视觉验证、真实运行时交互和性能诊断** — 71 个 REST Skills 提供 736 个动作，编辑器可按项目实际安装的依赖推荐设计文档。评测题包 2.0.0 覆盖 49 道题。
+> **动作级 REST 重构、全链路上下文与 Token 减负、视觉取证及后台运行时验证** — 原 873 个平铺技能收敛为 71 个入口（70 个资源共 736 个动作 + 独立 `prefab_edit`），支持按项目依赖自动推荐设计文档；新增按需精简握手、多动作签名合查、推荐裁剪、可自愈精简回执与异步大结果防饥饿摘要，在不改动老客户端默认响应的前提下大幅压缩多轮会话负载；配套评测题包升至 2.0.0（49 题）。
 
 ### Added
 
@@ -14,18 +14,22 @@ All notable changes to **UnitySkills** will be documented in this file.
 - **资源和构建** — 新增 2D 精灵、图集和 Tilemap 操作，支持编辑 Input Actions 和 Localization 数据。Unity 6 可查询、切换并使用 Build Profile 构建，Unity 2022.3 继续通过 Build Settings 构建。
 - **八道专项评测题** — 覆盖视觉修复、真实点击和键盘输入、Profiler 与 Frame Debugger 诊断，以及 HybridCLR、YooAsset 3.x、Input System 的设计文档路由与编译验证。
 - **Antigravity 评测宿主支持** — 评测框架新增 `--host agy`（含沙盒技能与配置隔离校验及 `stream-json` 去重计费采集），`DC2` 预冻结等待改为与帧率无关的时序判定，Unity 2022.3 与 Unity 6 共 98 项正式门禁（1,808 项检查）全部通过。
-- **全量技能动作三语本地化与建表能力** — `SkillsTabController` 与 `AllowlistPickerWindow` 覆盖全部 71 个 Skill 与 736 个动作（2,268 条三语键、字库 0 缺字）的 `en` / `zh-CN` / `ru` 三语描述并支持语言切换即时重建界面；新增 `localization:table_create` 创建 String Table Collection（与 `visual_capture:editor_window` 合计 736 个动作），`localization:locales` 支持自动创建缺失父目录。
+- **全量技能动作三语本地化与建表能力** — `SkillsTabController` 与 `AllowlistPickerWindow` 覆盖全部 71 个 Skill 与 736 个动作（2,270 条三语键）的 `en` / `zh-CN` / `ru` 三语描述并支持语言切换即时重建界面；新增 `localization:table_create` 创建 String Table Collection（与 `visual_capture:editor_window` 合计 736 个动作），`localization:locales` 支持自动创建缺失父目录。
 - **Unity CLI 1.0 GA 与 `com.unity.pipeline` 深度集成** — CLI 安装器切换至 1.0 GA 稳定通道；`UnityCliService`、`GET /health`（`unityCli` 摘要）与 CLI 面板支持自动检测并按需安装 `com.unity.pipeline`，新增 `assetsInspect`、`pipelineReadEval`、`playerDebug` 三个可选能力开关（默认关闭）与一键 `unity doctor` 环境自检；`protocol-unity-cli.md`、模块文档及 `unity_skills.py`（`get_cli_capabilities`）同步对齐 1.0 GA 协议契约。
 - **macOS & Windows 双端非焦点后台自动开发** — 新增 `EditorBackgroundKeepAlive`：macOS 通过非变参 `objc_msgSend` 申请 App Nap 豁免（空闲 `0x00EFFFFF` 允许系统休眠，活跃作用域升级 `0x00FFFFFF` 防睡死），Windows 动态加载 `SetProcessInformation` 禁用 Win11 EcoQoS 并由主线程调用 `SetThreadExecutionState` 防休眠；`SettingsDrawer` Server 分组新增「后台防休眠保活」开关；引用计数 `EditorBackgroundKeepAlive.AcquireExecutionScope` 统一覆盖 `play_scenario`、`visual_capture:filmstrip`、`input_simulate`、`profiler_capture`、`render_debug` 与 Play Mode 测试，并借助 `SessionState` 跨域重载安全还原 `Application.runInBackground`；`InputSimulationService` 通过内存态 `UnfocusedInputSettingsScope` 临时切换 `IgnoreFocus` 与 `AllDeviceInputAlwaysGoesToGameView` 而不写脏 `.inputsettings`；后台刷新与编译配合 `QueuePlayerLoopUpdate` 与 `EditorApplication.SignalTick` 脉冲唤醒（Windows/macOS 窗口最小化或 `-batchmode` 无渲染表面时诚实报错，不伪装成功）。
 - **HTTP 线程无锁直出 `/health` 与 `/jobs/{id}`** — 新增不可变 `HealthSnapshot` 与 `BatchPersistence` 深拷贝只读快照（`ImmutableJobSnapshot` + `WaitSnapshotChange` 事件唤醒），`GET /health` 与 `GET /jobs/{id}`（含 `?wait=N`）默认在 HTTP 线程无锁直出、不进主线程队列，保留 `?live=1` 主线程直读路径；实测主线程硬阻塞 1.5s 时 `/health` 仍保持 `1.14–2.32 ms` 响应、`/jobs` 中位数 `0.99 ms`。
 - **`visual_capture:editor_window` 跨代窗口截图** — 兼容 Unity 2022.3 与 Unity 6，基于 `GUIView.GrabPixels` 抓取任意打开的 `EditorWindow`（含 `Inspector`、`UnitySkills`、`Console` 等），无需 macOS 屏幕录制权限、支持失焦与遮挡抓取、支持非激活 `DockArea` 页签临时切换并自动还原，并按 `SystemInfo.graphicsUVStartsAtTop` 适配 Metal/D3D11 纵向翻转与透明通道归一化（窗口最小化或空渲染表面返回 `SEMANTIC_INVALID`）；总动作数更新至 **736**。
 - **零 GC 99fps Codex 风格 Token 消耗等级滑块** — `TokenLevelSliderWidget` 引入 Codex 推理档位制动物理曲线（`codexMotionStep` 零超调收敛）、`3px` 拖拽阈值延迟提交与方向键/`Home`/`End` 键盘导航；采用混合色系设计，`Minimal` / `Standard` / `Full` 保留 UnitySkills 原有绿/蓝/琥珀语义渐变（`Custom` 采用 `#0285FF` 亮蓝填充、`#65A9FF` 刻度点与 `#99CFFF` 天蓝徽章）且静止态零重绘开销，切至 `Maximum` 时绽放 Codex 紫罗兰星云、22 颗黄金比例低差异漂移星点、100° 斜向扫光与柔和外发光，并在交互/悬停结束后 4 秒自动静帧归零占用（悬停或交互即时唤醒）；底层重写为单批次零 GC `MeshWriteData` 顶点色渲染器（双版本实测 `0.036–0.041 ms/frame`、`0 B` GC），并通过 `EditorUiScheduler.AnimateVisual` 直驱面板渲染节拍，消除 `RepeatSafe`/`delayCall` 150 ms（6.7 FPS）节流，在 Unity 6 实测稳定 ~99 FPS（中位数 `10.09 ms`）且不触发全窗重绘。
-- **2026 主流 Agent Skills 规范全面对齐与 Kimi Code 路径升级** — 精简 `unity-skills~/SKILL.md` 触发 `description` 至 **222 字符**（≤ 250 字符无截断，正文 `7,586 / 8,192 B`）、`unity-skills-eval~/SKILL.md` 增补 `disable-model-invocation: true`（`description` 188 字符），并为两个技能包新增 Codex 标准 `agents/openai.yaml` 元数据；`SkillInstaller` 保持 6 大原生工具快速安装并将 **Kimi Code** 升级至 `.kimi/skills/` 主路径（兼容自动迁移旧 `.kimi-code/skills/`）；同步升级 `check_skill_frontmatter.py` 门禁覆盖 `name` 正则、`compatibility ≤ 500`、正文 `≤ 500` 行及 `openai.yaml` 校验。
-- **全仓分层架构重构、自研 CI 棘轮守卫与静态代码图谱 v2** — 新增零依赖 `.github/scripts/check_code_architecture.py`（分层行数上限：UI / Core / Service / Versioning ≤ 800 行、Skill Facades ≤ 1,000 行，以及 `VersioningBoundary` / `UiToSkillLayering` / `PureMathIsolation` / `EncodingTailGuard` 四项边界守卫）、`.github/scripts/build_code_graph.py`（输出 `docs/architecture-graph.md` 与紧凑版 `docs/code-graph.json` v2，由 1.1 MB / 36,621 行瘦身至 379 KB / 1,285 行，新增方法清单、199 个 EditMode 测试映射边、Tarjan SCC 环检测与热点分析）及轻量查图 CLI `.github/scripts/query_graph.py`（按类型/文件/技能约 25 行输出 partial 切片、1–2 跳影响面与定向 Unity `-testFilter`）；将全仓 65 个历史超限 C# 文件（含 `UISkills` 3,451 行、`UIToolkitSkills` 3,321 行、`PerceptionSkills` 3,232 行、`TokenLevelSliderWidget` 2,006 行等）系统拆分为 362 个高内聚模块，实现棘轮基线 `65 → 0` 彻底归空、`UI_FACADE_LEGACY` 与 `BOM_LEGACY` 双清零，并将 `Editor/Skills/` 下 315 个平铺脚本成对 `git mv` 归位至 `Core/`、`Workflow/`、`Services/` 与 `Modules/{Scene,Rendering,UI,Animation,Assets,Packages}/` 四区目录；5 处技能扫描器与测试同步升级为递归 + `partial` 聚合。
+- **2026 主流 Agent Skills 规范全面对齐与 Kimi Code 路径升级** — 精简 `unity-skills~/SKILL.md` 触发 `description` 至 **222 字符**（≤ 250 字符无截断，入口文件 `8,135 / 8,192 B`）、`unity-skills-eval~/SKILL.md` 增补 `disable-model-invocation: true`（`description` 188 字符），并为两个技能包新增 Codex 标准 `agents/openai.yaml` 元数据；`SkillInstaller` 保持 6 大原生工具快速安装并将 **Kimi Code** 升级至 `.kimi/skills/` 主路径（兼容自动迁移旧 `.kimi-code/skills/`）；同步升级 `check_skill_frontmatter.py` 门禁覆盖 `name` 正则、`compatibility ≤ 500`、正文 `≤ 500` 行及 `openai.yaml` 校验。
+- **编辑器代码分层和检查** — 生产代码按 Core、Workflow、Services、Modules 等目录组织。CI 按层检查文件长度、依赖边界和编码。历史超限文件基线已清空。[静态代码图](docs/architecture-graph.md) 和 `.github/scripts/query_graph.py` 可定位分片、依赖及对应的 EditMode 测试。
 
 ### Changed
 
-- **REST 调用统一为 `skill` 和 `action`** — 旧端点名返回新动作的迁移提示，调用方需更新端点和参数。`wire=v2` 提供按动作选择的 Schema、权限、批处理和返回契约。
+- **从 3.0.4 迁移** — 原 873 个独立技能名改为 71 个入口（70 个资源共 736 个动作 + 独立 `prefab_edit`）。用旧名请求时，响应体会在 `details` 与 `suggestedFixes` 中给出对应的新资源和动作参数；原 `asset_import` 外部文件导入改为 `asset:import`。升级后可在 `GET /permission/allowlist` 中检查 `needsReview` 确认拆分动作的授权范围。
+- **按需控制握手、发现与写入回执体积** — 新增 `GET /health?summary=1`（同时支持无锁快照与 `?live=1`，保留身份、模式、权限、编译状态与 `editorFocused`，并在项目命中 `activeDesignDocs`、已绑定 `unityCli`、存在非零 `pendingCount`/`allowlistCount` 或慢重载 `domainReload` 时按需带出）；`GET /skills/schema?wire=v2&names=...` 支持单次合查多个精确动作并去重共享参数；`/skills/recommend` 默认保持完整说明不变，新增显式 `notes=0`（SDK `find_skills(..., notes=False)`）省略描述文本、`schemaScope=top` 在多意图查询时仅附首选动作签名，且遥测按 `skill:action` 与资源分组独立统计健康度以避免写失败拖累同资源读动作排名；`component:get` 支持单字段直读；`POST ?summary=1` 压缩校验错误（保留拼写自愈所需的 `allowedParams`）与简单创建回执（有父级时保留继承世界 `position`，命中同名歧义时保留 `resolutionNotes` 并跳过裁剪）。
+- **异步作业防饥饿摘要与 SDK 同步** — `GET /jobs/{id}?summary=1` 按标量、编译、高优错误对象及步骤/诊断列表拆分独立配额（覆盖测试运行与发现、`run_scenario` `lastConditionActual`、`component_invoke` 返回值/异常、构建、包管理、连续帧及 Frame Debugger 字段），未展开的非空键显式记入 `omittedFields` 并置 `truncated:true`、附带同实例 `detailsUrl`；`GET /jobs/{id}?summary=scenario` 在 `run_scenario` 全部通过且日志窗口完整、仅含普通 `Log` 时省去日志明细并完整保留 `steps` 断言值（任何失败、警告或不完整窗口自动回退全文）。Python SDK 的 `get_job` / `wait_for_job` / `poll_job` / `call(..., job_summary=...)` 同步支持 `True` 与 `"scenario"`，`get_skill_signatures` 默认单次合并查询并对缺失/异常选择器直接报错而不触发全量 Schema 回退；`client.verify_scenario(scenario)` 自动完成 `dryRun` 预检与单次提交。
+- **安装同步与旧目录冲突检测** — 手动同步 Skill 时比对同版本号下的模板内容变更；Codex 统一使用 `.agents/skills/`，面板同时扫描 `~/.codex/skills`、项目 `.codex/skills` 与 `$CODEX_HOME/skills` 下的旧副本并提示清理。
+
 - **设计文档按项目依赖发现** — `/health` 返回 `activeDesignDocs`，`/skills/recommend` 按意图返回适用的文档。相关指南增加版本边界和源码索引，HybridCLR 涵盖 8.12–8.15 和 9.0–9.2。
 - **保留 41 道原题的题意和验收** — 评测夹具和脚本解法在新 Schema 上执行。题包 2.0.0 要求 UnitySkills 3.5.0 或更新版本。
 - **版本号更新** — `SkillsLogger.Version`、`package.json`、Python helper `__version__` 与 `AGENTS.md` 同步提升到 `3.5.0`。受支持版本表（`.github/SECURITY.md`）同步到 `3.5.x`。
@@ -55,8 +59,26 @@ All notable changes to **UnitySkills** will be documented in this file.
 - **编辑器视觉采样、HTTP 路由与资源/UI/2D 实测修复** — `visual_capture:filmstrip` 在编辑器失焦时临时启用并在结束后恢复 `Application.runInBackground` 以避免阻塞；`visual_capture:screenshot` 的 `game_view` 截图改为同步落盘并返回工程相对路径与实际像素尺寸；修复 `/skills/recommend` 查询串 `+` 号解码；`asset_import:set_settings` 新增 `spriteMode` 并在 3D 工程下默认设为 `Single`；`ui:create` 显式尺寸面板使用居中锚点、批量按钮支持 `label` 参数且在创建/删除 UI 对象后即时刷新 `GameObjectFinder` 缓存，`ui:configure` 支持修改 `fontSize`；`unity_2d:tilemap_query` 改按已绘制瓦片分布分页返回 `totalOccupied` 与 `nextOffset`。
 - **非 Game View 焦点下 UI 坐标与标注偏移** — `UiRuntimeSkills` 对 `ScreenSpaceOverlay` Canvas 优先取 `canvas.pixelRect` 作为投影视口，UI Toolkit 改用 `Handles.GetMainGameViewSize()` 替代易被其他编辑器窗口尺寸污染的 `Screen.width/height`，修复后台或抓取 `Inspector` 等窗口后 `visual_capture:screenshot(annotate="ui_rects")` 标注丢失及 `ui_runtime:inspect_live` 坐标偏移的问题。
 - **非 Repaint 上下文下 Game View 截图返回旧帧** — `VisualCaptureService.ReadGameViewFrame(forceRender: true)` 改为通过原生 `GUIView.RepaintImmediately()` 触发真实 `PlayModeView` 重绘（非激活 `DockArea` 页签临时切页读回像素后自动还原），修复 Unity 2022.3 与 Unity 6 在 `EditorApplication.update`、后台非激活页签或 EditMode 测试中直接调用 `PlayModeView.RenderView` 导致返回旧缓存帧或黑屏的问题。
+- **长轮询作业快照保留 ISO 时间戳原文** — `SkillsHttpServer.LongPoll` 改用 `SkillsCommon.ParseObjectKeepingStrings` 解析作业快照，修复长轮询包装 `GET /jobs/{id}?wait=N` 时吞掉断言值与日志时间戳末尾零或改写时区偏移的问题；`eval/context_compare.py` 增补 `--require-all` 严格门禁确保候选版零退步。
 
-### 与 3.0.4 的配对实测
+### 上下文与 Token 减负实测
+
+1. **3.0.4 → 3.5 首轮同题对照**（2026-12-14，Unity 6000.3.9f1、`gpt-6-luna` medium、`Maximum`、`bypass`，同一初始场景跑 3 轮共 18 对会话）：两版各通过 **54/54 个目标、18/18 个会话**，新版 14/18 对加权成本更低，累计处理 Token 减少 **12.40%**，工具返回正文减少 **35.95%**，加权成本（`未缓存输入 + 0.05 × 缓存读取 + 5 × 输出`）下降 **16.51%**。同一轮四项任务合在一次会话执行比拆成四次独立会话节省 **71.78%**（3.0.4 合办亦省 67.01%）。
+
+| 三轮合计 | 处理 Token（3.0.4 → 3.5） | 加权成本（3.0.4 → 3.5） | 加权变化 | 两版各通过 |
+|---|---:|---:|---:|---:|
+| 单项各自开会话 | 843,582 → 864,076 | 250,242 → 225,512 | −9.88% | 12/12 |
+| 同四项合在一次会话 | 323,811 → 263,219 | 82,558 → 63,637 | −22.92% | 12/12 |
+| 十项联动场景 | 504,213 → 336,969 | 118,827 → 87,892 | −26.03% | 30/30 |
+| **合计** | **1,671,606 → 1,464,264** | **451,627 → 377,041** | **−16.51%** | **54/54** |
+
+2. **3.5 内部按需精简复测（24 对：18 短 + 6 长）**：针对首轮单读质量（+4.68%）和单改坐标（+9.40%）偏贵的问题落地 `GET /health?summary=1`、推荐显式 `notes=0` 与 `&summary=scenario` 后，24 对全部保留 **159/159 项检查、108/108 个目标（0 退步）**，单项加权成本再降 **25.37%**（读质量 −27.70%、改坐标 −32.29%），工具返回正文合计再降 **33.81%**（配对中位数 −48.00%），总体加权成本再降 **8.56%**。
+3. **最终包双宿主 × 双代 Unity 端到端复核（47 场会话，2026-12-15）**：锁定最终包（清单 SHA-256 `81a213be...`，`SKILL.md` 8,135 字节）后，在 Unity `6000.3.9f1` 与 `2022.3.62f2` 上完成双宿主实测：
+   - **Antigravity (`agy`, `gemini-4-neon-medium`)** 走隔离沙盒与真实终端 REST/Python，覆盖 Unity 6 全 8 题组与 Unity 2022.3 跨代 4 题组共 **12/12 场（112/112 项检查）100% 通过**，28/28 次修改型写操作全部主动绑定工程/实例；
+   - **Codex (`gpt-6-luna`, medium)** 在 Unity 2022.3 全 8 题组 **8/8 场（73/73 项）100% 通过**；在 Unity 6 补齐 4 组未调优泛化任务（`recover` 故障注入、`pages` 分页与 3,280+ 测试发现、`render`、`ui` 各 3 轮）场景结果 96/96 全部正确（严格计分 88/96，1 场因回答键名漏写前缀扣分）；`code`×3、`play`（带图形上下文）×3 与短任务 6 组共 12 对同题回归 **99/99 项全过**，相对第二轮工具返回正文再降 **15.40%**（较第二轮基线累计 **−26.30%**）、HTTP 字节再降 **13.95%**、HTTP 请求数再降 **13.73%**；
+   - 全部 47 场会话中 `GET /health?summary=1` 起手率 **47/47**，未过滤全量 `/skills/schema` 拉取 **0 次**，违规盲读本地模块文档 **0 次**，`play_scenario` 执行前 `mode=dryRun` 预演 **18/18**。两代完整 EditMode（Unity 2022.3: **3,156/0/129**，Unity 6: **3,155/0/129**）、脚本测试（**262/0**）与评测框架离线套件（**1,811/0/36**）全部通过。[详细审计、回放与逐会话用量](docs/dev/v3.5.0-cost-audit.md)
+
+### 历史候选 `14b42c6a` 与 3.0.4 的配对实测
 
 Unity 2022.3.62f2 与 6000.3.9f1 的 URP 工程各运行三道运维题（`S01`、`T3`、`OC4`）和三道开发题（`DB6`、`DS2`、`DC4`）。使用冻结题包 1.2.0、相同种子、`agy` 1.5.29（`gemini-4-neon-medium`，默认推理档位）及 Maximum 档位，完整操作面和响应均开放。每题每版各计一次有效尝试，共 24 次运行全部一次通过、无重试。3.0.4 源码为 `e14ec139`，3.5.0 源码为 `14b42c6a`。
 
@@ -71,7 +93,7 @@ Unity 2022.3.62f2 与 6000.3.9f1 的 URP 工程各运行三道运维题（`S01`�
 
 每次尝试平均处理 254,351 → 264,032 Token（+3.8%，其中 Unity 2022 为 -8.0%）；未命中缓存的输入 +11.1%，含思考在内的输出 +17.7%，两组均无额外模块文档读取（0/12）。按 Gemini 4 Neon 标准权重（未命中输入 / 缓存读取 / 输出 $3 / $0.15 / $15 每百万 Token，与 Codex 标准权重 $2 / $0.10 / $10 同比例），交卷窗口加权费用为 1.1338x（+13.38%，低于 1.20x 上限），整次会话启动口径为 1.0614x（+6.14%）。
 
-分赛道看，六道运维题（`S01`、`T3`、`OC4`）交卷窗口加权费用下降 12.85%（0.8715x），同实例平均 HTTP 请求下降 10.5%（38.2 → 34.2）；全部 12 题的技能执行总数由 1,446 次降至 453 次（-68.7%），失败执行由 7 次降至 2 次（-71.4%）。六道开发题（`DB6`、`DS2`、`DC4`）的增量来自真实的 Play Mode 自检：3.5.0 在全部 6 次开发运行中共执行 19 次 `play_scenario:run` 运行时验证，而 3.0.4 为 0 次。
+分赛道看，六个运维样本（`S01`、`T3`、`OC4`）交卷窗口加权费用下降 12.85%（0.8715x），同实例平均 HTTP 请求下降 10.5%（38.2 → 34.2）；全部 12 题的技能执行总数由 1,446 次降至 453 次（-68.7%），失败执行由 7 次降至 2 次（-71.4%）。六个开发样本（`DB6`、`DS2`、`DC4` 各跑两代 Unity）的加权成本上涨 42.68%，六对均上涨。同期候选版记录了 19 次 `play_scenario` 技能调用，3.0.4 为 0 次。仅凭调用次数无法分离额外自检对成本的影响。
 
 处理量按交卷窗口内按 `(conversation_id, step_index)` 去重后的模型响应计入未命中输入、缓存读取与含思考在内的输出。HTTP 使用六个运维样本的同实例服务端计数并扣除评测器请求，技能执行取服务端遥测计数（含批内各项），文档读取按工具流与命令中对模块及参考文档的读取统计。每道题在每个 Unity 版本各有一个样本，实际账单取决于提供商定价。
 

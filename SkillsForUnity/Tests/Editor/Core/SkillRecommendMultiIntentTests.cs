@@ -33,6 +33,48 @@ namespace UnitySkills.Tests.Core
             SkillTelemetryService.Enabled = _savedTelemetry;
         }
 
+        [TestCase("查看脚本内容", "script", "read")]
+        [TestCase("创建可点击的UI按钮", "ui", "create")]
+        [TestCase("检查 UI 按钮是否被遮挡", "ui_runtime", "inspect_live")]
+        [TestCase("读取脚本内容", "script", "read")]
+        [TestCase("请创建一个点光源", "light", "create")]
+        [TestCase("创建UI按钮", "ui", "create")]
+        [TestCase("物理射线检测", "physics", "raycast")]
+        [TestCase("获取重力", "physics", "get_gravity")]
+        [TestCase("对比两张截图", "visual_capture", "diff")]
+        [TestCase("compare two screenshots", "visual_capture", "diff")]
+        [TestCase("连续帧截图", "visual_capture", "filmstrip")]
+        [TestCase("截取编辑器窗口", "visual_capture", "editor_window")]
+        [TestCase("检查运行时UI", "ui_runtime", "inspect_live")]
+        [TestCase("点击运行时按钮", "ui_runtime", "interact")]
+        [TestCase("采集CPU和GC分配", "profiler", "capture_window")]
+        [TestCase("capture CPU and GC allocations", "profiler", "capture_window")]
+        [TestCase("查询瓦片地图", "unity_2d", "tilemap_query")]
+        [TestCase("列出构建配置", "project", "build_profile_list")]
+        public void TopSchema_FirstActionMatchesIntent(string intent, string resource, string action)
+        {
+            var response = JObject.Parse(SkillRouter.GetRecommendations("?intent=" + Uri.EscapeDataString(intent)
+                + "&wire=v2&topN=3&includeSchema=true&schemaScope=top"));
+            var first = response["results"]?.First;
+            Assert.That((string)first?["name"], Is.EqualTo(resource), intent);
+            Assert.That((string)first["matchedActions"]?.First, Is.EqualTo(action), intent);
+            Assert.That(response["schemas"]?[(string)first["schemaRef"]]?["actions"]?[action], Is.Not.Null);
+        }
+
+        [Test]
+        public void RecommendationHealth_SeparatesActionsAndKeepsLegacyKeys()
+        {
+            var records = Enumerable.Range(0, 7).Select(i => new SkillTelemetryService.TelemetryRecord
+            {
+                Ts = DateTime.UtcNow.ToString("O"), Skill = "component", Mode = i == 5 ? "batch_step" : "execute",
+                Action = i < 5 ? "set" : i == 5 ? "get" : null, Ok = i >= 5
+            });
+            var health = SkillTelemetryService.BuildRecommendationHealth(records, DateTime.UtcNow.AddDays(-1));
+            Assert.That(health["component:set"].Penalty, Is.GreaterThan(0));
+            Assert.That(health["component:get"].Penalty, Is.Zero);
+            Assert.That(health["component"].Calls, Is.EqualTo(1));
+        }
+
         [TestCase("")]
         [TestCase("&includeSchema=true")]
         [TestCase("&includeSchema=true&wire=v2")]
@@ -102,6 +144,37 @@ namespace UnitySkills.Tests.Core
             var fullActions = (JObject)full["results"][0]["schema"]["actions"];
             Assert.That(fullActions.Properties().Select(p => p.Name), Does.Contain("set_transform"));
             Assert.That(fullActions.Count, Is.GreaterThan(compactActions.Count));
+        }
+
+        [TestCase("")]
+        [TestCase("&schemaScope=matched")]
+        [TestCase("&schemaScope=full")]
+        [TestCase("&schemaScope=shared")]
+        [TestCase("&schemaScope=top")]
+        public void RecommendationNotes_AreOptInAndOnlyChangeDescriptions(string scope)
+        {
+            const string query = "?wire=v2&intent=gameobject+create+cube&intent=gameobject+create+primitive+cube" +
+                "&intent=change+rigidbody+mass&intent=prefab+edit+transaction+atomically&includeSchema=true&topN=3";
+            string original = SkillRouter.GetRecommendations(query + scope);
+            var expected = JObject.Parse(original);
+            var compact = JObject.Parse(SkillRouter.GetRecommendations(query + scope + "&notes=0"));
+            Assert.That(SkillRouter.GetRecommendations(query + scope + "&notes=1"), Is.EqualTo(original));
+            Assert.That(SkillRouter.GetRecommendations(query + scope), Is.EqualTo(original));
+            var notes = expected.Descendants().OfType<JProperty>()
+                .Where(p => p.Name == "desc" || (p.Name == "description" && p.Parent["type"] != null))
+                .ToArray();
+            Assert.That(notes.Length, Is.GreaterThan(0));
+            foreach (var note in notes) note.Remove();
+            Assert.That(JToken.DeepEquals(compact, expected), Is.True,
+                "Ranking, action order, required fields, types, policies and outputs must not change.");
+        }
+
+        [TestCase("?wire=v1&includeSchema=true")]
+        [TestCase("?wire=v2&includeSchema=false")]
+        public void RecommendationNotes_DoNotChangeLegacyOrRankingOnlyResponses(string options)
+        {
+            string query = options + "&intent=create+cube&intent=change+rigidbody+mass";
+            Assert.That(SkillRouter.GetRecommendations(query + "&notes=0"), Is.EqualTo(SkillRouter.GetRecommendations(query)));
         }
 
         [Test]

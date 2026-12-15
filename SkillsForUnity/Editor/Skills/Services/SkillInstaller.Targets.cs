@@ -70,6 +70,33 @@ namespace UnitySkills
         public static bool IsClaudeGlobalInstalled => HasSkill(ClaudeGlobalPath);
         public static bool IsAntigravityProjectInstalled => HasSkill(AntigravityProjectPath);
         public static bool IsAntigravityGlobalInstalled => IsAntigravityGlobalInstalledAt(AntigravityGlobalPath, LegacyAntigravityGlobalPath);
+        internal static bool HasLegacyCodexSkill(string home) =>
+            HasLegacyCodexSkill(home, null);
+
+        internal static bool HasLegacyCodexSkill(string home, string projectRoot)
+        {
+            if (!string.IsNullOrWhiteSpace(home) &&
+                HasSkill(Path.Combine(home, ".codex", "skills", SkillFolderName)))
+                return true;
+            if (!string.IsNullOrWhiteSpace(projectRoot) &&
+                HasSkill(Path.Combine(projectRoot, ".codex", "skills", SkillFolderName)))
+                return true;
+            string codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+            if (!string.IsNullOrWhiteSpace(codexHome))
+            {
+                string resolved = codexHome.Trim();
+                if (!string.IsNullOrWhiteSpace(home))
+                {
+                    if (resolved == "~") resolved = home;
+                    else if (resolved.StartsWith("~/", StringComparison.Ordinal) || resolved.StartsWith("~\\", StringComparison.Ordinal))
+                        resolved = Path.Combine(home, resolved.Substring(2));
+                }
+                if (HasSkill(Path.Combine(resolved, "skills", SkillFolderName)))
+                    return true;
+            }
+            return false;
+        }
+
         public static bool IsCodexProjectInstalled => HasSkill(CodexProjectPath);
         public static bool IsCodexGlobalInstalled => HasSkill(CodexGlobalPath);
         public static bool IsCursorProjectInstalled => HasSkill(CursorProjectPath);

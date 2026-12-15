@@ -62,6 +62,7 @@ namespace UnitySkills
         {
             public string Ts;
             public string Skill;
+            public string Action;
             public string FallbackAgentId;
             public int RemotePort;
             public bool AgentIdIsExplicit;
@@ -148,7 +149,13 @@ namespace UnitySkills
         ///
         /// <paramref name="workflowMs"/> is the workflow history bookkeeping time of a tracked write (written as wfMs when present).
         /// </summary>
-        public static void Record(string skill, string agentId, string mode, bool ok, string errorCode, long durationMs, int remotePort = -1, bool agentIdIsExplicit = false, string error = null, string target = null, long? workflowMs = null)
+        public static void Record(string skill, string agentId, string mode, bool ok, string errorCode, long durationMs, int remotePort = -1, bool agentIdIsExplicit = false, string error = null, string target = null, long? workflowMs = null) =>
+            RecordAction(skill, null, agentId, mode, ok, errorCode, durationMs, remotePort, agentIdIsExplicit, error, target, workflowMs);
+
+        // Keep the public Record signature stable for existing callers.
+        internal static void RecordAction(string skill, string action, string agentId, string mode, bool ok,
+            string errorCode, long durationMs, int remotePort = -1, bool agentIdIsExplicit = false,
+            string error = null, string target = null, long? workflowMs = null)
         {
             try
             {
@@ -160,6 +167,7 @@ namespace UnitySkills
                 {
                     Ts = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
                     Skill = skill,
+                    Action = action,
                     FallbackAgentId = agentId,
                     RemotePort = remotePort,
                     AgentIdIsExplicit = agentIdIsExplicit,
@@ -571,6 +579,7 @@ namespace UnitySkills
                         ["mode"] = r.Mode,
                         ["ok"] = r.Ok,
                     };
+                    if (!string.IsNullOrEmpty(r.Action)) payload["action"] = r.Action;
                     if (!r.Ok)
                     {
                         payload["errorCode"] = r.ErrorCode;

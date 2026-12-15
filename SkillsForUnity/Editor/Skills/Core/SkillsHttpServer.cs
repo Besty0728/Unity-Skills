@@ -603,7 +603,7 @@ namespace UnitySkills
         /// One list, so the two endpoints can't drift apart.
         /// </summary>
         private static readonly string[] RequestLevelQueryKeys =
-            { "mode", "dryRun", "diff", "wire", DryRunPolicyService.TokenQueryKey, ExpectInstanceQueryKey, ExpectProjectQueryKey };
+            { "mode", "dryRun", "diff", "wire", "summary", DryRunPolicyService.TokenQueryKey, ExpectInstanceQueryKey, ExpectProjectQueryKey };
 
         /// <summary>
         /// The full set of top-level request-body keys POST /skills/batch recognizes, and the full set of query

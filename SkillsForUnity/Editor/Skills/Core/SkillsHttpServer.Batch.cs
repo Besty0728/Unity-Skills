@@ -74,6 +74,7 @@ namespace UnitySkills
             var qs = SkillRouter.ParseQueryString(job.QueryString);
             if (RejectUnknownBatchQueryParams(job, qs))
                 return;
+            bool responseSummary = WantsResponseSummary(qs);
             if (!TryResolveBatchRequestMode(job, qs, out bool dryRun, out bool transactional))
                 return;
             var batchMode = dryRun ? SkillRouter.RequestMode.DryRun : SkillRouter.RequestMode.Execute;
@@ -187,7 +188,8 @@ namespace UnitySkills
                     agentIdRefiner: () => { RefineAgentId(job); return job.AgentId; },
                     remotePort: job.RemotePort,
                     agentIdIsExplicit: job.AgentIdIsExplicit,
-                    wire: SkillRouter.ResolveWireVersion(job.QueryString));
+                    wire: SkillRouter.ResolveWireVersion(job.QueryString),
+                    responseSummary: responseSummary && !dryRun);
             }
             finally
             {
@@ -323,7 +325,7 @@ namespace UnitySkills
         /// </summary>
         internal static JObject ExecuteBatchCore(JArray steps, JObject batchParams, bool continueOnError,
             bool dryRun, bool transactional, string agentId, bool captureDiff = false, Func<string> agentIdRefiner = null,
-            int remotePort = -1, bool agentIdIsExplicit = false, int wire = 1)
+            int remotePort = -1, bool agentIdIsExplicit = false, int wire = 1, bool responseSummary = false)
         {
             int txStartGroup = -1;
             WorkflowManager.BatchMark txWorkflowMark = null;
@@ -549,6 +551,7 @@ namespace UnitySkills
 
                 string stepJson;
                 long? stepWorkflowMs = null;
+                string stepAction = null;
                 try
                 {
                     if (dryRun)
@@ -564,7 +567,7 @@ namespace UnitySkills
                             try { SkillSceneDiff.CaptureBatchStepBefore(batchDiff, JObject.Parse(argsJson)); }
                             catch { batchDiff.HadWritableSteps = true; }
                         }
-                        stepJson = SkillRouter.Execute(stepSkillName, argsJson);
+                        stepJson = SkillRouter.Execute(stepSkillName, argsJson, false, null, out stepAction, responseSummary);
                         stepWorkflowMs = SkillRouter.ConsumeLastWorkflowEndMs();
                         // Every step shares the same POST job, so the per-request cache invalidation in ProcessJobQueue doesn't run
                         // between steps — without this line, a step couldn't find an object created earlier in the same batch.
@@ -639,7 +642,7 @@ namespace UnitySkills
 
                     if (authorizationRequired || !continueOnError)
                         halted = true;
-                    RecordBatchStep(stepSkillName, effectiveAgentId, dryRun, false, errorCode, stepSw.ElapsedMilliseconds, remotePort, agentIdIsExplicit, argsJson, stepPayload);
+                    RecordBatchStep(stepSkillName, effectiveAgentId, dryRun, false, errorCode, stepSw.ElapsedMilliseconds, remotePort, agentIdIsExplicit, argsJson, stepPayload, action: stepAction);
                     continue;
                 }
 
@@ -650,14 +653,17 @@ namespace UnitySkills
                 stepResults[i] = unwrappedResult;
                 if (batchDiff != null)
                     SkillSceneDiff.TrackBatchStepResult(batchDiff, unwrappedResult);
-                results.Add(new JObject
+                var stepEntry = new JObject
                 {
                     ["index"] = i,
                     ["skill"] = stepSkillName,
                     ["status"] = "success",
                     ["result"] = unwrappedResult,
-                });
-                RecordBatchStep(stepSkillName, effectiveAgentId, dryRun, true, null, stepSw.ElapsedMilliseconds, remotePort, agentIdIsExplicit, workflowMs: stepWorkflowMs);
+                };
+                if (stepPayload["resolutionNotes"] is JArray notes && notes.Count > 0)
+                    stepEntry["resolutionNotes"] = notes;
+                results.Add(stepEntry);
+                RecordBatchStep(stepSkillName, effectiveAgentId, dryRun, true, null, stepSw.ElapsedMilliseconds, remotePort, agentIdIsExplicit, workflowMs: stepWorkflowMs, action: stepAction);
             }
 
             bool rolledBack = false;
@@ -715,6 +721,8 @@ namespace UnitySkills
             response["executed"] = executedCount;
             response["failed"] = failedCount;
             response["results"] = new JArray(results);
+            if (responseSummary && !dryRun)
+                ProjectBatchResultsForSummary(response, steps, batchParams);
             if (batchDiff != null)
                 response["sceneDiff"] = SkillSceneDiff.BuildBatch(batchDiff);
             return response;

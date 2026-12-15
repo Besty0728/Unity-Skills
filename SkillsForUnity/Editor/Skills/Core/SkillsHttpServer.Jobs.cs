@@ -29,6 +29,68 @@ namespace UnitySkills
             (string.Equals(path, "/jobs", StringComparison.OrdinalIgnoreCase) ||
              path.StartsWith("/jobs/", StringComparison.OrdinalIgnoreCase));
 
+        private static JObject WithJobDetails(JObject summary, string jobId, string kind)
+        {
+            string instance = _snapInstanceId;
+            summary["detailsUrl"] = $"/jobs/{Uri.EscapeDataString(jobId)}?summary=0" +
+                (string.IsNullOrEmpty(instance) ? string.Empty : $"&expectInstance={Uri.EscapeDataString(instance)}");
+            if (kind == "test_discovery")
+                summary["detailsHint"] = "Use test:discovery_result with jobId and limit for a page of tests.";
+            return summary;
+        }
+
+        // Only an explicit scenario request can omit ordinary informational logs. The full
+        // response remains authoritative for errors, unknown formats and incomplete evidence.
+        internal static string ProjectScenarioEvidence(string json, Dictionary<string, string> query, string kind, string status)
+        {
+            if (kind != "run_scenario" || status != "completed" ||
+                !query.TryGetValue("summary", out var mode) || !string.Equals(mode, "scenario", StringComparison.OrdinalIgnoreCase))
+                return json;
+
+            JObject snapshot;
+            try { snapshot = SkillsCommon.ParseObjectKeepingStrings(json); }
+            catch (JsonException) { return json; }
+
+            if (!(snapshot["resultData"] is JObject data) ||
+                data["passed"]?.Type != JTokenType.Boolean || !data.Value<bool>("passed") ||
+                HasDiagnostic(snapshot["error"]) || HasDiagnostic(snapshot["warnings"]) ||
+                HasDiagnostic(data["error"]) || HasDiagnostic(data["errors"]) ||
+                HasDiagnostic(data["warnings"]) || HasDiagnostic(data["cleanupError"]) ||
+                !IsClearScenarioFlag(data["interrupted"]) || !IsClearScenarioFlag(data["executionUncertain"]) ||
+                !IsClearScenarioFlag(data["cancelled"]) ||
+                !(data["steps"] is JArray steps) || steps.Count == 0 ||
+                !(data["logWindow"] is JObject window) || !(data["failureLogWindow"] is JObject failures))
+                return json;
+
+            foreach (var step in steps)
+                if (!(step is JObject row) || HasDiagnostic(row["error"]) ||
+                    row["passed"]?.Type != JTokenType.Boolean || !row.Value<bool>("passed"))
+                    return json;
+
+            if (!CompleteScenarioWindow(window) || !CompleteScenarioWindow(failures) ||
+                !(failures["logs"] is JArray errors) || errors.Count != 0 ||
+                !(window["logs"] is JArray logs) || logs.Count == 0 ||
+                logs.Any(log => !(log is JObject entry) || entry["type"]?.Type != JTokenType.String || (string)entry["type"] != "Log"))
+                return json;
+
+            window.Remove("logs");
+            window["omittedLogCount"] = logs.Count;
+            data["summaryOnly"] = true;
+            WithJobDetails(data, (string)snapshot["jobId"], kind);
+            return snapshot.ToString(Formatting.None);
+        }
+
+        private static bool HasDiagnostic(JToken value) =>
+            value != null && value.Type != JTokenType.Null && !(value is JArray array && array.Count == 0);
+
+        private static bool IsClearScenarioFlag(JToken flag) =>
+            flag == null || flag.Type == JTokenType.Boolean && !(bool)flag;
+
+        private static bool CompleteScenarioWindow(JObject window) =>
+            window["complete"]?.Type == JTokenType.Boolean && window.Value<bool>("complete") &&
+            window["hasMore"]?.Type == JTokenType.Boolean && !window.Value<bool>("hasMore") &&
+            window["dropped"]?.Type == JTokenType.Integer && window["dropped"].ToString() == "0";
+
         private static void JobsSnapshotCallback(object state)
         {
             if (!(state is JobsSnapshotState req))
@@ -196,7 +258,8 @@ namespace UnitySkills
                 return true;
             }
 
-            int recentCount = 10;
+            bool summaryOnly = WantsResponseSummary(qs);
+            int recentCount = summaryOnly ? 1 : 10;
             if (qs.TryGetValue("recentCount", out var rc) && int.TryParse(rc, out var rcp))
                 recentCount = Math.Max(1, Math.Min(200, rcp));
             var progressEvents = record.progressEvents ?? Array.Empty<ImmutableJobProgressEvent>();
@@ -233,8 +296,11 @@ namespace UnitySkills
                     canCancel = record.canCancel,
                     recentProgress = recentEvents,
                     terminal = true,
-                    resultData = record.resultDataJson == null ? (object)null : new JRaw(record.resultDataJson),
+                    resultData = summaryOnly
+                        ? WithJobDetails(SkillsCommon.ParseObjectKeepingStrings(record.summaryDataJson), record.jobId, record.kind)
+                        : record.resultDataJson == null ? (object)null : new JRaw(record.resultDataJson),
                 }, _jsonSettings);
+                responseJson = ProjectScenarioEvidence(responseJson, qs, record.kind, record.status);
             }
             else
             {
@@ -390,7 +456,8 @@ namespace UnitySkills
             }
 
             // GET /jobs/{id} (default — full status snapshot)
-            int recentCount = 10;
+            bool summaryOnly = WantsResponseSummary(qs);
+            int recentCount = summaryOnly ? 1 : 10;
             if (qs.TryGetValue("recentCount", out var rc) && int.TryParse(rc, out var rcp))
                 recentCount = Mathf.Clamp(rcp, 1, 200);
             var recentEvents = record.progressEvents == null
@@ -433,11 +500,12 @@ namespace UnitySkills
             // and needs the same compilation/runtime proof as the long-poll responder.
             if (terminal)
             {
-                var snapshot = JObject.Parse(job.ResponseJson);
-                snapshot["resultData"] = record.resultData == null
-                    ? JValue.CreateNull()
+                var snapshot = SkillsCommon.ParseObjectKeepingStrings(job.ResponseJson);
+                snapshot["resultData"] = summaryOnly
+                    ? WithJobDetails(JobResultSummary.Capture(record), record.jobId, record.kind)
+                    : record.resultData == null ? JValue.CreateNull()
                     : JToken.FromObject(record.resultData, JsonSerializer.Create(_jsonSettings));
-                job.ResponseJson = snapshot.ToString(Formatting.None);
+                job.ResponseJson = ProjectScenarioEvidence(snapshot.ToString(Formatting.None), qs, record.kind, record.status);
             }
         }
     }

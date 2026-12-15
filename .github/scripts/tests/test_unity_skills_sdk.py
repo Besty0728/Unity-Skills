@@ -22,6 +22,26 @@ class SkillSdkTests(unittest.TestCase):
         response._content = json.dumps(data).encode("utf-8")
         return response
 
+    def test_recommendation_notes_are_explicit_and_keep_repeated_intents(self):
+        payload = {"wire": "v2", "intents": [{"results": []}], "schemas": {}}
+        with mock.patch.object(self.sdk, "_default_client", self.editor), \
+                mock.patch.object(self.sdk, "_get_with_retries", return_value=self.response(payload)) as fetch:
+            for kwargs, expected in [
+                ({"wire": "v2", "include_schema": True}, None),
+                ({"wire": "v2", "include_schema": True, "notes": False}, ["0"]),
+                ({"wire": "v2", "notes": False}, None),
+                ({"include_schema": True, "notes": False}, None),
+            ]:
+                intents = ["create a cube", "change rigidbody mass"]
+                result = self.sdk.find_skills(intents, top_n=3, schema_scope="top", **kwargs)
+                self.assertEqual(result, payload)
+                client, url = fetch.call_args.args
+                self.assertIs(client, self.editor)
+                query = parse_qs(urlsplit(url).query)
+                self.assertEqual(query["intent"], intents)
+                self.assertEqual(query["schemaScope"], ["top"])
+                self.assertEqual(query.get("notes"), expected)
+
     def test_selected_call_uses_the_resource_url_and_equivalent_body(self):
         response = self.response({"status": "success", "result": {"value": "Lamp"}})
         with mock.patch.object(self.editor._session, "post", return_value=response) as post:
@@ -95,7 +115,7 @@ class SkillSdkTests(unittest.TestCase):
             self.assertEqual(reader.timeout, self.editor.timeout)
             self.assertEqual(urlsplit(path).path, "/skills/schema")
             self.assertEqual(parse_qs(urlsplit(path).query), {
-                "names": ["component:get,scene:save,scene:missing"], "wire": ["v2"], "notes": ["0"],
+                "names": ["component:get,scene:save,scene:missing"], "wire": ["v2"],
             })
             return self.response(payload)
 
@@ -117,6 +137,173 @@ class SkillSdkTests(unittest.TestCase):
         self.assertEqual(result, {"status": "error", "skills": [],
                                   "errors": {"component:get": refusal, "scene:save": refusal}})
 
+    def test_default_signature_query_combines_mixed_action_selectors_once(self):
+        material = {"name": "material", "sharedParams": {"name": {"type": "string"}},
+                    "actions": {"create": {"required": ["name"], "params": {"name": {"type": "string"}}}}}
+        physics = {"name": "physics", "actions": {"material": {"required": ["name"]}}}
+        scene = {"name": "scene", "actions": {"get_info": {"outputs": ["path"]}}}
+        payload = {"manifestType": "schema", "wire": "v2", "filtered": True, "summary": False,
+                   "defaults": {"verbose": False}, "skills": [material, physics, scene]}
+
+        def read(reader, path):
+            query = parse_qs(urlsplit(path).query)
+            self.assertEqual(query, {"names": ["material:create,physics:material,scene:get_info"], "wire": ["v2"]})
+            self.assertEqual(reader._session.headers["X-Expect-Instance"], "Editor_1")
+            return self.response(payload)
+
+        with mock.patch.object(self.sdk, "_get_with_retries", side_effect=read) as fetch:
+            result = self.editor.signatures("material:create", "physics:material", "scene:get_info")
+        fetch.assert_called_once()
+        self.assertEqual(result["skills"], [material, physics, scene])
+        self.assertEqual(result["status"], "success")
+
+    def test_signature_query_keeps_bare_resource_and_duplicate_selector_semantics(self):
+        component = {"name": "component", "sharedParams": {"name": {"type": "string"}},
+                     "actions": {"get": {"outputs": ["value"]}, "set": {"required": ["value"]}}}
+        payload = {"manifestType": "schema", "wire": "v2", "filtered": True, "summary": False,
+                   "skills": [component]}
+        with mock.patch.object(self.sdk, "_get_with_retries", return_value=self.response(payload)) as fetch:
+            result = self.editor.signatures("component:get", "component", "component:set", "component:get")
+        fetch.assert_called_once()
+        query = parse_qs(urlsplit(fetch.call_args.args[1]).query)
+        self.assertEqual(query["names"], ["component:get,component,component:set"])
+        self.assertEqual(result["skills"], [component])
+
+    def test_full_notes_signatures_keep_the_original_action_group_envelopes(self):
+        component = {"manifestType": "schema", "wire": "v2", "filtered": True, "summary": False,
+                    "skills": [{"name": "component", "actions": {"get": {}}}]}
+        scene = {"manifestType": "schema", "wire": "v2", "filtered": True, "summary": False,
+                 "skills": [{"name": "scene", "actions": {"save": {}}}]}
+
+        def read(reader, path):
+            query = parse_qs(urlsplit(path).query)
+            self.assertEqual(query["names"], ["component"] if query["action"] == ["get"] else ["scene"])
+            return self.response(component if query["action"] == ["get"] else scene)
+
+        with mock.patch.object(self.sdk, "_get_with_retries", side_effect=read) as fetch:
+            result = self.editor.signatures("component:get", "scene:save", full=True)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(result, {"status": "success", "responses": [component, scene]})
+
+    def test_server_selector_errors_are_reported_directly_without_hidden_retries(self):
+        refusal = {"status": "error", "errorCode": "UNKNOWN_PARAM", "error": "Unsupported query parameter",
+                   "details": {"parameter": "names"}}
+        with mock.patch.object(self.sdk, "_get_with_retries", return_value=self.response(refusal, 400)) as fetch:
+            result = self.editor.signatures("component:get", "scene:save")
+        fetch.assert_called_once()
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["errors"]["component:get"], refusal)
+        self.assertEqual(result["errors"]["scene:save"], refusal)
+
+    def test_business_errors_survive_http_success_without_retrying_wrong_instance(self):
+        refusal = {"status": "error", "errorCode": "INSTANCE_MISMATCH", "error": "Wrong Editor"}
+        with mock.patch.object(self.sdk, "_get_with_retries", return_value=self.response(refusal)) as fetch:
+            result = self.editor.signatures("component:get")
+        fetch.assert_called_once()
+        self.assertEqual(result["errors"]["component:get"], refusal)
+
+    def test_oversized_name_does_not_discard_other_raw_envelopes(self):
+        too_long = "x" * 1800 + ":get"
+        payload = {"manifestType": "schema", "wire": "v2", "filtered": True,
+                   "skills": [{"name": "component", "actions": {"get": {}}}]}
+        with mock.patch.object(self.sdk, "_get_with_retries", return_value=self.response(payload)) as fetch:
+            result = self.editor.signatures("component:get", too_long, full=True)
+        fetch.assert_called_once()
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["responses"], [payload])
+        self.assertEqual(list(result["errors"]), [too_long])
+
+    def test_resource_keeps_all_actions_when_later_chunk_is_scoped(self):
+        def schema(actions):
+            return self.response({"manifestType": "schema", "wire": "v2", "filtered": True,
+                                  "skills": [{"name": "component", "actions": actions}]})
+
+        with mock.patch.object(self.sdk, "_SIGNATURE_QUERY_LIMIT", 36), \
+                mock.patch.object(self.sdk, "_get_with_retries",
+                                  side_effect=[schema({"get": {}, "set": {}}), schema({"get": {}})]):
+            result = self.editor.signatures("component", "component:get")
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(set(result["skills"][0]["actions"]), {"get", "set"})
+
+    def test_hidden_or_unknown_signatures_do_not_trigger_legacy_or_full_schema(self):
+        payload = {"manifestType": "schema", "wire": "v2", "filtered": True,
+                   "summary": False, "skills": []}
+        with mock.patch.object(self.sdk, "_get_with_retries", return_value=self.response(payload)) as fetch:
+            result = self.editor.signatures("component:hidden", "unknown:missing")
+        fetch.assert_called_once()
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(set(result["errors"]), {"component:hidden", "unknown:missing"})
+
+    def test_long_signature_selector_lists_are_chunked_without_losing_order(self):
+        selectors = [f"resource_{index:02d}_with_a_long_name:action_{index:02d}" for index in range(60)]
+
+        def read(reader, path):
+            names = parse_qs(urlsplit(path).query)["names"][0].split(",")
+            skills = []
+            for selector in names:
+                resource, action = selector.split(":", 1)
+                skills.append({"name": resource, "actions": {action: {"required": ["id"]}}})
+            return self.response({"manifestType": "schema", "wire": "v2", "filtered": True,
+                                  "summary": False, "skills": skills})
+
+        with mock.patch.object(self.sdk, "_get_with_retries", side_effect=read) as fetch:
+            result = self.editor.signatures(*selectors)
+        self.assertGreater(fetch.call_count, 1)
+        self.assertEqual([f"{skill['name']}:{next(iter(skill['actions']))}" for skill in result["skills"]], selectors)
+
+    def test_query_chunking_counts_encoded_action_and_rejects_an_oversized_selector(self):
+        selectors = [f"resource_{index:02d}_long_name:action_{index:02d}" for index in range(60)]
+        chunks, errors = self.sdk._signature_query_chunks(selectors, notes=False, action="x" * 250)
+        self.assertFalse(errors)
+        self.assertGreater(len(chunks), 1)
+        for chunk in chunks:
+            query = {"names": ",".join(chunk), "wire": "v2", "action": "x" * 250, "notes": "0"}
+            self.assertLessEqual(len(self.sdk.urlencode(query)), self.sdk._SIGNATURE_QUERY_LIMIT)
+        too_long = "resource_" + ("x" * 1800) + ":action"
+        chunks, errors = self.sdk._signature_query_chunks([too_long, "component:get"], notes=True)
+        self.assertEqual(errors, [too_long])
+        self.assertEqual(chunks, [["component:get"]])
+
+    def test_batch_wire_summary_and_dry_run_token_are_explicit_opt_ins(self):
+        ok = self.response({"status": "dryRun", "valid": True, "dryRunToken": "token"})
+        steps = [{"skill": "scene", "args": {"action": "save"}}]
+        with mock.patch.object(self.editor._session, "post", return_value=ok) as post:
+            self.editor.execute_batch(steps, dry_run=True, dry_run_token="token", wire="v2", summary=True)
+        url = urlsplit(post.call_args.args[0])
+        self.assertEqual(parse_qs(url.query), {"mode": ["dryRun"], "dryRunToken": ["token"],
+                                               "wire": ["v2"], "summary": ["1"]})
+        self.assertEqual(json.loads(post.call_args.kwargs["data"]), {"steps": steps})
+
+    def test_batch_keeps_v1_default_and_does_not_add_summary_query(self):
+        with mock.patch.object(self.editor._session, "post", return_value=self.response({"status": "completed"})) as post:
+            self.editor.execute_batch([], dry_run=True)
+        url = urlsplit(post.call_args.args[0])
+        self.assertEqual(parse_qs(url.query), {"mode": ["dryRun"]})
+
+    def test_batch_dry_run_required_retry_keeps_wire_and_summary_and_uses_fresh_token(self):
+        refusal = {"status": "error", "errorCode": "DRYRUN_REQUIRED",
+                   "details": {"dryRunToken": "fresh-token"}}
+        accepted = {"status": "completed", "executed": 1}
+        body = self.response(refusal, 403)
+        result = self.response(accepted)
+        steps = [{"skill": "scene", "args": {"action": "save"}}]
+        with mock.patch.object(self.editor._session, "post", side_effect=[body, result]) as post:
+            self.assertEqual(self.editor.execute_batch(steps, retry_dry_run_required=True,
+                                                       wire="v2", summary=True), accepted)
+        self.assertEqual(parse_qs(urlsplit(post.call_args_list[0].args[0]).query), {"wire": ["v2"], "summary": ["1"]})
+        self.assertEqual(parse_qs(urlsplit(post.call_args_list[1].args[0]).query),
+                         {"wire": ["v2"], "summary": ["1"], "dryRunToken": ["fresh-token"]})
+        self.assertEqual([json.loads(call.kwargs["data"]) for call in post.call_args_list],
+                         [{"steps": steps}, {"steps": steps}])
+
+    def test_module_batch_wrapper_exposes_wire_and_summary_options(self):
+        proxy = mock.Mock()
+        with mock.patch.object(self.sdk, "_default_client", proxy):
+            self.sdk.execute_batch([], wire="v2", summary=True)
+        proxy.execute_batch.assert_called_once_with([], dry_run=False, continue_on_error=None, diff=False,
+                                                    mode=None, dry_run_token=None,
+                                                    retry_dry_run_required=False, wire="v2", summary=True)
+
     def test_signatures_disallows_redirects_for_an_explicitly_fixed_endpoint(self):
         discovered = self.sdk.UnitySkills(url=self.editor.url, timeout=5)
         self.addCleanup(discovered._session.close)
@@ -134,6 +321,38 @@ class SkillSdkTests(unittest.TestCase):
                 self.assertEqual(urlsplit(url).netloc, "localhost:8091")
                 self.assertEqual(get.call_args.kwargs, {"headers": None, "timeout": 5, **options})
                 self.assertEqual(result["errors"]["component:get"]["httpStatus"], 302)
+
+    def test_job_summary_only_changes_wait_reads_for_both_receipt_shapes(self):
+        receipts = [{"status": "success", "result": {"jobId": "j"}},
+                    {"status": "running", "jobId": "j"}]
+        with mock.patch.object(self.editor._session, "post", side_effect=[
+                self.response(receipt) for receipt in receipts]) as post, \
+                mock.patch.object(self.editor, "wait_for_job", return_value={"status": "completed"}) as wait, \
+                mock.patch.object(self.sdk, "_default_client", self.editor):
+            self.editor.call("test:discover", wait_for_job=True, job_timeout=7)
+            wait.assert_called_once_with("j", timeout=7)
+            result = self.sdk.call_skill("test:discover", wait_for_job=True, job_timeout=7, job_summary=True)
+            self.assertEqual(result, {"status": "completed"})
+            wait.assert_called_with("j", timeout=7, summary=True)
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args_list[0], post.call_args_list[1])
+        self.assertEqual(json.loads(post.call_args.kwargs["data"]), {"action": "discover", "verbose": False})
+
+    def test_job_summary_keeps_receipts_when_not_waiting_and_never_waits_on_errors(self):
+        receipt = {"status": "success", "result": {"jobId": "j"}}
+        rejected = {"status": "error", "jobId": "j", "errorCode": "MODE_RESTRICTED", "error": "Denied"}
+        with mock.patch.object(self.editor._session, "post", side_effect=[
+                self.response(receipt), self.response(receipt), self.response(rejected)]) as post, \
+                mock.patch.object(self.editor, "wait_for_job") as wait:
+            self.assertEqual(self.editor.call("test:discover", job_summary=True),
+                             {"success": True, "jobId": "j"})
+            self.assertEqual(self.editor.call("test:discover", job_summary=True, wait_for_job=True,
+                                              _raw_response=True), receipt)
+            result = self.editor.call("test:discover", job_summary=True, wait_for_job=True)
+            self.assertEqual(result["errorCode"], "MODE_RESTRICTED")
+            self.assertFalse(result["success"])
+        wait.assert_not_called()
+        self.assertEqual(post.call_count, 3)
 
     def test_raw_call_preserves_the_original_response_and_job_receipt(self):
         failure = {"status": "error", "errorCode": "INVALID_PARAMETERS", "error": "Invalid value",

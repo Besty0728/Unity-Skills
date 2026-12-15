@@ -389,7 +389,7 @@ namespace UnitySkills
                 return false;
             try
             {
-                var terminal = JObject.Parse(json)["terminal"];
+                var terminal = SkillsCommon.ParseObjectKeepingStrings(json)["terminal"];
                 return terminal != null && terminal.Type == JTokenType.Boolean && terminal.Value<bool>();
             }
             catch (JsonException)
@@ -413,7 +413,9 @@ namespace UnitySkills
                 case JobWaitVerdict.TimedOut:
                 {
                     JObject snapshot;
-                    try { snapshot = JObject.Parse(outcome.Last.Json); }
+                    // An assertion value or log timestamp may look like an ISO date. Wrapping
+                    // a GET in a wait must not change offsets, trailing zeros or the token type.
+                    try { snapshot = SkillsCommon.ParseObjectKeepingStrings(outcome.Last.Json); }
                     catch (Exception) { return (200, outcome.Last.Json); }
 
                     bool timedOut = outcome.Verdict == JobWaitVerdict.TimedOut;

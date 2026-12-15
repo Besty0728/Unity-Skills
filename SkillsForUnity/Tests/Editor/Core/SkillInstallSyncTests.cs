@@ -43,6 +43,42 @@ namespace UnitySkills.Tests.Core
             }
         }
 
+        [Test]
+        public void ManualUpdate_DetectsTemplateDriftAtSameVersion_WithoutCountingLocalExtras()
+        {
+            string path = Path.Combine(_tempRoot, "unity-skills");
+            SkillInstaller.InstallSkill(path, "Test", "Codex");
+            File.WriteAllText(Path.Combine(path, "local.md"), "local");
+            Assert.That(SkillInstaller.TemplateDiffers(path), Is.False);
+
+            File.Delete(Path.Combine(_tempRoot, "unity-skills-eval", "SKILL.md"));
+            Assert.That(SkillInstaller.TemplateDiffers(path), Is.True);
+            Assert.That(SkillInstaller.TemplateDiffers(path, withEvalSkill: false), Is.False);
+
+            File.AppendAllText(Path.Combine(path, "SKILL.md"), "changed");
+            Assert.That(SkillInstaller.TemplateDiffers(path, withEvalSkill: false), Is.True);
+            SkillInstaller.InstallSkill(path, "Test", "Codex");
+            Assert.That(SkillInstaller.TemplateDiffers(path), Is.False);
+            Assert.That(File.ReadAllText(Path.Combine(path, "local.md")), Is.EqualTo("local"));
+        }
+
+        [Test]
+        public void LegacyCodexCheck_OnlyMatchesTheNamedSkillEntry()
+        {
+            string oldPath = Path.Combine(_tempRoot, ".codex", "skills", "unity-skills");
+            Directory.CreateDirectory(oldPath);
+            Assert.That(SkillInstaller.HasLegacyCodexSkill(_tempRoot), Is.False);
+            File.WriteAllText(Path.Combine(oldPath, "SKILL.md"), "old");
+            Assert.That(SkillInstaller.HasLegacyCodexSkill(_tempRoot), Is.True);
+
+            string projRoot = Path.Combine(_tempRoot, "proj");
+            string projLegacy = Path.Combine(projRoot, ".codex", "skills", "unity-skills");
+            Directory.CreateDirectory(projLegacy);
+            Assert.That(SkillInstaller.HasLegacyCodexSkill(Path.Combine(_tempRoot, "empty_home"), projRoot), Is.False);
+            File.WriteAllText(Path.Combine(projLegacy, "SKILL.md"), "old-project");
+            Assert.That(SkillInstaller.HasLegacyCodexSkill(Path.Combine(_tempRoot, "empty_home"), projRoot), Is.True);
+        }
+
         // ===== Version gate =====
 
         [Test]

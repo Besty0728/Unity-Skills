@@ -224,6 +224,17 @@ namespace UnitySkills
             actions.Add(uninstallBtn);
 
             card.Add(actions);
+            if (cfg.id == "codex" && anyInstalled &&
+                SkillInstaller.HasLegacyCodexSkill(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    Path.Combine(Application.dataPath, "..")))
+            {
+                var warning = new Label(SkillsLocalization.Get("agent_codex_duplicate"));
+                warning.AddToClassList("agent-path");
+                warning.tooltip = warning.text;
+                warning.style.whiteSpace = WhiteSpace.Normal;
+                card.Add(warning);
+            }
             return card;
         }
 
@@ -477,7 +488,7 @@ namespace UnitySkills
 
         private void OnRememberedInstallClick(SkillInstaller.CustomTarget target, bool installed)
         {
-            if (installed && ShowSkipIfInstalledCopyIsCurrentOrNewer(SkillInstaller.ReadInstalledVersion(target.path)))
+            if (installed && ShouldSkipUpdate(SkillInstaller.ReadInstalledVersion(target.path), target.path, withEvalSkill: false))
                 return;
             var result = SkillInstaller.InstallCustom(target.path, target.name);
             if (result.success)
@@ -513,16 +524,25 @@ namespace UnitySkills
             RebuildAgentsList();
         }
 
-        /// <summary>
-        /// Same rule as the post-upgrade auto-sync: a copy already at this package version or newer (e.g. refreshed
-        /// by another project on a newer package) is left alone. Returns true when the install should be skipped;
-        /// forcing a reinstall means Uninstall first. Only consulted when a copy is already present.
-        /// </summary>
-        private static bool ShowSkipIfInstalledCopyIsCurrentOrNewer(string installedVersion)
+        // Automatic sync stays version-only. A manual update can refresh same-version beta content with consent.
+        private static bool ShouldSkipUpdate(string installedVersion, string targetPath, bool withEvalSkill = true)
         {
             switch (SkillInstaller.CompareInstalledVersion(installedVersion, SkillsLogger.Version))
             {
                 case SkillInstaller.InstalledVersionState.Current:
+                    try
+                    {
+                        if (SkillInstaller.TemplateDiffers(targetPath, withEvalSkill))
+                            return !EditorUtility.DisplayDialog(SkillsLocalization.Get("dialog_info"),
+                                string.Format(SkillsLocalization.Get("agent_install_content_changed"), SkillsLogger.Version, targetPath),
+                                SkillsLocalization.Get("dialog_ok"), SkillsLocalization.Get("dialog_cancel"));
+                    }
+                    catch (Exception ex)
+                    {
+                        EditorUtility.DisplayDialog(SkillsLocalization.Get("dialog_error"),
+                            string.Format(SkillsLocalization.Get("update_failed"), ex.Message), SkillsLocalization.Get("dialog_ok"));
+                        return true;
+                    }
                     EditorUtility.DisplayDialog(SkillsLocalization.Get("dialog_info"),
                         string.Format(SkillsLocalization.Get("agent_install_already_current"), SkillsLogger.Version),
                         SkillsLocalization.Get("dialog_ok"));
@@ -541,10 +561,11 @@ namespace UnitySkills
         {
             if (isUpdate)
             {
+                string targetPath = cfg.getPath != null ? cfg.getPath(isGlobal) : null;
                 string installedVersion = cfg.getInstalledVersion != null
                     ? cfg.getInstalledVersion(isGlobal)
-                    : cfg.getPath != null ? SkillInstaller.ReadInstalledVersion(cfg.getPath(isGlobal)) : null;
-                if (ShowSkipIfInstalledCopyIsCurrentOrNewer(installedVersion))
+                    : targetPath != null ? SkillInstaller.ReadInstalledVersion(targetPath) : null;
+                if (targetPath != null && ShouldSkipUpdate(installedVersion, targetPath))
                     return;
             }
 
@@ -597,7 +618,7 @@ namespace UnitySkills
                 return;
             }
             if (File.Exists(Path.Combine(_customPath, "SKILL.md")) &&
-                ShowSkipIfInstalledCopyIsCurrentOrNewer(SkillInstaller.ReadInstalledVersion(_customPath)))
+                ShouldSkipUpdate(SkillInstaller.ReadInstalledVersion(_customPath), _customPath, withEvalSkill: false))
                 return;
 
             var result = SkillInstaller.InstallCustom(_customPath, _customName);

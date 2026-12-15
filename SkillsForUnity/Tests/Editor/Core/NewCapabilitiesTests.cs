@@ -340,7 +340,7 @@ namespace UnitySkills.Tests.Core
                 var err = SkillTelemetryService.SanitizeError("could not open " + home + "/Art/hero.png");
                 var target = SkillTelemetryService.SanitizeTarget(new JObject { ["path"] = home + "/Art/hero.png" }.ToString());
 
-                SkillTelemetryService.Record("telemetry_detail_probe", "tests", "execute", false, "SKILL_ERROR", 2, error: err, target: target);
+                SkillTelemetryService.RecordAction("telemetry_detail_probe", "set", "tests", "execute", false, "SKILL_ERROR", 2, error: err, target: target);
                 SkillTelemetryService.Record("telemetry_detail_ok_probe", "tests", "execute", true, null, 2, error: err, target: target);
                 SkillTelemetryService.FlushSync();
 
@@ -348,6 +348,8 @@ namespace UnitySkills.Tests.Core
                 var succeeded = ReadLastTelemetryLine("telemetry_detail_ok_probe");
 
                 Assert.That(failed["errorCode"]?.ToString(), Is.EqualTo("SKILL_ERROR"));
+                Assert.That((string)failed["action"], Is.EqualTo("set"));
+                Assert.That(succeeded["action"], Is.Null);
                 Assert.That(failed["err"]?.ToString(), Does.StartWith("could not open ~/Art/hero.png"));
                 Assert.That(failed["err"]?.ToString(), Does.Not.Contain(home));
                 Assert.That(failed["target"]?.ToString(), Does.Not.Contain(home));
@@ -370,7 +372,7 @@ namespace UnitySkills.Tests.Core
             try
             {
                 // An old failure, written straight into the log so it lies outside the 1h window.
-                const string oldLine = "{\"ts\":\"2020-01-01T00:00:00.000Z\",\"skill\":\"telemetry_old_failure_probe\",\"agent\":\"tests\",\"mode\":\"execute\",\"ok\":false,\"errorCode\":\"SKILL_ERROR\",\"err\":\"old failure\",\"target\":\"x=1\",\"ms\":1}";
+                const string oldLine = "{\"ts\":\"2020-01-01T00:00:00.000Z\",\"skill\":\"telemetry_old_failure_probe\",\"action\":\"get\",\"agent\":\"tests\",\"mode\":\"execute\",\"ok\":false,\"errorCode\":\"SKILL_ERROR\",\"err\":\"old failure\",\"target\":\"x=1\",\"ms\":1}";
                 File.AppendAllText(SkillTelemetryService.GetLogPath(), oldLine + "\n");
                 SkillTelemetryService.Record("telemetry_recent_failure_probe", "tests", "execute", false, "SKILL_ERROR", 2, error: "recent failure", target: "y=2");
                 SkillTelemetryService.FlushSync();
@@ -380,6 +382,7 @@ namespace UnitySkills.Tests.Core
 
                 var kept = ReadLastTelemetryLine("telemetry_old_failure_probe");
                 Assert.That(kept, Is.Not.Null);
+                Assert.That((string)kept["action"], Is.EqualTo("get"));
                 Assert.That(kept["err"]?.ToString(), Is.EqualTo("old failure"));
                 Assert.That(kept["target"]?.ToString(), Is.EqualTo("x=1"));
                 Assert.That(ReadLastTelemetryLine("telemetry_recent_failure_probe"), Is.Null);

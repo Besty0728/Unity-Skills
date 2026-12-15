@@ -46,7 +46,8 @@ namespace UnitySkills
         /// <c>unavailable: "missing_package"</c> with the ids to install. Skills hidden by the surface profile never reach
         /// this point (ranking enumerates <see cref="VisibleSkills"/> only), so there is no hidden-skill mark to give.
         /// </summary>
-        private static List<RecommendationEntry> BuildRecommendationEntries(RankedIntent ranked, RecommendOptions options, bool inlineSchema)
+        private static List<RecommendationEntry> BuildRecommendationEntries(RankedIntent ranked, RecommendOptions options,
+            bool inlineSchema, Dictionary<(string skill, string actions), object> signatures = null)
         {
             return ranked.Top.Select(x =>
             {
@@ -76,7 +77,7 @@ namespace UnitySkills
                     warnings = x.Health != null && x.Health.Warnings.Length > 0 ? x.Health.Warnings : null,
                     schema = options.IncludeSchema && inlineSchema
                         ? (options.Wire == WireV2
-                            ? BuildSkillSchemaForRecommendV2(x.Skill, matchedActions, options.SchemaScope == RecommendSchemaScope.Full)
+                            ? InlineSignature(x.Skill, matchedActions, options, signatures)
                             : BuildSkillSchemaForRecommend(x.Skill))
                         : null,
                     matchedActions = matchedActions,
@@ -85,7 +86,25 @@ namespace UnitySkills
             }).ToList();
         }
 
-        private static Dictionary<string, object> ShareRecommendationSchemas(IEnumerable<RecommendationEntry> entries, bool firstActionOnly = false)
+        private static object InlineSignature(SkillInfo skill, string[] actions, RecommendOptions options,
+            Dictionary<(string skill, string actions), object> signatures)
+        {
+            bool full = options.SchemaScope == RecommendSchemaScope.Full;
+            if (signatures == null)
+                return BuildSkillSchemaForRecommendV2(skill, actions, full, options.OmitNotes);
+
+            // Action order is part of the answer even in full scope.
+            var key = (skill.Name, actions == null ? null : string.Join("\0", actions));
+            if (!signatures.TryGetValue(key, out var schema))
+            {
+                schema = BuildSkillSchemaForRecommendV2(skill, actions, full, options.OmitNotes);
+                signatures.Add(key, schema);
+            }
+            return schema;
+        }
+
+        private static Dictionary<string, object> ShareRecommendationSchemas(IEnumerable<RecommendationEntry> entries,
+            bool omitNotes, bool firstActionOnly = false)
         {
             var matchedBySkill = new Dictionary<string, (SkillInfo skill, List<string> actions)>(StringComparer.Ordinal);
             foreach (var entry in entries)
@@ -104,7 +123,7 @@ namespace UnitySkills
             }
 
             return matchedBySkill.Count == 0 && !firstActionOnly ? null : matchedBySkill.ToDictionary(
-                x => x.Key, x => BuildSkillSchemaForRecommendV2(x.Value.skill, x.Value.actions.Distinct().ToArray(), fullSchema: false),
+                x => x.Key, x => BuildSkillSchemaForRecommendV2(x.Value.skill, x.Value.actions.Distinct().ToArray(), fullSchema: false, omitNotes: omitNotes),
                 StringComparer.Ordinal);
         }
 
@@ -261,7 +280,7 @@ namespace UnitySkills
         /// Note it outputs all seven flags, while v1 only carries three booleans (readOnly / mutatesScene / mutatesAssets) --
         /// strictly more information in fewer bytes; nothing v1 reported is lost.
         /// </summary>
-        private static object BuildSkillSchemaForRecommendV2(SkillInfo s, string[] matchedActions, bool fullSchema)
+        private static object BuildSkillSchemaForRecommendV2(SkillInfo s, string[] matchedActions, bool fullSchema, bool omitNotes = false)
         {
             if (s.HasActions)
             {
@@ -273,13 +292,13 @@ namespace UnitySkills
                     tags = s.Tags,
                     requiresPackages = s.RequiresPackages,
                     doc = SkillModuleDocs.DocFor(s.Category),
-                    sharedParams = BuildSharedParamsV2(s),
-                    actions = BuildActionsSchemaV2(s, preferredOrder: matchedActions, onlyPreferred: !fullSchema)
+                    sharedParams = BuildSharedParamsV2(s, omitNotes),
+                    actions = BuildActionsSchemaV2(s, preferredOrder: matchedActions, onlyPreferred: !fullSchema, omitNotes: omitNotes)
                 };
             }
             return new
             {
-                parameters = BuildParameterSchema(s),
+                parameters = BuildParameterSchema(s, omitNotes),
                 outputs = GetEffectiveOutputs(s),
                 requiresInput = s.RequiresInput,
                 tags = s.Tags,

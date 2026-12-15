@@ -6,17 +6,18 @@ Operating mode is a **server-side permission gate**, configured in the Unity pan
 
 > The root `SKILL.md` "Target the right Editor" is the condensed version of this section. Details below.
 
-`GET /health` goes through the Unity main-thread queue, never checks an expected instance (below) and has no side effects. A blocked main thread can delay the reply or cause a timeout; retry after the Editor becomes responsive. Probe it once at the start of a session, in the same shell command as your first request so it costs no extra round trip, adding no other call to that command; when that request is a change `auto` asks you to confirm first (≥5-object batches, prefab apply, scene-level, asset-overwriting or irreversible changes), probe alone before it. Probe again only after a failure: a refused write, 409 `INSTANCE_MISMATCH`, a 503 or refused connection, or mode behaviour that surprises you. It reports:
+`GET /health` serves the latest published snapshot independently of the Unity main thread once available. It ignores expected-instance checks and has no side effects. Use `?summary=1` for routine boot handshakes, `?live=1` for a queued main-thread read (which can time out while the Editor is busy), or full `GET /health` for detailed diagnostics (queue/tick counters, package paths, background keep-alive). Probe once at the start of a session, in the same shell command as your first request to avoid another tool invocation. In `auto`, probe separately and ask the user before changes involving ≥5 objects, prefab apply, scene-level edits, asset overwrites or irreversible changes. Probe again only after a failure: a refused write, 409 `INSTANCE_MISMATCH`, a 503 or refused connection, or mode behaviour that surprises you. Both full and `?summary=1` responses report:
 
 - `currentMode` — `"approval"` / `"auto"` / `"bypass"`
 - `panelApprovalRequired` — only meaningful under Approval; selects the grant channel
-- `pendingCount` — outstanding grant requests
+- `pendingCount` / `allowlistCount` — outstanding grant requests and allowlist entries (omitted from `?summary=1` when `0`)
 - `surfaceProfile` — `full` / `guide` / `noSceneAuthoring`, see "Surface profile" below; `surfaceProfileHint` carries text only when the profile is not `full`, else null
 - `dryRunPolicy` — `off` / `highRisk` / `allWrites`, see "dryRun policy" below
-- `instanceId`, `projectName`, `port` — who is serving, see "Which Editor answered?" below
-- `mainThreadIdleMs` — milliseconds since Unity's main thread last ran the request loop; `-1` means the loop has not ticked yet. Because `/health` itself waits in that queue, it cannot answer independently while a skill blocks the main thread. `?live=1` remains accepted, but ordinary `/health` already uses the same queued live read.
+- `instanceId`, `projectName`, `port`, `editorFocused` — who is serving and whether the Editor window is focused, see "Which Editor answered?" below
+- `mainThreadIdleMs` — milliseconds since Unity's main thread last ran the request loop; `-1` means the loop has not ticked yet. A successful snapshot read indicates listener availability. Check this age (and full `/health` tick counters when diagnosing stalls) for main-thread progress.
 - `workflowRecoveryMode` — `true` when workflow history failed to load this session: rollback data is degraded and file-store cleanup is suspended until the history is cleared.
 - `summaryAutoTruncate`, `summaryPageSize`, `tokenLevel` — the current token-saving settings; see "Token Level" below.
+- Conditional active signals (included in `?summary=1` whenever active): `activeDesignDocs` (when detected), `unityCli` (when bound), and `domainReload` (when `restartRecommended` is `true`).
 
 ### Which Editor answered? (multi-instance)
 
@@ -88,7 +89,9 @@ Never gated: `supportsDryRun:false` skills, skills with their own `confirmToken`
 | `maximum` | `full` | `false` | (ignored — pagination is inactive while truncation is off) |
 | `custom` | any other combination of the three source values | | |
 
-What `summaryAutoTruncate` / `summaryPageSize` actually do: in brief mode (`verbose: false`, which the Python client sends by default; a REST body without `verbose` is never truncated automatically), if a skill's response contains an array (top-level, or nested under `items` / `assets` / `objects` / `groups` / `entries`) longer than `summaryPageSize`, the response is wrapped with `isTruncated: true`, `totalCount`, `showing`, and only the first `summaryPageSize` items. Page through the rest with `pageOffset` / `pageLimit` (or pass `verbose=true` without paging keys to get everything at once). Explicit paging keys (`pageOffset` / `pageLimit`, or `offset` / `limit` on a skill that declares no parameter of that name) always page the response, whatever `verbose` says and even when `summaryAutoTruncate` is `false`. They also page a list under any other name when it is the only top-level array the skill declares in its outputs (e.g. `instances` from `prefab:find_instances`); when there is no such single list, the result carries `pagingIgnored` saying why nothing was paged.
+What `summaryAutoTruncate` / `summaryPageSize` do: in brief mode (`verbose:false`; a raw REST body omitting `verbose` is never auto-truncated), a long response array is wrapped with `isTruncated`, `totalCount`, `showing`, `nextOffset` and a page. Use the returned `nextOffset` as `pageOffset`, with `pageLimit` to bound each page. Explicit paging keys (`pageOffset` / `pageLimit`, or `offset` / `limit` when not declared by the skill) page regardless of `verbose` or auto-truncate settings. They can page the sole top-level output array under any name; otherwise `pagingIgnored` explains why.
+
+Distinguish the skill's own `truncated` from the wrapper's `isTruncated`: `truncated` means the skill's query hit its own result limit, so continue with that skill's native cursor/limit and do not claim the underlying query is complete. `isTruncated` means only the returned array page is incomplete; use `showing`/`totalCount` and `nextOffset` to continue the wrapper page. A null/missing `nextOffset` ends that response array, but does not cancel a separate native `truncated:true` condition. Native `totalMatched` describes matches found by that skill; it is not interchangeable with wrapper `totalCount`.
 
 ## Three Modes (aligned with Claude Code permission modes)
 

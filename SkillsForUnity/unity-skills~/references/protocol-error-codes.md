@@ -15,6 +15,8 @@ So a client that branches on `response.status_code == 200` will read a failed sk
 
 Every error response carries a top-level `errorCode` (plus `retryStrategy` / `retryAfterSeconds` when applicable — see `SkillErrorResponse.Build` in the server source). **The Python client (`unity_skills.py`) already auto-retries `COMPILING` / `RATE_LIMIT` / `QUEUE_FULL` / `SERVER_STOPPED`** using the server's own `retryAfterSeconds` — if you're calling through `unity_skills.call_skill(...)` you normally never see these codes at all; the table below is for building a custom client or interpreting a final failure after retries are exhausted. It never resends a write whose outcome is unknown (a `504`, a timeout, a connection dropped after sending): that result carries `requestOutcomeUnknown: true`.
 
+For tool output, print a bounded error receipt: HTTP status, `errorCode`, the short message, the offending parameter/step, decisive `details`, and `suggestedFixes` or the listed recovery action. Limit candidate/sample arrays and long strings; fetch the precise signature or full result only when the receipt points to it. Keep permission, confirmation, dryRun-token, instance mismatch, rollback, and outcome-unknown evidence intact. Never summarize an unknown error as success.
+
 ## Transport / transient errors
 
 | `errorCode` | HTTP | Meaning | Action |

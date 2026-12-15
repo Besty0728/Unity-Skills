@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-import threading
 import types
 import unittest
 from unittest import mock
@@ -103,6 +102,14 @@ class CliInputAndResultTests(unittest.TestCase):
                                 execute_batch=lambda s, **kw: batches.append(s) or {"status": "completed"})
         self.assertEqual(code, 0)
         self.assertEqual(batches, [steps["steps"]])
+
+    def test_batch_cli_forwards_wire_and_summary_options(self):
+        path = self.write("b.json", b'{"steps":[]}')
+        execute = mock.Mock(return_value={"status": "completed"})
+        code, _ = self.run_main(["--batch", path, "--batch-wire", "v2", "--batch-summary"], execute_batch=execute)
+        self.assertEqual(code, 0)
+        execute.assert_called_once_with([], continue_on_error=None, diff=False, mode=None,
+                                        dry_run_token=None, wire="v2", summary=True)
 
     def test_batch_result_file_keeps_order_and_prints_only_the_summary(self):
         batch_path = self.write("batch.json", b'{"steps":[]}')
@@ -270,7 +277,7 @@ class SignatureTests(unittest.TestCase):
     def response(self, payload, ok=True):
         return mock.Mock(ok=ok, status_code=200 if ok else 409, **{"json.return_value": payload})
 
-    def test_same_action_shares_one_get_and_other_actions_run_concurrently(self):
+    def test_mixed_actions_share_one_get_and_merge_selected_signatures(self):
         shared = {"path": ["String", None, "Exact scene path"]}
         get = {"mode": "SemiAuto", "flags": ["readOnly"], "params": {"includePrivate": ["Boolean", False]}}
         set_action = {"mode": "FullAuto", "flags": ["batchItems"], "approvalBehavior": "require",
@@ -278,9 +285,7 @@ class SignatureTests(unittest.TestCase):
                       "batchOutputs": ["results", "successCount"]}
         component = {"name": "component", "doc": "skills/component/MODULE.md", "sharedParams": shared}
         scene = {"name": "scene", "actions": {"get": get}}
-        fixture = {"get": self.payload([scene, {**component, "actions": {"get": get}}]),
-                   "set": self.payload([{**component, "actions": {"set": set_action}}])}
-        barrier = threading.Barrier(2, timeout=5)
+        fixture = self.payload([scene, {**component, "actions": {"get": get, "set": set_action}}])
         queries = []
 
         def read(reader, path):
@@ -291,30 +296,31 @@ class SignatureTests(unittest.TestCase):
             self.assertEqual(urlsplit(path).path, "/skills/schema")
             self.assertEqual(query["wire"], ["v2"])
             self.assertNotIn("notes", query)
-            action = query["action"][0]
-            queries.append((action, query["names"][0]))
-            barrier.wait()
-            return self.response(fixture[action])
+            self.assertNotIn("action", query)
+            queries.append(query["names"][0])
+            return self.response(fixture)
 
         with mock.patch.object(self.cli, "_get_with_retries", side_effect=read):
             result = self.cli.get_skill_signatures(["Component:Get", "scene:get", "component:set", "component:get"],
                                                    client=self.client)
-        self.assertCountEqual(queries, [("get", "component,scene"), ("set", "component")])
+        self.assertEqual(queries, ["component:get,scene:get,component:set"])
         self.assertEqual(result["status"], "success")
-        self.assertEqual(result["defaults"], fixture["get"]["defaults"])
+        self.assertEqual(result["defaults"], fixture["defaults"])
         self.assertEqual(result["skills"], [{**component, "actions": {"get": get, "set": set_action}}, scene])
-        self.assertEqual(fixture["get"]["skills"][1]["actions"], {"get": get})
 
     def test_full_output_keeps_raw_schema_and_reports_missing_and_refused_selectors(self):
         skill = {"name": "component", "actions": {"get": {"params": {"propertyPath": ["String"]}}}}
         raw = self.payload([skill])
-        refused = {"errorCode": "INSTANCE_MISMATCH", "error": "another instance", "details": {"expected": "Test_A1B2"}}
+        refused = {"errorCode": "INSTANCE_MISMATCH", "error": "another instance",
+                   "details": {"expected": "Test_A1B2"}}
 
         def read(reader, path):
             query = parse_qs(urlsplit(path).query)
             if "action" not in query:
                 self.assertEqual(query["names"], ["component,missing"])
                 return self.response(raw)
+            self.assertEqual(query["action"], ["save"])
+            self.assertEqual(query["names"], ["scene"])
             return self.response(refused, ok=False)
 
         with mock.patch.object(self.cli, "_get_with_retries", side_effect=read) as fetch:

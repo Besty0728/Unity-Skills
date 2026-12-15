@@ -70,6 +70,152 @@ namespace UnitySkills.Tests.Core
         }
 
         [Test]
+        public void SummaryRequest_CompactsOnlyRecoverableParameterErrors()
+        {
+            const string args = "{\"action\":\"set\",\"name\":\"MissingSummaryTarget\",\"componentType\":\"Transform\",\"propertyName\":\"position\",\"vlaue\":\"1,2,3\"}";
+            var (fullCode, fullJson) = ProcessRequest("POST", "/skill/component", "", args);
+            var (summaryCode, summaryJson) = ProcessRequest("POST", "/skill/component", "?summary=1", args);
+            var full = JObject.Parse(fullJson);
+            var summary = JObject.Parse(summaryJson);
+
+            Assert.That(summaryCode, Is.EqualTo(fullCode));
+            Assert.That(summary["errorCode"]?.ToString(), Is.EqualTo(full["errorCode"]?.ToString()));
+            Assert.That(summary["errorCode"]?.ToString(), Is.EqualTo("UNKNOWN_PARAM"));
+            Assert.That(summary["details"]?["unknownParams"]?.ToString(), Is.EqualTo(full["details"]?["unknownParams"]?.ToString()));
+            Assert.That(summary["details"]?["signatureRef"]?["endpoint"]?.ToString(), Does.Contain("component:set"));
+            Assert.That((summary["details"] as JObject)?.Property("parameters"), Is.Null);
+            Assert.That(summary["details"]?["allowedParams"]?.ToString(), Is.EqualTo(full["details"]?["allowedParams"]?.ToString()),
+                "Summary validation error must keep the lightweight allowedParams list so callers can self-correct in one turn.");
+            Assert.That((summary["details"] as JObject)?.Property("validation"), Is.Null);
+            Assert.That(summary["suggestedFixes"]?.ToString(), Is.EqualTo(full["suggestedFixes"]?.ToString()));
+            Assert.That(summary["retryStrategy"]?.ToString(), Is.EqualTo(full["retryStrategy"]?.ToString()));
+            Assert.That(full["details"]?["parameters"], Is.Not.Null, "Omitting summary must keep the legacy complete error.");
+        }
+
+        [Test]
+        public void BatchSummary_KeepsFourStepTransactionEvidenceAndResolvesRefsBeforeProjection()
+        {
+            string rootName = "Rig_" + Guid.NewGuid().ToString("N");
+            string armName = "Arm_" + Guid.NewGuid().ToString("N");
+            const string body = @"{
+                'steps':[
+                    {'skill':'gameobject','args':{'action':'create','name':'__summary_transaction_rig__'}},
+                    {'skill':'gameobject','args':{'action':'create','name':'__summary_transaction_arm__','parentName':{'$ref':'$0.name'}}},
+                    {'skill':'component','args':{'action':'add','name':'__summary_transaction_arm__','componentType':'Rigidbody'}},
+                    {'skill':'component','args':{'action':'set','name':'__summary_transaction_arm__','componentType':'Rigidbody','propertyName':'mass','value':'9'}}
+                ]
+            }";
+            string request = body.Replace("__summary_transaction_rig__", rootName).Replace("__summary_transaction_arm__", armName);
+            try
+            {
+                var (code, json) = ProcessRequest("POST", "/skills/batch", "?mode=transactional&summary=1", request);
+                var response = JObject.Parse(json);
+                Assert.That(code, Is.EqualTo(200), json);
+                Assert.That(response["status"]?.ToString(), Is.EqualTo("completed"), json);
+                Assert.That(response["transactional"]?.Value<bool>(), Is.True, json);
+                Assert.That(response["rolledBack"]?.Value<bool>(), Is.False, json);
+                Assert.That(response["executed"]?.Value<int>(), Is.EqualTo(4), json);
+                Assert.That(response["failed"]?.Value<int>(), Is.Zero, json);
+                Assert.That(response["results"]?[0]?["result"]?["entityId"], Is.Not.Null, json);
+                Assert.That(response["results"]?[1]?["result"]?["entityId"], Is.Not.Null, json);
+                Assert.That(response["results"]?[3]?["result"]?["valueSet"], Is.Not.Null, json);
+                Assert.That(response["results"]?[0]?["result"]?["position"], Is.Null,
+                    "Root simple create omits default transform readback in summary mode.");
+                Assert.That(response["results"]?[1]?["result"]?["position"], Is.Not.Null,
+                    "Parented create retains inherited world position in summary mode.");
+                var arm = UnityEngine.GameObject.Find(armName);
+                Assert.That(arm, Is.Not.Null, "$ref must resolve against the unprojected first step result.");
+                Assert.That(arm.transform.parent?.name, Is.EqualTo(rootName));
+                Assert.That(arm.GetComponent<UnityEngine.Rigidbody>()?.mass, Is.EqualTo(9f).Within(0.001f));
+            }
+            finally
+            {
+                var cleanup = UnityEngine.GameObject.Find(rootName);
+                if (cleanup != null) UnityEngine.Object.DestroyImmediate(cleanup);
+                var orphan = UnityEngine.GameObject.Find(armName);
+                if (orphan != null) UnityEngine.Object.DestroyImmediate(orphan);
+            }
+        }
+
+        [Test]
+        public void BatchSummary_PreservesResolutionNotesAndParentEntityIdWorldPosition()
+        {
+            string tag = Guid.NewGuid().ToString("N").Substring(0, 8);
+            string dupName = "DupParent_" + tag;
+            string childA = "AmbigChild_" + tag;
+            string childB = "RefChild_" + tag;
+            var rootA = new UnityEngine.GameObject("RootA_" + tag);
+            var rootB = new UnityEngine.GameObject("RootB_" + tag);
+            var p1 = new UnityEngine.GameObject(dupName);
+            var p2 = new UnityEngine.GameObject(dupName);
+            p1.transform.SetParent(rootA.transform, false);
+            p2.transform.SetParent(rootB.transform, false);
+            p1.transform.position = new UnityEngine.Vector3(3f, 4f, 5f);
+            p2.transform.position = new UnityEngine.Vector3(-1f, -2f, -3f);
+            GameObjectFinder.InvalidateCache();
+            try
+            {
+                string body = JsonConvert.SerializeObject(new
+                {
+                    steps = new object[]
+                    {
+                        new { skill = "gameobject", args = new { action = "create", name = childA, parentName = dupName } },
+                        new { skill = "gameobject", args = new { action = "create", name = childB, parentEntityId = new JObject { ["$ref"] = "$0.entityId" } } }
+                    }
+                });
+                var (code, json) = ProcessRequest("POST", "/skills/batch", "?summary=1", body);
+                var response = JObject.Parse(json);
+                Assert.That(code, Is.EqualTo(200), json);
+                var step0 = response["results"][0];
+                Assert.That(step0["resolutionNotes"], Is.Not.Null, "Ambiguous parentName must surface resolutionNotes in batch entry.");
+                Assert.That(step0["result"]?["rotation"], Is.Not.Null, "Ambiguous create with resolutionNotes must not be compacted.");
+
+                var step1 = response["results"][1];
+                Assert.That(step1["result"]?["entityId"], Is.Not.Null, json);
+                Assert.That(step1["result"]?["path"], Is.Not.Null, json);
+                Assert.That(step1["result"]?["position"]?["x"]?.Value<float>(), Is.EqualTo(3f).Within(0.01f),
+                    "Parented create via parentEntityId must keep inherited world position.");
+                Assert.That(step1["result"]?["rotation"], Is.Null,
+                    "Unambiguous parentEntityId create should still compact away redundant rotation/scale fields.");
+            }
+            finally
+            {
+                if (rootA != null) UnityEngine.Object.DestroyImmediate(rootA);
+                if (rootB != null) UnityEngine.Object.DestroyImmediate(rootB);
+            }
+        }
+
+        [Test]
+        public void Summary_PreservesReadResultsAndAllNonemptyValidationBuckets()
+        {
+            const string body = @"{'steps':[
+                {'skill':'gameobject','args':{'action':'find','name':'NoMatchesForSummaryTest'}},
+                {'skill':'component','args':{'action':'set','name':'MissingSummaryTarget','vlaue':2}}
+            ]}";
+            var full = JObject.Parse(ProcessRequest("POST", "/skills/batch", "", body).ResponseJson);
+            var brief = JObject.Parse(ProcessRequest("POST", "/skills/batch", "?summary=true", body).ResponseJson);
+            Assert.That(JToken.DeepEquals(full["results"][0], brief["results"][0]), Is.True);
+            var original = (JObject)full["results"][1]["error"]["details"]["validation"];
+            var details = brief["results"][1]["error"]["details"];
+            foreach (var field in original.Properties())
+                if (field.Value.Type != JTokenType.Null)
+                    Assert.That(JToken.DeepEquals(field.Value, details[field.Name]), Is.True, field.Name);
+            Assert.That(details["parameters"], Is.Null);
+            Assert.That(details["unknownParams"], Is.Not.Null);
+        }
+
+        [Test]
+        public void SummaryParameterOnDryRun_LeavesPreviewPayloadComplete()
+        {
+            var (code, json) = ProcessRequest("POST", "/skills/batch", "?mode=dryRun&summary=1",
+                "{ 'steps':[{'skill':'scene','args':{'action':'get_info'}}] }");
+            var response = JObject.Parse(json);
+            Assert.That(code, Is.EqualTo(200), json);
+            Assert.That(response["dryRun"]?.Value<bool>(), Is.True, json);
+            Assert.That(StepPayload(response)["skill"]?["description"], Is.Not.Null);
+        }
+
+        [Test]
         public void BatchEndpoint_AcceptsWireInTheQueryString()
         {
             var (statusCode, responseJson) = ProcessRequest("POST", "/skills/batch", "?mode=dryRun&wire=v2", OneReadOnlyStepBody());

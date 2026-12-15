@@ -41,6 +41,7 @@ namespace UnitySkills
             };
             // Convention: errorCode is omitted entirely when ok=true; kept (even if the value is null) when ok=false.
             // err/target follow the same rule, but are omitted when the caller had nothing to record.
+            if (!string.IsNullOrEmpty(record.Action)) payload["action"] = record.Action;
             if (!record.Ok)
             {
                 payload["errorCode"] = record.ErrorCode;
@@ -170,6 +171,7 @@ namespace UnitySkills
         {
             [JsonProperty("ts")] public string Ts;
             [JsonProperty("skill")] public string Skill;
+            [JsonProperty("action")] public string Action;
             [JsonProperty("agent")] public string Agent;
             [JsonProperty("mode")] public string Mode;
             [JsonProperty("ok")] public bool Ok;
@@ -180,7 +182,7 @@ namespace UnitySkills
             [JsonProperty("wfMs")] public long? WfMs;
         }
 
-        private static Dictionary<string, RecommendationHealth> BuildRecommendationHealth(
+        internal static Dictionary<string, RecommendationHealth> BuildRecommendationHealth(
             IEnumerable<TelemetryRecord> records, DateTime cutoffUtc)
         {
             var aggregates = new Dictionary<string, SkillAgg>(StringComparer.OrdinalIgnoreCase);
@@ -197,12 +199,17 @@ namespace UnitySkills
                     RecommendationIgnoredErrorCodes.Contains(record.ErrorCode))
                     continue;
 
-                if (!aggregates.TryGetValue(record.Skill, out var aggregate))
-                    aggregates[record.Skill] = aggregate = new SkillAgg();
-                aggregate.Calls++;
-                aggregate.TotalMs += Math.Max(0, record.Ms);
-                aggregate.MaxMs = Math.Max(aggregate.MaxMs, record.Ms);
-                if (!record.Ok) aggregate.Errors++;
+                // Analytics roll up by resource. Track skill:action so a failed write never penalizes
+                // sibling reads, and keep a separate @group: bucket for actionless group-level matches.
+                if (string.IsNullOrEmpty(record.Action))
+                {
+                    AccumulateRecommendationHealth(aggregates, record.Skill, record);
+                }
+                else
+                {
+                    AccumulateRecommendationHealth(aggregates, record.Skill + ":" + record.Action, record);
+                    AccumulateRecommendationHealth(aggregates, "@group:" + record.Skill, record);
+                }
             }
 
             var result = new Dictionary<string, RecommendationHealth>(StringComparer.OrdinalIgnoreCase);
@@ -212,6 +219,16 @@ namespace UnitySkills
                 result[pair.Key] = CalculateRecommendationHealth(aggregate.Calls, aggregate.Errors, aggregate.TotalMs);
             }
             return result;
+        }
+
+        private static void AccumulateRecommendationHealth(Dictionary<string, SkillAgg> aggregates, string key, TelemetryRecord record)
+        {
+            if (!aggregates.TryGetValue(key, out var aggregate))
+                aggregates[key] = aggregate = new SkillAgg();
+            aggregate.Calls++;
+            aggregate.TotalMs += Math.Max(0, record.Ms);
+            aggregate.MaxMs = Math.Max(aggregate.MaxMs, record.Ms);
+            if (!record.Ok) aggregate.Errors++;
         }
 
         internal static RecommendationHealth CalculateRecommendationHealth(int calls, int errors, long totalMs)

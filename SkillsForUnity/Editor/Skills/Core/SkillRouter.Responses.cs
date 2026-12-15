@@ -26,6 +26,23 @@ namespace UnitySkills
             warnings = validation.Warnings.Count > 0 ? validation.Warnings.ToArray() : null
         };
 
+        private static object BriefValidationDetails(SkillInfo skill, ParameterValidationResult validation)
+        {
+            var details = JObject.FromObject(BuildValidationBlock(validation), JsonSerializer.Create(SkillsCommon.JsonSettings));
+            foreach (var empty in details.Properties().Where(p => p.Value.Type == JTokenType.Null).ToArray())
+                empty.Remove();
+            if (validation.UnknownParams.Count > 0)
+                details["allowedParams"] = JArray.FromObject(GetEffectiveParameterNames(skill, validation.ResolvedAction));
+            if (validation.AllowedActions != null)
+                details["allowedActions"] = JArray.FromObject(validation.AllowedActions);
+
+            string selector = Uri.EscapeDataString(skill.Name);
+            if (validation.ResolvedAction != null)
+                selector += ":" + Uri.EscapeDataString(validation.ResolvedAction.Action);
+            details["signatureRef"] = new JObject { ["endpoint"] = "GET /skills/schema?wire=v2&names=" + selector };
+            return details;
+        }
+
         private static List<SuggestedFix> BuildInvalidActionFixes(string skillName, List<object> semanticErrors)
         {
             if (semanticErrors == null || semanticErrors.Count == 0)
