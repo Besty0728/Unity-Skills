@@ -329,6 +329,11 @@ namespace UnitySkills
                 ["jobId"] = job.jobId,
                 ["waitUrl"] = AsyncJobService.BuildWaitUrl(job.jobId)
             };
+            if (ScriptDomainRefreshDriver.TryGetCompileDeferralNotice(out string nextAction, normalizedPath))
+            {
+                result["compileDeferredByPlayMode"] = true;
+                result["nextAction"] = nextAction;
+            }
 
             ServerAvailabilityHelper.AttachTransientUnavailableNotice(
                 result,

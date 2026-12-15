@@ -51,6 +51,8 @@
   "keepalive_hint": "Как часто будить основной поток Unity при простое (мин 5 сек)",
   "settings_background_keepalive": "Фоновое удержание",
   "settings_background_keepalive_hint": "Сохранять отзывчивость редактора без фокуса (macOS App Nap / Windows EcoQoS).",
+  "settings_external_script_watcher": "Следить за изменениями скриптов",
+  "settings_external_script_watcher_hint": "Отмечать скрипты, изменённые вне Unity, без прерывания правок и автоматически обновлять и компилировать их перед вызовом зависимых навыков.",
   "tab_skills": "Skills",
   "tab_ai_config": "AI Конфиг",
   "tab_unity_cli": "Unity CLI",

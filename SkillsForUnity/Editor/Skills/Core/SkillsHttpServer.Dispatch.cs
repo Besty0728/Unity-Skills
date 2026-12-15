@@ -368,6 +368,11 @@ namespace UnitySkills
                     return;
                 if (!TryResolveDiff(job, skillQs, skillName, mode, out var captureDiff))
                     return;
+                if (mode == SkillRouter.RequestMode.Execute &&
+                    HasPendingScriptWork &&
+                    RequiresFreshScriptDomain(skillName, job.Body) &&
+                    RejectForPendingExternalScripts(job, skillName))
+                    return;
 
                 var skillSw = System.Diagnostics.Stopwatch.StartNew();
                 long? workflowMs = null;
@@ -561,24 +566,9 @@ namespace UnitySkills
             }
         }
 
-        private static bool IsAllowedWhileCompiling(string skillName, string body)
-        {
-            if (!string.Equals(skillName, "editor", StringComparison.OrdinalIgnoreCase) ||
-                string.IsNullOrWhiteSpace(body))
-                return false;
-
-            try
-            {
-                var action = SkillsCommon.ParseObjectKeepingStrings(body)
-                    .GetValue("action", StringComparison.OrdinalIgnoreCase);
-                return action?.Type == JTokenType.String &&
-                    string.Equals(action.Value<string>()?.Trim(), "stop", StringComparison.OrdinalIgnoreCase);
-            }
-            catch (JsonException)
-            {
-                return false;
-            }
-        }
+        private static bool IsAllowedWhileCompiling(string skillName, string body) =>
+            string.Equals(skillName, "editor", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(RequestAction(body), "stop", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// Writes a 503 COMPILING response when Unity is compiling or a domain reload is pending; returns true if the

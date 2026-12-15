@@ -66,6 +66,8 @@ namespace UnitySkills
                 return pathError;
             if (!IsPlaying || IsPaused)
                 return VisualCaptureService.Invalid("action", "Filmstrip requires running, unpaused Play Mode.");
+            if (VisualCaptureService.MinimizedWindowCaptureError("filmstrip") is object minimizedError)
+                return minimizedError;
             if (ReadFrameForTests == null && !VisualCaptureService.HasGraphics)
                 return VisualCaptureService.GraphicsUnavailable();
 
@@ -165,6 +167,13 @@ namespace UnitySkills
             {
                 if (_disposed)
                     return;
+                var minimizedError = VisualCaptureService.MinimizedWindowCaptureError("filmstrip") as JObject;
+                if (minimizedError != null)
+                {
+                    Dispose();
+                    AsyncJobService.FailJob(job.jobId, minimizedError.Value<string>("error"));
+                    return;
+                }
                 if (!IsPlaying)
                 {
                     Dispose();

@@ -119,6 +119,8 @@ namespace UnitySkills
         private Label           _keepaliveHint;
         private Toggle          _backgroundKeepAliveToggle;
         private Label           _backgroundKeepAliveHint;
+        private Toggle          _externalScriptWatcherToggle;
+        private Label           _externalScriptWatcherHint;
 
         // Runtime group
         private Label         _runtimeGroupTitle;
@@ -277,6 +279,8 @@ namespace UnitySkills
             _keepaliveHint    = _drawerContainer.Q<Label>("keepalive-hint");
             _backgroundKeepAliveToggle = _drawerContainer.Q<Toggle>("background-keepalive-toggle");
             _backgroundKeepAliveHint   = _drawerContainer.Q<Label>("background-keepalive-hint");
+            _externalScriptWatcherToggle = _drawerContainer.Q<Toggle>("external-script-watcher-toggle");
+            _externalScriptWatcherHint = _drawerContainer.Q<Label>("external-script-watcher-hint");
 
             _runtimeGroupTitle = _drawerContainer.Q<Label>("group-runtime-title");
             _loglevelLabel     = _drawerContainer.Q<Label>("loglevel-label");
@@ -427,6 +431,9 @@ namespace UnitySkills
                         EditorBackgroundKeepAlive.Enabled = evt.newValue;
                 });
             EditorBackgroundKeepAlive.OnChanged += SyncSettingSwitches;
+
+            _externalScriptWatcherToggle?.RegisterValueChangedCallback(evt =>
+                ExternalScriptWatcherService.WatcherEnabled = evt.newValue);
 
             if (_logDropdown != null)
                 _logDropdown.RegisterValueChangedCallback(evt =>
@@ -681,6 +688,10 @@ namespace UnitySkills
                 _backgroundKeepAliveToggle.label = SkillsLocalization.Get("settings_background_keepalive");
             if (_backgroundKeepAliveHint != null)
                 _backgroundKeepAliveHint.text = SkillsLocalization.Get("settings_background_keepalive_hint");
+            if (_externalScriptWatcherToggle != null)
+                _externalScriptWatcherToggle.label = SkillsLocalization.Get("settings_external_script_watcher");
+            if (_externalScriptWatcherHint != null)
+                _externalScriptWatcherHint.text = SkillsLocalization.Get("settings_external_script_watcher_hint");
 
             if (_loglevelLabel != null) _loglevelLabel.text = SkillsLocalization.Get("drawer_loglevel_label");
             if (_updateNotificationsLabel != null)
@@ -732,6 +743,7 @@ namespace UnitySkills
         private void SyncSettingSwitches()
         {
             _backgroundKeepAliveToggle?.SetValueWithoutNotify(EditorBackgroundKeepAlive.Enabled);
+            _externalScriptWatcherToggle?.SetValueWithoutNotify(ExternalScriptWatcherService.WatcherEnabled);
             _updateNotificationsToggle?.SetValueWithoutNotify(VersionCheckService.NotificationsEnabled);
             _telemetryToggle?.SetValueWithoutNotify(SkillTelemetryService.Enabled);
             _testablesToggle?.SetValueWithoutNotify(PackageManagerHelper.IsExposedInTestRunner());

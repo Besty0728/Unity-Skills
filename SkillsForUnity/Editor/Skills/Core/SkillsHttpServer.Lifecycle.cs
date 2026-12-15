@@ -234,7 +234,8 @@ namespace UnitySkills
                     Thread.Sleep(KeepAlivePollingMs);
                     long nowTicks = DateTime.UtcNow.Ticks;
                     int queued = QueuedRequests;
-                    bool fastMode = queued > 0 || EditorBackgroundKeepAlive.IsActiveScope || _snapHasActiveJobs;
+                    bool fastMode = queued > 0 || EditorBackgroundKeepAlive.IsActiveScope ||
+                        _snapHasActiveJobs || BatchPersistence.HasActiveCompileJobs;
                     long intervalTicks = fastMode
                         ? Math.Min(FastKeepAliveIntervalTicks, Volatile.Read(ref _cachedKeepAliveIntervalTicks))
                         : Volatile.Read(ref _cachedKeepAliveIntervalTicks);
@@ -284,6 +285,7 @@ namespace UnitySkills
                     Interlocked.Increment(ref _wakeCompletedCount);
                     EditorBackgroundKeepAlive.PulseMainThread();
                 }, null);
+                EditorBackgroundKeepAlive.PostNativeWakeMessage();
             }
             catch
             {

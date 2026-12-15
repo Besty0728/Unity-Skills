@@ -34,7 +34,7 @@ namespace UnitySkills
             Category = SkillCategory.Script,
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Analyze,
             Tags = new[] { "script", "csharp", "create", "read", "replace", "append", "rename", "move", "delete", "compile", "search" },
-            Outputs = new[] { "path", "className", "namespaceName", "jobId", "waitUrl", "lines", "content", "replacements", "insertedAtLine", "insertionScope", "count", "scripts", "oldPath", "newName", "newPath", "deleted", "mode" },
+            Outputs = new[] { "path", "className", "namespaceName", "jobId", "waitUrl", "compileDeferredByPlayMode", "nextAction", "lines", "content", "replacements", "insertedAtLine", "insertionScope", "count", "scripts", "oldPath", "newName", "newPath", "deleted", "mode" },
             TracksWorkflow = true,
             MutatesAssets = true,
             RiskLevel = "medium")]
@@ -43,7 +43,7 @@ namespace UnitySkills
             Operation = SkillOperation.Create, Mode = SkillMode.FullAuto,
             TracksWorkflow = true, MutatesAssets = true, MayTriggerReload = true, SupportsBatchItems = true, RiskLevel = "high",
             Params = new[] { "scriptName", "name", "folder", "template", "namespaceName", "namespace", "checkCompile", "diagnosticLimit", "content", "items" },
-            Outputs = new[] { "path", "className", "namespaceName", "jobId", "waitUrl" })]
+            Outputs = new[] { "path", "className", "namespaceName", "jobId", "waitUrl", "compileDeferredByPlayMode", "nextAction" })]
         [SkillAction("read",
             "Read the full UTF-8 contents and line count of a C# script file.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
@@ -58,7 +58,7 @@ namespace UnitySkills
             Params = new[] { "scriptPath", "find", "replace", "isRegex", "checkCompile", "diagnosticLimit", "items" },
             RequiredParams = new[] { "scriptPath", "find" },
             RequiresInput = new[] { "scriptPath" },
-            Outputs = new[] { "path", "replacements", "jobId", "waitUrl" })]
+            Outputs = new[] { "path", "replacements", "jobId", "waitUrl", "compileDeferredByPlayMode", "nextAction" })]
         [SkillAction("append",
             "Insert/append C# code into a script with namespace-aware brace placement (supports items batch). Pass atLine for exact 0-based line insertion.",
             Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -66,7 +66,7 @@ namespace UnitySkills
             Params = new[] { "scriptPath", "content", "atLine", "checkCompile", "diagnosticLimit", "items" },
             RequiredParams = new[] { "scriptPath", "content" },
             RequiresInput = new[] { "scriptPath" },
-            Outputs = new[] { "path", "jobId", "waitUrl", "insertedAtLine", "insertionScope" })]
+            Outputs = new[] { "path", "jobId", "waitUrl", "insertedAtLine", "insertionScope", "compileDeferredByPlayMode", "nextAction" })]
         [SkillAction("list",
             "List C# MonoScript files in the project under folder, optionally filtered by substring.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
@@ -86,7 +86,7 @@ namespace UnitySkills
             Params = new[] { "scriptPath", "newName", "checkCompile", "diagnosticLimit" },
             RequiredParams = new[] { "scriptPath", "newName" },
             RequiresInput = new[] { "scriptPath" },
-            Outputs = new[] { "path", "oldPath", "newName", "jobId", "waitUrl" })]
+            Outputs = new[] { "path", "oldPath", "newName", "jobId", "waitUrl", "compileDeferredByPlayMode", "nextAction" })]
         [SkillAction("move",
             "Move a C# script to a destination folder (creating intermediate Unity folders as needed).",
             Operation = SkillOperation.Modify, Mode = SkillMode.FullAuto,
@@ -94,7 +94,7 @@ namespace UnitySkills
             Params = new[] { "scriptPath", "newFolder", "checkCompile", "diagnosticLimit" },
             RequiredParams = new[] { "scriptPath", "newFolder" },
             RequiresInput = new[] { "scriptPath", "newFolder" },
-            Outputs = new[] { "oldPath", "newPath", "jobId", "waitUrl" })]
+            Outputs = new[] { "oldPath", "newPath", "jobId", "waitUrl", "compileDeferredByPlayMode", "nextAction" })]
         [SkillAction("delete",
             "Delete one or more C# script files to trash with workflow rollback snapshot (NeverInSemi; supports items batch).",
             Operation = SkillOperation.Delete, Mode = SkillMode.FullAuto,
@@ -102,7 +102,7 @@ namespace UnitySkills
             Params = new[] { "scriptPath", "items" },
             RequiredParams = new[] { "scriptPath" },
             RequiresInput = new[] { "scriptPath" },
-            Outputs = new[] { "deleted", "jobId", "waitUrl" })]
+            Outputs = new[] { "deleted", "jobId", "waitUrl", "compileDeferredByPlayMode", "nextAction" })]
         [SkillAction("analyze",
             "Search for a substring/regex pattern across scripts (pass pattern, optional folder/isRegex/limit) OR get compile diagnostics for one script (pass scriptPath, optional limit).",
             Operation = SkillOperation.Query | SkillOperation.Analyze, Mode = SkillMode.SemiAuto, ReadOnly = true, RiskLevel = "low",
@@ -241,8 +241,12 @@ namespace UnitySkills
                 return new { error = $"Script already exists: {path}" };
 
             var warnings = new List<string>();
-            var writtenSource = WriteNewScriptFile(path, scriptName, template, namespaceName, content, warnings);
-            AssetDatabase.ImportAsset(path);
+            string writtenSource;
+            using (ScriptDomainRefreshDriver.BeginExplicitImport(path))
+            {
+                writtenSource = WriteNewScriptFile(path, scriptName, template, namespaceName, content, warnings);
+                ScriptDomainRefreshDriver.ImportScript(path);
+            }
 
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(path);
             if (asset != null) WorkflowManager.SnapshotCreatedAsset(asset);
@@ -258,25 +262,28 @@ namespace UnitySkills
 
         private static object CreateBatch(string items)
         {
-            return BatchExecutor.Execute<BatchScriptCreateItem>(items, item =>
+            using (ScriptDomainRefreshDriver.BeginBatchMutation())
             {
-                var result = CreateSingle(
-                    item.scriptName ?? item.name,
-                    null,
-                    item.folder ?? "Assets/Scripts",
-                    item.template,
-                    item.namespaceName ?? item.@namespace,
-                    item.checkCompile ?? true,
-                    item.diagnosticLimit ?? DefaultDiagnosticLimit,
-                    content: item.content);
-                if (!SkillResultHelper.TryGetError(result, out _))
-                    return result;
+                return BatchExecutor.Execute<BatchScriptCreateItem>(items, item =>
+                {
+                    var result = CreateSingle(
+                        item.scriptName ?? item.name,
+                        null,
+                        item.folder ?? "Assets/Scripts",
+                        item.template,
+                        item.namespaceName ?? item.@namespace,
+                        item.checkCompile ?? true,
+                        item.diagnosticLimit ?? DefaultDiagnosticLimit,
+                        content: item.content);
+                    if (!SkillResultHelper.TryGetError(result, out _))
+                        return result;
 
-                var failed = new JObject { ["target"] = item.scriptName ?? item.name, ["success"] = false };
-                foreach (var property in JObject.FromObject(result, JsonSerializer.Create(SkillsCommon.JsonSettings)).Properties())
-                    failed[property.Name] = property.Value;
-                return failed;
-            }, item => item.scriptName ?? item.name);
+                    var failed = new JObject { ["target"] = item.scriptName ?? item.name, ["success"] = false };
+                    foreach (var property in JObject.FromObject(result, JsonSerializer.Create(SkillsCommon.JsonSettings)).Properties())
+                        failed[property.Name] = property.Value;
+                    return failed;
+                }, item => item.scriptName ?? item.name);
+            }
         }
 
         private class BatchScriptCreateItem
@@ -316,8 +323,14 @@ namespace UnitySkills
             if (!File.Exists(scriptPath))
                 return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
 
-            if (!WorkflowManager.DeleteAssetToTrash(scriptPath))
-                return new { error = $"Failed to delete script: {scriptPath}" };
+            using (ScriptDomainRefreshDriver.BeginExplicitImport(scriptPath))
+            {
+                if (!WorkflowManager.DeleteAssetToTrash(scriptPath))
+                    return new { error = $"Failed to delete script: {scriptPath}" };
+                ScriptDomainRefreshDriver.RefreshAssets();
+                ScriptDomainRefreshDriver.RequestCompilationIfNeeded(compilationStartsBefore,
+                    scriptChanges: ServerAvailabilityHelper.AffectsScriptDomain(scriptPath));
+            }
 
             var job = AsyncJobService.StartScriptMutationJob("script:delete", NormalizePath(scriptPath), checkCompile: false, diagnosticLimit: DefaultDiagnosticLimit, supportsDiagnostics: false, requestStartedUtcTicks: compileRequestStartedUtcTicks, compilationStartsBefore: compilationStartsBefore);
             EditorBackgroundKeepAlive.PulseMainThread();
@@ -329,6 +342,11 @@ namespace UnitySkills
                 ["jobId"] = job.jobId,
                 ["waitUrl"] = AsyncJobService.BuildWaitUrl(job.jobId)
             };
+            if (ScriptDomainRefreshDriver.TryGetCompileDeferralNotice(out string nextAction, NormalizePath(scriptPath)))
+            {
+                result["compileDeferredByPlayMode"] = true;
+                result["nextAction"] = nextAction;
+            }
             ServerAvailabilityHelper.AttachTransientUnavailableNotice(
                 result,
                 $"Script asset deleted: {NormalizePath(scriptPath)}. Unity may briefly reload the script domain.",
@@ -338,8 +356,9 @@ namespace UnitySkills
 
         private static object DeleteBatch(string items)
         {
-            return BatchExecutor.Execute<BatchScriptDeleteItem>(items, item => DeleteSingle(item.scriptPath),
-                item => item.scriptPath);
+            using (ScriptDomainRefreshDriver.BeginBatchMutation())
+                return BatchExecutor.Execute<BatchScriptDeleteItem>(items, item => DeleteSingle(item.scriptPath),
+                    item => item.scriptPath);
         }
 
         private class BatchScriptDeleteItem
@@ -411,10 +430,16 @@ namespace UnitySkills
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
             if (asset != null) WorkflowManager.SnapshotObject(asset);
 
-            var renameResult = AssetDatabase.RenameAsset(scriptPath, newName);
-            if (!string.IsNullOrEmpty(renameResult)) return new { error = renameResult };
-
             var renamedPath = Path.Combine(Path.GetDirectoryName(scriptPath) ?? "", newName + ".cs");
+            using (ScriptDomainRefreshDriver.BeginExplicitImport(scriptPath, renamedPath))
+            {
+                var renameResult = AssetDatabase.RenameAsset(scriptPath, newName);
+                if (!string.IsNullOrEmpty(renameResult)) return new { error = renameResult };
+                ScriptDomainRefreshDriver.RefreshAssets();
+                ScriptDomainRefreshDriver.RequestCompilationIfNeeded(compilationStartsBefore,
+                    scriptChanges: ServerAvailabilityHelper.AffectsScriptDomain(scriptPath) || ServerAvailabilityHelper.AffectsScriptDomain(renamedPath));
+            }
+
             var result = CreateScriptMutationResult(renamedPath, "script:rename", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
             result["oldPath"] = NormalizePath(scriptPath);
             result["newName"] = newName;
@@ -439,8 +464,14 @@ namespace UnitySkills
             var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
             if (asset != null) WorkflowManager.SnapshotObject(asset);
 
-            var moveResult = AssetDatabase.MoveAsset(scriptPath, newPath);
-            if (!string.IsNullOrEmpty(moveResult)) return new { error = moveResult };
+            using (ScriptDomainRefreshDriver.BeginExplicitImport(scriptPath, newPath))
+            {
+                var moveResult = AssetDatabase.MoveAsset(scriptPath, newPath);
+                if (!string.IsNullOrEmpty(moveResult)) return new { error = moveResult };
+                ScriptDomainRefreshDriver.RefreshAssets();
+                ScriptDomainRefreshDriver.RequestCompilationIfNeeded(compilationStartsBefore,
+                    scriptChanges: ServerAvailabilityHelper.AffectsScriptDomain(scriptPath) || ServerAvailabilityHelper.AffectsScriptDomain(newPath));
+            }
 
             var result = CreateScriptMutationResult(newPath, "script:move", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
             result["oldPath"] = NormalizePath(scriptPath);
@@ -540,8 +571,11 @@ namespace UnitySkills
             var placement = PlanAppend(lines, content, atLine);
             lines.Insert(placement.Index, content);
 
-            File.WriteAllLines(scriptPath, lines, SkillsCommon.Utf8NoBom);
-            AssetDatabase.ImportAsset(scriptPath);
+            using (ScriptDomainRefreshDriver.BeginExplicitImport(scriptPath))
+            {
+                File.WriteAllLines(scriptPath, lines, SkillsCommon.Utf8NoBom);
+                ScriptDomainRefreshDriver.ImportScript(scriptPath);
+            }
             var result = CreateScriptMutationResult(scriptPath, "script:append", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
             result["insertedAtLine"] = placement.Index;
             result["insertionScope"] = placement.Scope;
@@ -553,9 +587,10 @@ namespace UnitySkills
 
         private static object AppendBatch(string items, bool defaultCheckCompile, int defaultDiagnosticLimit)
         {
-            return BatchExecutor.Execute<BatchScriptAppendItem>(items, item =>
-                AppendSingle(item.scriptPath, item.content, item.atLine ?? -1, item.checkCompile ?? defaultCheckCompile, item.diagnosticLimit ?? defaultDiagnosticLimit),
-                item => item.scriptPath);
+            using (ScriptDomainRefreshDriver.BeginBatchMutation())
+                return BatchExecutor.Execute<BatchScriptAppendItem>(items, item =>
+                    AppendSingle(item.scriptPath, item.content, item.atLine ?? -1, item.checkCompile ?? defaultCheckCompile, item.diagnosticLimit ?? defaultDiagnosticLimit),
+                    item => item.scriptPath);
         }
 
         private class BatchScriptAppendItem
@@ -579,9 +614,6 @@ namespace UnitySkills
             if (!File.Exists(scriptPath))
                 return new { error = $"Script not found: {scriptPath}", errorCode = SkillErrorCode.TargetNotFound.ToWireString() };
 
-            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
-            if (asset != null) WorkflowManager.SnapshotObject(asset);
-
             var content = File.ReadAllText(scriptPath, Encoding.UTF8);
             string newContent = isRegex
                 ? Regex.Replace(content, find, replace, RegexOptions.None, TimeSpan.FromSeconds(2))
@@ -590,8 +622,17 @@ namespace UnitySkills
                 ? Regex.Matches(content, find, RegexOptions.None, TimeSpan.FromSeconds(2)).Count
                 : (content.Length - content.Replace(find, "").Length) / (find.Length > 0 ? find.Length : 1);
 
-            File.WriteAllText(scriptPath, newContent, SkillsCommon.Utf8NoBom);
-            AssetDatabase.ImportAsset(scriptPath);
+            if (string.Equals(content, newContent, StringComparison.Ordinal))
+                return new { success = true, path = NormalizePath(scriptPath), replacements = changes, message = "The replacement left the script unchanged." };
+
+            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(scriptPath);
+            if (asset != null) WorkflowManager.SnapshotObject(asset);
+
+            using (ScriptDomainRefreshDriver.BeginExplicitImport(scriptPath))
+            {
+                File.WriteAllText(scriptPath, newContent, SkillsCommon.Utf8NoBom);
+                ScriptDomainRefreshDriver.ImportScript(scriptPath);
+            }
 
             var result = CreateScriptMutationResult(scriptPath, "script:replace", checkCompile, diagnosticLimit, compileRequestStartedUtcTicks, compilationStartsBefore);
             result["replacements"] = changes;
@@ -601,9 +642,10 @@ namespace UnitySkills
 
         private static object ReplaceBatch(string items, bool defaultCheckCompile, int defaultDiagnosticLimit)
         {
-            return BatchExecutor.Execute<BatchScriptReplaceItem>(items, item =>
-                ReplaceSingle(item.scriptPath, item.find, item.replace, item.isRegex ?? false, item.checkCompile ?? defaultCheckCompile, item.diagnosticLimit ?? defaultDiagnosticLimit),
-                item => item.scriptPath);
+            using (ScriptDomainRefreshDriver.BeginBatchMutation())
+                return BatchExecutor.Execute<BatchScriptReplaceItem>(items, item =>
+                    ReplaceSingle(item.scriptPath, item.find, item.replace, item.isRegex ?? false, item.checkCompile ?? defaultCheckCompile, item.diagnosticLimit ?? defaultDiagnosticLimit),
+                    item => item.scriptPath);
         }
 
         private class BatchScriptReplaceItem

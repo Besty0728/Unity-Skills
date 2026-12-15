@@ -29,6 +29,13 @@ namespace UnitySkills
             (string.Equals(path, "/jobs", StringComparison.OrdinalIgnoreCase) ||
              path.StartsWith("/jobs/", StringComparison.OrdinalIgnoreCase));
 
+        private static string WithReloadLock(string json)
+        {
+            var snapshot = SkillsCommon.ParseObjectKeepingStrings(json);
+            snapshot["assemblyReloadLocked"] = true;
+            return snapshot.ToString(Formatting.None);
+        }
+
         private static JObject WithJobDetails(JObject summary, string jobId, string kind)
         {
             string instance = _snapInstanceId;
@@ -325,6 +332,7 @@ namespace UnitySkills
                     recentProgress = recentEvents,
                     terminal = false,
                 }, _jsonSettings);
+                if (record.AssemblyReloadLocked) responseJson = WithReloadLock(responseJson);
             }
             return true;
         }
@@ -495,6 +503,9 @@ namespace UnitySkills
                 recentProgress = recentEvents,
                 terminal,
             }, _jsonSettings);
+
+            if (!terminal && ImmutableJobSnapshot.IsReloadLocked(record))
+                job.ResponseJson = WithReloadLock(job.ResponseJson);
 
             // Every terminal snapshot includes the result: Python polls ordinary GETs across reloads,
             // and needs the same compilation/runtime proof as the long-poll responder.

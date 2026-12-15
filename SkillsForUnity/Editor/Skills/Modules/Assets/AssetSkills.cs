@@ -31,7 +31,7 @@ namespace UnitySkills
             Category = SkillCategory.Asset,
             Operation = SkillOperation.Query | SkillOperation.Create | SkillOperation.Modify | SkillOperation.Delete | SkillOperation.Execute,
             Tags = new[] { "asset", "import", "move", "copy", "rename", "delete", "folder", "refresh", "labels", "dependencies", "find" },
-            Outputs = new[] { "count", "totalFound", "assets", "path", "name", "type", "guid", "labels", "imported", "from", "to", "original", "copy", "deleted", "message", "compileTriggered", "dependencies" },
+            Outputs = new[] { "count", "totalFound", "assets", "path", "name", "type", "guid", "labels", "imported", "from", "to", "original", "copy", "deleted", "message", "compileTriggered", "compileDeferredByPlayMode", "nextAction", "dependencies" },
             TracksWorkflow = true,
             MutatesAssets = true,
             RiskLevel = "medium")]
@@ -91,10 +91,10 @@ namespace UnitySkills
             RequiredParams = new[] { "folderPath" },
             Outputs = new[] { "path", "guid" })]
         [SkillAction("refresh",
-            "Refresh the Asset Database (no parameters) so Unity imports files changed outside the Editor. When script compilation starts, returns compileTriggered:true with jobId and waitUrl (/jobs/<jobId>?wait=90).",
+            "Refresh the Asset Database so Unity imports files changed outside the Editor. Pass forceRecompile=true to request an incremental script compilation even when no changed script asset was detected. When script compilation is needed, returns compileTriggered:true with jobId and waitUrl (/jobs/<jobId>?wait=90).",
             Operation = SkillOperation.Execute, Mode = SkillMode.FullAuto, RiskLevel = "low",
-            Params = new string[0],
-            Outputs = new[] { "message", "compileTriggered", "jobId", "waitUrl" })]
+            Params = new[] { "forceRecompile" },
+            Outputs = new[] { "message", "compileTriggered", "jobId", "waitUrl", "compileDeferredByPlayMode", "nextAction" })]
         [SkillAction("get_labels", "Read the current labels on the given Unity asset.",
             Operation = SkillOperation.Query, Mode = SkillMode.SemiAuto, ReadOnly = true,
             Params = new[] { "assetPath" }, RequiredParams = new[] { "assetPath" },
@@ -146,7 +146,9 @@ namespace UnitySkills
             [SkillParam("Maximum number of results returned (default 50 for find; default 200 for dependencies).")]
             int? limit = null,
             [SkillParam("JSON array of per-item objects for batch execution on import, move, copy, rename, delete, create_folder, and labels.")]
-            string items = null)
+            string items = null,
+            [SkillParam("For action='refresh', request an incremental script compilation even when no changed script asset is detected.")]
+            bool forceRecompile = false)
         {
             if (Validate.Required(action, "action") is object actionErr) return actionErr;
 
@@ -181,7 +183,7 @@ namespace UnitySkills
                         ? CreateFolderBatch(items)
                         : CreateFolderSingle(folderPath);
                 case "refresh":
-                    return RefreshDatabase();
+                    return RefreshDatabase(forceRecompile);
                 case "get_labels":
                     return LabelsSingle(assetPath, null);
                 case "labels":
@@ -782,24 +784,29 @@ namespace UnitySkills
             public string folderPath;
         }
 
-        internal static object RefreshDatabase()
+        internal static object RefreshDatabase(bool forceRecompile = false)
         {
             long refreshStartedUtcTicks = DateTime.UtcNow.Ticks;
             int compilationStartsBefore = CompilationResultService.CompilationStartCount;
+            long watcherSequence = ExternalScriptWatcherService.PendingSequence;
             string[] scriptChanges;
             using (var capture = ScriptDomainImportCapture.Begin())
             {
                 if (RefreshOverrideForTests != null)
                     RefreshOverrideForTests();
                 else
-                    AssetDatabase.Refresh();
+                    ScriptDomainRefreshDriver.RefreshAssets();
                 scriptChanges = capture.Paths;
             }
+            ExternalScriptWatcherService.ConsumeThrough(watcherSequence);
             EditorBackgroundKeepAlive.PulseMainThread();
 
+            bool hasScriptChanges = scriptChanges.Length > 0;
+            bool compilationRequested = ScriptDomainRefreshDriver.RequestCompilationIfNeeded(
+                compilationStartsBefore, hasScriptChanges, forceRecompile);
             bool compileTriggered = scriptChanges.Length > 0 ||
                                     CompilationResultService.CompilationStartCount != compilationStartsBefore ||
-                                    ServerAvailabilityHelper.IsCompilationInProgress();
+                                    ServerAvailabilityHelper.IsCompilationInProgress() || forceRecompile || compilationRequested;
 
             var result = new Dictionary<string, object>
             {
@@ -810,10 +817,17 @@ namespace UnitySkills
             if (!compileTriggered)
                 return result;
 
-            var job = AsyncJobService.StartRefreshCompileJob(scriptChanges, refreshStartedUtcTicks, compilationStartsBefore: compilationStartsBefore);
+            var job = AsyncJobService.StartRefreshCompileJob(scriptChanges, refreshStartedUtcTicks,
+                compilationStartsBefore: compilationStartsBefore,
+                requireCompilation: hasScriptChanges || forceRecompile);
             result["status"] = "accepted";
             result["jobId"] = job.jobId;
             result["waitUrl"] = AsyncJobService.BuildWaitUrl(job.jobId);
+            if (ScriptDomainRefreshDriver.TryGetCompileDeferralNotice(out string nextAction))
+            {
+                result["compileDeferredByPlayMode"] = true;
+                result["nextAction"] = nextAction;
+            }
             if (scriptChanges.Length > 0)
                 result["scriptChanges"] = scriptChanges.Take(MaxListedScriptChanges).ToArray();
             if (scriptChanges.Length > MaxListedScriptChanges)

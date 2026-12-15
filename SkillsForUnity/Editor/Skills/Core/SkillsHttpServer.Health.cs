@@ -18,6 +18,25 @@ namespace UnitySkills
     {
         // ===== GET /health =====
 
+        [Flags]
+        internal enum EditorSignals
+        {
+            None = 0,
+            PendingScriptChanges = 1,
+            AssemblyReloadLocked = 2,
+            EditorMinimized = 4
+        }
+
+        // Sample once on the main thread. Even ?summary=1 must never probe Unity or a native window on the reader.
+        private static EditorSignals ReadEditorSignals()
+        {
+            var signals = EditorSignals.None;
+            if (ExternalScriptWatcherService.PendingScriptChanges) signals |= EditorSignals.PendingScriptChanges;
+            if (ScriptDomainRefreshDriver.AssemblyReloadLocked) signals |= EditorSignals.AssemblyReloadLocked;
+            if (EditorBackgroundKeepAlive.EditorMinimized) signals |= EditorSignals.EditorMinimized;
+            return signals;
+        }
+
         /// <summary>
         /// Immutable /health snapshot swapped atomically on the main thread and read lock-free on HTTP threads.
         /// </summary>
@@ -45,6 +64,7 @@ namespace UnitySkills
             public UnityCliService.CliHealthSummary UnityCli { get; }
             public int ActiveJobCount { get; }
             public bool EditorFocused { get; }
+            internal EditorSignals Signals { get; }
             public BackgroundKeepAliveSnapshot BackgroundKeepAlive { get; }
 
             internal HealthSnapshot(
@@ -73,6 +93,7 @@ namespace UnitySkills
                 UnityCli = vitals.UnityCli;
                 ActiveJobCount = vitals.ActiveJobCount;
                 EditorFocused = vitals.EditorFocused;
+                Signals = vitals.Signals;
                 BackgroundKeepAlive = vitals.BackgroundKeepAlive;
             }
 
@@ -82,6 +103,7 @@ namespace UnitySkills
                 bool isUpdating,
                 int activeJobCount,
                 bool editorFocused,
+                EditorSignals signals,
                 BackgroundKeepAliveSnapshot backgroundKeepAlive)
             {
                 UnityVersion = source.UnityVersion;
@@ -106,6 +128,7 @@ namespace UnitySkills
                 UnityCli = source.UnityCli;
                 ActiveJobCount = activeJobCount;
                 EditorFocused = editorFocused;
+                Signals = signals;
                 BackgroundKeepAlive = backgroundKeepAlive;
             }
 
@@ -114,12 +137,13 @@ namespace UnitySkills
                 bool isUpdating,
                 int activeJobCount,
                 bool editorFocused,
+                EditorSignals signals,
                 BackgroundKeepAliveSnapshot keepAlive)
             {
                 if (IsCompiling != isCompiling ||
                     IsUpdating != isUpdating ||
                     ActiveJobCount != activeJobCount ||
-                    EditorFocused != editorFocused)
+                    EditorFocused != editorFocused || Signals != signals)
                     return false;
 
                 var currentKa = BackgroundKeepAlive;
@@ -141,8 +165,9 @@ namespace UnitySkills
                 bool isUpdating,
                 int activeJobCount,
                 bool editorFocused,
+                EditorSignals signals,
                 BackgroundKeepAliveSnapshot backgroundKeepAlive) =>
-                new HealthSnapshot(this, isCompiling, isUpdating, activeJobCount, editorFocused, backgroundKeepAlive);
+                new HealthSnapshot(this, isCompiling, isUpdating, activeJobCount, editorFocused, signals, backgroundKeepAlive);
         }
 
         /// <summary>
@@ -183,6 +208,7 @@ namespace UnitySkills
             public bool Busy;
             public int ActiveJobCount;
             public bool EditorFocused;
+            internal EditorSignals Signals;
             public BackgroundKeepAliveSnapshot BackgroundKeepAlive;
 
             /// <summary>Thread-safe snapshot reader: reads only the atomic HealthSnapshot reference, zero Unity API.</summary>
@@ -232,6 +258,7 @@ namespace UnitySkills
                     Busy = _snapBusy,
                     ActiveJobCount = snap.ActiveJobCount,
                     EditorFocused = snap.EditorFocused,
+                    Signals = snap.Signals,
                     BackgroundKeepAlive = snap.BackgroundKeepAlive ?? EditorBackgroundKeepAlive.GetSnapshot(),
                 };
             }
@@ -267,6 +294,7 @@ namespace UnitySkills
                     Busy = _snapBusy,
                     ActiveJobCount = activeJobs,
                     EditorFocused = keepAlive.EditorFocused,
+                    Signals = ReadEditorSignals(),
                     BackgroundKeepAlive = keepAlive,
                 };
             }
@@ -306,15 +334,16 @@ namespace UnitySkills
                     int activeJobs = BatchPersistence.HasSnapshot ? BatchPersistence.ActiveJobCount : 0;
                     var keepAlive = EditorBackgroundKeepAlive.GetSnapshot();
                     bool editorFocused = keepAlive.EditorFocused;
+                    var signals = ReadEditorSignals();
 
                     _snapActiveJobCount = activeJobs;
                     _snapEditorFocused = editorFocused;
                     _snapHasActiveJobs = activeJobs > 0;
 
-                    if (!current.FastEquals(isCompiling, isUpdating, activeJobs, editorFocused, keepAlive))
+                    if (!current.FastEquals(isCompiling, isUpdating, activeJobs, editorFocused, signals, keepAlive))
                     {
                         _healthSnapshot = current.WithFastVitals(
-                            isCompiling, isUpdating, activeJobs, editorFocused, keepAlive);
+                            isCompiling, isUpdating, activeJobs, editorFocused, signals, keepAlive);
                     }
                     return;
                 }
@@ -372,6 +401,9 @@ namespace UnitySkills
             int heavyQueued = Volatile.Read(ref _heavyQueued);
             int queued = lightQueued + heavyQueued;
             int allowlistCount = v.AllowlistCount;
+            bool pendingScriptChanges = (v.Signals & EditorSignals.PendingScriptChanges) != 0;
+            bool assemblyReloadLocked = (v.Signals & EditorSignals.AssemblyReloadLocked) != 0;
+            bool editorMinimized = (v.Signals & EditorSignals.EditorMinimized) != 0;
 
             string profile = v.SurfaceProfile ?? SkillsSurfaceProfile.WireFull;
             bool isGuide = profile == SkillsSurfaceProfile.WireGuide;
@@ -419,6 +451,9 @@ namespace UnitySkills
                 }, serializer);
                 if (v.ActiveDesignDocs != null && v.ActiveDesignDocs.Count > 0)
                     compact["activeDesignDocs"] = JArray.FromObject(v.ActiveDesignDocs, serializer);
+                if (pendingScriptChanges) compact["pendingScriptChanges"] = true;
+                if (assemblyReloadLocked) compact["assemblyReloadLocked"] = true;
+                if (editorMinimized) compact["editorMinimized"] = true;
                 if (v.PendingCount > 0) compact["pendingCount"] = v.PendingCount;
                 if (allowlistCount > 0) compact["allowlistCount"] = allowlistCount;
                 var reload = DomainReloadStats.Current;
@@ -527,6 +562,9 @@ namespace UnitySkills
                 busy = v.Busy || _snapBusy,
                 activeJobCount = v.ActiveJobCount,
                 editorFocused = v.EditorFocused,
+                pendingScriptChanges,
+                assemblyReloadLocked,
+                editorMinimized,
                 backgroundKeepAlive = BuildKeepAliveHealthPayload(v.BackgroundKeepAlive),
                 unityCli = v.UnityCli ?? UnityCliService.GetCachedHealthSummary(),
                 note = "If you get 'Connection Refused', Unity may be reloading scripts. Wait 2-3 seconds and retry."

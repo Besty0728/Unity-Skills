@@ -37,9 +37,25 @@ namespace UnitySkills.Tests
             public MockBackgroundBehavior backgroundBehavior { get; set; }
         }
 
+        private sealed class ActionDisposable : IDisposable
+        {
+            private readonly Action _onDispose;
+            private bool _disposed;
+
+            internal ActionDisposable(Action onDispose) => _onDispose = onDispose;
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _onDispose?.Invoke();
+            }
+        }
+
         [SetUp]
         public void SetUp()
         {
+            PlayCaptureService.ResetForTests();
             EditorBackgroundKeepAlive.ResetForTests();
             EditorBackgroundKeepAlive.SuppressOsCallsForTests = true;
             InputSimulationService.UnfocusedInputSettingsScope.ResetForTests();
@@ -68,6 +84,7 @@ namespace UnitySkills.Tests
             _cleanupFiles.Clear();
 
             ClearServiceTestHooks();
+            PlayCaptureService.ResetForTests();
             InputSimulationService.UnfocusedInputSettingsScope.ResetForTests();
             EditorBackgroundKeepAlive.ResetForTests();
             EditorBackgroundKeepAlive.SuppressOsCallsForTests = false;
@@ -85,6 +102,8 @@ namespace UnitySkills.Tests
             RuntimeScenarioService.LogSeqForTests = null;
             RuntimeScenarioService.ExecuteForTests = null;
             RuntimeScenarioService.CompileFailedForTests = null;
+            PlayCaptureService.AcquireExecutionScopeForTests = null;
+            PlayCaptureService.FrameCountForTests = null;
             ServerAvailabilityHelper.CompilationInProgressOverrideForTests = null;
 
             FilmstripService.BackgroundForTests = null;
@@ -95,6 +114,38 @@ namespace UnitySkills.Tests
             FilmstripService.TimeForTests = null;
             FilmstripService.ReadFrameForTests = null;
             FilmstripService.QueuePlayerLoopForTests = null;
+        }
+
+        [Test]
+        public void PlayCaptureBackgroundScope_IsAcquiredOnceAndDisposedIdempotently()
+        {
+            int acquired = 0;
+            int disposed = 0;
+            PlayCaptureService.AcquireExecutionScopeForTests = () =>
+            {
+                acquired++;
+                return new ActionDisposable(() => disposed++);
+            };
+
+            PlayCaptureService.EnsureBackgroundScope("capture-test");
+            PlayCaptureService.EnsureBackgroundScope("capture-test");
+            Assert.That(acquired, Is.EqualTo(1));
+            Assert.That(disposed, Is.Zero);
+
+            PlayCaptureService.ReleaseBackgroundScope("capture-test");
+            PlayCaptureService.ReleaseBackgroundScope("capture-test");
+            Assert.That(disposed, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void PlayCaptureObservedFrames_RejectsZeroProgressAsHealthy()
+        {
+            Assert.That(PlayCaptureService.CalculateObservedFrames(120, 120), Is.Zero);
+            Assert.That(PlayCaptureService.CalculateObservedFrames(120, 124), Is.EqualTo(4));
+            Assert.That(PlayCaptureService.CalculateObservedFrames(124, 120), Is.Zero);
+            Assert.That(PlayCaptureService.IsHealthyResult(0, 0), Is.False);
+            Assert.That(PlayCaptureService.IsHealthyResult(0, 4), Is.True);
+            Assert.That(PlayCaptureService.IsHealthyResult(1, 4), Is.False);
         }
 
         [Test]

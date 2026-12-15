@@ -157,6 +157,10 @@ namespace UnitySkills
             if (body.TryGetValue("params", StringComparison.OrdinalIgnoreCase, out var paramsToken) && paramsToken is JObject paramsObj)
                 batchParams = paramsObj;
 
+            if (!dryRun && HasPendingScriptWork &&
+                BatchNeedsFreshScriptDomain(steps, batchParams) && RejectForPendingExternalScripts(job, "skills_batch"))
+                return;
+
             if (transactional && RejectTransactionalPrecheck(job, steps, batchParams, continueOnError))
                 return;
 

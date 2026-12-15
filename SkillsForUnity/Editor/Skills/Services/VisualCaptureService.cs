@@ -271,6 +271,7 @@ namespace UnitySkills
         {
             if (GetOutputPath(savePath, filename, "screenshot", out string output) is object error)
                 return error;
+            if (MinimizedWindowCaptureError("game_view") is object minimizedError) return minimizedError;
             if (!HasGraphics) return GraphicsUnavailable();
             var camera = GameViewCamera();
             if (camera == null && annotation != CaptureAnnotation.UiRects && annotation != CaptureAnnotation.None)

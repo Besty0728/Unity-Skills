@@ -28,12 +28,16 @@ namespace UnitySkills
             public readonly Dictionary<string, ImmutableJobSnapshot> ById;
             public readonly ImmutableJobSnapshot[] Ordered;
             public readonly int Active;
+            public readonly bool HasActiveCompileJobs;
+            public readonly string ActiveCompileJobId;
 
-            public JobIndex(Dictionary<string, ImmutableJobSnapshot> byId, ImmutableJobSnapshot[] ordered, int active)
+            public JobIndex(Dictionary<string, ImmutableJobSnapshot> byId, ImmutableJobSnapshot[] ordered, int active, bool hasActiveCompileJobs, string activeCompileJobId)
             {
                 ById = byId;
                 Ordered = ordered;
                 Active = active;
+                HasActiveCompileJobs = hasActiveCompileJobs;
+                ActiveCompileJobId = activeCompileJobId;
             }
         }
 
@@ -354,6 +358,8 @@ namespace UnitySkills
         internal static bool HasSnapshot => _published != null;
         internal static long SnapshotVersion => Interlocked.Read(ref _snapshotVersion);
         internal static int ActiveJobCount => _published?.Active ?? 0;
+        internal static bool HasActiveCompileJobs => _published?.HasActiveCompileJobs == true;
+        internal static string ActiveCompileJobId => _published?.ActiveCompileJobId;
 
         internal static ImmutableJobSnapshot GetJobSnapshot(string jobId)
         {
@@ -416,6 +422,7 @@ namespace UnitySkills
             var byId = new Dictionary<string, ImmutableJobSnapshot>(jobs.Count, StringComparer.OrdinalIgnoreCase);
             var ordered = new List<ImmutableJobSnapshot>(jobs.Count);
             int active = 0;
+            bool hasActiveCompileJobs = false;
             foreach (var job in jobs)
             {
                 if (job == null || string.IsNullOrEmpty(job.jobId))
@@ -426,10 +433,26 @@ namespace UnitySkills
                 byId[job.jobId] = snap;
                 ordered.Add(snap);
                 if (!snap.terminal)
+                {
                     active++;
+                    if (string.Equals(snap.kind, "compile", StringComparison.OrdinalIgnoreCase))
+                        hasActiveCompileJobs = true;
+                }
             }
             ordered.Sort((a, b) => b.updatedAt.CompareTo(a.updatedAt));
-            _published = new JobIndex(byId, ordered.ToArray(), active);
+            string activeCompileJobId = null;
+            if (hasActiveCompileJobs)
+            {
+                foreach (var snap in ordered)
+                {
+                    if (!snap.terminal && string.Equals(snap.kind, "compile", StringComparison.OrdinalIgnoreCase))
+                    {
+                        activeCompileJobId = snap.jobId;
+                        break;
+                    }
+                }
+            }
+            _published = new JobIndex(byId, ordered.ToArray(), active, hasActiveCompileJobs, activeCompileJobId);
             NotifySnapshotChanged();
         }
 

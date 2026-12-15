@@ -12,7 +12,7 @@ AssetDatabase operations: find, inspect, import, move, copy, rename, delete, cre
 - **Batch via `items`**: All write actions (`import`, `move`, `copy`, `rename`, `delete`, `create_folder`, `labels`) accept an `items` JSON array string when operating on 2 or more assets.
 - **Nested folder ordering**: `create_folder` requires each parent folder to exist; when creating nested folders in one `items` batch, list outermost folders first.
 - **Paths**: Project asset paths are project-relative under `Assets/` (or `Packages/` for read-only inspection). For `import`, `sourcePath` is a real filesystem path (absolute or project-relative) and `destinationPath` must be under `Assets/`.
-- **Refresh after external script edits**: After modifying `.cs` files outside Unity, call `asset(action="refresh")`. If Unity starts compiling, it returns `compileTriggered: true`, `jobId`, and `waitUrl`; poll `waitUrl` until compilation settles.
+- **Refresh after external script edits**: UnitySkills tracks external `.cs`, `.asmdef`, `.asmref`, and `.rsp` edits silently (`pendingScriptChanges: true` on `/health`) without auto-refreshing mid-edit, so multi-file or parallel shell/file edits are never interrupted. Once all external script edits finish (or when you need to verify compilation), call `asset(action="refresh")` once to run force-refresh, incremental compilation, and domain reload in one background pass (if skipped, dependent skills such as `component`, `scriptable_object`, `test`, or `play_scenario` auto-trigger `503 COMPILING` with `details.waitUrl`). Set `forceRecompile=true` (default false) to request incremental compilation even without a timestamp change. When `compileTriggered: true`, poll the returned `waitUrl` and check [compilation proof](../../references/protocol-observability.md#compilation-proof-and-recovery).
 - **Related modules**: Import settings (Texture/Sprite/Model/Audio) and reimport belong to [importer](../importer/MODULE.md), materials to [material](../material/MODULE.md), C# scripts to [script](../script/MODULE.md), and ScriptableObjects to [scriptableobject](../scriptableobject/MODULE.md).
 - **Operating mode**: `find`, `get_info`, and `dependencies` are read-only (`SemiAuto`). `copy`, `create_folder`, `labels`, `move`, `rename`, `refresh` are `FullAuto`. `import` is high-risk (`FullAuto`) and `delete` carries `Operation.Delete` / `high` risk (`NeverInSemi`).
 
@@ -39,7 +39,7 @@ Unified AssetDatabase management skill (`action` selects the operation).
 | `rename` | FullAuto | Yes | Rename asset(s) in place (`assetPath`, `newName`) |
 | `delete` | NeverInSemi | Yes | Delete asset(s) to trash with workflow rollback (`assetPath\|path`) |
 | `create_folder` | FullAuto | Yes | Create folder(s) under `Assets/` (`folderPath`) |
-| `refresh` | FullAuto | No | Refresh `AssetDatabase`; returns `jobId` + `waitUrl` if script compilation triggers |
+| `refresh` | FullAuto | No | Force-refresh `AssetDatabase` (`forceRecompile?`) and return `jobId` + `waitUrl` for compilation |
 | `get_labels` | SemiAuto (RO) | No | Read the labels on an asset (`assetPath`) |
 | `labels` | FullAuto | Yes | Read (omit `labels`) or overwrite comma-separated labels (`assetPath`, `labels?`) |
 | `dependencies` | SemiAuto (RO) | No | List asset dependencies (`assetPath`, `recursive?`, `limit?`) |

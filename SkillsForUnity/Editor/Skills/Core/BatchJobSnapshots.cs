@@ -73,6 +73,11 @@ namespace UnitySkills
         public string metadataJson { get; }
         public string resultDataJson { get; }
         internal string summaryDataJson { get; }
+        internal bool AssemblyReloadLocked { get; }
+
+        internal static bool IsReloadLocked(BatchJobRecord record) =>
+            record.kind == "compile" && record.metadata != null &&
+            record.metadata.TryGetValue("assemblyReloadLocked", out var locked) && locked is true;
 
         private ImmutableJobSnapshot(
             string jobId,
@@ -96,7 +101,8 @@ namespace UnitySkills
             ImmutableJobProgressEvent[] progressEvents,
             string metadataJson,
             string resultDataJson,
-            string summaryDataJson)
+            string summaryDataJson,
+            bool assemblyReloadLocked)
         {
             this.jobId = jobId;
             this.kind = kind;
@@ -120,6 +126,7 @@ namespace UnitySkills
             this.metadataJson = metadataJson;
             this.resultDataJson = resultDataJson;
             this.summaryDataJson = summaryDataJson;
+            AssemblyReloadLocked = assemblyReloadLocked;
         }
 
         internal static ImmutableJobSnapshot FromRecord(BatchJobRecord record)
@@ -203,7 +210,8 @@ namespace UnitySkills
                 eventsCopy,
                 metadataJson,
                 resultDataJson,
-                terminal ? JobResultSummary.Capture(record).ToString(Formatting.None) : null);
+                terminal ? JobResultSummary.Capture(record).ToString(Formatting.None) : null,
+                !terminal && IsReloadLocked(record));
         }
     }
 
@@ -217,8 +225,8 @@ namespace UnitySkills
             "interrupted", "failureCount", "totalCount", "count", "returned", "passedCount", "failedCount",
             "completedCount", "operation", "path",
             "totalTests", "passedTests", "failedTests", "skippedTests", "inconclusiveTests", "otherTests",
-            "lastActual", "errorCount", "uniqueErrorCount", "errorsTruncated", "observedSeconds",
-            "stoppedEarly", "screenshotPath",
+            "lastActual", "errorCount", "uniqueErrorCount", "errorsTruncated", "observedSeconds", "observedFrames",
+            "stoppedEarly", "screenshotPath", "healthReason",
             "packageId", "requestedVersion", "installed", "installedVersion", "retainedTransitively", "note",
             "platform", "outputPath", "result", "totalErrors", "totalWarnings", "totalSize",
             "totalTimeSeconds", "buildGuid", "exceptionType",

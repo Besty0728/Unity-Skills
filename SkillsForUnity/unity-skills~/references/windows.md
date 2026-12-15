@@ -1,6 +1,12 @@
-# Windows shells: PowerShell and Git Bash
+# Windows background operation, PowerShell and Git Bash
 
-The REST API is the same on every OS; only the client shell changes. This page gives the root doc's calls in PowerShell and lists the traps that silently break them.
+## Keeping Unity in the background
+
+Leave the Unity window restored. It can be unfocused or fully covered by other windows. When `/health?summary=1` reports `editorMinimized:true`, restore the window before capturing the Game View or a filmstrip. Windows can suspend the rendering surface while it is minimized to the taskbar. For offscreen rendering, use a camera with `source="camera"`. Window capture needs a live window surface.
+
+The server posts a Win32 `WM_NULL` message to wake the Editor without taking focus. With background keep-alive enabled in Settings, Windows 11 is asked to honor timer resolution requests even under occlusion and to disable execution-speed throttling. If the combined request fails, UnitySkills retries execution speed alone for Windows 10 (1709+). Older systems can still prevent idle sleep during active work. See [Microsoft's process power controls](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessinformation).
+
+External script edits silently set `pendingScriptChanges:true` without interrupting multi-file edits. Call `asset:refresh` once after all edits finish and poll its `waitUrl` (or, if a dependent skill returns `503 COMPILING`, poll `details.waitUrl` and retry on the same instance). If `assemblyReloadLocked` stays true, check for an Editor extension holding an assembly reload lock. See [compilation proof and recovery](protocol-observability.md#compilation-proof-and-recovery).
 
 ## Which shell you are in
 
@@ -73,7 +79,7 @@ if ($wait) {
 }
 ```
 
-For a `.cs` you wrote with your own file tools, run `Invoke-Skill "/skill/asset$q" @{ action = 'refresh' }` and wait on its `waitUrl` the same way when `compileTriggered` is true.
+After editing C# files via PowerShell, Git Bash or external file tools, call `Invoke-Skill "/skill/asset$q" @{ action = 'refresh' }` once (add `forceRecompile = $true` only when timestamps did not change) and follow its `waitUrl` as above so Unity compiles and reloads once in the background. Check `resultData.compilation` for the outcome.
 
 Responses are objects: read `$r.status`, `$r.errorCode`, `$r.suggestedFixes` directly instead of piping through `ConvertFrom-Json`.
 

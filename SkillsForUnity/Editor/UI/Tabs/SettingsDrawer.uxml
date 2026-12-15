@@ -165,6 +165,9 @@
 
                     <ui:Toggle name="background-keepalive-toggle" class="setting-toggle" style="margin-top: 6px;" />
                     <ui:Label name="background-keepalive-hint" class="setting-hint" style="margin-left: 18px;" />
+
+                    <ui:Toggle name="external-script-watcher-toggle" class="setting-toggle" style="margin-top: 6px;" />
+                    <ui:Label name="external-script-watcher-hint" class="setting-hint" style="margin-left: 18px;" />
                 </ui:VisualElement>
 
                 <!-- Runtime group -->

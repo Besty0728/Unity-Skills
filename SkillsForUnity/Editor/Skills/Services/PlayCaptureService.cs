@@ -12,6 +12,13 @@ namespace UnitySkills
     {
         private const int EnterTimeoutSeconds = 60;
         private const int ScreenshotTimeoutSeconds = 10;
+        private static bool _updateHookInstalled;
+        private static string _backgroundScopeJobId;
+        private static IDisposable _backgroundScope;
+        private static bool _hasBackgroundScope;
+
+        internal static Func<IDisposable> AcquireExecutionScopeForTests;
+        internal static Func<int> FrameCountForTests;
 
         private sealed class CapturedError
         {
@@ -57,9 +64,10 @@ namespace UnitySkills
                 },
                 resultData: new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["healthy"] = true,
+                    ["healthy"] = false,
                     ["durationSeconds"] = durationSeconds,
                     ["observedSeconds"] = 0.0,
+                    ["observedFrames"] = 0,
                     ["errorCount"] = 0,
                     ["uniqueErrorCount"] = 0,
                     ["errors"] = new List<CapturedError>(),
@@ -70,90 +78,134 @@ namespace UnitySkills
             job.status = "running";
             BatchPersistence.UpsertJob(job);
             BatchPersistence.FlushIfDirty();
-            EditorApplication.isPlaying = true;
+            try
+            {
+                EnsureBackgroundScope(job.jobId);
+                EditorApplication.isPlaying = true;
+            }
+            catch (Exception ex)
+            {
+                Fail(job, $"Unity could not enter Play Mode: {ex.GetBaseException().Message}", "failed_enter_play_mode");
+                return new { error = job.error, errorCode = "PLAY_MODE_START_FAILED" };
+            }
             return new { success = true, status = "accepted", jobId = job.jobId, kind = job.kind, durationSeconds, captureScreenshot };
         }
 
         internal static void Process(BatchJobRecord job)
         {
-            if (job == null || IsTerminal(job.status)) return;
-
-            var stage = ResolvePersistedStage(job);
-            if (stage == "entering_play_mode" || stage == "domain_reload_recovery")
+            if (job == null) return;
+            if (IsTerminal(job.status))
             {
-                if (EditorApplication.isPlaying)
-                {
-                    if (GetLong(job, "observeStartedUtcTicks") <= 0)
-                        job.metadata["observeStartedUtcTicks"] = DateTime.UtcNow.Ticks;
-                    Transition(job, "running", "observing", 20, "Play Mode entered; collecting runtime errors.", "play_capture_observing");
-                    return;
-                }
-
-                var enteredAt = GetLong(job, "enterRequestedUtcTicks");
-                if (enteredAt > 0 && DateTime.UtcNow.Ticks - enteredAt > EnterTimeoutSeconds * TimeSpan.TicksPerSecond)
-                    AsyncJobService.FailJob(job.jobId, "Unity did not enter Play Mode before the timeout.", "failed_enter_play_mode", job.resultData);
+                ReleaseBackgroundScope(job.jobId);
                 return;
             }
-
-            if (stage == "observing")
+            try
             {
-                var started = GetLong(job, "observeStartedUtcTicks");
-                var elapsed = started > 0 ? TimeSpan.FromTicks(Math.Max(0, DateTime.UtcNow.Ticks - started)).TotalSeconds : 0;
-                job.resultData["observedSeconds"] = Math.Round(elapsed, 3);
-                if (!EditorApplication.isPlaying)
+                EnsureBackgroundScope(job.jobId);
+                var stage = ResolvePersistedStage(job);
+                if (stage == "entering_play_mode" || stage == "domain_reload_recovery")
                 {
-                    job.resultData["stoppedEarly"] = true;
-                    Complete(job, "Play Mode was stopped before the requested observation duration.");
+                    if (EditorApplication.isPlaying)
+                    {
+                        if (GetLong(job, "observeStartedUtcTicks") <= 0)
+                            job.metadata["observeStartedUtcTicks"] = DateTime.UtcNow.Ticks;
+                        if (!job.metadata.ContainsKey("observeStartFrameCount"))
+                            job.metadata["observeStartFrameCount"] = CurrentFrameCount;
+                        Transition(job, "running", "observing", 20, "Play Mode entered; collecting runtime errors.", "play_capture_observing");
+                        return;
+                    }
+
+                    var enteredAt = GetLong(job, "enterRequestedUtcTicks");
+                    if (enteredAt > 0 && DateTime.UtcNow.Ticks - enteredAt > EnterTimeoutSeconds * TimeSpan.TicksPerSecond)
+                        Fail(job, "Unity did not enter Play Mode before the timeout.", "failed_enter_play_mode");
                     return;
                 }
 
-                if (elapsed < GetInt(job, "durationSeconds", 10)) return;
-
-                if (GetBool(job, "captureScreenshot"))
+                if (stage == "observing")
                 {
-                    var relative = "Assets/Screenshots/" + ResolveScreenshotFilename(GetString(job, "screenshotFilename"));
-                    var absolute = Path.GetFullPath(relative);
-                    Directory.CreateDirectory(Path.GetDirectoryName(absolute));
-                    try
+                    var started = GetLong(job, "observeStartedUtcTicks");
+                    var elapsed = started > 0 ? TimeSpan.FromTicks(Math.Max(0, DateTime.UtcNow.Ticks - started)).TotalSeconds : 0;
+                    job.resultData["observedSeconds"] = Math.Round(elapsed, 3);
+                    int observedFrames = CalculateObservedFrames(GetInt(job, "observeStartFrameCount", CurrentFrameCount), CurrentFrameCount);
+                    job.resultData["observedFrames"] = observedFrames;
+                    if (!EditorApplication.isPlaying)
                     {
-                        ScreenCapture.CaptureScreenshot(absolute);
-                        job.metadata["screenshotPath"] = relative.Replace('\\', '/');
-                        job.metadata["screenshotRequestedUtcTicks"] = DateTime.UtcNow.Ticks;
-                        Transition(job, "running", "waiting_screenshot", 85, "Runtime observation complete; waiting for Game View screenshot.", "play_capture_screenshot");
+                        job.resultData["stoppedEarly"] = true;
+                        Complete(job, "Play Mode was stopped before the requested observation duration.");
+                        return;
                     }
-                    catch (Exception ex)
+
+                    if (elapsed < GetInt(job, "durationSeconds", 10)) return;
+                    if (observedFrames <= 0)
                     {
-                        EditorApplication.isPlaying = false;
-                        AsyncJobService.FailJob(job.jobId, $"Game View screenshot failed: {ex.Message}", "failed_screenshot", job.resultData);
+                        job.resultData["healthReason"] = "No PlayerLoop frames advanced during the observation window.";
+                        BeginExit(job);
+                        return;
                     }
-                    return;
-                }
 
-                BeginExit(job);
-                return;
-            }
+                    if (GetBool(job, "captureScreenshot"))
+                    {
+                        var minimizedError = VisualCaptureService.MinimizedWindowCaptureError("game_view") as JObject;
+                        if (minimizedError != null)
+                        {
+                            EditorApplication.isPlaying = false;
+                            Fail(job, minimizedError.Value<string>("error"), "failed_screenshot");
+                            return;
+                        }
+                        var relative = "Assets/Screenshots/" + ResolveScreenshotFilename(GetString(job, "screenshotFilename"));
+                        var absolute = Path.GetFullPath(relative);
+                        try
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(absolute));
+                            ScreenCapture.CaptureScreenshot(absolute);
+                            job.metadata["screenshotPath"] = relative.Replace('\\', '/');
+                            job.metadata["screenshotRequestedUtcTicks"] = DateTime.UtcNow.Ticks;
+                            Transition(job, "running", "waiting_screenshot", 85, "Runtime observation complete; waiting for Game View screenshot.", "play_capture_screenshot");
+                        }
+                        catch (Exception ex)
+                        {
+                            EditorApplication.isPlaying = false;
+                            Fail(job, $"Game View screenshot failed: {ex.Message}", "failed_screenshot");
+                        }
+                        return;
+                    }
 
-            if (stage == "waiting_screenshot")
-            {
-                var relative = GetString(job, "screenshotPath");
-                var requestedAt = GetLong(job, "screenshotRequestedUtcTicks");
-                if (!string.IsNullOrWhiteSpace(relative) && File.Exists(Path.GetFullPath(relative)))
-                {
-                    job.resultData["screenshotPath"] = relative;
-                    AssetDatabase.ImportAsset(relative, ImportAssetOptions.ForceUpdate);
                     BeginExit(job);
                     return;
                 }
-                if (requestedAt > 0 && DateTime.UtcNow.Ticks - requestedAt > ScreenshotTimeoutSeconds * TimeSpan.TicksPerSecond)
-                {
-                    EditorApplication.isPlaying = false;
-                    AsyncJobService.FailJob(job.jobId, "Game View screenshot was not written before the timeout.", "failed_screenshot", job.resultData);
-                }
-                return;
-            }
 
-            if (stage == "exiting_play_mode" && !EditorApplication.isPlaying)
-                Complete(job, "Runtime observation completed and Play Mode exited.");
+                if (stage == "waiting_screenshot")
+                {
+                    var relative = GetString(job, "screenshotPath");
+                    var requestedAt = GetLong(job, "screenshotRequestedUtcTicks");
+                    if (!string.IsNullOrWhiteSpace(relative) && File.Exists(Path.GetFullPath(relative)))
+                    {
+                        job.resultData["screenshotPath"] = relative;
+                        AssetDatabase.ImportAsset(relative, ImportAssetOptions.ForceUpdate);
+                        BeginExit(job);
+                        return;
+                    }
+                    if (requestedAt > 0 && DateTime.UtcNow.Ticks - requestedAt > ScreenshotTimeoutSeconds * TimeSpan.TicksPerSecond)
+                    {
+                        EditorApplication.isPlaying = false;
+                        Fail(job, "Game View screenshot was not written before the timeout.", "failed_screenshot");
+                    }
+                    return;
+                }
+
+                if (stage == "exiting_play_mode" && !EditorApplication.isPlaying)
+                    Complete(job, "Runtime observation completed and Play Mode exited.");
+            }
+            catch
+            {
+                try
+                {
+                    if (GetBool(job, "startedPlayMode") && EditorApplication.isPlaying)
+                        EditorApplication.isPlaying = false;
+                }
+                finally { ReleaseBackgroundScope(job.jobId); }
+                throw;
+            }
         }
 
         internal static void ProcessPlayModeJob(BatchJobRecord job)
@@ -171,9 +223,16 @@ namespace UnitySkills
 
         internal static void NotifyCancelled(BatchJobRecord job)
         {
-            if (job != null && string.Equals(job.kind, "play_capture", StringComparison.OrdinalIgnoreCase) &&
-                GetBool(job, "startedPlayMode") && EditorApplication.isPlaying)
-                EditorApplication.isPlaying = false;
+            if (job == null || !string.Equals(job.kind, "play_capture", StringComparison.OrdinalIgnoreCase))
+                return;
+            try
+            {
+                if (GetBool(job, "startedPlayMode") && EditorApplication.isPlaying)
+                    EditorApplication.isPlaying = false;
+                if (job.resultData != null)
+                    job.resultData["healthy"] = false;
+            }
+            finally { ReleaseBackgroundScope(job.jobId); }
         }
 
         internal static void RecordRuntimeError(string message, string stackTrace, LogType type)
@@ -228,10 +287,86 @@ namespace UnitySkills
         private static void Complete(BatchJobRecord job, string summary)
         {
             var errors = ReadErrors(job);
-            job.resultData["healthy"] = GetResultInt(job, "errorCount") == 0;
+            int observedFrames = GetResultInt(job, "observedFrames");
+            bool hasFrameProgress = observedFrames > 0;
+            if (!hasFrameProgress)
+                job.resultData["healthReason"] = "No PlayerLoop frames advanced during the observation window.";
+            job.resultData["healthy"] = IsHealthyResult(GetResultInt(job, "errorCount"), observedFrames);
             job.resultData["uniqueErrorCount"] = errors.Count;
             job.resultData["errors"] = errors;
-            AsyncJobService.CompleteJob(job.jobId, summary, job.resultData);
+            try { AsyncJobService.CompleteJob(job.jobId, summary, job.resultData); }
+            finally { ReleaseBackgroundScope(job.jobId); }
+        }
+
+        internal static int CalculateObservedFrames(int startFrame, int endFrame) => Math.Max(0, endFrame - startFrame);
+
+        internal static bool IsHealthyResult(int errorCount, int observedFrames) => errorCount == 0 && observedFrames > 0;
+
+        private static int CurrentFrameCount => FrameCountForTests != null ? FrameCountForTests() : Time.frameCount;
+
+        internal static void EnsureBackgroundScope(string jobId)
+        {
+            if (string.IsNullOrEmpty(jobId))
+                return;
+            if (_hasBackgroundScope && string.Equals(_backgroundScopeJobId, jobId, StringComparison.OrdinalIgnoreCase))
+                return;
+            if (_hasBackgroundScope)
+                ReleaseBackgroundScope(_backgroundScopeJobId);
+            EnsureUpdateHook();
+            _backgroundScope = AcquireExecutionScopeForTests != null
+                ? AcquireExecutionScopeForTests()
+                : EditorBackgroundKeepAlive.AcquireExecutionScope("play_capture");
+            _backgroundScopeJobId = jobId;
+            _hasBackgroundScope = true;
+        }
+
+        internal static void ReleaseBackgroundScope(string jobId)
+        {
+            if (_hasBackgroundScope && (string.IsNullOrEmpty(jobId) ||
+                string.Equals(_backgroundScopeJobId, jobId, StringComparison.OrdinalIgnoreCase)))
+            {
+                var scope = _backgroundScope;
+                _backgroundScope = null;
+                _backgroundScopeJobId = null;
+                _hasBackgroundScope = false;
+                try { scope?.Dispose(); } catch { }
+            }
+            if (!_hasBackgroundScope && _updateHookInstalled)
+            {
+                EditorApplication.update -= PruneBackgroundScopes;
+                _updateHookInstalled = false;
+            }
+        }
+
+        private static void EnsureUpdateHook()
+        {
+            if (_updateHookInstalled) return;
+            EditorApplication.update += PruneBackgroundScopes;
+            _updateHookInstalled = true;
+        }
+
+        private static void PruneBackgroundScopes()
+        {
+            if (!_hasBackgroundScope)
+                return;
+            var job = BatchPersistence.GetJob(_backgroundScopeJobId);
+            if (job == null || IsTerminal(job.status))
+                ReleaseBackgroundScope(_backgroundScopeJobId);
+        }
+
+        private static void Fail(BatchJobRecord job, string error, string stage)
+        {
+            if (job?.resultData != null)
+                job.resultData["healthy"] = false;
+            try { AsyncJobService.FailJob(job?.jobId, error, stage, job?.resultData); }
+            finally { ReleaseBackgroundScope(job?.jobId); }
+        }
+
+        internal static void ResetForTests()
+        {
+            ReleaseBackgroundScope(_backgroundScopeJobId);
+            AcquireExecutionScopeForTests = null;
+            FrameCountForTests = null;
         }
 
         private static List<CapturedError> ReadErrors(BatchJobRecord job)

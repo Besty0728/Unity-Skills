@@ -9,8 +9,141 @@ using UnitySkills.Internal;
 
 namespace UnitySkills
 {
+    internal sealed class WindowsMainWindowHandleCache
+    {
+        private readonly object _gate = new object();
+        private IntPtr _cachedHandle;
+
+        internal IntPtr GetCached()
+        {
+            lock (_gate)
+                return _cachedHandle;
+        }
+
+        internal IntPtr Resolve(Func<IntPtr, bool> isValid, Func<IntPtr> discover)
+        {
+            lock (_gate)
+            {
+                try
+                {
+                    if (_cachedHandle != IntPtr.Zero && isValid != null && isValid(_cachedHandle))
+                        return _cachedHandle;
+                }
+                catch { }
+
+                _cachedHandle = IntPtr.Zero;
+                try
+                {
+                    var candidate = discover != null ? discover() : IntPtr.Zero;
+                    if (candidate != IntPtr.Zero && isValid != null && isValid(candidate))
+                        _cachedHandle = candidate;
+                }
+                catch { }
+                return _cachedHandle;
+            }
+        }
+    }
+
+    internal static class WindowsNullWakeMessage
+    {
+        internal const uint WmNull = 0x0000u;
+
+        internal static bool TryPost(IntPtr windowHandle, Func<IntPtr, uint, bool> postMessage)
+        {
+            if (windowHandle == IntPtr.Zero || postMessage == null)
+                return false;
+            try { return postMessage(windowHandle, WmNull); }
+            catch { return false; }
+        }
+    }
+
+    internal sealed class WindowsPowerThrottleMaskState
+    {
+        internal const uint ProcessPowerThrottlingExecutionSpeed = 0x1u;
+        internal const uint ProcessPowerThrottlingIgnoreTimerResolution = 0x4u;
+        internal const uint Windows11Mask = ProcessPowerThrottlingExecutionSpeed | ProcessPowerThrottlingIgnoreTimerResolution;
+
+        internal uint ActiveControlMask { get; private set; }
+        private bool _attempted;
+
+        internal bool TryEnable(Func<uint, bool> applyControlMask)
+        {
+            if (ActiveControlMask != 0)
+                return true;
+            if (_attempted || applyControlMask == null)
+                return false;
+            _attempted = true;
+
+            try
+            {
+                if (applyControlMask(Windows11Mask))
+                {
+                    ActiveControlMask = Windows11Mask;
+                    return true;
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (applyControlMask(ProcessPowerThrottlingExecutionSpeed))
+                {
+                    ActiveControlMask = ProcessPowerThrottlingExecutionSpeed;
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        internal void Release(Action<uint, uint, uint> clearControlMask)
+        {
+            uint activeMask = ActiveControlMask;
+            try
+            {
+                if (activeMask != 0)
+                    clearControlMask?.Invoke(activeMask, 0u, 0u);
+            }
+            finally
+            {
+                ActiveControlMask = 0;
+                _attempted = false;
+            }
+        }
+    }
+
     internal static partial class EditorBackgroundKeepAlive
     {
+        internal static void PostNativeWakeMessage()
+        {
+#if UNITY_EDITOR_WIN
+            WindowsMainWindow.PostNullWakeMessage();
+#endif
+        }
+
+        private static bool QueryEditorMinimized(bool allowWindowDiscovery)
+        {
+#if UNITY_EDITOR_WIN
+            return WindowsMainWindow.IsMinimized(allowWindowDiscovery);
+#else
+            return false;
+#endif
+        }
+
+        private static void InitializeNativeWindowThread()
+        {
+#if UNITY_EDITOR_WIN
+            try { WindowsMainWindow.SetMainThreadId(); } catch { }
+#endif
+        }
+
+        private static void RefreshNativeWindowHandle()
+        {
+#if UNITY_EDITOR_WIN
+            try { WindowsMainWindow.RefreshHandle(); } catch { }
+#endif
+        }
+
 #if UNITY_EDITOR_OSX
         private static class MacOsAppNap
         {
@@ -160,7 +293,6 @@ namespace UnitySkills
         {
             private const uint ProcessPowerThrottlingCurrentVersion = 1;
             private const int ProcessPowerThrottling = 4;
-            private const uint ProcessPowerThrottlingExecutionSpeed = 0x1u;
             private const uint EsContinuous = 0x80000000u;
             private const uint EsSystemRequired = 0x00000001u;
 
@@ -193,7 +325,7 @@ namespace UnitySkills
 
             private static bool _apiProbed;
             private static SetProcessInformationDelegate _setProcessInformation;
-            private static bool _ecoQosDisabled;
+            private static readonly WindowsPowerThrottleMaskState ThrottleState = new WindowsPowerThrottleMaskState();
             private static bool _systemSleepPrevented;
 
             private static void EnsureApi()
@@ -225,29 +357,10 @@ namespace UnitySkills
                 }
 
                 EnsureApi();
-                bool ecoActive = _ecoQosDisabled;
-                if (!_ecoQosDisabled && _setProcessInformation != null)
+                bool ecoActive = ThrottleState.ActiveControlMask != 0;
+                if (!ecoActive && _setProcessInformation != null)
                 {
-                    try
-                    {
-                        var state = new PROCESS_POWER_THROTTLING_STATE
-                        {
-                            Version = ProcessPowerThrottlingCurrentVersion,
-                            ControlMask = ProcessPowerThrottlingExecutionSpeed,
-                            StateMask = 0u
-                        };
-                        int ok = _setProcessInformation(
-                            GetCurrentProcess(),
-                            ProcessPowerThrottling,
-                            ref state,
-                            (uint)Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
-                        if (ok != 0)
-                        {
-                            _ecoQosDisabled = true;
-                            ecoActive = true;
-                        }
-                    }
-                    catch { }
+                    ecoActive = ThrottleState.TryEnable(controlMask => ApplyThrottleMask(controlMask));
                 }
 
                 if (activeScope && !_systemSleepPrevented)
@@ -268,6 +381,21 @@ namespace UnitySkills
                 return ecoActive || _systemSleepPrevented;
             }
 
+            private static bool ApplyThrottleMask(uint controlMask)
+            {
+                var state = new PROCESS_POWER_THROTTLING_STATE
+                {
+                    Version = ProcessPowerThrottlingCurrentVersion,
+                    ControlMask = controlMask,
+                    StateMask = 0u
+                };
+                return _setProcessInformation(
+                    GetCurrentProcess(),
+                    ProcessPowerThrottling,
+                    ref state,
+                    (uint)Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE))) != 0;
+            }
+
             public static void Release()
             {
                 if (_systemSleepPrevented)
@@ -276,25 +404,178 @@ namespace UnitySkills
                     _systemSleepPrevented = false;
                 }
 
-                if (_ecoQosDisabled && _setProcessInformation != null)
+                try
                 {
-                    try
+                    ThrottleState.Release((activeMask, controlMask, stateMask) =>
                     {
+                        if (_setProcessInformation == null)
+                            return;
                         var state = new PROCESS_POWER_THROTTLING_STATE
                         {
                             Version = ProcessPowerThrottlingCurrentVersion,
-                            ControlMask = 0u,
-                            StateMask = 0u
+                            ControlMask = controlMask,
+                            StateMask = stateMask
                         };
                         _setProcessInformation(
                             GetCurrentProcess(),
                             ProcessPowerThrottling,
                             ref state,
                             (uint)Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
-                    }
-                    catch { }
-                    _ecoQosDisabled = false;
+                    });
                 }
+                catch { }
+            }
+        }
+
+        private static class WindowsMainWindow
+        {
+            private const uint GwOwner = 4u;
+            private const int GwlExStyle = -20;
+            private const int WsExToolWindow = 0x00000080;
+            private const int WsExAppWindow = 0x00040000;
+            private static readonly WindowsMainWindowHandleCache HandleCache = new WindowsMainWindowHandleCache();
+            private static readonly Func<IntPtr, bool> IsValidHandle = IsCurrentProcessWindow;
+            private static readonly Func<IntPtr> FindMainWindow = DiscoverMainWindow;
+            private static readonly Func<IntPtr, uint, bool> PostNullMessage = PostNullMessageToWindow;
+            private static readonly EnumWindowsCallback EnumerateCallback = EnumerateWindow;
+            private static uint _discoveryProcessId;
+            private static uint _mainThreadId;
+            private static IntPtr _discoveredWindow;
+            private static long _discoveredArea;
+            private static bool _discoveredAppWindow;
+            private static long _nextDiscoveryUtcTicks;
+
+            private delegate bool EnumWindowsCallback(IntPtr windowHandle, IntPtr lParam);
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct RECT
+            {
+                public int Left;
+                public int Top;
+                public int Right;
+                public int Bottom;
+            }
+
+            [DllImport("kernel32.dll")]
+            private static extern uint GetCurrentProcessId();
+
+            [DllImport("kernel32.dll")]
+            private static extern uint GetCurrentThreadId();
+
+            [DllImport("user32.dll", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr lParam);
+
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern uint GetWindowThreadProcessId(IntPtr windowHandle, out uint processId);
+
+            [DllImport("user32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool IsWindow(IntPtr windowHandle);
+
+            [DllImport("user32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool IsWindowVisible(IntPtr windowHandle);
+
+            [DllImport("user32.dll")]
+            private static extern IntPtr GetWindow(IntPtr windowHandle, uint command);
+
+            [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+            private static extern int GetWindowLong(IntPtr windowHandle, int index);
+
+            [DllImport("user32.dll", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool GetWindowRect(IntPtr windowHandle, out RECT rect);
+
+            [DllImport("user32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool IsIconic(IntPtr windowHandle);
+
+            [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool PostMessage(IntPtr windowHandle, uint message, IntPtr wParam, IntPtr lParam);
+
+            private static IntPtr ResolveMainWindow()
+            {
+                return HandleCache.Resolve(IsValidHandle, FindMainWindow);
+            }
+
+            internal static void SetMainThreadId() => _mainThreadId = GetCurrentThreadId();
+
+            internal static void RefreshHandle()
+            {
+                long now = DateTime.UtcNow.Ticks;
+                if (HandleCache.GetCached() == IntPtr.Zero && now < _nextDiscoveryUtcTicks)
+                    return;
+                _nextDiscoveryUtcTicks = now + TimeSpan.TicksPerSecond;
+                ResolveMainWindow();
+            }
+
+            private static IntPtr DiscoverMainWindow()
+            {
+                _discoveryProcessId = GetCurrentProcessId();
+                _discoveredWindow = IntPtr.Zero;
+                _discoveredArea = 0;
+                _discoveredAppWindow = false;
+                EnumWindows(EnumerateCallback, IntPtr.Zero);
+                return _discoveredWindow;
+            }
+
+            private static bool EnumerateWindow(IntPtr windowHandle, IntPtr lParam)
+            {
+                if (!IsCandidateMainWindow(windowHandle, _discoveryProcessId) || !GetWindowRect(windowHandle, out var rect))
+                    return true;
+
+                int extendedStyle = GetWindowLong(windowHandle, GwlExStyle);
+                bool isAppWindow = (extendedStyle & WsExAppWindow) != 0;
+                long area = Math.Max(0L, (long)rect.Right - rect.Left) * Math.Max(0L, (long)rect.Bottom - rect.Top);
+                if (_discoveredWindow == IntPtr.Zero || (isAppWindow && !_discoveredAppWindow) ||
+                    (isAppWindow == _discoveredAppWindow && area > _discoveredArea))
+                {
+                    _discoveredWindow = windowHandle;
+                    _discoveredArea = area;
+                    _discoveredAppWindow = isAppWindow;
+                }
+                return true;
+            }
+
+            private static bool IsCurrentProcessWindow(IntPtr windowHandle)
+            {
+                try
+                {
+                    if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle))
+                        return false;
+                    uint windowThreadId = GetWindowThreadProcessId(windowHandle, out uint processId);
+                    return processId == GetCurrentProcessId() && windowThreadId == _mainThreadId;
+                }
+                catch { return false; }
+            }
+
+            private static bool IsCandidateMainWindow(IntPtr windowHandle, uint processId)
+            {
+                if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle) || !IsWindowVisible(windowHandle) ||
+                    GetWindow(windowHandle, GwOwner) != IntPtr.Zero ||
+                    (GetWindowLong(windowHandle, GwlExStyle) & WsExToolWindow) != 0)
+                    return false;
+                uint windowThreadId = GetWindowThreadProcessId(windowHandle, out uint ownerProcessId);
+                return ownerProcessId == processId && windowThreadId == _mainThreadId;
+            }
+
+            internal static void PostNullWakeMessage()
+            {
+                IntPtr windowHandle = HandleCache.GetCached();
+                WindowsNullWakeMessage.TryPost(windowHandle, PostNullMessage);
+            }
+
+            private static bool PostNullMessageToWindow(IntPtr windowHandle, uint message) =>
+                PostMessage(windowHandle, message, IntPtr.Zero, IntPtr.Zero);
+
+            internal static bool IsMinimized(bool allowWindowDiscovery)
+            {
+                if (allowWindowDiscovery)
+                    RefreshHandle();
+                IntPtr windowHandle = HandleCache.GetCached();
+                return windowHandle != IntPtr.Zero && IsIconic(windowHandle);
             }
         }
 #endif

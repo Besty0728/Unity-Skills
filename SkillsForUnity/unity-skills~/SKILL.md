@@ -14,70 +14,70 @@ Use REST for Editor work. Load [design docs](skills/INDEX.md) for advice; before
 
 Ports `8090`-`8100`: pin writes via `?expectProject=<project>`, `?expectInstance=<id>` or `X-Expect-Instance` (`409 INSTANCE_MISMATCH`).
 
-Start with `GET /health?summary=1` (instanceId, currentMode, surfaceProfile, dryRunPolicy, editorFocused; adds activeDesignDocs/unityCli/pendingCount/domainReload when active). Recheck on refusal/409/503/odd mode; full `/health` for diagnostics. `bypass` runs writes directly. In `auto`/`approval`, `approvalBehavior:forbid` (deletes, reloads, Play Mode, `scene:save`) needs bypass/Allowlist. `auto` asks first for >=5-object batches, prefab apply, scene-level, overwrites or irreversible edits; `approval` gates FullAuto via grant/Allowlist ([modes](references/protocol-operating-mode.md)).
+Start with `GET /health?summary=1` (instanceId, currentMode, surfaceProfile, dryRunPolicy, editorFocused; adds activeDesignDocs/unityCli/pendingCount/domainReload/pendingScriptChanges if active). Recheck on refusal/409/503/odd mode; full `/health` for diagnostics. `bypass` runs writes directly. In `auto`/`approval`, `approvalBehavior:forbid` (deletes, reloads, Play Mode, `scene:save`) needs bypass/Allowlist; `auto` asks first on >=5-object batches, prefab apply, scene-level/irreversible edits or overwrites; `approval` gates FullAuto via grant/Allowlist ([modes](references/protocol-operating-mode.md)).
 
 Domain reload: 503/refused while `~/.unity_skills/registry.json` reads `reloading` -> retry same port, never another instance.
 
 ## Quick reference
 
-One inline Python `urllib.request` script per stage when available; print only requested values, errors and evidence.
+Use 1 inline Python `urllib.request` script per stage; print only requested values, errors & evidence.
 
-**`POST /skill/<name>`** for all actions (JSON body, even reads). Target by `name`, `path` or `entityId`. For samples pass `verbose:false` + `pageLimit`/`sampleLimit`/`limit`; check totals and [paging](references/protocol-operating-mode.md#token-level).
+**`POST /skill/<name>`** for all actions (JSON body, even reads). Target by `name`, `path` or `entityId`. Samples: `verbose:false` + `pageLimit`/`sampleLimit`/`limit`; check totals ([paging](references/protocol-operating-mode.md#token-level)).
 
-Use listed signatures directly; skip redundant lookups. Single-field read = 1 POST after health. Absolute moves: send changed axes only and verify returned position (read first for relative moves).
+Call listed actions directly. 1-field read = 1 POST after health. Absolute moves: send changed axes only, verify position (read first for relative).
 
 | Call |
 |---|
 | `gameobject {action:"create",name,primitiveType,parentName,x/y/z,rotX/Y/Z,scaleX/Y/Z,space}` - pos/rot local unless `space:"world"`; scale local |
 | `gameobject {action:"set_transform",name,posX/Y/Z,rotX/Y/Z,scaleX/Y/Z,localPosX/Y/Z}` - pos/rot world, scale/localPos local, omitted axes kept |
 | `gameobject {action:"find",name,useRegex,component}` · `gameobject {action:"get_info",name}` |
-| `batch_job {action:"query_objects",queryJson,sampleLimit}` - JSON string `{"underPath":"Y","namePattern":"^Slot_","includeInactive":true}` |
+| `batch_job {action:"query_objects",queryJson,sampleLimit}` - string `{"underPath":"Y","namePattern":"^Slot_","includeInactive":true}` |
 | `gameobject {action:"set_parent",childName,parentName}` · `gameobject {action:"set_active",name,active}` |
 | `gameobject {action:"delete",name}` · `asset {action:"delete",assetPath}` (dryRun first) |
 | `component {action:"add",name,componentType}` |
 | `component {action:"set",name,componentType,propertyName,value}` - vectors/colors `"1,2,3"`; refs `referenceName`/`referencePath`/`assetPath` |
-| `component {action:"get",name,componentType,propertyName}` - one field. Inspector: propertyPath, includeChildren, includeHidden |
+| `component {action:"get",name,componentType,propertyName}` - 1 field; Inspector: propertyPath, includeChildren, includeHidden |
 | `material {action:"create",name,shaderName,savePath}` · `material {action:"patch",path,baseColor:{r,g,b,a}}` |
 | `material {action:"assign",name,materialPath}` · `material {action:"get_info",name,includeProperties:false}` |
 | `light {action:"create",name,lightType,x,y,z,intensity,range}` · `scene {action:"save"}` |
 | `camera {action:"create",name,x,y,z}` · `camera {action:"configure",name,fieldOfView,orthographic,orthographicSize}` |
 | `ui {action:"create",type,name,parentPath,text,label,width,height,r,g,b,a}` · `ui {action:"configure",name,interactable}` |
 | `ui {action:"add_layout",name,kind}` · `ui {action:"get_info",name}` |
-| `script {action:"create",scriptName,folder,content}` - full source, bypass or Allowlist |
-| `script {action:"replace",scriptPath,find,replace}` - omitted replace deletes matches |
+| `script {action:"create",scriptName,folder,content}` - full source (bypass/Allowlist) · `script {action:"replace",scriptPath,find,replace}` - omit replace to delete |
+| `asset {action:"refresh",forceRecompile}` - call once after external C# edits finish, then poll `waitUrl` |
 
 ## Discover signatures
 
-Unknown params -> GET `/skills/schema?wire=v2&names=material:patch,physics:material` (read `sharedParams`). Pass known `methodName` to `component:get_methods`. Unknown actions -> GET `/skills/recommend?wire=v2&includeSchema=true&schemaScope=top&topN=3&intent=<need1>&intent=<need2>` (read `schemas[result.schemaRef]`, fetch missing actions via `/skills/schema`, [matches](references/protocol-discovery.md)). Use `notes=0` only when familiar. Never search/open local `MODULE.md`, `references/*.md` or `scripts/unity_skills.py` unless directed by schema `doc`, errors/`recommendedDocs`, or `activeDesignDocs`.
+Unknown params -> GET `/skills/schema?wire=v2&names=material:patch,physics:material` (read `sharedParams`). Pass known `methodName` to `component:get_methods`. Unknown actions -> GET `/skills/recommend?wire=v2&includeSchema=true&schemaScope=top&topN=3&intent=<need1>&intent=<need2>` (read `schemas[result.schemaRef]`; fetch missing via `/skills/schema`; [matches](references/protocol-discovery.md)). Add `notes=0` if familiar. Never search/open local `MODULE.md`, `references/*.md` or `scripts/unity_skills.py` unless cited by schema `doc`, errors/`recommendedDocs` or `activeDesignDocs`.
 
 ## Execute
 
-Group compatible steps (≤50). Separate reloads and scenarios. Use transactions for undoable scene edits.
+Batch compatible steps (≤50); isolate reloads & scenarios; use `transactional` for undoable scene edits.
 
 `POST /skills/batch?expectProject=<project>&mode=transactional&summary=1`
 `{"steps":[{"skill":"gameobject","args":{"action":"create","name":"Rig"}},{"skill":"gameobject","args":{"action":"create","name":"Arm","parentEntityId":{"$ref":"$0.entityId"}}}]}`
 
-Use `childPath`/`parentPath` for paths, `entityId`/`parentEntityId` for IDs. After reparenting use the new path/ID. POST `?summary=1` shortens validation (keeps `allowedParams`) and simple creates (ID/path, plus `position` if parented).
+Paths: `childPath`/`parentPath`; IDs: `entityId`/`parentEntityId` (use new path/ID after reparent). POST `?summary=1` trims validation (keeps `allowedParams`) & simple creates (ID/path, +`position` if parented).
 
-Ordinary batches omit mode and stop on error unless `continueOnError:true`. Check `status/executed/failed` and results; verify state after failures/rollback (incl. disk if `rollbackReliability:"partial"`). Keep successes, fix failed/skipped via `suggestedFixes` ([batch](skills/batch/MODULE.md)).
+Batches stop on error unless `continueOnError:true`. Check `status/executed/failed` & results; verify state after error/rollback (incl. disk on `rollbackReliability:"partial"`). Keep successes; fix failures via `suggestedFixes` ([batch](skills/batch/MODULE.md)).
 
-**Preview** with `?mode=dryRun&wire=v2` for deletes, approval, uncertain signatures, non-transactional multi-step writes and reloads (except known script create/append/replace). Never preview reads. Otherwise execute directly if policy allows.
+**Preview** `?mode=dryRun&wire=v2` for deletes, approval, unsure calls, non-transactional multi-step writes & reloads (except known script create/append/replace or `asset:refresh`). Never preview reads; else run directly.
 
 **Undo** `workflow {action:"restore", to:"last"}` or id/label from `workflow:list` ([workflow](skills/workflow/MODULE.md)).
 
 ## Verify from read-backs and Play Mode
 
-Verify each outcome once. Use write receipts (`position`, `valueSet`, `material`, `entityId`). Batch missing checks, explicit reads, `readBack:false` and ambiguity (`resolutionNotes`).
+Verify each outcome once via write receipts (`position`, `valueSet`, `material`, `entityId`); batch missing checks, explicit reads, `readBack:false` & `resolutionNotes`.
 
-**Fresh test discovery:** `test {action:"discover",testMode}`, then poll `test {action:"discovery_result",jobId,limit:1}` for `count` & first test (raise `limit` only if needed; `test:list` may be cached).
+**Test discovery:** `test {action:"discover",testMode}`, then poll `test {action:"discovery_result",jobId,limit:1}` for `count` & first test (raise `limit` if needed; `test:list` may be cached).
 
-**Jobs.** After script edits, `asset:refresh` (`compileTriggered:true`) or any `result.waitUrl`, GET that URL; append `&summary=1` for compile jobs only. Retry GET across reloads or `waitTimedOut:true` until deadline or `terminal:true`. Check failures; GET `detailsUrl` for omitted evidence. Reconcile unknown writes before retrying ([jobs](references/protocol-observability.md)).
+**Jobs.** External shell/file C# edits stay silent (`pendingScriptChanges:true`, no mid-edit auto-compile): finish all edits, then call `asset {action:"refresh"}` once and poll `waitUrl` (if skipped, dependent skills trigger `503 COMPILING` with `details.waitUrl`). GET any `waitUrl` (`script:*`, `asset:refresh` `compileTriggered:true`, or `503` `details.waitUrl`; `&summary=1` for compile jobs only) across reloads/`waitTimedOut:true` until `terminal:true`. Check failures; GET `detailsUrl` for omitted data; reconcile unknown writes before retry ([jobs](references/protocol-observability.md)).
 
-**Play Mode requires bypass or Allowlist.** For `play_scenario:run` always do both POSTs, even in bypass. In Python, `client.verify_scenario(scenario)` does both.
+**Play Mode (bypass/Allowlist).** Always run both POSTs for `play_scenario:run`, even in bypass (`client.verify_scenario(scenario)` in Python):
 
 1. POST `/skill/play_scenario?expectProject=<project>&mode=dryRun&wire=v2` with `{action:"run",executionMode,timeoutSeconds,steps}` (>=1 `assert`/`wait_condition`). Kinds: `wait_frames`/`wait_seconds`, `read`, `invoke`, `assert` (`{kind:"assert",skill,args,select,expected}`), `wait_condition` ([steps](skills/editor/reference/play_scenario.md)).
-2. Only if valid and allowed, POST identical body to `/skill/play_scenario?expectProject=<project>` once. Poll fully for logs, or `&summary=scenario` for assertions. Check `resultData.passed`, `steps` (actual/expected/passed) and `logWindow.complete`; GET `detailsUrl` for logs. Never rerun passing scenarios.
+2. If valid & allowed, POST same body to `/skill/play_scenario?expectProject=<project>` once. Poll full job for logs or `&summary=scenario` for asserts. Check `resultData.passed`, `steps` (actual/expected/passed) & `logWindow.complete`; GET `detailsUrl` for logs. Never rerun passing scenarios.
 
 ## Surface profile and errors
 
-`surfaceProfile`: `guide`/`noSceneAuthoring` hide writes (`SURFACE_EXCLUDED`) - finish the rest, never retry/bypass ([profiles](references/protocol-operating-mode.md#surface-profile)). `MISSING_PACKAGE`: tell user. Codes/tools: [error codes](references/protocol-error-codes.md) · [observability](references/protocol-observability.md) · [unity-cli](references/protocol-unity-cli.md) · [windows](references/windows.md). Optional helper: `scripts/unity_skills.py`.
+`surfaceProfile` `guide`/`noSceneAuthoring` hides writes (`SURFACE_EXCLUDED`): finish the rest, never retry/bypass ([profiles](references/protocol-operating-mode.md#surface-profile)). `MISSING_PACKAGE`: tell user. Refs: [errors](references/protocol-error-codes.md) · [jobs](references/protocol-observability.md) · [cli](references/protocol-unity-cli.md) · [windows](references/windows.md) · `scripts/unity_skills.py`.

@@ -42,6 +42,8 @@
   "keepalive_hint": "空闲时唤醒 Unity 主线程的间隔（最小 5 秒）",
   "settings_background_keepalive": "后台保活",
   "settings_background_keepalive_hint": "保持编辑器在失焦时后台运行与响应（防止 macOS App Nap / Windows EcoQoS 节流）。",
+  "settings_external_script_watcher": "监听外部脚本改动",
+  "settings_external_script_watcher_hint": "静默标记外部修改的脚本而不打断多文件编辑；调用依赖新程序集的技能前若未手动刷新，将自动刷新并编译。",
   "tab_skills": "Skill",
   "tab_ai_config": "AI 配置",
   "tab_unity_cli": "Unity CLI",

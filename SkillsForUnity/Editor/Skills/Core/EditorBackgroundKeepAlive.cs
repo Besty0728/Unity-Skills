@@ -71,6 +71,7 @@ namespace UnitySkills
         // Test seams (avoid touching real OS / Application.runInBackground in pure unit tests):
         internal static Func<bool> GetRunInBackgroundForTests;
         internal static Action<bool> SetRunInBackgroundForTests;
+        internal static Func<bool> EditorMinimizedForTests;
         internal static bool SuppressOsCallsForTests;
 
         public static event Action OnChanged;
@@ -82,6 +83,7 @@ namespace UnitySkills
             _mainThreadId = Thread.CurrentThread.ManagedThreadId;
             _mainThreadSyncContext = SynchronizationContext.Current;
             _signalTick = ResolveSignalTick();
+            InitializeNativeWindowThread();
 
             try
             {
@@ -188,6 +190,22 @@ namespace UnitySkills
             }
         }
 
+        public static bool EditorMinimized
+        {
+            get
+            {
+                if (EditorMinimizedForTests != null)
+                {
+                    try { return EditorMinimizedForTests(); }
+                    catch { return false; }
+                }
+                if (SuppressOsCallsForTests)
+                    return false;
+                try { return QueryEditorMinimized(allowWindowDiscovery: false); }
+                catch { return false; }
+            }
+        }
+
         public static IDisposable AcquireExecutionScope(string reason)
         {
             int newCount;
@@ -269,6 +287,7 @@ namespace UnitySkills
 
             GetRunInBackgroundForTests = null;
             SetRunInBackgroundForTests = null;
+            EditorMinimizedForTests = null;
             SuppressOsCallsForTests = false;
 
             if (IsMainThread)
@@ -332,6 +351,8 @@ namespace UnitySkills
 
         private static void OnEditorUpdate()
         {
+            RefreshNativeWindowHandle();
+
             if (_syncPending)
             {
                 _syncPending = false;
@@ -339,7 +360,7 @@ namespace UnitySkills
                 RaiseOnChanged();
             }
 
-            if (Enabled && ActiveScopeCount > 0)
+            if (Enabled && (ActiveScopeCount > 0 || BatchPersistence.HasActiveCompileJobs))
                 PulseMainThread();
         }
 

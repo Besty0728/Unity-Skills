@@ -225,7 +225,11 @@ namespace UnitySkills
                 ["diagnosticsScope"] = "project",
                 ["scriptPaths"] = new[] { targetPath ?? string.Empty },
                 ["refreshStartedUtcTicks"] = requestStartedUtcTicks > 0 ? requestStartedUtcTicks : DateTime.UtcNow.Ticks,
-                ["expectedCycleId"] = (compilationStartsBefore >= 0 ? compilationStartsBefore : CompilationResultService.CompilationStartCount) + 1
+                ["expectedCycleId"] = (compilationStartsBefore >= 0 ? compilationStartsBefore : CompilationResultService.CompilationStartCount) + 1,
+                ["requireCompilation"] = ServerAvailabilityHelper.AffectsScriptDomain(targetPath),
+                ["forcedCompilationRequested"] = false,
+                ["compileDeferredByPlayMode"] = ScriptDomainRefreshDriver.CompileDeferredByPlayMode,
+                ["autoRefreshMode"] = ScriptDomainRefreshDriver.AutoRefreshMode
             };
 
             var job = CreateJob(
@@ -245,6 +249,7 @@ namespace UnitySkills
             job.progressStage = job.currentStage;
             job.updatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             BatchPersistence.UpsertJob(job);
+            BatchPersistence.FlushIfDirty();
             return job;
         }
 
@@ -268,7 +273,10 @@ namespace UnitySkills
                 ["compileGraceSeconds"] = RefreshCompileGraceSeconds,
                 ["refreshStartedUtcTicks"] = refreshStartedUtcTicks,
                 ["expectedCycleId"] = (compilationStartsBefore >= 0 ? compilationStartsBefore : CompilationResultService.CompilationStartCount) + 1,
-                ["requireCompilation"] = requireCompilation
+                ["requireCompilation"] = requireCompilation,
+                ["forcedCompilationRequested"] = false,
+                ["compileDeferredByPlayMode"] = ScriptDomainRefreshDriver.CompileDeferredByPlayMode,
+                ["autoRefreshMode"] = ScriptDomainRefreshDriver.AutoRefreshMode
             };
 
             bool compiling = ServerAvailabilityHelper.IsCompilationInProgress();
@@ -288,6 +296,7 @@ namespace UnitySkills
             job.progressStage = job.currentStage;
             job.updatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             BatchPersistence.UpsertJob(job);
+            BatchPersistence.FlushIfDirty();
             return job;
         }
 

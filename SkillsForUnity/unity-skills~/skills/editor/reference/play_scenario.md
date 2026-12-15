@@ -1,7 +1,7 @@
 # play_scenario action reference
 
 ## play_scenario:play_capture
-Enter Play Mode, observe errors for `durationSeconds` (default 10, range 1–300), optionally capture the Game View, then exit. Returns a Job whose result includes `healthy`, error aggregates, `stoppedEarly`, and `screenshotPath`.
+Enter Play Mode, observe errors for `durationSeconds` (default 10, range 1–300), optionally capture the Game View, then exit. Returns a Job whose result includes `healthy`, `observedFrames`, error aggregates, `stoppedEarly`, and `screenshotPath`. Check that frames advanced. If no frames advanced, inspect `healthReason` and check whether Play Mode was paused. With background keep-alive enabled the capture temporarily enables `Application.runInBackground` and restores the prior value on exit.
 
 ## play_scenario:run
 `play_scenario:run` takes `steps` (JSON array or JSON array string, 1–100 entries), `executionMode` (`play` default or explicit `edit`), and `timeoutSeconds` (1–600, default 60). It returns a persisted `run_scenario` job. At least one `assert` or `wait_condition` is required. DryRun validates structure and step skill metadata without entering Play Mode or invoking code; each actual step still goes through SkillRouter with its own permissions. Invocation steps currently accept only `component` (`action:"invoke"`); other lifecycle-changing skills and nested scenarios are rejected. The timeout counts from when the scenario starts running; entering Play Mode first has its own 300-second limit. A scenario that must enter Play Mode is rejected at once while scripts have compile errors.

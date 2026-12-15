@@ -34,6 +34,7 @@ namespace UnitySkills.Tests.Core
             FilmstripService.TimeForTests = null;
             FilmstripService.ReadFrameForTests = null;
             FilmstripService.QueuePlayerLoopForTests = null;
+            EditorBackgroundKeepAlive.EditorMinimizedForTests = null;
 
             foreach (var assetPath in _cleanupFiles)
             {
@@ -43,6 +44,22 @@ namespace UnitySkills.Tests.Core
             }
             _cleanupFiles.Clear();
             BatchPersistence.FlushIfDirty();
+        }
+
+        [TestCase("game_view")]
+        [TestCase("filmstrip")]
+        public void MinimizedWindowCaptureError_ExplainsRestoreBoundary(string source)
+        {
+            EditorBackgroundKeepAlive.EditorMinimizedForTests = () => true;
+            var response = VisualCaptureService.MinimizedWindowCaptureError(source) as JObject;
+
+            Assert.That(response, Is.Not.Null);
+            Assert.That(response.Value<string>("errorCode"), Is.EqualTo("SEMANTIC_INVALID"));
+            Assert.That(response.Value<string>("error"), Does.Contain("minimized to the taskbar").And.Contain("Restore it"));
+            Assert.That(response["details"]?.Value<bool>("editorMinimized"), Is.True);
+            Assert.That(response["details"]?.Value<string>("source"), Is.EqualTo(source));
+            if (source == "game_view")
+                Assert.That(response["suggestedFixes"]?.ToString(), Does.Contain("camera"));
         }
         [Test]
         public void PixelRect_UsesTopLeftCoordinatesAndClipsInsideThePanel()

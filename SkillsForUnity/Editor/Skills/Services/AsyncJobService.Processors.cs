@@ -15,13 +15,23 @@ namespace UnitySkills
 {
     internal static partial class AsyncJobService
     {
+        private const long ForcedCompileStartDelayTicks = TimeSpan.TicksPerMillisecond * 1500L;
+
         private static void ProcessCompileJob(BatchJobRecord job)
         {
             if (ServerAvailabilityHelper.IsCompilationInProgress())
             {
-                Transition(job, "waiting_domain_reload", "compiling", 40, "Waiting for Unity compilation or asset refresh to finish.", "compile_wait");
+                bool reloadLocked = UpdateAssemblyReloadLockState(job);
+                EditorBackgroundKeepAlive.PulseMainThread();
+                string summary = reloadLocked
+                    ? "Unity is compiling, but script assembly reload is locked. Find the code holding EditorApplication.LockReloadAssemblies() and release it."
+                    : "Waiting for Unity compilation or asset refresh to finish.";
+                Transition(job, "waiting_domain_reload", "compiling", 40, summary,
+                    reloadLocked ? "compile_wait_locked" : "compile_wait");
                 return;
             }
+
+            UpdateAssemblyReloadLockState(job);
 
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (now - job.startedAt < 1)
@@ -69,6 +79,7 @@ namespace UnitySkills
             var scriptPaths = GetMetadataStringArray(job, "scriptPaths");
             var graceSeconds = GetMetadataInt(job, "compileGraceSeconds", RefreshCompileGraceSeconds);
             int expectedCycle = GetMetadataInt(job, "expectedCycleId", -1);
+            long nowTicks = ScriptDomainRefreshDriver.UtcNowTicks;
             var outcome = CompilationResultService.GetOutcomeForRequest(expectedCycle,
                 GetMetadataLong(job, "refreshStartedUtcTicks", 0));
             if (outcome != null)
@@ -78,10 +89,36 @@ namespace UnitySkills
                 if (!outcome.HasErrors && outcome.AssemblyCount > 0 &&
                     CompilationResultService.DomainLoadedUtcTicks < outcome.FinishedAtUtcTicks)
                 {
+                    bool reloadLocked = UpdateAssemblyReloadLockState(job);
+
+                    EditorBackgroundKeepAlive.PulseMainThread();
+                    if (!reloadLocked && !GetMetadataBool(job, "scriptReloadRequested", false) &&
+                        nowTicks - outcome.FinishedAtUtcTicks >= TimeSpan.TicksPerMillisecond * 500L)
+                    {
+                        // Persist before the request: it can start a domain reload immediately.
+                        job.metadata["scriptReloadRequested"] = true;
+                        job.metadata["scriptReloadRequestedAtUtcTicks"] = nowTicks;
+                        BatchPersistence.UpsertJob(job);
+                        BatchPersistence.FlushIfDirty();
+                        job.metadata["scriptReloadRequestSucceeded"] = ScriptDomainRefreshDriver.RequestScriptReloadOnce(outcome.CycleId);
+                        BatchPersistence.UpsertJob(job);
+                        BatchPersistence.FlushIfDirty();
+                    }
+
+                    long waitTicks = nowTicks - outcome.FinishedAtUtcTicks;
+                    string summary = reloadLocked
+                        ? waitTicks >= TimeSpan.TicksPerSecond * 2L
+                            ? "Compilation succeeded, but assembly reload is locked. Find the code holding EditorApplication.LockReloadAssemblies() and release it."
+                            : "Compilation succeeded; waiting for the assembly reload lock to be released."
+                        : GetMetadataBool(job, "scriptReloadRequested", false)
+                            ? "Compilation succeeded; requested Unity to reload the script domain and waiting for it to load."
+                            : "Compilation succeeded; waiting for Unity to reload the new script domain.";
                     Transition(job, "waiting_domain_reload", "reload_pending", 80,
-                        "Compilation succeeded; waiting for proof that Unity loaded the new script domain.", "compile_reload_wait");
+                        summary, reloadLocked ? "compile_reload_locked" : "compile_reload_wait");
                     return;
                 }
+
+                UpdateAssemblyReloadLockState(job);
 
                 Transition(job, "running", "verifying", 90, "Collecting compilation diagnostics.", "compile_verifying");
                 var resultData = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
@@ -103,14 +140,64 @@ namespace UnitySkills
             if (IsPlayModeActive())
             {
                 job.metadata["graceAnchor"] = now;
+                job.metadata["compileGraceAnchorUtcTicks"] = nowTicks;
+                job.metadata["compileDeferredByPlayMode"] = ScriptDomainRefreshDriver.CompileDeferredByPlayMode;
                 Transition(job, "waiting_domain_reload", "waiting_play_mode_exit", 30, "Unity may defer script compilation until Play Mode exits.", "compile_play_mode_wait");
                 return;
             }
 
-            if (now - Math.Max(job.startedAt, GetMetadataLong(job, "graceAnchor", 0)) < graceSeconds)
+            long graceAnchorTicks = GetMetadataLong(job, "compileGraceAnchorUtcTicks", 0);
+            bool requireCompilation = GetMetadataBool(job, "requireCompilation", false);
+            bool forcedCompilationRequested = GetMetadataBool(job, "forcedCompilationRequested", false);
+            long forcedCompilationAtTicks = GetMetadataLong(job, "forcedCompilationRequestedAtUtcTicks", 0);
+
+            if (!requireCompilation)
             {
-                Transition(job, "running", "stabilizing", 20, "Waiting for the refresh to start a script compilation.", "compile_stabilizing");
-                return;
+                if (now - Math.Max(job.startedAt, GetMetadataLong(job, "graceAnchor", 0)) < graceSeconds)
+                {
+                    Transition(job, "running", "stabilizing", 20, "Waiting for the refresh to start a script compilation.", "compile_stabilizing");
+                    PulseCompileJob();
+                    return;
+                }
+            }
+            else
+            {
+                if (graceAnchorTicks <= 0)
+                    graceAnchorTicks = GetMetadataLong(job, "refreshStartedUtcTicks", 0);
+                if (graceAnchorTicks <= 0)
+                    graceAnchorTicks = DateTimeOffset.FromUnixTimeSeconds(job.startedAt).UtcDateTime.Ticks;
+
+                if (!forcedCompilationRequested && ScriptDomainRefreshDriver.CompilationStartCount < expectedCycle &&
+                    nowTicks - graceAnchorTicks >= ForcedCompileStartDelayTicks)
+                {
+                    // Mark before requesting because RequestScriptCompilation can synchronously pump editor callbacks.
+                    job.metadata["forcedCompilationRequested"] = true;
+                    job.metadata["forcedCompilationRequestedAtUtcTicks"] = nowTicks;
+                    job.metadata["forcedCompilationRequestCycleId"] = ScriptDomainRefreshDriver.CompilationStartCount + 1;
+                    BatchPersistence.UpsertJob(job);
+                    BatchPersistence.FlushIfDirty();
+                    bool requested = ScriptDomainRefreshDriver.RequestCompilationIfNeeded(
+                        ScriptDomainRefreshDriver.CompilationStartCount, scriptChanges: true);
+                    job.metadata["forcedCompilationRequestSucceeded"] = requested;
+                    BatchPersistence.UpsertJob(job);
+                    BatchPersistence.FlushIfDirty();
+                    forcedCompilationAtTicks = nowTicks;
+                    forcedCompilationRequested = true;
+                    PulseCompileJob();
+                }
+
+                long noCompileElapsedTicks = forcedCompilationRequested
+                    ? Math.Max(0L, nowTicks - (forcedCompilationAtTicks > 0 ? forcedCompilationAtTicks : nowTicks))
+                    : Math.Max(0L, nowTicks - graceAnchorTicks);
+                if (noCompileElapsedTicks < TimeSpan.TicksPerSecond * graceSeconds)
+                {
+                    string summary = forcedCompilationRequested
+                        ? "Requested an incremental script compilation; waiting for Unity to report the compilation cycle."
+                        : "Waiting for the refresh to start a script compilation.";
+                    Transition(job, "running", "stabilizing", 20, summary, "compile_stabilizing");
+                    PulseCompileJob();
+                    return;
+                }
             }
 
             var noCompileResult = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
@@ -128,13 +215,33 @@ namespace UnitySkills
                     ["hasErrors"] = false,
                     ["errorCount"] = 0,
                     ["errors"] = Array.Empty<object>(),
-                    ["nextAction"] = "No script compilation ran after the refresh, so the loaded scripts are unchanged. If you edited a script, check it is saved under Assets/ (or a local package), then call asset with action=refresh again."
+                    ["forcedCompilationRequested"] = forcedCompilationRequested,
+                    ["forcedCompilationRequestSucceeded"] = GetMetadataBool(job, "forcedCompilationRequestSucceeded", false),
+                    ["compileDeferredByPlayMode"] = GetMetadataBool(job, "compileDeferredByPlayMode", false),
+                    ["autoRefreshMode"] = GetMetadataInt(job, "autoRefreshMode", 1),
+                    ["nextAction"] = forcedCompilationRequested
+                        ? "Unity did not report an assembly compilation after the incremental request. Check the Editor console and project compilation settings, then retry asset with action=refresh."
+                        : "No script compilation started after the script change. If the Editor is not in Play Mode, check the Editor console and project compilation settings before retrying."
                 }
             };
-            if (GetMetadataBool(job, "requireCompilation", false))
+            if (requireCompilation)
                 FailJob(job.jobId, "No script compilation was observed for the requested cycle.", "no_compilation", noCompileResult);
             else
                 CompleteJob(job.jobId, $"'{operation}' completed; no script compilation ran.", noCompileResult);
+        }
+
+        private static void PulseCompileJob() => EditorBackgroundKeepAlive.PulseMainThread();
+
+        private static bool UpdateAssemblyReloadLockState(BatchJobRecord job)
+        {
+            bool locked = ScriptDomainRefreshDriver.AssemblyReloadLocked;
+            if (GetMetadataBool(job, "assemblyReloadLocked", false) != locked)
+            {
+                job.metadata["assemblyReloadLocked"] = locked;
+                BatchPersistence.UpsertJob(job);
+                BatchPersistence.FlushIfDirty();
+            }
+            return locked;
         }
 
         private static Dictionary<string, object> BuildProjectCompilation(string[] scriptPaths, CompilationResultService.CompilationOutcome outcome, int diagnosticLimit)

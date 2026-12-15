@@ -42,6 +42,8 @@
   "keepalive_hint": "How often to wake Unity main thread when idle (min 5s)",
   "settings_background_keepalive": "Keep Editor responsive in background",
   "settings_background_keepalive_hint": "Prevents OS throttling (macOS App Nap / Windows EcoQoS) and keeps the Editor updating while unfocused during active jobs.",
+  "settings_external_script_watcher": "Watch external script changes",
+  "settings_external_script_watcher_hint": "Flag scripts edited outside Unity as pending without interrupting multi-file edits, and auto-refresh before dependent skills run if asset:refresh was skipped.",
   "tab_skills": "Skills",
   "tab_ai_config": "AI Config",
   "tab_unity_cli": "Unity CLI",

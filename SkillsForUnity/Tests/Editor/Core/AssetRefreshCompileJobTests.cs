@@ -28,6 +28,15 @@ namespace UnitySkills.Tests.Core
             AsyncJobService.PlayModeOverrideForTests = false;
             CompilationResultService.LastResultJsonOverrideForTests = string.Empty;
             CompilationResultService.HistoryJsonOverrideForTests = null;
+            ScriptDomainRefreshDriver.HooksForTests = new ScriptDomainRefreshDriver.TestHooks
+            {
+                RequestCompilation = () => { },
+                RequestReload = () => { },
+                CanReloadAssemblies = () => true,
+                IsPlaying = () => AsyncJobService.PlayModeOverrideForTests ?? false,
+                PlayCompilationPolicy = () => 0,
+                AutoRefreshMode = () => 1
+            };
         }
 
         [TearDown]
@@ -38,6 +47,7 @@ namespace UnitySkills.Tests.Core
             AsyncJobService.PlayModeOverrideForTests = null;
             CompilationResultService.LastResultJsonOverrideForTests = null;
             CompilationResultService.HistoryJsonOverrideForTests = null;
+            ScriptDomainRefreshDriver.HooksForTests = null;
             foreach (var jobId in _jobIds)
                 BatchPersistence.RemoveJob(jobId);
             _jobIds.Clear();
@@ -134,11 +144,17 @@ namespace UnitySkills.Tests.Core
             var quiet = Refresh();
             AssetSkills.RefreshOverrideForTests = () => ScriptDomainImportCapture.Record(new[] { "Assets/Scripts/Spin.cs" });
             var compiling = Refresh();
+            AsyncJobService.PlayModeOverrideForTests = true;
+            ScriptDomainRefreshDriver.HooksForTests.PlayCompilationPolicy = () => 1;
+            var deferred = Refresh();
+            AsyncJobService.PlayModeOverrideForTests = false;
 
             // jobId/waitUrl are advertised but only exist once a refresh starts a compile.
-            Assert.That(refresh.Outputs, Is.SubsetOf(quiet.Keys.Union(compiling.Keys)));
-            Assert.That(refresh.Outputs, Is.SubsetOf(compiling.Keys));
+            Assert.That(refresh.Outputs, Is.SubsetOf(quiet.Keys.Union(compiling.Keys).Union(deferred.Keys)));
+            Assert.That(refresh.Outputs, Is.SubsetOf(deferred.Keys));
             Assert.That(quiet.Keys, Does.Not.Contain("jobId").And.Not.Contain("waitUrl"));
+            Assert.That(deferred["compileDeferredByPlayMode"], Is.EqualTo(true));
+            Assert.That(deferred["nextAction"].ToString(), Does.Contain("editor with action=stop"));
             Assert.That(refresh.MayTriggerReload, Is.False,
                 "MayTriggerReload would make asset:refresh MODE_FORBIDDEN in auto and approval modes.");
             Assert.That(SkillsModeManager.IsForbiddenInSemi(refresh), Is.False);
@@ -283,6 +299,43 @@ namespace UnitySkills.Tests.Core
             Assert.That(job.currentStage, Is.EqualTo("compiling"));
         }
 
+        [Test]
+        public void ProjectJob_ReportsReloadLockDuringCompilationAndClearsItAfterUnlock()
+        {
+            var job = StartSettledJob(DateTime.UtcNow.AddSeconds(-10).Ticks);
+            bool canReload = false;
+            ScriptDomainRefreshDriver.HooksForTests.CanReloadAssemblies = () => canReload;
+            ServerAvailabilityHelper.CompilationInProgressOverrideForTests = true;
+
+            AsyncJobService.Pump(job.jobId);
+            Assert.That(job.metadata["assemblyReloadLocked"], Is.EqualTo(true));
+
+            canReload = true;
+            AsyncJobService.Pump(job.jobId);
+            Assert.That(job.metadata["assemblyReloadLocked"], Is.EqualTo(false));
+        }
+
+        [Test]
+        public void ProjectJob_RequestsScriptReloadOnlyOnceAfterSuccessfulCompile()
+        {
+            long reloadCandidateTicks = Math.Max(DateTime.UtcNow.AddSeconds(-2).Ticks,
+                CompilationResultService.DomainLoadedUtcTicks + TimeSpan.TicksPerSecond);
+            var finished = new DateTime(reloadCandidateTicks, DateTimeKind.Utc);
+            var job = StartSettledJob(finished.AddSeconds(-30).Ticks);
+            SetLastResult(finished);
+            int reloadRequests = 0;
+            ScriptDomainRefreshDriver.HooksForTests.CanReloadAssemblies = () => true;
+            ScriptDomainRefreshDriver.HooksForTests.UtcNowTicks = () => finished.AddMilliseconds(600).Ticks;
+            ScriptDomainRefreshDriver.HooksForTests.RequestReload = () => reloadRequests++;
+
+            AsyncJobService.Pump(job.jobId);
+            AsyncJobService.Pump(job.jobId);
+
+            Assert.That(job.status, Is.EqualTo("waiting_domain_reload"));
+            Assert.That(job.metadata["scriptReloadRequested"], Is.EqualTo(true));
+            Assert.That(reloadRequests, Is.EqualTo(1));
+        }
+
         [TestCase("")]
         [TestCase("{not json")]
         [TestCase("{\"finishedAtUtc\":\"yesterday\",\"success\":true}")]
@@ -296,14 +349,43 @@ namespace UnitySkills.Tests.Core
         [Test]
         public void ForcedJob_NoCompilation_FailsWithoutClaimingSuccess()
         {
-            var job = AsyncJobService.StartRefreshCompileJob(Array.Empty<string>(), DateTime.UtcNow.Ticks,
+            int requests = 0;
+            ScriptDomainRefreshDriver.HooksForTests.RequestCompilation = () => requests++;
+            var job = AsyncJobService.StartRefreshCompileJob(Array.Empty<string>(), DateTime.UtcNow.AddSeconds(-10).Ticks,
                 operation: "debug_force_recompile", requireCompilation: true);
             _jobIds.Add(job.jobId);
             job.startedAt -= 10;
             AsyncJobService.Pump(job.jobId);
+            Assert.That(requests, Is.EqualTo(1), "The asynchronous fallback makes one in-memory request after its stabilization delay.");
+            Assert.That(job.status, Is.EqualTo("running"));
+            Assert.That(job.metadata["forcedCompilationRequested"], Is.EqualTo(true));
+
+            job.metadata["forcedCompilationRequestedAtUtcTicks"] = DateTime.UtcNow.AddSeconds(-6).Ticks;
+            AsyncJobService.Pump(job.jobId);
             Assert.That(job.status, Is.EqualTo("failed"));
             Assert.That(job.currentStage, Is.EqualTo("no_compilation"));
             Assert.That(Compilation(job)["compiled"]?.Value<bool>(), Is.False);
+            Assert.That(requests, Is.EqualTo(1), "The failed fallback is never requested a second time.");
+        }
+
+        [Test]
+        public void ForcedJob_DoesNotRequestFallbackAfterItsExpectedCycleAlreadyStarted()
+        {
+            int requests = 0;
+            int cycles = CompilationResultService.CompilationStartCount;
+            ScriptDomainRefreshDriver.HooksForTests.RequestCompilation = () => requests++;
+            ScriptDomainRefreshDriver.HooksForTests.CompilationStartCount = () => cycles;
+            var job = AsyncJobService.StartRefreshCompileJob(Array.Empty<string>(), DateTime.UtcNow.AddSeconds(-10).Ticks,
+                operation: "debug_force_recompile", requireCompilation: true);
+            _jobIds.Add(job.jobId);
+            job.startedAt -= 10;
+            cycles = (int)job.metadata["expectedCycleId"];
+
+            AsyncJobService.Pump(job.jobId);
+
+            Assert.That(requests, Is.Zero, "A compilation cycle already started for this job, so a second request would duplicate it.");
+            Assert.That(job.status, Is.EqualTo("failed"));
+            Assert.That(job.currentStage, Is.EqualTo("no_compilation"));
         }
 
         [Test]

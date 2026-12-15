@@ -102,6 +102,109 @@ namespace UnitySkills.Tests
         }
 
         [Test]
+        public void EditorMinimized_UsesInjectedValueAndDefaultsToPlatformProbe()
+        {
+            EditorBackgroundKeepAlive.EditorMinimizedForTests = () => true;
+            Assert.That(EditorBackgroundKeepAlive.EditorMinimized, Is.True);
+            EditorBackgroundKeepAlive.EditorMinimizedForTests = () => false;
+            Assert.That(EditorBackgroundKeepAlive.EditorMinimized, Is.False);
+            EditorBackgroundKeepAlive.EditorMinimizedForTests = null;
+            Assert.DoesNotThrow(() => { _ = EditorBackgroundKeepAlive.EditorMinimized; });
+        }
+
+        [Test]
+        public void WindowsMainWindowHandleCache_ReusesValidWindowAndRediscoversInvalidHandle()
+        {
+            var cache = new WindowsMainWindowHandleCache();
+            bool firstValid = true;
+            int discoveries = 0;
+            IntPtr first = new IntPtr(101);
+            IntPtr second = new IntPtr(202);
+            Func<IntPtr, bool> isValid = handle => handle == second || (handle == first && firstValid);
+            Func<IntPtr> discover = () => ++discoveries == 1 ? first : second;
+
+            Assert.That(cache.Resolve(isValid, discover), Is.EqualTo(first));
+            Assert.That(cache.Resolve(isValid, discover), Is.EqualTo(first));
+            Assert.That(discoveries, Is.EqualTo(1));
+
+            firstValid = false;
+            Assert.That(cache.Resolve(isValid, discover), Is.EqualTo(second));
+            Assert.That(discoveries, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void WindowsWakeMessage_PostsOnlyWmNullToResolvedHandle()
+        {
+            IntPtr postedHandle = IntPtr.Zero;
+            uint postedMessage = uint.MaxValue;
+            Assert.That(WindowsNullWakeMessage.TryPost(new IntPtr(42), (handle, message) =>
+            {
+                postedHandle = handle;
+                postedMessage = message;
+                return true;
+            }), Is.True);
+            Assert.That(postedHandle, Is.EqualTo(new IntPtr(42)));
+            Assert.That(postedMessage, Is.EqualTo(WindowsNullWakeMessage.WmNull));
+
+            bool called = false;
+            Assert.That(WindowsNullWakeMessage.TryPost(IntPtr.Zero, (_, __) => { called = true; return true; }), Is.False);
+            Assert.That(called, Is.False);
+            Assert.That(WindowsNullWakeMessage.TryPost(new IntPtr(42), (_, __) => throw new InvalidOperationException()), Is.False);
+        }
+
+        [Test]
+        public void WindowsPowerThrottleMaskState_UsesWin11MaskThenWin10FallbackAndReleasesOnlyActivePolicy()
+        {
+            var win11 = new WindowsPowerThrottleMaskState();
+            var win11Attempts = new List<uint>();
+            uint win11ReleaseMask = 0;
+            uint win11ReleaseControlMask = uint.MaxValue;
+            uint win11ReleaseStateMask = uint.MaxValue;
+            Assert.That(win11.TryEnable(mask => { win11Attempts.Add(mask); return true; }), Is.True);
+            win11.Release((activeMask, controlMask, stateMask) =>
+            {
+                win11ReleaseMask = activeMask;
+                win11ReleaseControlMask = controlMask;
+                win11ReleaseStateMask = stateMask;
+            });
+            Assert.That(win11Attempts, Is.EqualTo(new[] { 0x5u }));
+            Assert.That(win11ReleaseMask, Is.EqualTo(0x5u));
+            Assert.That(win11ReleaseControlMask, Is.Zero);
+            Assert.That(win11ReleaseStateMask, Is.Zero);
+            Assert.That(win11.ActiveControlMask, Is.Zero);
+
+            var win10 = new WindowsPowerThrottleMaskState();
+            var win10Attempts = new List<uint>();
+            uint win10ReleaseMask = 0;
+            uint win10ReleaseControlMask = uint.MaxValue;
+            Assert.That(win10.TryEnable(mask => { win10Attempts.Add(mask); return mask == 0x1u; }), Is.True);
+            win10.Release((activeMask, controlMask, _) =>
+            {
+                win10ReleaseMask = activeMask;
+                win10ReleaseControlMask = controlMask;
+            });
+            Assert.That(win10Attempts, Is.EqualTo(new[] { 0x5u, 0x1u }));
+            Assert.That(win10ReleaseMask, Is.EqualTo(0x1u));
+            Assert.That(win10ReleaseControlMask, Is.Zero);
+
+            var unsupported = new WindowsPowerThrottleMaskState();
+            var unsupportedAttempts = new List<uint>();
+            int unsupportedReleaseCount = 0;
+            Func<uint, bool> reject = mask => { unsupportedAttempts.Add(mask); return false; };
+            Assert.That(unsupported.TryEnable(reject), Is.False);
+            Assert.That(unsupported.TryEnable(reject), Is.False);
+            unsupported.Release((_, __, ___) => unsupportedReleaseCount++);
+            Assert.That(unsupportedAttempts, Is.EqualTo(new[] { 0x5u, 0x1u }));
+            Assert.That(unsupportedReleaseCount, Is.Zero);
+            Assert.That(unsupported.ActiveControlMask, Is.Zero);
+
+            var releaseFailure = new WindowsPowerThrottleMaskState();
+            Assert.That(releaseFailure.TryEnable(_ => true), Is.True);
+            Assert.Throws<InvalidOperationException>(() => releaseFailure.Release((_, __, ___) => throw new InvalidOperationException()));
+            Assert.That(releaseFailure.ActiveControlMask, Is.Zero);
+        }
+
+        [Test]
         public void HealthSnapshot_SerializesOffMainThread_WithKeepAliveAndLivenessFields()
         {
             bool runInBackground = false;
@@ -227,6 +330,71 @@ namespace UnitySkills.Tests
             }
         }
 
+        [TestCase("pendingScriptChanges", (int)SkillsHttpServer.EditorSignals.PendingScriptChanges)]
+        [TestCase("assemblyReloadLocked", (int)SkillsHttpServer.EditorSignals.AssemblyReloadLocked)]
+        [TestCase("editorMinimized", (int)SkillsHttpServer.EditorSignals.EditorMinimized)]
+        public void HealthSignals_ChangeOnFastRefreshAndOnlyAppearWhenActiveInSummary(string name, int mask)
+        {
+            var initial = new SkillsHttpServer.HealthSnapshot(new SkillsHttpServer.HealthVitals(), "/tmp/test");
+            var signal = (SkillsHttpServer.EditorSignals)mask;
+            Assert.That(initial.FastEquals(false, false, 0, false, signal, null), Is.False);
+            var active = initial.WithFastVitals(false, false, 0, false, signal, null);
+            Assert.That(active.FastEquals(false, false, 0, false, signal, null), Is.True);
+            var idle = active.WithFastVitals(false, false, 0, false, SkillsHttpServer.EditorSignals.None, null);
+            foreach (var snap in new[] { active, idle })
+            {
+                var full = JObject.Parse(Task.Run(() =>
+                    SkillsHttpServer.BuildHealthJsonFromSnapshot(snap, false)).GetAwaiter().GetResult());
+                var compact = JObject.Parse(Task.Run(() =>
+                    SkillsHttpServer.BuildHealthSummaryFromSnapshot(snap, false)).GetAwaiter().GetResult());
+                foreach (var key in new[] { "pendingScriptChanges", "assemblyReloadLocked", "editorMinimized" })
+                {
+                    bool expected = snap == active && key == name;
+                    Assert.That(full[key]?.Value<bool>(), Is.EqualTo(expected), key);
+                    Assert.That(compact[key]?.Value<bool>(), Is.EqualTo(expected ? true : (bool?)null), key);
+                }
+            }
+        }
+
+        [Test]
+        public void CompileWake_TracksOnlyUnfinishedCompileJobsAcrossSnapshotUpdates()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "UnitySkills_compile_wake_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (BatchPersistence.BeginTestScope(dir))
+                {
+                    BatchPersistence.UpsertJob(new BatchJobRecord { jobId = "other", status = "running", kind = "test" });
+                    Assert.That(BatchPersistence.HasActiveCompileJobs, Is.False);
+                    Assert.That(BatchPersistence.ActiveCompileJobId, Is.Null);
+                    var compile = new BatchJobRecord { jobId = "c", status = "waiting_domain_reload", kind = "compile", updatedAt = 10 };
+                    compile.metadata["assemblyReloadLocked"] = true;
+                    BatchPersistence.UpsertJob(compile);
+                    Assert.That(BatchPersistence.ActiveCompileJobId, Is.EqualTo("c"));
+                    compile.metadata["assemblyReloadLocked"] = false;
+                    Assert.That(SkillsHttpServer.TryBuildJobsSnapshotResponse("/jobs/c", "?summary=1", out _, out var locked), Is.True);
+                    Assert.That((bool)JObject.Parse(locked)["assemblyReloadLocked"], Is.True);
+                    BatchPersistence.UpsertJob(compile);
+                    Assert.That(SkillsHttpServer.TryBuildJobsSnapshotResponse("/jobs/c", null, out _, out var unlocked), Is.True);
+                    Assert.That(JObject.Parse(unlocked)["assemblyReloadLocked"], Is.Null);
+                    Assert.That(Task.Run(() => BatchPersistence.HasActiveCompileJobs).GetAwaiter().GetResult(), Is.True);
+                    BatchPersistence.UpsertJob(new BatchJobRecord { jobId = "c2", status = "running", kind = "compile", updatedAt = 20 });
+                    compile.status = "failed";
+                    BatchPersistence.UpsertJob(compile);
+                    Assert.That(BatchPersistence.HasActiveCompileJobs, Is.True);
+                    Assert.That(BatchPersistence.ActiveCompileJobId, Is.EqualTo("c2"));
+                    BatchPersistence.RemoveJob("c2");
+                    Assert.That(BatchPersistence.HasActiveCompileJobs, Is.False);
+                    Assert.That(BatchPersistence.ActiveCompileJobId, Is.Null);
+                    Assert.That(BatchPersistence.ActiveJobCount, Is.EqualTo(1));
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
         [Test]
         public void CompactHealth_PreservesIdentityPolicyAndLivenessOffThread()
         {
@@ -313,6 +481,20 @@ namespace UnitySkills.Tests
                 Assert.That(idle.Property("activeDesignDocs"), Is.Null);
                 Assert.That(idle.Property("unityCli"), Is.Null);
             }
+        }
+
+        [TestCase(0, false)]
+        [TestCase(43, true)]
+        public void PlayCaptureSummary_PreservesObservedFrameCount(int frames, bool healthy)
+        {
+            var job = new BatchJobRecord { jobId = "capture", kind = "play_capture", status = "completed" };
+            job.resultData["observedFrames"] = frames;
+            job.resultData["healthy"] = healthy;
+            if (!healthy) job.resultData["healthReason"] = "No frames advanced.";
+            var summary = JObject.Parse(ImmutableJobSnapshot.FromRecord(job).summaryDataJson);
+            Assert.That((int)summary["observedFrames"], Is.EqualTo(frames));
+            Assert.That((bool)summary["healthy"], Is.EqualTo(healthy));
+            Assert.That((string)summary["healthReason"], Is.EqualTo(healthy ? null : "No frames advanced."));
         }
 
         [Test]
