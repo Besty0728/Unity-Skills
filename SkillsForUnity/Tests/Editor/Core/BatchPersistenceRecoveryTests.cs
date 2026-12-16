@@ -138,6 +138,60 @@ namespace UnitySkills.Tests.Core
             Assert.AreEqual(before, File.ReadAllText(StatePath));
             Assert.IsFalse(File.Exists(StatePath + LibraryStateFile.TempSuffix));
         }
+
+        [Test]
+        public void Save_StreamsCompactJsonAndBoundsPersistedLogWindow()
+        {
+            var logs = new JArray();
+            for (int i = 0; i < BatchPersistence.MaxPersistedLogWindowEntries + 15; i++)
+            {
+                logs.Add(new JObject
+                {
+                    ["seq"] = i + 1,
+                    ["type"] = "Error",
+                    ["message"] = new string('m', BatchPersistence.MaxPersistedLogMessageChars + 200),
+                    ["stackTrace"] = new string('s', BatchPersistence.MaxPersistedLogStackTraceChars + 400),
+                });
+            }
+
+            var job = Job("log-heavy", "completed");
+            job.resultData["logWindow"] = new JObject
+            {
+                ["logs"] = logs,
+                ["snapshotSeq"] = 999L,
+            };
+            BatchPersistence.UpsertJob(job);
+            BatchPersistence.Save();
+
+            string persistedText = File.ReadAllText(StatePath);
+            Assert.IsFalse(persistedText.Contains("\n  "), "Persisted batch state should use compact JSON without indentation.");
+
+            BatchPersistence.ReloadForTests();
+            var reloaded = BatchPersistence.GetJob("log-heavy");
+            Assert.IsNotNull(reloaded);
+            var window = (JObject)reloaded.resultData["logWindow"];
+            Assert.IsTrue(window.Value<bool>("persistedTruncated"));
+            var keptLogs = (JArray)window["logs"];
+            Assert.AreEqual(BatchPersistence.MaxPersistedLogWindowEntries, keptLogs.Count);
+            Assert.AreEqual(BatchPersistence.MaxPersistedLogWindowEntries + 15, keptLogs[keptLogs.Count - 1].Value<int>("seq"));
+            Assert.AreEqual(BatchPersistence.MaxPersistedLogMessageChars, keptLogs[0].Value<string>("message").Length);
+            Assert.AreEqual(BatchPersistence.MaxPersistedLogStackTraceChars, keptLogs[0].Value<string>("stackTrace").Length);
+        }
+
+        [Test]
+        public void Load_TrailingGarbageAfterJsonObject_FallsBackToPreviousGeneration()
+        {
+            BatchPersistence.UpsertJob(Job("good", "completed"));
+            BatchPersistence.Save();
+            BatchPersistence.UpsertJob(Job("corrupted-next", "completed"));
+            BatchPersistence.Save();
+            File.AppendAllText(StatePath, " trailing-garbage");
+
+            BatchPersistence.ReloadForTests();
+
+            Assert.AreEqual("completed", BatchPersistence.GetJob("good")?.status);
+            Assert.IsNull(BatchPersistence.GetJob("corrupted-next"));
+        }
     }
 }
 

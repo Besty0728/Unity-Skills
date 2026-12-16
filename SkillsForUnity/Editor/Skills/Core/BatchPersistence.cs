@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnitySkills.Internal;
 
@@ -12,10 +13,17 @@ namespace UnitySkills
 
     internal static partial class BatchPersistence
     {
+        internal const int MaxPersistedLogWindowEntries = 30;
+        internal const int MaxPersistedLogMessageChars = 1024;
+        internal const int MaxPersistedLogStackTraceChars = 2048;
+        private const int StreamBufferBytes = 16 * 1024;
+
         private static readonly JsonSerializerSettings JsonSettings = new JsonSerializerSettings
         {
-            Formatting = Formatting.Indented
+            Formatting = Formatting.None
         };
+
+        private static readonly JsonSerializer Serializer = JsonSerializer.Create(JsonSettings);
 
         private static readonly object SyncRoot = new object();
         private static BatchStorageState _state;
@@ -79,6 +87,7 @@ namespace UnitySkills
                 bool recovered = false;
                 _state = ImportWorkerGate.IsWorkerProcess ? new BatchStorageState() : LoadStateLocked(out recovered);
                 EnsureDefaults();
+                CompactLoadedStateLocked();
                 if (recovered)
                     PersistRecoveredStateLocked();
                 PruneExpiredPreviews();
@@ -126,7 +135,15 @@ namespace UnitySkills
             try
             {
                 // Every save writes an object, so an empty or null document is damage, not an empty job table.
-                state = JsonConvert.DeserializeObject<BatchStorageState>(File.ReadAllText(path));
+                // Stream directly from disk to avoid allocating a whole-file string in Mono's Boehm LOH.
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var reader = new StreamReader(stream, SkillsCommon.Utf8NoBom, detectEncodingFromByteOrderMarks: true, bufferSize: StreamBufferBytes))
+                using (var jsonReader = new JsonTextReader(reader))
+                {
+                    state = Serializer.Deserialize<BatchStorageState>(jsonReader);
+                    if (state != null && jsonReader.Read())
+                        throw new JsonReaderException("Unexpected trailing content after batch state JSON.");
+                }
                 error = state == null ? "The file holds no JSON object." : null;
                 return state != null;
             }
@@ -135,6 +152,17 @@ namespace UnitySkills
                 state = null;
                 error = ex.Message;
                 return false;
+            }
+        }
+
+        private static void WriteStateToStream(Stream stream, BatchStorageState state)
+        {
+            using (var writer = new StreamWriter(stream, SkillsCommon.Utf8NoBom, StreamBufferBytes, leaveOpen: true))
+            using (var jsonWriter = new JsonTextWriter(writer) { CloseOutput = false })
+            {
+                Serializer.Serialize(jsonWriter, state);
+                jsonWriter.Flush();
+                writer.Flush();
             }
         }
 
@@ -192,7 +220,7 @@ namespace UnitySkills
             try
             {
                 PruneExpiredPreviews();
-                LibraryStateFile.WriteAllText(StoragePath, JsonConvert.SerializeObject(_state, JsonSettings));
+                LibraryStateFile.Write(StoragePath, stream => WriteStateToStream(stream, _state));
                 _dirty = false;
             }
             catch (Exception ex)
@@ -223,9 +251,9 @@ namespace UnitySkills
                     return;
 
                 // Temp file + rename: a reload, a kill or a reader never sees half a document, and the replaced
-                // generation stays behind as the backup the loader can fall back to.
-                var json = JsonConvert.SerializeObject(_state, JsonSettings);
-                LibraryStateFile.WriteAllText(StoragePath, json, BackupPath);
+                // generation stays behind as the backup the loader can fall back to. Stream straight to the temp
+                // file instead of materializing multi-megabyte JSON strings and UTF-8 buffers on every save.
+                LibraryStateFile.Write(StoragePath, stream => WriteStateToStream(stream, _state), BackupPath);
                 _dirty = false;
             }
         }
@@ -574,6 +602,63 @@ namespace UnitySkills
 
             if (job.warnings.Count > 20)
                 job.warnings = job.warnings.Take(20).ToList();
+
+            CompactLogWindow(job.resultData);
+        }
+
+        private static void CompactLoadedStateLocked()
+        {
+            if (_state == null)
+                return;
+
+            if (_state.reports != null)
+            {
+                foreach (var report in _state.reports)
+                    CompactReport(report);
+            }
+
+            if (_state.jobs != null)
+            {
+                foreach (var job in _state.jobs)
+                    CompactJob(job);
+            }
+        }
+
+        private static void CompactLogWindow(Dictionary<string, object> resultData)
+        {
+            if (resultData == null || !resultData.TryGetValue("logWindow", out var rawWindow))
+                return;
+            if (!(rawWindow is JObject logWindow) || !(logWindow["logs"] is JArray logs))
+                return;
+
+            if (logs.Count > MaxPersistedLogWindowEntries)
+            {
+                var trimmed = new JArray();
+                int start = logs.Count - MaxPersistedLogWindowEntries;
+                for (int i = start; i < logs.Count; i++)
+                    trimmed.Add(logs[i]);
+                logWindow["logs"] = trimmed;
+                logWindow["persistedTruncated"] = true;
+                logs = trimmed;
+            }
+
+            for (int i = 0; i < logs.Count; i++)
+            {
+                if (!(logs[i] is JObject entry))
+                    continue;
+                TruncateStringField(entry, "message", MaxPersistedLogMessageChars);
+                TruncateStringField(entry, "stackTrace", MaxPersistedLogStackTraceChars);
+            }
+        }
+
+        private static void TruncateStringField(JObject entry, string fieldName, int maxChars)
+        {
+            var token = entry[fieldName];
+            if (token == null || token.Type != JTokenType.String)
+                return;
+            string value = token.Value<string>();
+            if (value != null && value.Length > maxChars)
+                entry[fieldName] = value.Substring(0, maxChars);
         }
 
         /// <summary>Points persistence at <paramref name="directory"/> with nothing loaded; Dispose restores the live state.</summary>
