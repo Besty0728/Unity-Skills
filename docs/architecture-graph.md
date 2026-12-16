@@ -5,10 +5,10 @@
 
 ## Summary
 
-- **Production C# Files**: 369 (169,457 LOC)
+- **Production C# Files**: 369 (169,542 LOC)
 - **Top-Level Types**: 287 (55 partial types aggregated)
 - **Over Hard-Cap Files**: 0
-- **Cross-File Dependency Edges**: 4621
+- **Cross-File Dependency Edges**: 4622
 - **Type-Level Cycle Groups (SCC)**: 9
 - **EditMode Tests Mapped**: 201 files / 216 fixtures covering 191/287 types
 
@@ -17,7 +17,7 @@
 ```mermaid
 flowchart TD
     ui["Editor UI (37 files, 13,466 LOC, overCap=0)"]
-    core["Core / Infra (110 files, 42,119 LOC, overCap=0)"]
+    core["Core / Infra (110 files, 42,204 LOC, overCap=0)"]
     service["Services / Helpers (83 files, 36,670 LOC, overCap=0)"]
     skill_facade["Skill Facades (130 files, 73,411 LOC, overCap=0)"]
     versioning["Versioning (9 files, 3,791 LOC, overCap=0)"]
@@ -40,7 +40,7 @@ flowchart TD
 | Tier | Files | LOC | Soft Cap | Hard Cap | Over Cap |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `ui` (Editor UI) | 37 | 13,466 | 600 | 800 | 0 |
-| `core` (Core / Infra) | 110 | 42,119 | 600 | 800 | 0 |
+| `core` (Core / Infra) | 110 | 42,204 | 600 | 800 | 0 |
 | `service` (Services / Helpers) | 83 | 36,670 | 600 | 800 | 0 |
 | `skill_facade` (Skill Facades) | 130 | 73,411 | 800 | 1000 | 0 |
 | `versioning` (Versioning) | 9 | 3,791 | 600 | 800 | 0 |
