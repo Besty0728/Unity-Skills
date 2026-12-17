@@ -358,6 +358,12 @@ namespace UnitySkills
         internal static bool HasSnapshot => _published != null;
         internal static long SnapshotVersion => Interlocked.Read(ref _snapshotVersion);
         internal static int ActiveJobCount => _published?.Active ?? 0;
+        internal static bool HasActiveJobs()
+        {
+            if (!HasSnapshot)
+                EnsureLoaded();
+            return ActiveJobCount > 0;
+        }
         internal static bool HasActiveCompileJobs => _published?.HasActiveCompileJobs == true;
         internal static string ActiveCompileJobId => _published?.ActiveCompileJobId;
 

@@ -113,6 +113,33 @@ namespace UnitySkills.Tests
         }
 
         [Test]
+        public void GetSnapshot_ReusesCachedInstanceWhenStateUnchanged_AndRefreshesOnChange()
+        {
+            bool runInBackground = false;
+            EditorBackgroundKeepAlive.GetRunInBackgroundForTests = () => runInBackground;
+            EditorBackgroundKeepAlive.SetRunInBackgroundForTests = v => runInBackground = v;
+            EditorBackgroundKeepAlive.Enabled = true;
+
+            var first = EditorBackgroundKeepAlive.GetSnapshot();
+            var second = EditorBackgroundKeepAlive.GetSnapshot();
+            Assert.That(second, Is.SameAs(first), "Steady-state GetSnapshot should reuse the cached immutable instance.");
+
+            using (EditorBackgroundKeepAlive.AcquireExecutionScope("snapshot_cache_test"))
+            {
+                var during = EditorBackgroundKeepAlive.GetSnapshot();
+                Assert.That(during, Is.Not.SameAs(first));
+                Assert.That(during.ActiveScopes, Is.EqualTo(1));
+                Assert.That(during.RunInBackground, Is.True);
+                Assert.That(EditorBackgroundKeepAlive.GetSnapshot(), Is.SameAs(during));
+            }
+
+            var after = EditorBackgroundKeepAlive.GetSnapshot();
+            Assert.That(after.ActiveScopes, Is.EqualTo(0));
+            Assert.That(after.RunInBackground, Is.False);
+            Assert.That(EditorBackgroundKeepAlive.GetSnapshot(), Is.SameAs(after));
+        }
+
+        [Test]
         public void WindowsMainWindowHandleCache_ReusesValidWindowAndRediscoversInvalidHandle()
         {
             var cache = new WindowsMainWindowHandleCache();
@@ -387,6 +414,7 @@ namespace UnitySkills.Tests
                     Assert.That(BatchPersistence.HasActiveCompileJobs, Is.False);
                     Assert.That(BatchPersistence.ActiveCompileJobId, Is.Null);
                     Assert.That(BatchPersistence.ActiveJobCount, Is.EqualTo(1));
+                    Assert.That(BatchPersistence.HasActiveJobs(), Is.True);
                 }
             }
             finally
@@ -709,6 +737,7 @@ namespace UnitySkills.Tests
                     Assert.That(bgSnapshot.logs.Length, Is.EqualTo(1));
                     Assert.That(bgSnapshot.warnings.Length, Is.EqualTo(1));
                     Assert.That(BatchPersistence.ActiveJobCount, Is.EqualTo(1));
+                    Assert.That(BatchPersistence.HasActiveJobs(), Is.True);
 
                     // Mutating the source mutable collections without UpsertJob must not mutate the published snapshot.
                     record.logs.Add(new BatchJobLogEntry { timestamp = now + 1, level = "info", stage = "done", message = "mutated", code = "c2" });
@@ -728,6 +757,7 @@ namespace UnitySkills.Tests
                     bool woke = waitTask.GetAwaiter().GetResult();
                     Assert.That(woke, Is.True, "WaitSnapshotChange should wake immediately when a job snapshot updates.");
                     Assert.That(BatchPersistence.ActiveJobCount, Is.EqualTo(0));
+                    Assert.That(BatchPersistence.HasActiveJobs(), Is.False);
 
                     var terminalReads = Task.Run(() =>
                     {

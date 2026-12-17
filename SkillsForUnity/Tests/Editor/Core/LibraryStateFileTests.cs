@@ -96,6 +96,24 @@ namespace UnitySkills.Tests.Core
 
             CollectionAssert.AreEqual(new[] { "{\"a\":1}", "{\"torn", "{\"b\":2}", "{\"c\":3}" }, File.ReadAllLines(_path));
         }
+
+        [Test]
+        public void AppendLines_StreamingOverload_HandlesTornTailAndReturnsWrittenBytes()
+        {
+            File.WriteAllText(_path, "{\"a\":1}\n{\"torn");
+
+            long written = LibraryStateFile.AppendLines(_path, stream =>
+            {
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false), 1024, leaveOpen: true))
+                {
+                    writer.Write("{\"b\":2}\n");
+                    writer.Write("{\"c\":3}\n");
+                }
+            });
+
+            Assert.AreEqual(Encoding.UTF8.GetByteCount("{\"b\":2}\n{\"c\":3}\n"), written);
+            CollectionAssert.AreEqual(new[] { "{\"a\":1}", "{\"torn", "{\"b\":2}", "{\"c\":3}" }, File.ReadAllLines(_path));
+        }
     }
 }
 
