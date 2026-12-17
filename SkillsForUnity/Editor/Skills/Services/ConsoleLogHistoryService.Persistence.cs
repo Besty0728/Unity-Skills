@@ -237,14 +237,21 @@ namespace UnitySkills
         private static void AppendPendingPersistenceLocked()
         {
             if (PendingPersistence.Count == 0 || string.IsNullOrEmpty(_logPath)) return;
-            var lines = new StringBuilder();
-            foreach (var record in PendingPersistence)
-                lines.Append(RowLine(record)).Append(Environment.NewLine);
-            byte[] bytes = SkillsCommon.Utf8NoBom.GetBytes(lines.ToString());
-            LibraryStateFile.AppendLines(_logPath, bytes);
+            int bufferSize = Math.Min(ReadChunkBytes, Math.Max(1024, PendingPersistence.Count * 256));
+            long bytesWritten = LibraryStateFile.AppendLines(_logPath, stream =>
+            {
+                using (var writer = new StreamWriter(stream, SkillsCommon.Utf8NoBom, bufferSize, leaveOpen: true))
+                {
+                    foreach (var record in PendingPersistence)
+                    {
+                        writer.Write(RowLine(record));
+                        writer.Write(Environment.NewLine);
+                    }
+                }
+            });
             if (_fileRows < 0) return;
             _fileRows += PendingPersistence.Count;
-            _fileBytes += bytes.Length;
+            _fileBytes += bytesWritten;
             _fileLastSeq = PendingPersistence[PendingPersistence.Count - 1].seq;
         }
 

@@ -62,6 +62,7 @@ namespace UnitySkills
         private static volatile bool _editorFocused = true;
         private static volatile bool _cachedRunInBackground;
         private static volatile bool _syncPending;
+        private static volatile BackgroundKeepAliveSnapshot _cachedSnapshot;
 
         private static int _activeScopeCount;
         private static int _scopeGeneration;
@@ -260,17 +261,36 @@ namespace UnitySkills
 
         internal static BackgroundKeepAliveSnapshot GetSnapshot()
         {
+            bool enabled = Enabled;
+            bool osProtection = OsProtectionActive;
+            string osBackend = OsBackend;
+            int activeScopes = ActiveScopeCount;
+            bool focused = IsEditorFocused;
             bool runInBg = _cachedRunInBackground;
             if (CanReadRunInBackgroundOnCurrentThread())
                 runInBg = ReadRunInBackground();
 
-            return new BackgroundKeepAliveSnapshot(
-                Enabled,
-                OsProtectionActive,
-                OsBackend,
-                ActiveScopeCount,
-                IsEditorFocused,
+            var cached = _cachedSnapshot;
+            if (cached != null &&
+                cached.Enabled == enabled &&
+                cached.OsProtectionActive == osProtection &&
+                string.Equals(cached.OsBackend, osBackend, StringComparison.Ordinal) &&
+                cached.ActiveScopes == activeScopes &&
+                cached.EditorFocused == focused &&
+                cached.RunInBackground == runInBg)
+            {
+                return cached;
+            }
+
+            var next = new BackgroundKeepAliveSnapshot(
+                enabled,
+                osProtection,
+                osBackend,
+                activeScopes,
+                focused,
                 runInBg);
+            _cachedSnapshot = next;
+            return next;
         }
 
         internal static void ResetForTests()
@@ -281,6 +301,7 @@ namespace UnitySkills
                 _activeScopeCount = 0;
                 _serverRunning = false;
                 _syncPending = false;
+                _cachedSnapshot = null;
                 RestoreRunInBackgroundLocked(clearSessionState: !SuppressOsCallsForTests);
                 ReleaseOsProtectionLocked();
             }
