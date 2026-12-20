@@ -27,17 +27,23 @@ Matrix green is the bar. Live-editor testing is **welcome but no longer required
 
 ### 1. Local static checks | 本地静态检查
 
-These checks are exactly what the matrix's three static jobs run first, and they need no Unity license: | 这些检查对应矩阵最先运行的三个静态任务，不需要 Unity 许可证：
+These checks match the matrix's static jobs and need no Unity license: | 这些检查对应矩阵的全部静态门禁任务，不需要 Unity 许可证：
 
 ```bash
-pip install pyyaml   # only needed by the frontmatter check | 仅 frontmatter 检查需要
-python3 .github/scripts/check_project_version.py .   # version anchors agree | 版本锚点一致
-python3 .github/scripts/check_skill_frontmatter.py . # SKILL.md frontmatter | 文档 frontmatter
-python3 .github/scripts/sync_project_skills.py .     # Claude/.agents skill mirrors | 项目 Skill 镜像一致
-python3 .github/scripts/check_meta_files.py .        # .meta pairing & GUIDs | .meta 配对与 GUID
+pip install pyyaml   # needed by frontmatter / skill_inventory checks | 仅 frontmatter 与 skill_inventory 检查需要
+python3 .github/scripts/check_project_version.py .    # version anchors agree | 版本锚点一致
+python3 .github/scripts/check_skill_frontmatter.py .  # SKILL.md frontmatter | 文档 frontmatter
+python3 .github/scripts/skill_inventory.py .          # C# <-> MODULE.md & counts | 技能清单与数量一致
+python3 .github/scripts/sync_project_skills.py .      # Claude/.agents skill mirrors | 项目 Skill 镜像一致
+python3 .github/scripts/check_meta_files.py .         # .meta pairing & GUIDs | .meta 配对与 GUID
+python3 .github/scripts/check_locales.py .            # locale JSON & C# keys | 多语言键一致
+python3 .github/scripts/check_code_architecture.py .  # C# line caps, boundaries & BOM | C# 行数上限、边界与编码
+python3 .github/scripts/build_code_graph.py . --check # code graph freshness | 代码图谱新鲜度
 ```
 
-> On an externally managed Python (Homebrew / recent Linux distros) `pip install` is blocked — use a virtualenv: `python3 -m venv .venv && .venv/bin/pip install pyyaml`, then run the scripts with `.venv/bin/python`. | 若 Python 由系统托管（Homebrew / 较新的 Linux 发行版），`pip install` 会被拒绝——请用虚拟环境：`python3 -m venv .venv && .venv/bin/pip install pyyaml`，再用 `.venv/bin/python` 运行脚本。
+> After editing C# structure (adding/removing files, types, methods, or changing LOC), regenerate the graph artifacts with `python3 .github/scripts/build_code_graph.py . --write` before verifying `--check`. | 修改 C# 结构（增删文件/类型/方法或变更行数）后，请先运行 `python3 .github/scripts/build_code_graph.py . --write` 刷新图谱产物，再用 `--check` 校验。
+
+> On an externally managed Python (Homebrew / recent Linux distros) `pip install` is blocked — use a virtualenv: `python3 -m venv .venv && .venv/bin/pip install pyyaml`, then run the scripts with `.venv/bin/python` (on macOS, system `/usr/bin/python3` may already include PyYAML). | 若 Python 由系统托管（Homebrew / 较新的 Linux 发行版），`pip install` 会被拒绝——请用虚拟环境：`python3 -m venv .venv && .venv/bin/pip install pyyaml`，再用 `.venv/bin/python` 运行脚本（macOS 系统自带的 `/usr/bin/python3` 通常已内置 PyYAML）。
 
 ### 2. Run the compile matrix in your own fork | 在自己的 fork 上运行编译矩阵
 
@@ -47,7 +53,11 @@ The repository ships one verification matrix: **Unity Package Compile Matrix** (
 |-----|----------------|----------|
 | `Project Version & Release Tag Consistency` | All version anchors agree | 所有版本锚点一致 |
 | `SKILL.md Frontmatter Compliance` | Skill docs frontmatter | Skill 文档 frontmatter |
+| `Skill Inventory & Count Sync` | C# `[UnitySkill]` <-> `MODULE.md` & count anchors | 技能清单与文档数量同步 |
 | `.meta Pairing & GUID Uniqueness` | `.meta` pairing, duplicate GUIDs | `.meta` 配对与 GUID 重复 |
+| `Locale JSON Compliance & Tri-Language Parity` | Locale JSONs & C# key references | 多语言 JSON 与 C# 键一致 |
+| `Code Architecture Ratchet & Graph Freshness` | C# line caps, boundaries, encoding & `code-graph` freshness | C# 架构红线、编码与代码图谱新鲜度 |
+| `Python Tests` | `.github/scripts/tests` & evaluation harness tests | Python 脚本与评测框架单测 |
 | `Unity <version> EditMode` × 6 | Compile + EditMode tests on 2022.3.62f1, 6000.0.76f1, 6000.2.11f1, 6000.3.18f1, 6000.4.12f1, 6000.5.11f1 | 6 个 Unity 版本上的编译与 EditMode 测试 |
 | `Test Summary & License Check` | Aggregates results; fails if any job did not succeed | 汇总结果；任一任务未成功即失败 |
 
