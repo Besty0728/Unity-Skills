@@ -497,15 +497,21 @@ namespace UnitySkills
 
         private static IEnumerable<GameObject> FilterTargets(BatchTargetQuery query)
         {
-            IEnumerable<GameObject> results = GameObjectFinder.GetSceneObjects();
+            IEnumerable<GameObject> results = ResolveInitialCandidates(
+                query,
+                out bool entityIdApplied,
+                out bool instanceIdApplied,
+                out bool pathApplied,
+                out bool parentPathApplied,
+                out bool underPathApplied);
 
             if (!query.includeInactive)
                 results = results.Where(go => go.activeInHierarchy);
-            if (!string.IsNullOrWhiteSpace(query.entityId))
+            if (!entityIdApplied && !string.IsNullOrWhiteSpace(query.entityId))
                 results = results.Where(go => UnityObjectIdUtility.MatchesEntityId(go, query.entityId));
-            if (query.instanceId != 0)
+            if (!instanceIdApplied && query.instanceId != 0)
                 results = results.Where(go => UnityObjectIdUtility.MatchesObjectId(go, query.instanceId));
-            if (!string.IsNullOrWhiteSpace(query.path))
+            if (!pathApplied && !string.IsNullOrWhiteSpace(query.path))
                 results = results.Where(go => string.Equals(GameObjectFinder.GetCachedPath(go), query.path.Trim(), StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(query.name))
                 results = results.Where(go => go.name.IndexOf(query.name, NameComparison(query)) >= 0);
@@ -541,13 +547,13 @@ namespace UnitySkills
             }
             if (!string.IsNullOrWhiteSpace(query.sceneName))
                 results = results.Where(go => string.Equals(go.scene.name, query.sceneName, StringComparison.OrdinalIgnoreCase));
-            if (!string.IsNullOrWhiteSpace(query.parentPath))
+            if (!parentPathApplied && !string.IsNullOrWhiteSpace(query.parentPath))
             {
                 results = results.Where(go =>
                     go.transform.parent != null &&
                     string.Equals(GameObjectFinder.GetCachedPath(go.transform.parent.gameObject), query.parentPath, StringComparison.OrdinalIgnoreCase));
             }
-            if (!string.IsNullOrWhiteSpace(query.underPath))
+            if (!underPathApplied && !string.IsNullOrWhiteSpace(query.underPath))
             {
                 // Descendants at any depth, not the node itself.
                 var prefix = query.underPath.Trim().Trim('/') + "/";
@@ -569,6 +575,152 @@ namespace UnitySkills
             }
 
             return results;
+        }
+
+        /// <summary>
+        /// Picks the narrowest locator anchor (entityId -> instanceId -> path -> parentPath -> underPath) so large-scene
+        /// path or id queries traverse only the matching branch instead of scanning or indexing every object in the scene.
+        /// </summary>
+        private static IEnumerable<GameObject> ResolveInitialCandidates(
+            BatchTargetQuery query,
+            out bool entityIdApplied,
+            out bool instanceIdApplied,
+            out bool pathApplied,
+            out bool parentPathApplied,
+            out bool underPathApplied)
+        {
+            entityIdApplied = false;
+            instanceIdApplied = false;
+            pathApplied = false;
+            parentPathApplied = false;
+            underPathApplied = false;
+
+            if (!string.IsNullOrWhiteSpace(query.entityId))
+            {
+                entityIdApplied = true;
+                var go = UnityObjectIdUtility.EntityIdToObject(query.entityId) as GameObject;
+                return go != null && GameObjectFinder.IsInOpenScene(go) && UnityObjectIdUtility.MatchesEntityId(go, query.entityId)
+                    ? new[] { go }
+                    : Enumerable.Empty<GameObject>();
+            }
+
+            if (query.instanceId != 0)
+            {
+                instanceIdApplied = true;
+                var go = UnityObjectIdUtility.ObjectIdToObject(query.instanceId) as GameObject;
+                return go != null && GameObjectFinder.IsInOpenScene(go) && UnityObjectIdUtility.MatchesObjectId(go, query.instanceId)
+                    ? new[] { go }
+                    : Enumerable.Empty<GameObject>();
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.path))
+            {
+                pathApplied = true;
+                return FindSceneNodesAtPath(query.path.Trim(), query.sceneName, query.includeInactive);
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.parentPath))
+            {
+                parentPathApplied = true;
+                return EnumerateDirectChildrenAtPath(query.parentPath, query.sceneName, query.includeInactive);
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.underPath))
+            {
+                var trimmed = query.underPath.Trim().Trim('/');
+                if (trimmed.Length > 0)
+                {
+                    underPathApplied = true;
+                    return EnumerateDescendantsAtPath(trimmed, query.sceneName, query.includeInactive);
+                }
+            }
+
+            return GameObjectFinder.GetSceneObjects().Where(go => go != null);
+        }
+
+        private static List<GameObject> FindSceneNodesAtPath(string targetPath, string sceneName, bool includeInactive)
+        {
+            var matches = new List<GameObject>();
+            if (string.IsNullOrEmpty(targetPath))
+                return matches;
+
+            foreach (var root in GameObjectFinder.GetSceneRoots())
+            {
+                if (root == null)
+                    continue;
+                if (!string.IsNullOrWhiteSpace(sceneName) &&
+                    !string.Equals(root.scene.name, sceneName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                MatchPathSubtree(root.transform, targetPath, includeInactive, matches);
+            }
+
+            return matches;
+        }
+
+        private static void MatchPathSubtree(Transform current, string remainingPath, bool includeInactive, List<GameObject> matches)
+        {
+            var go = current.gameObject;
+            if (!includeInactive && !go.activeInHierarchy)
+                return;
+
+            var name = go.name;
+            if (string.Equals(name, remainingPath, StringComparison.OrdinalIgnoreCase))
+                matches.Add(go);
+
+            // Prefix + '/' check also matches nodes whose own name contains '/' without splitting paths into segments.
+            if (remainingPath.Length > name.Length &&
+                remainingPath[name.Length] == '/' &&
+                remainingPath.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            {
+                var nextRemaining = remainingPath.Substring(name.Length + 1);
+                for (int i = 0; i < current.childCount; i++)
+                    MatchPathSubtree(current.GetChild(i), nextRemaining, includeInactive, matches);
+            }
+        }
+
+        private static IEnumerable<GameObject> EnumerateDirectChildrenAtPath(string parentPath, string sceneName, bool includeInactive)
+        {
+            var parents = FindSceneNodesAtPath(parentPath, sceneName, includeInactive);
+            foreach (var parent in parents)
+            {
+                var transform = parent.transform;
+                for (int i = 0; i < transform.childCount; i++)
+                {
+                    var childGo = transform.GetChild(i).gameObject;
+                    if (!includeInactive && !childGo.activeInHierarchy)
+                        continue;
+                    yield return childGo;
+                }
+            }
+        }
+
+        private static IEnumerable<GameObject> EnumerateDescendantsAtPath(string rootPath, string sceneName, bool includeInactive)
+        {
+            var roots = FindSceneNodesAtPath(rootPath, sceneName, includeInactive);
+            HashSet<GameObject> seen = roots.Count > 1 ? new HashSet<GameObject>() : null;
+            var stack = new Stack<Transform>();
+
+            foreach (var root in roots)
+            {
+                var rootTransform = root.transform;
+                for (int i = rootTransform.childCount - 1; i >= 0; i--)
+                    stack.Push(rootTransform.GetChild(i));
+
+                while (stack.Count > 0)
+                {
+                    var current = stack.Pop();
+                    var go = current.gameObject;
+                    if (!includeInactive && !go.activeInHierarchy)
+                        continue;
+
+                    if (seen == null || seen.Add(go))
+                        yield return go;
+
+                    for (int i = current.childCount - 1; i >= 0; i--)
+                        stack.Push(current.GetChild(i));
+                }
+            }
         }
 
         private static BatchPreviewEnvelope BuildRenamePreview(

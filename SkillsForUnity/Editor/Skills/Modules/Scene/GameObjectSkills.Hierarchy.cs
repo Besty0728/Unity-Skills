@@ -24,6 +24,7 @@ namespace UnitySkills
                 WorkflowManager.SnapshotObject(go);
                 Undo.RecordObject(go, "Batch Rename " + go.name);
                 go.name = item.newName;
+                GameObjectFinder.InvalidateCache();
 
                 return new
                 {
@@ -556,6 +557,7 @@ namespace UnitySkills
             if (!ReferenceEquals(child.transform.parent, parent))
                 return ReparentRefusedError(child, parent);
 
+            GameObjectFinder.InvalidateCache();
             var t = child.transform;
             return new
             {

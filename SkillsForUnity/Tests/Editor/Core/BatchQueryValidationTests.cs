@@ -1,4 +1,5 @@
 ﻿using System.Linq;
+using System.Reflection;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -269,6 +270,99 @@ namespace UnitySkills.Tests.Core
 
             var components = ToJson(BatchSkills.BatchQueryComponents("{\"underPath\":\"Root\",\"namePattern\":\"^Slot_\"}", componentType: "Transform"));
             Assert.That(components["count"]?.Value<int>(), Is.EqualTo(2), components.ToString(Formatting.None));
+        }
+
+        [Test]
+        public void Query_PathAndIdAnchors_DoNotBuildFullSceneCache()
+        {
+            BuildSlotTree();
+            var slot1 = GameObject.Find("Root/A/Slot_1");
+            var slot1Id = UnityObjectIdUtility.GetEntityId(slot1);
+            GameObjectFinder.InvalidateCache();
+
+            var byPath = ToJson(BatchSkills.BatchQueryGameObjects("{\"path\":\"Root/A/Slot_1\"}"));
+            Assert.That(byPath["count"]?.Value<int>(), Is.EqualTo(1), byPath.ToString(Formatting.None));
+            Assert.That(IsFinderCacheValid(), Is.False, "path query should resolve from scene roots without indexing the full scene.");
+
+            var byParent = ToJson(BatchSkills.BatchQueryGameObjects("{\"parentPath\":\"Root/B/C\"}"));
+            Assert.That(byParent["objects"].Select(o => o["path"].ToString()), Is.EqualTo(new[] { "Root/B/C/Slot_2" }));
+            Assert.That(IsFinderCacheValid(), Is.False, "parentPath query should resolve from scene roots without indexing the full scene.");
+
+            var byUnder = ToJson(BatchSkills.BatchQueryGameObjects("{\"underPath\":\"Root/B\"}"));
+            Assert.That(byUnder["objects"].Select(o => o["path"].ToString()), Is.EqualTo(new[] { "Root/B/C", "Root/B/C/Slot_2" }));
+            Assert.That(IsFinderCacheValid(), Is.False, "underPath query should traverse only the matching subtree without indexing the full scene.");
+
+            var byEntityId = ToJson(BatchSkills.BatchQueryGameObjects($"{{\"entityId\":\"{slot1Id}\"}}"));
+            Assert.That(byEntityId["count"]?.Value<int>(), Is.EqualTo(1), byEntityId.ToString(Formatting.None));
+            Assert.That(IsFinderCacheValid(), Is.False, "entityId query should resolve directly without indexing the full scene.");
+        }
+
+        [Test]
+        public void Query_PathAnchors_MatchAllDuplicateAndCaseVariantSiblingPathsInOrder()
+        {
+            var firstRoot = new GameObject("DupRoot");
+            var firstItem = Child("Item", firstRoot);
+            Child("Leaf1", firstItem);
+
+            var secondRoot = new GameObject("duproot");
+            var secondItem = Child("item", secondRoot);
+            Child("Leaf2", secondItem);
+            GameObjectFinder.InvalidateCache();
+
+            var byPath = ToJson(BatchSkills.BatchQueryGameObjects("{\"path\":\"DupRoot/Item\"}"));
+            Assert.That(byPath["count"]?.Value<int>(), Is.EqualTo(2), byPath.ToString(Formatting.None));
+
+            var byParent = ToJson(BatchSkills.BatchQueryGameObjects("{\"parentPath\":\"DupRoot/Item\"}"));
+            Assert.That(byParent["objects"].Select(o => o["name"].ToString()), Is.EqualTo(new[] { "Leaf1", "Leaf2" }));
+
+            var byUnder = ToJson(BatchSkills.BatchQueryGameObjects("{\"underPath\":\"duproot\"}"));
+            Assert.That(byUnder["objects"].Select(o => o["name"].ToString()), Is.EqualTo(new[] { "Item", "Leaf1", "item", "Leaf2" }));
+        }
+
+        [Test]
+        public void Query_PathAnchors_SupportLiteralSlashInGameObjectName()
+        {
+            var slashRoot = new GameObject("Area/Zone");
+            Child("Target", slashRoot);
+            GameObjectFinder.InvalidateCache();
+
+            var exactRoot = ToJson(BatchSkills.BatchQueryGameObjects("{\"path\":\"Area/Zone\"}"));
+            Assert.That(exactRoot["count"]?.Value<int>(), Is.EqualTo(1), exactRoot.ToString(Formatting.None));
+
+            var exactChild = ToJson(BatchSkills.BatchQueryGameObjects("{\"path\":\"Area/Zone/Target\"}"));
+            Assert.That(exactChild["count"]?.Value<int>(), Is.EqualTo(1), exactChild.ToString(Formatting.None));
+
+            var byParent = ToJson(BatchSkills.BatchQueryGameObjects("{\"parentPath\":\"Area/Zone\"}"));
+            Assert.That(byParent["objects"].Select(o => o["name"].ToString()), Is.EqualTo(new[] { "Target" }));
+
+            var byUnder = ToJson(BatchSkills.BatchQueryGameObjects("{\"underPath\":\"Area/Zone\"}"));
+            Assert.That(byUnder["objects"].Select(o => o["name"].ToString()), Is.EqualTo(new[] { "Target" }));
+        }
+
+        [Test]
+        public void Query_EntityIdAnchor_IntersectsOtherFiltersAndDoesNotMatchComponentId()
+        {
+            BuildSlotTree();
+            var slot1 = GameObject.Find("Root/A/Slot_1");
+            var slot1Id = UnityObjectIdUtility.GetEntityId(slot1);
+            var transformId = UnityObjectIdUtility.GetEntityId(slot1.transform);
+            GameObjectFinder.InvalidateCache();
+
+            var hit = ToJson(BatchSkills.BatchQueryGameObjects($"{{\"entityId\":\"{slot1Id}\",\"underPath\":\"Root\"}}"));
+            Assert.That(hit["count"]?.Value<int>(), Is.EqualTo(1), hit.ToString(Formatting.None));
+
+            var miss = ToJson(BatchSkills.BatchQueryGameObjects($"{{\"entityId\":\"{slot1Id}\",\"underPath\":\"Other\"}}"));
+            Assert.That(miss["count"]?.Value<int>(), Is.EqualTo(0), miss.ToString(Formatting.None));
+
+            var componentOnly = ToJson(BatchSkills.BatchQueryGameObjects($"{{\"entityId\":\"{transformId}\"}}"));
+            Assert.That(componentOnly["count"]?.Value<int>(), Is.EqualTo(0), componentOnly.ToString(Formatting.None));
+        }
+
+        private static bool IsFinderCacheValid()
+        {
+            var field = typeof(GameObjectFinder).GetField("_cacheValid", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(field, Is.Not.Null);
+            return (bool)field.GetValue(null);
         }
 
         /// <summary>Root/A/Slot_1, Root/B/C/Slot_2, Other/Slot_3 and RootX/Slot_4 (a sibling whose name starts with "Root").</summary>

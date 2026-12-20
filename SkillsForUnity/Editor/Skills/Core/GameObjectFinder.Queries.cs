@@ -58,7 +58,12 @@ namespace UnitySkills
             var cache = GetOrBuildSceneCache();
             if (cache.ExactPathLookup.TryGetValue(normalizedPath, out var cachedGo) ||
                 cache.PathLookup.TryGetValue(normalizedPath, out cachedGo))
-                return cachedGo;
+            {
+                if (cachedGo != null)
+                    return cachedGo;
+
+                InvalidateCache();
+            }
 
             var parts = normalizedPath.Split(new[] { '/' }, System.StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 0)
@@ -217,14 +222,14 @@ namespace UnitySkills
                 return null;
 
             var entityId = UnityObjectIdUtility.GetEntityId(go);
-            var cache = GetOrBuildSceneCache();
-            if (!string.IsNullOrEmpty(entityId) &&
-                cache.PathsByEntityId.TryGetValue(entityId, out var cachedPath))
+            if (_cachedSceneData != null && _cacheValid &&
+                !string.IsNullOrEmpty(entityId) &&
+                _cachedSceneData.PathsByEntityId.TryGetValue(entityId, out var cachedPath))
                 return cachedPath;
 
             var path = GetPath(go);
-            if (!string.IsNullOrEmpty(entityId))
-                cache.PathsByEntityId[entityId] = path;
+            if (_cachedSceneData != null && _cacheValid && !string.IsNullOrEmpty(entityId))
+                _cachedSceneData.PathsByEntityId[entityId] = path;
             return path;
         }
 

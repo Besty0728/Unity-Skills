@@ -548,6 +548,7 @@ namespace UnitySkills
             WorkflowManager.SnapshotObject(go);
             Undo.RecordObject(go, "Rename GameObject");
             go.name = newName;
+            GameObjectFinder.InvalidateCache();
 
             return new
             {

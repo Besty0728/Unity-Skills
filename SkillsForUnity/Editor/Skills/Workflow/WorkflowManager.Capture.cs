@@ -468,7 +468,10 @@ namespace UnitySkills
 
             if (_currentTask == null)
             {
+                bool isGameObject = obj is GameObject;
                 Undo.DestroyObjectImmediate(obj);
+                if (isGameObject && obj == null)
+                    GameObjectFinder.InvalidateCache();
                 return obj == null;
             }
 
@@ -487,6 +490,7 @@ namespace UnitySkills
                 Undo.DestroyObjectImmediate(go);
                 if (go != null)
                     return false;
+                GameObjectFinder.InvalidateCache();
                 AddSnapshot(snapshot);
                 return true;
             }

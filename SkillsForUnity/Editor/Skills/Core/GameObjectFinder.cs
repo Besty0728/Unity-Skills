@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEditorInternal;
 using System.IO;
 using System.Text;
@@ -7,6 +8,7 @@ using System.Linq;
 using System.Collections.Generic;
 using UnityEngine.SceneManagement;
 using Newtonsoft.Json;
+using UnitySkills.Internal;
 
 namespace UnitySkills
 {
@@ -21,6 +23,7 @@ namespace UnitySkills
         {
             // Hierarchy order: scenes in load order, then DontDestroyOnLoad; roots and children top-down, parents first.
             public readonly List<GameObject> Objects = new List<GameObject>();
+            public readonly HashSet<GameObject> ObjectSet = new HashSet<GameObject>();
             public readonly Dictionary<string, string> PathsByEntityId =
                 new Dictionary<string, string>(System.StringComparer.Ordinal);
             public readonly Dictionary<string, int> DepthsByEntityId =
@@ -32,9 +35,57 @@ namespace UnitySkills
                 new Dictionary<string, GameObject>(System.StringComparer.OrdinalIgnoreCase);
         }
 
-        // Request-level cache of scene traversal metadata, invalidated by InvalidateCache() at the end of each request.
+        // Request-level cache of scene traversal metadata, invalidated by InvalidateCache() at the end of each request
+        // and by editor hierarchy/scene lifecycle callbacks.
         private static SceneObjectCache _cachedSceneData;
         private static bool _cacheValid = false;
+
+        static GameObjectFinder()
+        {
+            if (ImportWorkerGate.IsWorkerProcess) return;
+
+            EditorApplication.hierarchyChanged += InvalidateCache;
+            ObjectChangeEvents.changesPublished += OnObjectChangesPublished;
+            Undo.undoRedoPerformed += InvalidateCache;
+            EditorSceneManager.newSceneCreated += OnNewSceneCreated;
+            EditorSceneManager.sceneOpened += OnSceneOpened;
+            EditorSceneManager.sceneClosed += OnSceneClosed;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            SceneManager.sceneUnloaded += OnSceneUnloaded;
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        private static void OnObjectChangesPublished(ref ObjectChangeEventStream stream)
+        {
+            if (!_cacheValid)
+                return;
+
+            for (int i = 0; i < stream.length; i++)
+            {
+                switch (stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.CreateGameObjectHierarchy:
+                    case ObjectChangeKind.DestroyGameObjectHierarchy:
+                    case ObjectChangeKind.ChangeGameObjectParent:
+                    case ObjectChangeKind.ChangeGameObjectStructure:
+                    case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
+                    case ObjectChangeKind.ChangeChildrenOrder:
+#if UNITY_6000_0_OR_NEWER
+                    case ObjectChangeKind.ChangeRootOrder:
+#endif
+                        InvalidateCache();
+                        return;
+                }
+            }
+        }
+
+        private static void OnNewSceneCreated(Scene scene, NewSceneSetup setup, NewSceneMode mode) => InvalidateCache();
+        private static void OnSceneOpened(Scene scene, OpenSceneMode mode) => InvalidateCache();
+        private static void OnSceneClosed(Scene scene) => InvalidateCache();
+        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode) => InvalidateCache();
+        private static void OnSceneUnloaded(Scene scene) => InvalidateCache();
+        private static void OnPlayModeStateChanged(PlayModeStateChange state) => InvalidateCache();
 
         // Lookups that bind a loose reference (case-insensitive name, word/substring fallback, a path that only matched
         // case-insensitively, several same-named objects) record one line here; the router drains them into the response
@@ -88,16 +139,7 @@ namespace UnitySkills
         private static SceneObjectCache GetOrBuildSceneCache()
         {
             if (_cachedSceneData != null && _cacheValid)
-            {
-                // The managed wrapper object Unity leaves behind after DestroyImmediate still sits in the list,
-                // but compares equal to null. If detected, rebuild the cache so subsequent lookups see the
-                // replacement object instead of dereferencing a destroyed wrapper (common during undo/redo and
-                // test fixture teardown).
-                if (_cachedSceneData.Objects.All(gameObject => gameObject != null))
-                    return _cachedSceneData;
-
-                InvalidateCache();
-            }
+                return _cachedSceneData;
 
             var cache = new SceneObjectCache();
             var roots = GetLoadedSceneRoots().ToList();
@@ -113,6 +155,7 @@ namespace UnitySkills
                 var entityId = UnityObjectIdUtility.GetEntityId(gameObject);
 
                 cache.Objects.Add(gameObject);
+                cache.ObjectSet.Add(gameObject);
                 if (!string.IsNullOrEmpty(entityId))
                 {
                     cache.PathsByEntityId[entityId] = path;
@@ -141,7 +184,11 @@ namespace UnitySkills
         /// </summary>
         private static IEnumerable<GameObject> GetAllSceneObjects()
         {
-            return GetOrBuildSceneCache().Objects;
+            foreach (var go in GetOrBuildSceneCache().Objects)
+            {
+                if (go != null)
+                    yield return go;
+            }
         }
 
         /// <summary>
@@ -150,6 +197,15 @@ namespace UnitySkills
         public static IReadOnlyList<GameObject> GetSceneObjects()
         {
             return GetOrBuildSceneCache().Objects;
+        }
+
+        /// <summary>
+        /// Enumerates root GameObjects across all loaded scenes (and DontDestroyOnLoad in Play mode)
+        /// in Hierarchy order without building the full scene object cache.
+        /// </summary>
+        internal static IEnumerable<GameObject> GetSceneRoots()
+        {
+            return GetLoadedSceneRoots();
         }
 
         /// <summary>
@@ -201,7 +257,7 @@ namespace UnitySkills
                 return;
 
             var cache = _cachedSceneData;
-            if (cache.Objects.Contains(go))
+            if (cache.ObjectSet.Contains(go))
                 return;
 
             int depth = 0;
@@ -215,6 +271,8 @@ namespace UnitySkills
             {
                 var (transform, path, level) = stack.Pop();
                 var current = transform.gameObject;
+                if (!cache.ObjectSet.Add(current))
+                    continue;
                 var entityId = UnityObjectIdUtility.GetEntityId(current);
 
                 cache.Objects.Add(current);
@@ -471,8 +529,11 @@ namespace UnitySkills
         }
 
         /// <summary>Whether the object lives in a loaded scene (or DontDestroyOnLoad), not in Prefab Mode or an asset.</summary>
-        private static bool IsInOpenScene(GameObject go)
+        internal static bool IsInOpenScene(GameObject go)
         {
+            if (go == null)
+                return false;
+
             var scene = go.scene;
             if (!scene.IsValid())
                 return false;

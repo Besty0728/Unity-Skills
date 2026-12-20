@@ -453,6 +453,7 @@ namespace UnitySkills
             WorkflowManager.SnapshotObject(target);
             Undo.RecordObject(target, "Batch Rename");
             target.name = item.nextValue;
+            GameObjectFinder.InvalidateCache();
             return CreateSuccessReport(item, chunkIndex, item.currentValue, item.nextValue);
         }
 

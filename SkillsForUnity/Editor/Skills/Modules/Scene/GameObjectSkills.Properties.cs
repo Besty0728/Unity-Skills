@@ -114,6 +114,7 @@ namespace UnitySkills
 
             WorkflowManager.SnapshotObject(t);
             Undo.SetSiblingIndex(t, clampedIndex, "Set Sibling Index");
+            GameObjectFinder.InvalidateCache();
 
             return new
             {
@@ -142,6 +143,7 @@ namespace UnitySkills
 
                 WorkflowManager.SnapshotObject(t);
                 Undo.SetSiblingIndex(t, clampedIndex, "Batch Set Sibling Index");
+                GameObjectFinder.InvalidateCache();
 
                 return new
                 {
@@ -377,6 +379,7 @@ namespace UnitySkills
                 if (!ReferenceEquals(child.transform.parent, parent))
                     return ReparentRefusedError(child, parent);
 
+                GameObjectFinder.InvalidateCache();
                 var t = child.transform;
                 return new
                 {

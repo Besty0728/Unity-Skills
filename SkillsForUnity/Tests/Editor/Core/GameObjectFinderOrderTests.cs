@@ -1,5 +1,7 @@
 ﻿using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -465,6 +467,87 @@ namespace UnitySkills.Tests.Core
             var notes = GameObjectFinder.DrainResolutionNotes();
             Assert.That(notes, Has.Some.Contains("resolved by substring to 'Hall'"));
             Assert.That(notes, Has.None.Contains("hierarchy path"));
+        }
+
+        [Test]
+        public void GetCachedPath_ColdCache_DoesNotBuildFullSceneCache()
+        {
+            var root = Create("ColdRoot");
+            var child = Create("ColdChild", root);
+            GameObjectFinder.InvalidateCache();
+
+            Assert.That(GameObjectFinder.GetCachedPath(child), Is.EqualTo("ColdRoot/ColdChild"));
+            Assert.That(IsFinderCacheValid(), Is.False,
+                "GetCachedPath on a cold cache must walk parents directly instead of indexing the whole scene.");
+        }
+
+        [Test]
+        public void GetCachedPath_WarmCache_ScalesLinearlyAcrossLargeScene()
+        {
+            var root = Create("PerfRoot");
+            const int count = 2000;
+            for (int i = 0; i < count; i++)
+                Create("Node_" + i, root);
+
+            GameObjectFinder.InvalidateCache();
+            var all = GameObjectFinder.GetSceneObjects();
+            Assert.That(all.Count, Is.GreaterThanOrEqualTo(count + 1));
+
+            var sw = Stopwatch.StartNew();
+            int matched = 0;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var path = GameObjectFinder.GetCachedPath(all[i]);
+                if (path != null && path.StartsWith("PerfRoot/Node_"))
+                    matched++;
+            }
+            sw.Stop();
+
+            Assert.That(matched, Is.EqualTo(count));
+            Assert.That(IsFinderCacheValid(), Is.True);
+            Assert.That(sw.ElapsedMilliseconds, Is.LessThan(5000),
+                $"GetCachedPath loop over {all.Count} objects took {sw.ElapsedMilliseconds}ms (expected linear O(N)).");
+        }
+
+        [Test]
+        public void SynchronousDestroyImmediate_WithoutManualInvalidation_DoesNotThrowOnSubsequentLookups()
+        {
+            var victim = Create("SyncVictim");
+            var survivor = Create("SyncSurvivor");
+
+            // Prime the cache and destroy synchronously without calling InvalidateCache().
+            Assert.That(GameObjectFinder.FindByPath("SyncVictim"), Is.EqualTo(victim));
+            Object.DestroyImmediate(victim);
+
+            Assert.That(GameObjectFinder.FindByPath("SyncVictim"), Is.Null);
+            Assert.That(GameObjectFinder.Find(name: "SyncSurvivor"), Is.EqualTo(survivor));
+            Assert.That(GameObjectFinder.FindByNameCaseInsensitive("syncsurvivor"), Is.EqualTo(survivor));
+            Assert.That(GameObjectFinder.FindAll(name: "SyncSurvivor"), Is.EquivalentTo(new[] { survivor }));
+        }
+
+        [Test]
+        public void RegisterCreated_IsIdempotentAndUpdatesCachedPaths()
+        {
+            Create("Base");
+            GameObjectFinder.GetSceneObjects();
+
+            var extra = Create("ExtraRoot");
+            var child = Create("ExtraChild", extra);
+
+            GameObjectFinder.RegisterCreated(extra);
+            GameObjectFinder.RegisterCreated(extra);
+
+            var all = GameObjectFinder.GetSceneObjects();
+            Assert.That(all.Count(o => o == extra), Is.EqualTo(1));
+            Assert.That(all.Count(o => o == child), Is.EqualTo(1));
+            Assert.That(GameObjectFinder.GetCachedPath(child), Is.EqualTo("ExtraRoot/ExtraChild"));
+        }
+
+        private static bool IsFinderCacheValid()
+        {
+            var field = typeof(GameObjectFinder).GetField("_cacheValid", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(field, Is.Not.Null);
+            return (bool)field.GetValue(null);
         }
 
         private static GameObject Create(string name, GameObject parent = null)
