@@ -32,9 +32,7 @@ namespace UnitySkills
                 _snapPlayerFrameCount = playerFrame;
                 Interlocked.Exchange(ref _playerFrameTickUtc, DateTime.UtcNow.Ticks);
             }
-            _snapHasActiveJobs = BatchPersistence.HasSnapshot
-                ? BatchPersistence.ActiveJobCount > 0
-                : BatchPersistence.ListJobs(int.MaxValue).Any(job => job.status != "completed" && job.status != "failed" && job.status != "cancelled");
+            _snapHasActiveJobs = BatchPersistence.HasActiveJobs();
 
             // Startup diagnostic counter (a cheap volatile increment, stops at 10000)
             var diagTick = _pjqTicksSinceStart;

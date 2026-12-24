@@ -12,10 +12,18 @@ namespace UnitySkills
 
     internal static partial class BatchPersistence
     {
+        internal const int MaxPersistedLogWindowEntries = 30;
+        internal const int MaxPersistedLogMessageChars = 1024;
+        internal const int MaxPersistedLogStackTraceChars = 2048;
+        private const int StreamBufferBytes = 16 * 1024;
+
         private static readonly JsonSerializerSettings JsonSettings = new JsonSerializerSettings
         {
             Formatting = Formatting.Indented
         };
+
+        private static readonly JsonSerializer ReadSerializer = JsonSerializer.Create(JsonSettings);
+        private static readonly JsonSerializer PersistedSerializer = CreatePersistedSerializer();
 
         private static readonly object SyncRoot = new object();
         private static BatchStorageState _state;
@@ -79,8 +87,11 @@ namespace UnitySkills
                 bool recovered = false;
                 _state = ImportWorkerGate.IsWorkerProcess ? new BatchStorageState() : LoadStateLocked(out recovered);
                 EnsureDefaults();
+                bool compacted = !ImportWorkerGate.IsWorkerProcess && CompactLoadedStateLocked();
                 if (recovered)
                     PersistRecoveredStateLocked();
+                else if (compacted)
+                    _dirty = true;
                 PruneExpiredPreviews();
                 NormalizeRunningJobsAfterReload();
                 RebuildSnapshotsLocked();
@@ -126,7 +137,15 @@ namespace UnitySkills
             try
             {
                 // Every save writes an object, so an empty or null document is damage, not an empty job table.
-                state = JsonConvert.DeserializeObject<BatchStorageState>(File.ReadAllText(path));
+                // Stream directly from disk to avoid allocating a whole-file string in Mono's Boehm LOH.
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var reader = new StreamReader(stream, SkillsCommon.Utf8NoBom, detectEncodingFromByteOrderMarks: true, bufferSize: StreamBufferBytes))
+                using (var jsonReader = new JsonTextReader(reader))
+                {
+                    state = ReadSerializer.Deserialize<BatchStorageState>(jsonReader);
+                    if (state != null && jsonReader.Read())
+                        throw new JsonReaderException("Unexpected trailing content after batch state JSON.");
+                }
                 error = state == null ? "The file holds no JSON object." : null;
                 return state != null;
             }
@@ -135,6 +154,17 @@ namespace UnitySkills
                 state = null;
                 error = ex.Message;
                 return false;
+            }
+        }
+
+        private static void WriteStateToStream(Stream stream, BatchStorageState state)
+        {
+            using (var writer = new StreamWriter(stream, SkillsCommon.Utf8NoBom, StreamBufferBytes, leaveOpen: true))
+            using (var jsonWriter = new JsonTextWriter(writer) { CloseOutput = false, Formatting = JsonSettings.Formatting })
+            {
+                PersistedSerializer.Serialize(jsonWriter, state);
+                jsonWriter.Flush();
+                writer.Flush();
             }
         }
 
@@ -192,7 +222,7 @@ namespace UnitySkills
             try
             {
                 PruneExpiredPreviews();
-                LibraryStateFile.WriteAllText(StoragePath, JsonConvert.SerializeObject(_state, JsonSettings));
+                LibraryStateFile.Write(StoragePath, stream => WriteStateToStream(stream, _state));
                 _dirty = false;
             }
             catch (Exception ex)
@@ -223,9 +253,9 @@ namespace UnitySkills
                     return;
 
                 // Temp file + rename: a reload, a kill or a reader never sees half a document, and the replaced
-                // generation stays behind as the backup the loader can fall back to.
-                var json = JsonConvert.SerializeObject(_state, JsonSettings);
-                LibraryStateFile.WriteAllText(StoragePath, json, BackupPath);
+                // generation stays behind as the backup the loader can fall back to. Stream straight to the temp
+                // file instead of materializing multi-megabyte JSON strings and UTF-8 buffers on every save.
+                LibraryStateFile.Write(StoragePath, stream => WriteStateToStream(stream, _state), BackupPath);
                 _dirty = false;
             }
         }
@@ -358,6 +388,12 @@ namespace UnitySkills
         internal static bool HasSnapshot => _published != null;
         internal static long SnapshotVersion => Interlocked.Read(ref _snapshotVersion);
         internal static int ActiveJobCount => _published?.Active ?? 0;
+        internal static bool HasActiveJobs()
+        {
+            if (!HasSnapshot)
+                EnsureLoaded();
+            return ActiveJobCount > 0;
+        }
         internal static bool HasActiveCompileJobs => _published?.HasActiveCompileJobs == true;
         internal static string ActiveCompileJobId => _published?.ActiveCompileJobId;
 
@@ -535,45 +571,6 @@ namespace UnitySkills
                 job.metadata ??= new System.Collections.Generic.Dictionary<string, object>();
                 job.resultData ??= new System.Collections.Generic.Dictionary<string, object>();
             }
-        }
-
-        private static void CompactReport(BatchReportRecord report)
-        {
-            if (report == null)
-                return;
-
-            report.items ??= new System.Collections.Generic.List<BatchReportItemRecord>();
-            report.failureGroups ??= new System.Collections.Generic.List<BatchFailureGroup>();
-
-            if (report.items.Count > 200)
-                report.items = report.items.Take(200).ToList();
-
-            if (report.failureGroups.Count > 50)
-                report.failureGroups = report.failureGroups.Take(50).ToList();
-        }
-
-        private static void CompactJob(BatchJobRecord job)
-        {
-            if (job == null)
-                return;
-
-            job.items ??= new System.Collections.Generic.List<BatchReportItemRecord>();
-            job.logs ??= new System.Collections.Generic.List<BatchJobLogEntry>();
-            job.progressEvents ??= new System.Collections.Generic.List<BatchJobProgressEvent>();
-            job.warnings ??= new System.Collections.Generic.List<string>();
-            job.resultData ??= new System.Collections.Generic.Dictionary<string, object>();
-
-            if (job.items.Count > 100)
-                job.items = job.items.Take(100).ToList();
-
-            if (job.logs.Count > 100)
-                job.logs = job.logs.Skip(job.logs.Count - 100).ToList();
-
-            if (job.progressEvents.Count > 100)
-                job.progressEvents = job.progressEvents.Skip(job.progressEvents.Count - 100).ToList();
-
-            if (job.warnings.Count > 20)
-                job.warnings = job.warnings.Take(20).ToList();
         }
 
         /// <summary>Points persistence at <paramref name="directory"/> with nothing loaded; Dispose restores the live state.</summary>
