@@ -81,7 +81,6 @@ namespace UnitySkills
         private const int MaximumMaximumTrackHorizontalSlices = 24;
 
         internal const int CapSegments = 20;
-        internal const float CapsuleAaHalfWidth = 0.35f;
         private const int KnobSegments = 28;
         private const int StarSegments = 8;
         private const int TickSegments = 10;

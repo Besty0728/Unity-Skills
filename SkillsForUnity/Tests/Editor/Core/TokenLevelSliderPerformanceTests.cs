@@ -349,7 +349,7 @@ namespace UnitySkills.Tests.Core
             float capsuleLeft = xCenterLeft - r;
             float knobX = xCenterLeft + travel;
             float fillW = Mathf.Max(1f, knobX - capsuleLeft);
-            float rSweep = Mathf.Max(0.5f, r - TokenLevelSliderWidget.CapsuleAaHalfWidth);
+            float rSweep = r;
             int expectedRows = TokenLevelSliderWidget.CapSegments + 1;
             const float tan10Deg = 0.176327f;
             float tilt = rSweep * tan10Deg;

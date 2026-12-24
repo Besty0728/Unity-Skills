@@ -5,7 +5,7 @@
 
 ## Summary
 
-- **Production C# Files**: 370 (170,450 LOC)
+- **Production C# Files**: 370 (170,414 LOC)
 - **Top-Level Types**: 287 (55 partial types aggregated)
 - **Over Hard-Cap Files**: 0
 - **Cross-File Dependency Edges**: 4656
@@ -16,7 +16,7 @@
 
 ```mermaid
 flowchart TD
-    ui["Editor UI (37 files, 13,562 LOC, overCap=0)"]
+    ui["Editor UI (37 files, 13,526 LOC, overCap=0)"]
     core["Core / Infra (111 files, 42,591 LOC, overCap=0)"]
     service["Services / Helpers (83 files, 36,936 LOC, overCap=0)"]
     skill_facade["Skill Facades (130 files, 73,570 LOC, overCap=0)"]
@@ -39,7 +39,7 @@ flowchart TD
 
 | Tier | Files | LOC | Soft Cap | Hard Cap | Over Cap |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `ui` (Editor UI) | 37 | 13,562 | 600 | 800 | 0 |
+| `ui` (Editor UI) | 37 | 13,526 | 600 | 800 | 0 |
 | `core` (Core / Infra) | 111 | 42,591 | 600 | 800 | 0 |
 | `service` (Services / Helpers) | 83 | 36,936 | 600 | 800 | 0 |
 | `skill_facade` (Skill Facades) | 130 | 73,570 | 800 | 1000 | 0 |

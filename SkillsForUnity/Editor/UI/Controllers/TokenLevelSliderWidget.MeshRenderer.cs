@@ -87,14 +87,14 @@ namespace UnitySkills
             // Layer 2: Translucent track slot fill
             AddTrackSlot(xCenterLeft, xCenterRight, cy, r, isLight);
 
-            // Layer 3: GPU vertex-colored fill gradient with outer AA rim + angled 100deg sweep
+            // Layer 3: GPU vertex-colored solid fill right to r + angled 100deg sweep
             AddFilledCapsule(capsuleLeft, xCenterLeft, cy, r, knobX, pct, energy, isCustom, straightW);
 
             // Layer 4: 22 low-discrepancy drifting star particles (per-vertex analytically clipped to cap arc)
             if (energy > 0.001f)
                 AddStarfield(capsuleLeft, xCenterLeft, cy, r, knobX, pct, isLight);
 
-            // Layer 5: Anti-aliased 1px pill outline layered cleanly above fill, sweep, and starfield
+            // Layer 5: Crisp 1px pill outline layered cleanly above fill, sweep, and starfield
             AddTrackOutline(xCenterLeft, xCenterRight, cy, r, isLight);
 
             // Layer 6: 3px tick dots & 28x28 pure white knob with smooth radial drop shadow
@@ -197,12 +197,11 @@ namespace UnitySkills
             float r,
             bool isLight)
         {
-            // 1px pill border with an outer feathered AA falloff to prevent stair-stepping on rounded caps.
+            // Crisp 1px uniform pill border with no outer alpha feathering.
             Color32 strokeCol = isLight
                 ? new Color32(15, 17, 21, 31)
                 : new Color32(255, 255, 255, 26);
-            Color32 strokeFade = WithZeroAlpha(strokeCol);
-            AddCapsuleTwoRingStrip(xCenterLeft, xCenterRight, cy, Mathf.Max(0.5f, r - 0.45f), r + 0.55f, strokeCol, strokeFade);
+            AddCapsuleTwoRingStrip(xCenterLeft, xCenterRight, cy, Mathf.Max(0.5f, r - 0.5f), r + 0.5f, strokeCol, strokeCol);
         }
 
         private void AddFilledCapsule(
@@ -217,107 +216,75 @@ namespace UnitySkills
             float straightW)
         {
             float fillW = Mathf.Max(1f, knobX - capsuleLeft);
-            float rFill = Mathf.Max(0.5f, r - CapsuleAaHalfWidth);
-            float rAaOuter = r + CapsuleAaHalfWidth;
             int half = CapSegments / 2;
 
-            // Left semicircular cap with per-column vertex-color gradient + shared-vertex outer AA feather rim
-            EnsureCapacity(2 + half * 4, half * 18 - 3);
+            // Left semicircular cap with per-column vertex-color gradient right out to full radius r
+            EnsureCapacity(1 + half * 2, half * 6 - 3);
 
             Color32 tipCol = isCustom ? (Color32)CodexCustomFill : (Color32)EvaluateCombinedFillColor(0f, pct, energy);
-            Color32 tipAa = WithZeroAlpha(tipCol);
-            ushort leftTip = AddVertex(xCenterLeft - rFill, cy, tipCol);
-            ushort leftTipOuter = AddVertex(xCenterLeft - rAaOuter, cy, tipAa);
+            ushort leftTip = AddVertex(xCenterLeft - r, cy, tipCol);
             ushort prevTop = leftTip;
             ushort prevBot = leftTip;
-            ushort prevTopOuter = leftTipOuter;
-            ushort prevBotOuter = leftTipOuter;
 
             for (int k = 1; k <= half; k++)
             {
                 Vector2 topTrig = CapTrig[half - k];
                 Vector2 botTrig = CapTrig[half + k];
-                float xNominal = xCenterLeft - r * topTrig.x;
-                float u = Mathf.Clamp01((xNominal - capsuleLeft) / fillW);
+                float x = xCenterLeft - r * topTrig.x;
+                float u = Mathf.Clamp01((x - capsuleLeft) / fillW);
                 Color32 col = isCustom ? tipCol : (Color32)EvaluateCombinedFillColor(u, pct, energy);
-                Color32 colAa = WithZeroAlpha(col);
 
-                float xCore = xCenterLeft - rFill * topTrig.x;
-                float yTopCore = cy + rFill * topTrig.y;
-                float yBotCore = cy + rFill * botTrig.y;
-                float xOuter = xCenterLeft - rAaOuter * topTrig.x;
-                float yTopOuter = cy + rAaOuter * topTrig.y;
-                float yBotOuter = cy + rAaOuter * botTrig.y;
+                float yTop = cy + r * topTrig.y;
+                float yBot = cy + r * botTrig.y;
 
-                ushort curTop = AddVertex(xCore, yTopCore, col);
-                ushort curBot = AddVertex(xCore, yBotCore, col);
-                ushort curTopOuter = AddVertex(xOuter, yTopOuter, colAa);
-                ushort curBotOuter = AddVertex(xOuter, yBotOuter, colAa);
+                ushort curTop = AddVertex(x, yTop, col);
+                ushort curBot = AddVertex(x, yBot, col);
 
                 if (k == 1)
                     AddTriangle(leftTip, curTop, curBot);
                 else
                     AddQuad(prevTop, curTop, curBot, prevBot);
 
-                AddQuad(prevTopOuter, curTopOuter, curTop, prevTop);
-                AddQuad(prevBot, curBot, curBotOuter, prevBotOuter);
-
                 prevTop = curTop;
                 prevBot = curBot;
-                prevTopOuter = curTopOuter;
-                prevBotOuter = curBotOuter;
             }
 
-            // Straight fill segment using exact gradient stops for zero-banding GPU interpolation + top/bottom AA
+            // Straight fill segment using exact gradient stops for zero-banding GPU interpolation
             if (straightW > 0.01f)
             {
-                float yTopCore = cy - rFill;
-                float yBotCore = cy + rFill;
-                float yTopOuter = cy - rAaOuter;
-                float yBotOuter = cy + rAaOuter;
+                float yTop = cy - r;
+                float yBot = cy + r;
 
                 if (isCustom || (pct <= 1f / 3f && energy <= 0.001f))
                 {
-                    EnsureCapacity(4, 18);
+                    EnsureCapacity(2, 6);
                     Color32 endCol = isCustom ? tipCol : (Color32)EvaluateCombinedFillColor(1f, pct, energy);
-                    Color32 endAa = WithZeroAlpha(endCol);
-                    ushort rightTop = AddVertex(knobX, yTopCore, endCol);
-                    ushort rightBot = AddVertex(knobX, yBotCore, endCol);
-                    ushort rightTopOuter = AddVertex(knobX, yTopOuter, endAa);
-                    ushort rightBotOuter = AddVertex(knobX, yBotOuter, endAa);
+                    ushort rightTop = AddVertex(knobX, yTop, endCol);
+                    ushort rightBot = AddVertex(knobX, yBot, endCol);
                     AddQuad(prevTop, rightTop, rightBot, prevBot);
-                    AddQuad(prevTopOuter, rightTopOuter, rightTop, prevTop);
-                    AddQuad(prevBot, rightBot, rightBotOuter, prevBotOuter);
                 }
                 else
                 {
                     float uStart = Mathf.Clamp01((xCenterLeft - capsuleLeft) / fillW);
                     int stopCount = CollectFillStops(uStart, pct, energy, straightW);
-                    EnsureCapacity(stopCount * 4, stopCount * 18);
+                    EnsureCapacity(stopCount * 2, stopCount * 6);
                     for (int s = 0; s < stopCount; s++)
                     {
                         float u = _fillStopUs[s];
                         float x = s == stopCount - 1 ? knobX : Mathf.Lerp(capsuleLeft, knobX, u);
                         Color32 col = (Color32)EvaluateCombinedFillColor(u, pct, energy);
-                        Color32 colAa = WithZeroAlpha(col);
-                        ushort curTop = AddVertex(x, yTopCore, col);
-                        ushort curBot = AddVertex(x, yBotCore, col);
-                        ushort curTopOuter = AddVertex(x, yTopOuter, colAa);
-                        ushort curBotOuter = AddVertex(x, yBotOuter, colAa);
+                        ushort curTop = AddVertex(x, yTop, col);
+                        ushort curBot = AddVertex(x, yBot, col);
                         AddQuad(prevTop, curTop, curBot, prevBot);
-                        AddQuad(prevTopOuter, curTopOuter, curTop, prevTop);
-                        AddQuad(prevBot, curBot, curBotOuter, prevBotOuter);
                         prevTop = curTop;
                         prevBot = curBot;
-                        prevTopOuter = curTopOuter;
-                        prevBotOuter = curBotOuter;
                     }
                 }
             }
 
             // Angled 100deg light sweep gliding right-to-left over 2.4s (Maximum ramp only)
             if (energy > 0.001f)
-                AddAngledSweep(capsuleLeft, xCenterLeft, cy, rFill, knobX, fillW, energy);
+                AddAngledSweep(capsuleLeft, xCenterLeft, cy, r, knobX, fillW, energy);
         }
 
         private int CollectFillStops(float uStart, float pct, float energy, float straightW)
@@ -751,8 +718,6 @@ namespace UnitySkills
             _scratchIndices[idx + 5] = bl;
             _indexCount = idx + 6;
         }
-
-        private static Color32 WithZeroAlpha(Color32 c) => new Color32(c.r, c.g, c.b, 0);
 
         private static Color EvaluateCombinedFillColor(float u, float pct, float energy) =>
             TokenSliderCodexMath.EvaluateCombinedFillColor(u, pct, energy);
