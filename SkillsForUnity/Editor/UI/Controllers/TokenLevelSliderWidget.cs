@@ -80,7 +80,8 @@ namespace UnitySkills
         private const int MinimumMaximumTrackHorizontalSlices = 4;
         private const int MaximumMaximumTrackHorizontalSlices = 24;
 
-        private const int CapSegments = 16;
+        internal const int CapSegments = 20;
+        internal const float CapsuleAaHalfWidth = 0.35f;
         private const int KnobSegments = 28;
         private const int StarSegments = 8;
         private const int TickSegments = 10;
@@ -91,7 +92,7 @@ namespace UnitySkills
         private static readonly Color CodexCustomFill = TokenSliderCodexMath.CodexCustomFill;
 
         private static readonly CodexParticle[] CodexParticles = CodexBuildParticles(CodexStarCount);
-        private static readonly Vector2[] CapTrig = TokenSliderCodexMath.BuildHalfArcTrig(CapSegments);
+        internal static readonly Vector2[] CapTrig = TokenSliderCodexMath.BuildHalfArcTrig(CapSegments);
         private static readonly Vector2[] KnobTrig = TokenSliderCodexMath.BuildCircleTrig(KnobSegments);
         private static readonly Vector2[] StarTrig = TokenSliderCodexMath.BuildCircleTrig(StarSegments);
         private static readonly Vector2[] TickTrig = TokenSliderCodexMath.BuildCircleTrig(TickSegments);
@@ -125,6 +126,10 @@ namespace UnitySkills
         private readonly float[] _fillStopUs = new float[12];
         private int _vertexCount;
         private int _indexCount;
+        internal int LastSweepVertexStart { get; private set; }
+        internal int LastSweepVertexCount { get; private set; }
+        internal int LastStarfieldVertexStart { get; private set; }
+        internal int LastStarfieldVertexCount { get; private set; }
 
         private CodexMotionState _motion;
         private bool _hasInitializedMotion;

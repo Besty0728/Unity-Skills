@@ -78,6 +78,33 @@ namespace UnitySkills
             return lut;
         }
 
+        /// <summary>
+        /// Computes the leftmost x coordinate on a left semicircular cap of radius r centered at (xCenterLeft, cy).
+        /// </summary>
+        internal static float ComputeLeftCapMinX(float xCenterLeft, float cy, float r, float y)
+        {
+            float dy = y - cy;
+            float radSq = r * r - dy * dy;
+            return xCenterLeft - (radSq > 0f ? Mathf.Sqrt(radSq) : 0f);
+        }
+
+        /// <summary>
+        /// Evaluates the C1 cosine bell [0..1] of the angled energy sweep at an already-clamped x position,
+        /// keeping brightness continuous right up to the curved capsule boundary.
+        /// </summary>
+        internal static float EvaluateSweepBell(float x, float centerX, float halfW, float tiltOffset)
+        {
+            if (halfW <= 1e-4f) return 0f;
+            float fActual = Mathf.Clamp((x - tiltOffset - centerX) / halfW, -1f, 1f);
+            return 0.5f * (1f + Mathf.Cos(fActual * Mathf.PI));
+        }
+
+        internal static byte EvaluateSweepAlphaByte(float x, float centerX, float halfW, float tiltOffset, float peakAlpha)
+        {
+            float bell = EvaluateSweepBell(x, centerX, halfW, tiltOffset);
+            return (byte)Mathf.RoundToInt(Clamp01(peakAlpha * bell) * 255f);
+        }
+
         internal static Color EvaluateCombinedFillColor(float u, float pct, float energy)
         {
             Color baseCol = EvaluateBaseGradientColor(u, pct);

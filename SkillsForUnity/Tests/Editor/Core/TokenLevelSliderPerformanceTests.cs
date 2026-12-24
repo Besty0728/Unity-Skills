@@ -328,6 +328,185 @@ namespace UnitySkills.Tests.Core
             Assert.That(sawCustomTickLightBlue, Is.True, "Reached ticks inside Custom fill must use sampled #65A9FF light blue.");
         }
 
+        [Test]
+        public void AngledSweep_LeftCapVerticesMatchCapTrigAndStayWithinCapsuleBoundary()
+        {
+            var root = new VisualElement();
+            var uxml = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
+                "Packages/com.besty.unity-skills/Editor/UI/Tabs/SkillsTab.uxml");
+            uxml?.CloneTree(root);
+
+            _widget = new TokenLevelSliderWidget(root);
+
+            var vertsField = typeof(TokenLevelSliderWidget).GetField("_scratchVertices", BindingFlags.NonPublic | BindingFlags.Instance);
+            var animTimeField = typeof(TokenLevelSliderWidget).GetField("_animTime", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That(vertsField, Is.Not.Null);
+            Assert.That(animTimeField, Is.Not.Null);
+
+            var rect = new Rect(0f, 0f, 420f, 48f);
+            TokenLevelSliderWidget.GetCapsuleGeometry(
+                rect, out float xCenterLeft, out _, out float travel, out float cy, out float r);
+            float capsuleLeft = xCenterLeft - r;
+            float knobX = xCenterLeft + travel;
+            float fillW = Mathf.Max(1f, knobX - capsuleLeft);
+            float rSweep = Mathf.Max(0.5f, r - TokenLevelSliderWidget.CapsuleAaHalfWidth);
+            int expectedRows = TokenLevelSliderWidget.CapSegments + 1;
+            const float tan10Deg = 0.176327f;
+            float tilt = rSweep * tan10Deg;
+            float halfW = 0.32f * fillW;
+            const float eps = 1e-3f;
+
+            // Sample phases across the 2.4s sweep cycle that cross and cover the left semicircular cap.
+            float[] phases = { 1.35f, 1.50f, 1.65f, 1.75f, 1.80f, 1.85f, 1.95f, 2.05f };
+            int leftCapPhasesChecked = 0;
+            int clippedNonZeroAlphaVerts = 0;
+
+            for (int p = 0; p < phases.Length; p++)
+            {
+                float animTime = phases[p];
+                animTimeField.SetValue(_widget, animTime);
+                _widget.BuildSliderMesh(rect, isLight: false, isCustom: false, 1f, 1f, 3, out _, out _);
+
+                int sweepStart = _widget.LastSweepVertexStart;
+                int sweepCount = _widget.LastSweepVertexCount;
+                Assert.That(sweepCount, Is.GreaterThan(0), $"Expected sweep vertices at animTime={animTime}.");
+                Assert.That(sweepCount % expectedRows, Is.EqualTo(0),
+                    $"Sweep vertex count {sweepCount} must be an integer multiple of CapSegments + 1 ({expectedRows}).");
+
+                int cols = sweepCount / expectedRows;
+                var verts = (Vertex[])vertsField.GetValue(_widget);
+                float cycle = Mathf.Repeat(animTime / 2.4f, 1f);
+                float centerX = capsuleLeft + (1.5f - 2.0f * cycle) * fillW;
+
+                // Every sweep vertex must remain strictly on or inside the capsule boundary.
+                for (int i = 0; i < sweepCount; i++)
+                {
+                    Vector3 pos = verts[sweepStart + i].position;
+                    Assert.That(pos.y, Is.InRange(cy - r - eps, cy + r + eps),
+                        $"Sweep vertex {i} at animTime={animTime} exceeded vertical capsule bounds.");
+                    Assert.That(pos.x, Is.LessThanOrEqualTo(knobX + eps),
+                        $"Sweep vertex {i} at animTime={animTime} exceeded knobX.");
+
+                    if (pos.x < xCenterLeft)
+                    {
+                        float dx = pos.x - xCenterLeft;
+                        float dy = pos.y - cy;
+                        Assert.That(dx * dx + dy * dy, Is.LessThanOrEqualTo(r * r + eps),
+                            $"Sweep vertex {i} ({pos.x:F3}, {pos.y:F3}) at animTime={animTime} protruded outside left cap.");
+                    }
+                }
+
+                // When the sweep covers the left semicircular cap, the left-edge column must match CapTrig
+                // on every row (eliminating the 60-degree chord gap) with continuous clamped-x alpha.
+                if (centerX - halfW + tilt <= xCenterLeft - rSweep && centerX + halfW - tilt > xCenterLeft)
+                {
+                    leftCapPhasesChecked++;
+                    for (int row = 0; row < expectedRows; row++)
+                    {
+                        Vector2 trig = TokenLevelSliderWidget.CapTrig[row];
+                        float expectedX = xCenterLeft - rSweep * trig.x;
+                        float expectedY = cy + rSweep * trig.y;
+                        float tiltOffset = -trig.y * tilt;
+                        Vertex v = verts[sweepStart + row * cols];
+
+                        Assert.That(v.position.x, Is.EqualTo(expectedX).Within(eps),
+                            $"Row {row} left-edge x drifted from CapTrig arc at animTime={animTime}.");
+                        Assert.That(v.position.y, Is.EqualTo(expectedY).Within(eps),
+                            $"Row {row} left-edge y drifted from CapTrig arc at animTime={animTime}.");
+
+                        byte expectedAlpha = TokenSliderCodexMath.EvaluateSweepAlphaByte(
+                            expectedX, centerX, halfW, tiltOffset, 0.30f);
+                        Assert.That(v.tint.a, Is.EqualTo(expectedAlpha),
+                            $"Row {row} clamped-edge alpha must be C1-continuous from clamped x at animTime={animTime}.");
+                        if (v.tint.a > 0)
+                            clippedNonZeroAlphaVerts++;
+                    }
+                }
+            }
+
+            Assert.That(leftCapPhasesChecked, Is.GreaterThanOrEqualTo(3),
+                "Expected multiple sampled phases to span the full left semicircular cap.");
+            Assert.That(clippedNonZeroAlphaVerts, Is.GreaterThan(0),
+                "Expected clamped left-cap sweep vertices to carry non-zero continuous bell alpha.");
+        }
+
+        [Test]
+        public void Starfield_EveryVertexAcross240FramesStaysStrictlyInsideLeftCapBoundary()
+        {
+            var root = new VisualElement();
+            var uxml = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
+                "Packages/com.besty.unity-skills/Editor/UI/Tabs/SkillsTab.uxml");
+            uxml?.CloneTree(root);
+
+            _widget = new TokenLevelSliderWidget(root);
+
+            var vertsField = typeof(TokenLevelSliderWidget).GetField("_scratchVertices", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That(vertsField, Is.Not.Null);
+
+            Rect[] rects =
+            {
+                new Rect(0f, 0f, 420f, 48f),
+                new Rect(0f, 0f, 180f, 48f),
+            };
+
+            const float eps = 1e-3f;
+            int totalStarVerticesChecked = 0;
+
+            for (int rIdx = 0; rIdx < rects.Length; rIdx++)
+            {
+                Rect rect = rects[rIdx];
+                TokenLevelSliderWidget.GetCapsuleGeometry(
+                    rect, out float xCenterLeft, out _, out float travel, out float cy, out float r);
+                float knobX = xCenterLeft + travel;
+
+                for (int frame = 0; frame < 240; frame++)
+                {
+                    _widget.AdvanceAnimationClocksForTest(1f / 60f, 1f);
+                    _widget.BuildSliderMesh(rect, isLight: false, isCustom: false, 1f, 1f, 3, out _, out _);
+
+                    int starStart = _widget.LastStarfieldVertexStart;
+                    int starCount = _widget.LastStarfieldVertexCount;
+                    var verts = (Vertex[])vertsField.GetValue(_widget);
+                    totalStarVerticesChecked += starCount;
+
+                    for (int i = 0; i < starCount; i++)
+                    {
+                        Vector3 pos = verts[starStart + i].position;
+                        Assert.That(pos.y, Is.InRange(cy - r - eps, cy + r + eps),
+                            $"Star vertex {i} at frame {frame} (width={rect.width}) exceeded vertical capsule bounds.");
+                        Assert.That(pos.x, Is.LessThanOrEqualTo(knobX + eps),
+                            $"Star vertex {i} at frame {frame} (width={rect.width}) exceeded knobX.");
+
+                        if (pos.x < xCenterLeft)
+                        {
+                            float dx = pos.x - xCenterLeft;
+                            float dy = pos.y - cy;
+                            Assert.That(dx * dx + dy * dy, Is.LessThanOrEqualTo(r * r + eps),
+                                $"Star vertex {i} ({pos.x:F3}, {pos.y:F3}) at frame {frame} (width={rect.width}) protruded outside left semicircular cap.");
+                        }
+                    }
+                }
+            }
+
+            Assert.That(totalStarVerticesChecked, Is.GreaterThan(10000),
+                "Expected starfield regression test to inspect thousands of live star vertices across 240 frames.");
+        }
+
+        [Test]
+        public void CodexSweepAndCapMath_ClampedCoordinatesAreContinuousAndBounded()
+        {
+            Assert.That(TokenSliderCodexMath.ComputeLeftCapMinX(24f, 24f, 14f, 24f), Is.EqualTo(10f).Within(1e-5f));
+            Assert.That(TokenSliderCodexMath.ComputeLeftCapMinX(24f, 24f, 14f, 10f), Is.EqualTo(24f).Within(1e-5f));
+            Assert.That(TokenSliderCodexMath.ComputeLeftCapMinX(24f, 24f, 14f, 38f), Is.EqualTo(24f).Within(1e-5f));
+            Assert.That(TokenSliderCodexMath.ComputeLeftCapMinX(24f, 24f, 14f, 100f), Is.EqualTo(24f).Within(1e-5f));
+
+            Assert.That(TokenSliderCodexMath.EvaluateSweepBell(100f, 100f, 50f, 0f), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(TokenSliderCodexMath.EvaluateSweepBell(50f, 100f, 50f, 0f), Is.EqualTo(0f).Within(1e-5f));
+            Assert.That(TokenSliderCodexMath.EvaluateSweepBell(75f, 100f, 50f, 0f), Is.EqualTo(0.5f).Within(1e-5f));
+            Assert.That(TokenSliderCodexMath.EvaluateSweepAlphaByte(75f, 100f, 50f, 0f, 0.30f),
+                Is.EqualTo((byte)Mathf.RoundToInt(0.15f * 255f)));
+        }
+
         private static void AssertConvergesWithoutOvershoot(float start, float target)
         {
             var state = new TokenLevelSliderWidget.CodexMotionState

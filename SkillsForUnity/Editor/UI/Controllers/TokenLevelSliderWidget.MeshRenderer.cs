@@ -6,7 +6,7 @@ namespace UnitySkills
 {
     public sealed partial class TokenLevelSliderWidget
     {
-        private static void GetCapsuleGeometry(
+        internal static void GetCapsuleGeometry(
             Rect rect,
             out float xCenterLeft,
             out float xCenterRight,
@@ -63,6 +63,10 @@ namespace UnitySkills
         {
             _vertexCount = 0;
             _indexCount = 0;
+            LastSweepVertexStart = 0;
+            LastSweepVertexCount = 0;
+            LastStarfieldVertexStart = 0;
+            LastStarfieldVertexCount = 0;
 
             if (rect.width <= 0f || rect.height <= 0f)
             {
@@ -80,17 +84,20 @@ namespace UnitySkills
             if (energy > 0.001f)
                 AddTrackGlow(xCenterLeft, xCenterRight, cy, r, energy, isLight);
 
-            // Layer 2: Track slot + crisp 1px pill outline
+            // Layer 2: Translucent track slot fill
             AddTrackSlot(xCenterLeft, xCenterRight, cy, r, isLight);
 
-            // Layer 3: GPU vertex-colored fill gradient + Codex violet energy overlay + angled 100deg sweep
+            // Layer 3: GPU vertex-colored fill gradient with outer AA rim + angled 100deg sweep
             AddFilledCapsule(capsuleLeft, xCenterLeft, cy, r, knobX, pct, energy, isCustom, straightW);
 
-            // Layer 4: 22 low-discrepancy drifting star particles (radial-falloff fans, analytically clipped)
+            // Layer 4: 22 low-discrepancy drifting star particles (per-vertex analytically clipped to cap arc)
             if (energy > 0.001f)
                 AddStarfield(capsuleLeft, xCenterLeft, cy, r, knobX, pct, isLight);
 
-            // Layer 5: 3px tick dots & 28x28 pure white knob with smooth radial drop shadow
+            // Layer 5: Anti-aliased 1px pill outline layered cleanly above fill, sweep, and starfield
+            AddTrackOutline(xCenterLeft, xCenterRight, cy, r, isLight);
+
+            // Layer 6: 3px tick dots & 28x28 pure white knob with smooth radial drop shadow
             AddTicksAndKnob(xCenterLeft, travel, cy, r, knobX, displayTier, isCustom, isLight);
 
             vertexCount = _vertexCount;
@@ -136,7 +143,7 @@ namespace UnitySkills
 
             // Non-overlapping column triangulation so translucent slot alpha never doubles on seams.
             int half = CapSegments / 2;
-            EnsureCapacity(34, 192);
+            EnsureCapacity(CapSegments * 2 + 2, CapSegments * 6);
 
             // Leftmost tip
             ushort leftTip = AddVertex(xCenterLeft - r, cy, fillCol);
@@ -181,12 +188,21 @@ namespace UnitySkills
 
             ushort rightTip = AddVertex(xCenterRight + r, cy, fillCol);
             AddTriangle(prevTop, rightTip, prevBot);
+        }
 
-            // Crisp 1px pill outline
+        private void AddTrackOutline(
+            float xCenterLeft,
+            float xCenterRight,
+            float cy,
+            float r,
+            bool isLight)
+        {
+            // 1px pill border with an outer feathered AA falloff to prevent stair-stepping on rounded caps.
             Color32 strokeCol = isLight
                 ? new Color32(15, 17, 21, 31)
                 : new Color32(255, 255, 255, 26);
-            AddCapsuleTwoRingStrip(xCenterLeft, xCenterRight, cy, r - 0.5f, r + 0.5f, strokeCol, strokeCol);
+            Color32 strokeFade = WithZeroAlpha(strokeCol);
+            AddCapsuleTwoRingStrip(xCenterLeft, xCenterRight, cy, Mathf.Max(0.5f, r - 0.45f), r + 0.55f, strokeCol, strokeFade);
         }
 
         private void AddFilledCapsule(
@@ -201,71 +217,107 @@ namespace UnitySkills
             float straightW)
         {
             float fillW = Mathf.Max(1f, knobX - capsuleLeft);
+            float rFill = Mathf.Max(0.5f, r - CapsuleAaHalfWidth);
+            float rAaOuter = r + CapsuleAaHalfWidth;
             int half = CapSegments / 2;
 
-            // Left semicircular cap with per-column vertex-color gradient
-            EnsureCapacity(half * 2 + 28, half * 6 + 72);
+            // Left semicircular cap with per-column vertex-color gradient + shared-vertex outer AA feather rim
+            EnsureCapacity(2 + half * 4, half * 18 - 3);
 
             Color32 tipCol = isCustom ? (Color32)CodexCustomFill : (Color32)EvaluateCombinedFillColor(0f, pct, energy);
-            ushort leftTip = AddVertex(capsuleLeft, cy, tipCol);
-            ushort prevTop = 0;
-            ushort prevBot = 0;
+            Color32 tipAa = WithZeroAlpha(tipCol);
+            ushort leftTip = AddVertex(xCenterLeft - rFill, cy, tipCol);
+            ushort leftTipOuter = AddVertex(xCenterLeft - rAaOuter, cy, tipAa);
+            ushort prevTop = leftTip;
+            ushort prevBot = leftTip;
+            ushort prevTopOuter = leftTipOuter;
+            ushort prevBotOuter = leftTipOuter;
 
             for (int k = 1; k <= half; k++)
             {
                 Vector2 topTrig = CapTrig[half - k];
                 Vector2 botTrig = CapTrig[half + k];
-                float x = xCenterLeft - r * topTrig.x;
-                float yTop = cy + r * topTrig.y;
-                float yBot = cy + r * botTrig.y;
-                float u = Mathf.Clamp01((x - capsuleLeft) / fillW);
+                float xNominal = xCenterLeft - r * topTrig.x;
+                float u = Mathf.Clamp01((xNominal - capsuleLeft) / fillW);
                 Color32 col = isCustom ? tipCol : (Color32)EvaluateCombinedFillColor(u, pct, energy);
+                Color32 colAa = WithZeroAlpha(col);
 
-                ushort curTop = AddVertex(x, yTop, col);
-                ushort curBot = AddVertex(x, yBot, col);
+                float xCore = xCenterLeft - rFill * topTrig.x;
+                float yTopCore = cy + rFill * topTrig.y;
+                float yBotCore = cy + rFill * botTrig.y;
+                float xOuter = xCenterLeft - rAaOuter * topTrig.x;
+                float yTopOuter = cy + rAaOuter * topTrig.y;
+                float yBotOuter = cy + rAaOuter * botTrig.y;
+
+                ushort curTop = AddVertex(xCore, yTopCore, col);
+                ushort curBot = AddVertex(xCore, yBotCore, col);
+                ushort curTopOuter = AddVertex(xOuter, yTopOuter, colAa);
+                ushort curBotOuter = AddVertex(xOuter, yBotOuter, colAa);
+
                 if (k == 1)
                     AddTriangle(leftTip, curTop, curBot);
                 else
                     AddQuad(prevTop, curTop, curBot, prevBot);
 
+                AddQuad(prevTopOuter, curTopOuter, curTop, prevTop);
+                AddQuad(prevBot, curBot, curBotOuter, prevBotOuter);
+
                 prevTop = curTop;
                 prevBot = curBot;
+                prevTopOuter = curTopOuter;
+                prevBotOuter = curBotOuter;
             }
 
-            // Straight fill segment using exact gradient stops for zero-banding GPU interpolation
+            // Straight fill segment using exact gradient stops for zero-banding GPU interpolation + top/bottom AA
             if (straightW > 0.01f)
             {
-                float yTop = cy - r;
-                float yBot = cy + r;
+                float yTopCore = cy - rFill;
+                float yBotCore = cy + rFill;
+                float yTopOuter = cy - rAaOuter;
+                float yBotOuter = cy + rAaOuter;
 
                 if (isCustom || (pct <= 1f / 3f && energy <= 0.001f))
                 {
+                    EnsureCapacity(4, 18);
                     Color32 endCol = isCustom ? tipCol : (Color32)EvaluateCombinedFillColor(1f, pct, energy);
-                    ushort rightTop = AddVertex(knobX, yTop, endCol);
-                    ushort rightBot = AddVertex(knobX, yBot, endCol);
+                    Color32 endAa = WithZeroAlpha(endCol);
+                    ushort rightTop = AddVertex(knobX, yTopCore, endCol);
+                    ushort rightBot = AddVertex(knobX, yBotCore, endCol);
+                    ushort rightTopOuter = AddVertex(knobX, yTopOuter, endAa);
+                    ushort rightBotOuter = AddVertex(knobX, yBotOuter, endAa);
                     AddQuad(prevTop, rightTop, rightBot, prevBot);
+                    AddQuad(prevTopOuter, rightTopOuter, rightTop, prevTop);
+                    AddQuad(prevBot, rightBot, rightBotOuter, prevBotOuter);
                 }
                 else
                 {
                     float uStart = Mathf.Clamp01((xCenterLeft - capsuleLeft) / fillW);
                     int stopCount = CollectFillStops(uStart, pct, energy, straightW);
+                    EnsureCapacity(stopCount * 4, stopCount * 18);
                     for (int s = 0; s < stopCount; s++)
                     {
                         float u = _fillStopUs[s];
                         float x = s == stopCount - 1 ? knobX : Mathf.Lerp(capsuleLeft, knobX, u);
                         Color32 col = (Color32)EvaluateCombinedFillColor(u, pct, energy);
-                        ushort curTop = AddVertex(x, yTop, col);
-                        ushort curBot = AddVertex(x, yBot, col);
+                        Color32 colAa = WithZeroAlpha(col);
+                        ushort curTop = AddVertex(x, yTopCore, col);
+                        ushort curBot = AddVertex(x, yBotCore, col);
+                        ushort curTopOuter = AddVertex(x, yTopOuter, colAa);
+                        ushort curBotOuter = AddVertex(x, yBotOuter, colAa);
                         AddQuad(prevTop, curTop, curBot, prevBot);
+                        AddQuad(prevTopOuter, curTopOuter, curTop, prevTop);
+                        AddQuad(prevBot, curBot, curBotOuter, prevBotOuter);
                         prevTop = curTop;
                         prevBot = curBot;
+                        prevTopOuter = curTopOuter;
+                        prevBotOuter = curBotOuter;
                     }
                 }
             }
 
             // Angled 100deg light sweep gliding right-to-left over 2.4s (Maximum ramp only)
             if (energy > 0.001f)
-                AddAngledSweep(capsuleLeft, xCenterLeft, cy, r, knobX, fillW, energy);
+                AddAngledSweep(capsuleLeft, xCenterLeft, cy, rFill, knobX, fillW, energy);
         }
 
         private int CollectFillStops(float uStart, float pct, float energy, float straightW)
@@ -323,49 +375,50 @@ namespace UnitySkills
             float capsuleLeft,
             float xCenterLeft,
             float cy,
-            float r,
+            float rSweep,
             float knobX,
             float fillW,
             float energy)
         {
             const float sweepPeriod = 2.4f;
-            const int cols = 9; // smooth C1 cosine bell sampling (-1..1 step 0.25)
-            const int rows = 5; // ty = 0, 0.25, 0.5, 0.75, 1
+            const int cols = 7; // smooth C1 cosine bell sampling (-1..1 step 1/3)
             const float tan10Deg = 0.176327f;
 
             float cycle = Mathf.Repeat(_animTime / sweepPeriod, 1f);
             float centerX = capsuleLeft + (1.5f - 2.0f * cycle) * fillW;
             float halfW = 0.32f * fillW;
-            float tilt = r * tan10Deg;
+            float tilt = rSweep * tan10Deg;
 
-            if (centerX + halfW + tilt <= capsuleLeft || centerX - halfW - tilt >= knobX)
+            if (centerX + halfW + tilt <= xCenterLeft - rSweep || centerX - halfW - tilt >= knobX)
                 return;
 
-            float yTop = cy - r;
-            float height = 2f * r;
             float peakAlpha = energy * 0.30f;
             if (peakAlpha <= 0.005f) return;
 
+            int rows = CapSegments + 1;
             EnsureCapacity(cols * rows, (cols - 1) * (rows - 1) * 6);
             int baseVert = _vertexCount;
 
+            // Drive rows directly from CapTrig so the left edge matches AddFilledCapsule's semicircle exactly.
             for (int row = 0; row < rows; row++)
             {
-                float ty = row / (float)(rows - 1);
-                float y = yTop + ty * height;
-                float dy = y - cy;
-                float pillMinX = xCenterLeft - Mathf.Sqrt(Mathf.Max(0f, r * r - dy * dy));
-                float tiltOffset = (1f - 2f * ty) * tilt;
+                Vector2 trig = CapTrig[row];
+                float y = cy + rSweep * trig.y;
+                float pillMinX = xCenterLeft - rSweep * trig.x;
+                float tiltOffset = -trig.y * tilt;
+                float maxX = Mathf.Max(pillMinX, knobX);
 
                 for (int col = 0; col < cols; col++)
                 {
                     float f = -1f + 2f * (col / (float)(cols - 1));
-                    float bell = 0.5f * (1f + Mathf.Cos(f * Mathf.PI));
-                    byte a = (byte)Mathf.RoundToInt(Mathf.Clamp01(peakAlpha * bell) * 255f);
-                    float x = Mathf.Clamp(centerX + f * halfW + tiltOffset, pillMinX, knobX);
+                    float x = Mathf.Clamp(centerX + f * halfW + tiltOffset, pillMinX, maxX);
+                    byte a = TokenSliderCodexMath.EvaluateSweepAlphaByte(x, centerX, halfW, tiltOffset, peakAlpha);
                     AddVertex(x, y, new Color32(255, 255, 255, a));
                 }
             }
+
+            LastSweepVertexStart = baseVert;
+            LastSweepVertexCount = _vertexCount - baseVert;
 
             for (int row = 0; row < rows - 1; row++)
             {
@@ -376,13 +429,9 @@ namespace UnitySkills
                     ushort bl = (ushort)(tl + cols);
                     ushort br = (ushort)(bl + 1);
 
-                    float minX = Mathf.Min(
-                        Mathf.Min(_scratchVertices[tl].position.x, _scratchVertices[tr].position.x),
-                        Mathf.Min(_scratchVertices[bl].position.x, _scratchVertices[br].position.x));
-                    float maxX = Mathf.Max(
-                        Mathf.Max(_scratchVertices[tl].position.x, _scratchVertices[tr].position.x),
-                        Mathf.Max(_scratchVertices[bl].position.x, _scratchVertices[br].position.x));
-                    if (maxX - minX <= 0.1f) continue;
+                    float topW = _scratchVertices[tr].position.x - _scratchVertices[tl].position.x;
+                    float botW = _scratchVertices[br].position.x - _scratchVertices[bl].position.x;
+                    if (topW <= 0.01f && botW <= 0.01f) continue;
 
                     if (_scratchVertices[tl].tint.a == 0 && _scratchVertices[tr].tint.a == 0 &&
                         _scratchVertices[bl].tint.a == 0 && _scratchVertices[br].tint.a == 0)
@@ -406,8 +455,15 @@ namespace UnitySkills
             float progress = CodexStarProgressFor(pct, TierCount);
             float glow = 0.45f + 0.55f * progress;
             float yTop = cy - r;
-            float yBot = cy + r;
             float capsuleH = 2f * r;
+            float rInnerClip = Mathf.Max(0.5f, r - 0.5f);
+            float rOuterClip = Mathf.Max(0.5f, r - 0.25f);
+            float yTopInner = cy - rInnerClip;
+            float yBotInner = cy + rInnerClip;
+            float yTopOuter = cy - rOuterClip;
+            float yBotOuter = cy + rOuterClip;
+
+            int starVertStart = _vertexCount;
 
             for (int i = 0; i < CodexParticles.Length; i++)
             {
@@ -422,9 +478,8 @@ namespace UnitySkills
 
                 float px = Mathf.Lerp(knobX, capsuleLeft, u);
                 float py = yTop + (p.Y / 100f) * capsuleH;
-                float dy = py - cy;
-                float pillMinX = xCenterLeft - Mathf.Sqrt(Mathf.Max(0f, r * r - dy * dy));
-                if (px < pillMinX + 2f || px > knobX - 2f) continue;
+                float centerMinX = TokenSliderCodexMath.ComputeLeftCapMinX(xCenterLeft, cy, r, py);
+                if (px < centerMinX + 2f || px > knobX - 2f) continue;
 
                 float bright = p.Brightness * glow;
                 float radius = 1.5f * bright;
@@ -444,8 +499,10 @@ namespace UnitySkills
                 for (int s = 0; s < StarSegments; s++)
                 {
                     Vector2 dir = StarTrig[s];
-                    float ix = Mathf.Clamp(px + dir.x * rCore, pillMinX + 0.5f, knobX - 0.5f);
-                    float iy = Mathf.Clamp(py + dir.y * rCore, yTop + 0.5f, yBot - 0.5f);
+                    float iy = Mathf.Clamp(py + dir.y * rCore, yTopInner, yBotInner);
+                    float iMinX = TokenSliderCodexMath.ComputeLeftCapMinX(xCenterLeft, cy, rInnerClip, iy);
+                    float iMaxX = Mathf.Max(iMinX, knobX - 0.5f);
+                    float ix = Mathf.Clamp(px + dir.x * rCore, iMinX, iMaxX);
                     AddVertex(ix, iy, midCol);
                 }
 
@@ -453,8 +510,10 @@ namespace UnitySkills
                 for (int s = 0; s < StarSegments; s++)
                 {
                     Vector2 dir = StarTrig[s];
-                    float ox = Mathf.Clamp(px + dir.x * rOuter, pillMinX + 0.25f, knobX - 0.25f);
-                    float oy = Mathf.Clamp(py + dir.y * rOuter, yTop + 0.25f, yBot - 0.25f);
+                    float oy = Mathf.Clamp(py + dir.y * rOuter, yTopOuter, yBotOuter);
+                    float oMinX = TokenSliderCodexMath.ComputeLeftCapMinX(xCenterLeft, cy, rOuterClip, oy);
+                    float oMaxX = Mathf.Max(oMinX, knobX - 0.25f);
+                    float ox = Mathf.Clamp(px + dir.x * rOuter, oMinX, oMaxX);
                     AddVertex(ox, oy, rimCol);
                 }
 
@@ -469,6 +528,9 @@ namespace UnitySkills
                     AddQuad(i0, o0, o1, i1);
                 }
             }
+
+            LastStarfieldVertexStart = starVertStart;
+            LastStarfieldVertexCount = _vertexCount - starVertStart;
         }
 
         private void AddTicksAndKnob(
@@ -689,6 +751,8 @@ namespace UnitySkills
             _scratchIndices[idx + 5] = bl;
             _indexCount = idx + 6;
         }
+
+        private static Color32 WithZeroAlpha(Color32 c) => new Color32(c.r, c.g, c.b, 0);
 
         private static Color EvaluateCombinedFillColor(float u, float pct, float energy) =>
             TokenSliderCodexMath.EvaluateCombinedFillColor(u, pct, energy);
