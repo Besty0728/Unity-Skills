@@ -56,6 +56,14 @@ namespace UnitySkills
         private const int MaxValueChars = 300;
         private const string RelativeLogPath = "Library/UnitySkills/editor_changes.jsonl";
 
+        /// <summary>
+        /// Loaded scenes with more GameObjects than this skip the synchronous full-scene catalog walk on domain reload,
+        /// scene open, and undo/redo, switching to on-demand cataloging of touched and selected objects instead.
+        /// </summary>
+        internal const int DefaultMaxFullCatalogObjects = 5000;
+        internal const int MaxSelectionWarmupObjects = 256;
+        internal const int LargeSceneSubtreeCap = 256;
+
         /// <summary>Same shape as <see cref="ClientProcessResolver.TryGetAgentId"/>, so the attribution rule can be tested with a fake.</summary>
         internal delegate bool AgentLookup(int remotePort, out string agentId);
 
@@ -63,6 +71,7 @@ namespace UnitySkills
         {
             public string EntityId;
             public int InstanceId;
+            public string ParentEntityId;
             public string Name;
             public string Path;
             public string ScenePath;
@@ -78,11 +87,17 @@ namespace UnitySkills
         }
 
         private static readonly Queue<JObject> Buffer = new Queue<JObject>(BufferCapacity + 1);
-        private static readonly Dictionary<string, CatalogEntry> Catalog = new Dictionary<string, CatalogEntry>();
+        private static readonly Dictionary<string, CatalogEntry> Catalog =
+            new Dictionary<string, CatalogEntry>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, HashSet<string>> CatalogChildren =
+            new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        private static readonly List<Component> SharedComponents = new List<Component>(8);
+        private static readonly List<GameObject> SharedRootObjects = new List<GameObject>(64);
         private static readonly Dictionary<string, PendingPropertyChange> PendingProperties =
             new Dictionary<string, PendingPropertyChange>(StringComparer.Ordinal);
 
         private static bool _loaded;
+        private static bool _largeSceneOnDemandCatalog;
         private static bool _propertyFlushScheduled;
         private static double _propertyFlushDue;
         private static long _seq;
@@ -96,6 +111,11 @@ namespace UnitySkills
         internal static int OverrideSegmentMaxEntriesForTests;
         internal static long OverrideSegmentMaxBytesForTests;
         internal static bool? OverrideIsPlayingForTests;
+        internal static int? OverrideMaxFullCatalogObjectsForTests;
+
+        internal static bool IsLargeSceneOnDemandCatalog => _largeSceneOnDemandCatalog;
+        internal static int CatalogCountForTests => Catalog.Count;
+        internal static int CatalogChildrenIndexCountForTests => CatalogChildren.Count;
 
         static EditorChangeTrackerService()
         {
@@ -110,6 +130,7 @@ namespace UnitySkills
                 Undo.undoRedoPerformed += OnUndoRedoPerformed;
                 EditorSceneManager.sceneOpened += OnSceneOpened;
                 EditorSceneManager.sceneSaved += OnSceneSaved;
+                Selection.selectionChanged += OnSelectionChanged;
                 AssemblyReloadEvents.beforeAssemblyReload += FlushPendingProperties;
                 EditorApplication.quitting += FlushPendingProperties;
             }
@@ -592,6 +613,137 @@ namespace UnitySkills
         /// each. <paramref name="omitted"/> (the changes past <see cref="MaxChangesPerFlush"/>) is counted on the last entry;
         /// a split flush numbers its entries with <c>part</c> / <c>parts</c>.
         /// </summary>
+        private static void PublishSceneChanges(IList<JObject> changes, int omitted, string source, string agent = null,
+            bool? isPlaying = null)
+        {
+            int parts = Math.Max(1, (changes.Count + MaxChangesPerEvent - 1) / MaxChangesPerEvent);
+            for (int part = 0; part < parts; part++)
+            {
+                var chunk = new JArray(changes.Skip(part * MaxChangesPerEvent).Take(MaxChangesPerEvent));
+                int chunkOmitted = part == parts - 1 ? omitted : 0;
+                var payload = new JObject
+                {
+                    ["count"] = chunk.Count + chunkOmitted,
+                    ["omitted"] = chunkOmitted,
+                    ["changes"] = chunk
+                };
+                if (parts > 1)
+                {
+                    payload["part"] = part + 1;
+                    payload["parts"] = parts;
+                }
+                Publish("scene_changes", source, payload, agent, isPlaying);
+            }
+        }
+
+        private static void OnUndoRedoPerformed()
+        {
+            Publish("undo_redo", CurrentSource(), new JObject
+            {
+                ["note"] = "Unity does not expose whether this callback was undo or redo; inspect the related scene_changes entries."
+            });
+            RebuildCatalog();
+        }
+
+        private static void OnSceneOpened(Scene scene, OpenSceneMode mode)
+        {
+            Publish("scene_opened", CurrentSource(), new JObject
+            {
+                ["name"] = scene.name,
+                ["path"] = scene.path,
+                ["mode"] = mode.ToString()
+            });
+            RebuildCatalog();
+        }
+
+        private static void OnSceneSaved(Scene scene)
+        {
+            FlushPendingProperties();
+            Publish("scene_saved", CurrentSource(), new JObject
+            {
+                ["name"] = scene.name,
+                ["path"] = scene.path
+            });
+        }
+
+        internal static void OnSelectionChanged()
+        {
+            if (!_largeSceneOnDemandCatalog)
+                return;
+
+            try
+            {
+                var selected = Selection.gameObjects;
+                if (selected == null || selected.Length == 0)
+                    return;
+
+                int count = Math.Min(selected.Length, MaxSelectionWarmupObjects);
+                for (int i = 0; i < count; i++)
+                {
+                    var go = selected[i];
+                    if (go == null || IsIgnored(go))
+                        continue;
+                    UpsertCatalog(go);
+                }
+            }
+            catch (Exception ex)
+            {
+                SkillsLogger.LogWarning("Editor change tracker failed to warm selection catalog: " + ex.Message);
+            }
+        }
+
+        private static int MaxFullCatalogObjects =>
+            OverrideMaxFullCatalogObjectsForTests.HasValue
+                ? Math.Max(0, OverrideMaxFullCatalogObjectsForTests.Value)
+                : DefaultMaxFullCatalogObjects;
+
+        internal static void RebuildCatalog()
+        {
+            ClearCatalog();
+            _largeSceneOnDemandCatalog = false;
+
+            int maxObjects = MaxFullCatalogObjects;
+            if (ExceedsCatalogLimit(maxObjects))
+            {
+                _largeSceneOnDemandCatalog = true;
+                SkillsLogger.LogVerbose(
+                    $"EditorChangeTrackerService: loaded scene object count exceeds {maxObjects}; switched to on-demand catalog mode.");
+                return;
+            }
+
+            int visited = 0;
+            try
+            {
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    var scene = SceneManager.GetSceneAt(i);
+                    if (!scene.IsValid() || !scene.isLoaded)
+                        continue;
+
+                    SharedRootObjects.Clear();
+                    scene.GetRootGameObjects(SharedRootObjects);
+                    string scenePath = scene.path;
+                    for (int r = 0; r < SharedRootObjects.Count; r++)
+                    {
+                        var root = SharedRootObjects[r];
+                        if (root == null)
+                            continue;
+                        if (!CatalogSubtree(root, root.name, null, scenePath, ref visited, maxObjects))
+                        {
+                            ClearCatalog();
+                            _largeSceneOnDemandCatalog = true;
+                            SkillsLogger.LogVerbose(
+                                $"EditorChangeTrackerService: loaded scene object count exceeds {maxObjects}; switched to on-demand catalog mode.");
+                            return;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                SharedRootObjects.Clear();
+            }
+        }
     }
 }
 

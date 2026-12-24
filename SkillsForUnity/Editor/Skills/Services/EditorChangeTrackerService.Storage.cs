@@ -15,70 +15,19 @@ namespace UnitySkills
 {
     public static partial class EditorChangeTrackerService
     {
-        private static void PublishSceneChanges(IList<JObject> changes, int omitted, string source, string agent = null,
-            bool? isPlaying = null)
-        {
-            int parts = Math.Max(1, (changes.Count + MaxChangesPerEvent - 1) / MaxChangesPerEvent);
-            for (int part = 0; part < parts; part++)
-            {
-                var chunk = new JArray(changes.Skip(part * MaxChangesPerEvent).Take(MaxChangesPerEvent));
-                int chunkOmitted = part == parts - 1 ? omitted : 0;
-                var payload = new JObject
-                {
-                    ["count"] = chunk.Count + chunkOmitted,
-                    ["omitted"] = chunkOmitted,
-                    ["changes"] = chunk
-                };
-                if (parts > 1)
-                {
-                    payload["part"] = part + 1;
-                    payload["parts"] = parts;
-                }
-                Publish("scene_changes", source, payload, agent, isPlaying);
-            }
-        }
-
-        private static void OnUndoRedoPerformed()
-        {
-            Publish("undo_redo", CurrentSource(), new JObject
-            {
-                ["note"] = "Unity does not expose whether this callback was undo or redo; inspect the related scene_changes entries."
-            });
-            RebuildCatalog();
-        }
-
-        private static void OnSceneOpened(Scene scene, OpenSceneMode mode)
-        {
-            Publish("scene_opened", CurrentSource(), new JObject
-            {
-                ["name"] = scene.name,
-                ["path"] = scene.path,
-                ["mode"] = mode.ToString()
-            });
-            RebuildCatalog();
-        }
-
-        private static void OnSceneSaved(Scene scene)
-        {
-            FlushPendingProperties();
-            Publish("scene_saved", CurrentSource(), new JObject
-            {
-                ["name"] = scene.name,
-                ["path"] = scene.path
-            });
-        }
-
         private static JObject CaptureCreated(string entityId)
         {
             var go = ResolveGameObject(entityId);
             if (go == null || IsIgnored(go))
                 return null;
-            UpsertCatalog(go);
             CatalogHierarchy(go);
 
             var change = new JObject { ["kind"] = "gameobject_created" };
             AddGameObjectIdentity(change, go);
-            change["components"] = JArray.FromObject(SnapshotComponentTypes(go));
+            var components = Catalog.TryGetValue(entityId, out var createdEntry) && createdEntry.ComponentTypes != null
+                ? createdEntry.ComponentTypes
+                : SnapshotComponentTypes(go);
+            change["components"] = JArray.FromObject(components);
             return change;
         }
 
@@ -123,13 +72,7 @@ namespace UnitySkills
                 ["instanceId"] = entry.InstanceId
             };
 
-            string childPrefix = string.IsNullOrEmpty(entry.Path) ? null : entry.Path + "/";
-            var removed = Catalog.Where(kv => kv.Key == entityId ||
-                    (childPrefix != null && !string.IsNullOrEmpty(kv.Value.Path) &&
-                     kv.Value.Path.StartsWith(childPrefix, StringComparison.Ordinal)))
-                .Select(kv => kv.Key).ToArray();
-            foreach (string id in removed)
-                Catalog.Remove(id);
+            RemoveCatalogSubtree(entityId);
             return change;
         }
 
@@ -165,7 +108,7 @@ namespace UnitySkills
             Catalog.TryGetValue(entityId, out var before);
             var after = SnapshotComponentTypes(go);
             DiffComponentTypes(before?.ComponentTypes, after, out var added, out var removed);
-            UpsertCatalog(go);
+            UpsertCatalog(go, after);
 
             var change = new JObject
             {
@@ -191,54 +134,212 @@ namespace UnitySkills
         {
             var obj = UnityObjectIdUtility.EntityIdToObject(entityId);
             var go = obj as GameObject ?? (obj as Component)?.gameObject;
-            if (go != null && !IsIgnored(go))
-                CatalogHierarchy(go);
+            if (go == null || IsIgnored(go))
+                return;
+
+            string goId = UnityObjectIdUtility.GetEntityId(go);
+            if (obj is Component ||
+                (goId != null && Catalog.TryGetValue(goId, out var existing) &&
+                 string.Equals(existing.Name, go.name, StringComparison.Ordinal)))
+            {
+                UpsertCatalog(go);
+                return;
+            }
+            CatalogHierarchy(go);
         }
 
-        private static void RebuildCatalog()
+        private static bool ExceedsCatalogLimit(int maxObjects)
         {
-            Catalog.Clear();
-            for (int i = 0; i < SceneManager.sceneCount; i++)
+            int count = 0;
+            try
             {
-                var scene = SceneManager.GetSceneAt(i);
-                if (!scene.IsValid() || !scene.isLoaded)
-                    continue;
-                foreach (var root in scene.GetRootGameObjects())
-                    CatalogHierarchy(root);
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    var scene = SceneManager.GetSceneAt(i);
+                    if (!scene.IsValid() || !scene.isLoaded)
+                        continue;
+
+                    SharedRootObjects.Clear();
+                    scene.GetRootGameObjects(SharedRootObjects);
+                    for (int r = 0; r < SharedRootObjects.Count; r++)
+                    {
+                        if (CountSubtreeExceeds(SharedRootObjects[r], ref count, maxObjects))
+                            return true;
+                    }
+                }
+                return false;
             }
+            finally
+            {
+                SharedRootObjects.Clear();
+            }
+        }
+
+        private static bool CountSubtreeExceeds(GameObject go, ref int count, int maxObjects)
+        {
+            if (go == null || IsIgnored(go))
+                return false;
+
+            count++;
+            if (count > maxObjects)
+                return true;
+
+            var transform = go.transform;
+            int childCount = transform.childCount;
+            for (int i = 0; i < childCount; i++)
+            {
+                if (CountSubtreeExceeds(transform.GetChild(i).gameObject, ref count, maxObjects))
+                    return true;
+            }
+            return false;
         }
 
         private static void CatalogHierarchy(GameObject go)
         {
             if (go == null || IsIgnored(go))
                 return;
-            UpsertCatalog(go);
-            foreach (Transform child in go.transform)
-                CatalogHierarchy(child.gameObject);
+
+            var parent = go.transform.parent;
+            string path = parent == null ? go.name : GameObjectFinder.GetPath(go);
+            string parentEntityId = parent != null ? UnityObjectIdUtility.GetEntityId(parent.gameObject) : null;
+            int maxObjects = _largeSceneOnDemandCatalog ? LargeSceneSubtreeCap : int.MaxValue;
+            int visited = 0;
+            CatalogSubtree(go, path, parentEntityId, go.scene.path, ref visited, maxObjects);
         }
 
-        internal static void UpsertCatalog(GameObject go)
+        private static bool CatalogSubtree(GameObject go, string path, string parentEntityId, string scenePath,
+            ref int visited, int maxObjects)
+        {
+            if (go == null || IsIgnored(go))
+                return true;
+
+            if (visited >= maxObjects)
+                return false;
+
+            visited++;
+            string entityId = UpsertCatalogEntry(go, path, parentEntityId, scenePath);
+
+            var transform = go.transform;
+            int childCount = transform.childCount;
+            for (int i = 0; i < childCount; i++)
+            {
+                var childGo = transform.GetChild(i).gameObject;
+                string childPath = string.IsNullOrEmpty(path) ? childGo.name : path + "/" + childGo.name;
+                if (!CatalogSubtree(childGo, childPath, entityId, scenePath, ref visited, maxObjects))
+                    return false;
+            }
+            return true;
+        }
+
+        internal static void UpsertCatalog(GameObject go) => UpsertCatalog(go, null);
+
+        private static void UpsertCatalog(GameObject go, List<string> componentTypes)
+        {
+            if (go == null)
+                return;
+
+            var parent = go.transform.parent;
+            string path = parent == null ? go.name : GameObjectFinder.GetPath(go);
+            string parentEntityId = parent != null ? UnityObjectIdUtility.GetEntityId(parent.gameObject) : null;
+            UpsertCatalogEntry(go, path, parentEntityId, go.scene.path, componentTypes);
+        }
+
+        private static string UpsertCatalogEntry(GameObject go, string path, string parentEntityId, string scenePath,
+            List<string> componentTypes = null)
         {
             string id = UnityObjectIdUtility.GetEntityId(go);
             if (id == null)
-                return;
+                return null;
+
+            if (Catalog.TryGetValue(id, out var previous) &&
+                !string.Equals(previous.ParentEntityId, parentEntityId, StringComparison.Ordinal))
+            {
+                if (!string.IsNullOrEmpty(previous.ParentEntityId))
+                    DetachFromParentIndex(previous.ParentEntityId, id);
+            }
+
+            if (!string.IsNullOrEmpty(parentEntityId))
+                AttachToParentIndex(parentEntityId, id);
+
             Catalog[id] = new CatalogEntry
             {
                 EntityId = id,
                 InstanceId = UnityObjectIdUtility.GetObjectId(go),
+                ParentEntityId = parentEntityId,
                 Name = go.name,
-                Path = GameObjectFinder.GetPath(go),
-                ScenePath = go.scene.path,
-                ComponentTypes = SnapshotComponentTypes(go)
+                Path = path,
+                ScenePath = scenePath,
+                ComponentTypes = componentTypes ?? SnapshotComponentTypes(go)
             };
+            return id;
+        }
+
+        private static void AttachToParentIndex(string parentEntityId, string childEntityId)
+        {
+            if (!CatalogChildren.TryGetValue(parentEntityId, out var children))
+            {
+                children = new HashSet<string>(StringComparer.Ordinal);
+                CatalogChildren[parentEntityId] = children;
+            }
+            children.Add(childEntityId);
+        }
+
+        private static void DetachFromParentIndex(string parentEntityId, string childEntityId)
+        {
+            if (!CatalogChildren.TryGetValue(parentEntityId, out var children))
+                return;
+            children.Remove(childEntityId);
+            if (children.Count == 0)
+                CatalogChildren.Remove(parentEntityId);
+        }
+
+        private static void RemoveCatalogSubtree(string rootEntityId)
+        {
+            if (Catalog.TryGetValue(rootEntityId, out var rootEntry) &&
+                !string.IsNullOrEmpty(rootEntry.ParentEntityId))
+            {
+                DetachFromParentIndex(rootEntry.ParentEntityId, rootEntityId);
+            }
+
+            var stack = new Stack<string>();
+            stack.Push(rootEntityId);
+            while (stack.Count > 0)
+            {
+                string currentId = stack.Pop();
+                Catalog.Remove(currentId);
+                if (!CatalogChildren.TryGetValue(currentId, out var children))
+                    continue;
+                CatalogChildren.Remove(currentId);
+                foreach (string childId in children)
+                    stack.Push(childId);
+            }
+        }
+
+        private static void ClearCatalog()
+        {
+            Catalog.Clear();
+            CatalogChildren.Clear();
         }
 
         private static List<string> SnapshotComponentTypes(GameObject go)
         {
-            return go.GetComponents<Component>()
-                .Where(component => component != null)
-                .Select(component => component.GetType().Name)
-                .ToList();
+            SharedComponents.Clear();
+            try
+            {
+                go.GetComponents(SharedComponents);
+                var types = new List<string>(SharedComponents.Count);
+                for (int i = 0; i < SharedComponents.Count; i++)
+                {
+                    var component = SharedComponents[i];
+                    if (component != null)
+                        types.Add(component.GetType().Name);
+                }
+                return types;
+            }
+            finally
+            {
+                SharedComponents.Clear();
+            }
         }
 
         private static void DiffComponentTypes(List<string> before, List<string> after,
@@ -566,6 +667,8 @@ namespace UnitySkills
                 _propertyFlushScheduled = false;
             }
             PendingProperties.Clear();
+            ClearCatalog();
+            _largeSceneOnDemandCatalog = false;
             Buffer.Clear();
             _seq = 0;
             _loaded = true;
