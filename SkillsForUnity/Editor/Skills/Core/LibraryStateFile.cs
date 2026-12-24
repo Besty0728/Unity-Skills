@@ -59,6 +59,22 @@ namespace UnitySkills.Internal
         {
             if (string.IsNullOrEmpty(path)) throw new ArgumentException("A state file path is required.", nameof(path));
             if (terminatedLines == null || terminatedLines.Length == 0) return;
+            AppendLines(path, stream => stream.Write(terminatedLines, 0, terminatedLines.Length));
+        }
+
+        /// <summary>
+        /// Streaming variant of <see cref="AppendLines(string, byte[])"/> that writes directly to the underlying
+        /// <see cref="FileStream"/> without materializing a single combined string or byte buffer, avoiding large-object
+        /// heap spikes during log bursts. Returns the number of bytes written by <paramref name="writeBody"/>
+        /// (excluding any newline inserted to separate a torn tail).
+        /// Unlike the <see cref="byte[]"/> overload, this method opens/creates <paramref name="path"/> before invoking
+        /// <paramref name="writeBody"/>; callers should guard empty batches so they do not create a 0-byte file
+        /// (matching <c>ConsoleLogHistoryService</c>).
+        /// </summary>
+        internal static long AppendLines(string path, Action<Stream> writeBody)
+        {
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("A state file path is required.", nameof(path));
+            if (writeBody == null) throw new ArgumentNullException(nameof(writeBody));
 
             string directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
@@ -72,7 +88,9 @@ namespace UnitySkills.Internal
                     stream.Seek(0, SeekOrigin.End);
                     if (!endsWithNewline) stream.WriteByte((byte)'\n');
                 }
-                stream.Write(terminatedLines, 0, terminatedLines.Length);
+                long startPosition = stream.Position;
+                writeBody(stream);
+                return stream.Position - startPosition;
             }
         }
 

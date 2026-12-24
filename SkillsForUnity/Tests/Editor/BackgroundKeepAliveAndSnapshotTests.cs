@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -110,6 +111,90 @@ namespace UnitySkills.Tests
             Assert.That(EditorBackgroundKeepAlive.EditorMinimized, Is.False);
             EditorBackgroundKeepAlive.EditorMinimizedForTests = null;
             Assert.DoesNotThrow(() => { _ = EditorBackgroundKeepAlive.EditorMinimized; });
+        }
+
+        [Test]
+        public void GetSnapshot_ReusesCachedInstanceWhenStateUnchanged_AndRefreshesOnChange()
+        {
+            bool runInBackground = false;
+            EditorBackgroundKeepAlive.GetRunInBackgroundForTests = () => runInBackground;
+            EditorBackgroundKeepAlive.SetRunInBackgroundForTests = v => runInBackground = v;
+            EditorBackgroundKeepAlive.Enabled = true;
+
+            var first = EditorBackgroundKeepAlive.GetSnapshot();
+            var second = EditorBackgroundKeepAlive.GetSnapshot();
+            Assert.That(second, Is.SameAs(first), "Steady-state GetSnapshot should reuse the cached immutable instance.");
+
+            using (EditorBackgroundKeepAlive.AcquireExecutionScope("snapshot_cache_test"))
+            {
+                var during = EditorBackgroundKeepAlive.GetSnapshot();
+                Assert.That(during, Is.Not.SameAs(first));
+                Assert.That(during.ActiveScopes, Is.EqualTo(1));
+                Assert.That(during.RunInBackground, Is.True);
+                Assert.That(EditorBackgroundKeepAlive.GetSnapshot(), Is.SameAs(during));
+            }
+
+            var after = EditorBackgroundKeepAlive.GetSnapshot();
+            Assert.That(after.ActiveScopes, Is.EqualTo(0));
+            Assert.That(after.RunInBackground, Is.False);
+            Assert.That(EditorBackgroundKeepAlive.GetSnapshot(), Is.SameAs(after));
+        }
+
+        [Test]
+        public void GetSnapshot_BackgroundThreadStaleRead_DoesNotOverwriteNewerMainThreadSnapshot()
+        {
+            int runInBackground = 0;
+            int mainThreadId = Thread.CurrentThread.ManagedThreadId;
+            int bgEntered = 0;
+            using (var bgReading = new ManualResetEventSlim(false))
+            using (var releaseBg = new ManualResetEventSlim(false))
+            {
+                EditorBackgroundKeepAlive.GetRunInBackgroundForTests = () =>
+                {
+                    if (Thread.CurrentThread.ManagedThreadId != mainThreadId &&
+                        Interlocked.Exchange(ref bgEntered, 1) == 0)
+                    {
+                        bool stale = Volatile.Read(ref runInBackground) != 0;
+                        bgReading.Set();
+                        releaseBg.Wait(5000);
+                        return stale;
+                    }
+                    return Volatile.Read(ref runInBackground) != 0;
+                };
+                EditorBackgroundKeepAlive.SetRunInBackgroundForTests = v => Volatile.Write(ref runInBackground, v ? 1 : 0);
+                EditorBackgroundKeepAlive.Enabled = true;
+
+                var initial = EditorBackgroundKeepAlive.GetSnapshot();
+                Assert.That(initial.ActiveScopes, Is.EqualTo(0));
+                Assert.That(initial.RunInBackground, Is.False);
+
+                Task<BackgroundKeepAliveSnapshot> bgTask = Task.Run(() => EditorBackgroundKeepAlive.GetSnapshot());
+                try
+                {
+                    Assert.That(bgReading.Wait(5000), Is.True, "Background snapshot read should have entered the test probe.");
+
+                    using (EditorBackgroundKeepAlive.AcquireExecutionScope("snapshot_race_test"))
+                    {
+                        var mainFresh = EditorBackgroundKeepAlive.GetSnapshot();
+                        Assert.That(mainFresh.ActiveScopes, Is.EqualTo(1));
+                        Assert.That(mainFresh.RunInBackground, Is.True);
+
+                        releaseBg.Set();
+                        var bgResult = bgTask.GetAwaiter().GetResult();
+                        Assert.That(bgResult.RunInBackground, Is.False, "Background task should have observed the pre-scope value.");
+                        Assert.That(bgResult, Is.Not.SameAs(mainFresh));
+
+                        var afterRace = EditorBackgroundKeepAlive.GetSnapshot();
+                        Assert.That(afterRace, Is.SameAs(mainFresh),
+                            "Stale background GetSnapshot read must not overwrite the newer main-thread cached snapshot.");
+                    }
+                }
+                finally
+                {
+                    releaseBg.Set();
+                    bgTask.Wait(5000);
+                }
+            }
         }
 
         [Test]
