@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import quote, urlencode
 
-__version__ = "3.5.0"
+__version__ = "3.5.1"
 
 UNITY_URL = "http://localhost:8090"
 DEFAULT_PORT = 8090

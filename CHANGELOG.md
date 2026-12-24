@@ -2,6 +2,26 @@
 
 All notable changes to **UnitySkills** will be documented in this file.
 
+## [3.5.1] - 2026-12-24
+
+> **超大场景性能与长会话内存稳定性更新** — 面向数万至近十万 GameObject 开放世界场景与长时间编辑器运行会话，根治 `GameObjectFinder` $O(N^2)$ 缓存校验阻塞、`FindByPath` 冷缓存全场景索引、`EditorChangeTrackerService.RebuildCatalog()` 全量遍历开销，以及 `BatchPersistence` / `ConsoleLogHistoryService` / `EditorBackgroundKeepAlive` 的 Mono Boehm LOH 与每帧分配；同时打磨 Codex 风格 Token 等级滑块左端圆角与扫光/星尘几何边界。
+
+### Changed
+
+- **变更目录大场景阈值门控** — `EditorChangeTrackerService.RebuildCatalog()` 在场景对象数 ≤ 5,000 时保持完整同步目录（不改变常规与评测范围语义）；超过阈值（如 80k–97k GO 大场景）自动切换按需模式并释放全量目录内存，配合 `Selection.selectionChanged` 浅层预热（上限 256）与大场景子树递归上限保护；所有场景同步受益于递归下传路径、复用 `List<Component>` 零 LINQ 分配与 $O(\text{subtree})$ 销毁清理。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `3.5.1`。
+
+### Fixed
+
+- **大场景查找 $O(N^2)$ 主线程卡顿与路径直达（Issue #71）** — 移除 `GameObjectFinder.GetOrBuildSceneCache()` 每次查询全量 `.All(go => go != null)` 扫描，改为编辑器生命周期失效回调 + 写路径同步失效 + $O(1)$ 惰性空滤，`RegisterCreated` 去重改用 `HashSet`；`BatchSkills.FilterTargets` 与 `GameObjectFinder.FindByPath` 在冷缓存下均直接从场景根向下解析（完整保留场景名前缀、大小写回退、同名兄弟回溯、非激活物体与名称含 `/` 语义），80k–97k GO 场景下路径查询由分钟/秒级降至亚毫秒至百毫秒级。
+- **批作业持久化流式化与双日志窗口落盘裁剪（吸收并完善 PR #69）** — `BatchPersistence` 改用 `StreamReader`/`JsonTextReader` 与 `StreamWriter`/`JsonTextWriter` 流式读写（保留 `Formatting.Indented` 与尾部冗余校验），消除数 MB 的 Boehm LOH 字符串分配；通过专用序列化转换器仅在落盘时裁剪 `logWindow` 与 `failureLogWindow`（末尾 30 条、`message` ≤ 1,024、`stackTrace` ≤ 2,048，保护 UTF-16 代理对），内存实时 `ImmutableJobSnapshot`（`GET /jobs/{id}` 与 `?summary=scenario`）100% 保持完整；`EnsureLoaded` 仅在实际压缩旧超大文件时标记脏状态。
+- **控制台日志流式刷盘与后台保活零分配快照（吸收并完善 PR #70）** — `LibraryStateFile.AppendLines` 新增流式 `Action<Stream>` 重载（保留 torn-tail 换行保护），`ConsoleLogHistoryService` 刷盘直写 `StreamWriter` 消除日志爆发期大字符串分配；`EditorBackgroundKeepAlive.GetSnapshot()` 稳态复用缓存快照并限制仅 Unity 主线程发布缓存，杜绝后台线程旧快照覆写竞态；`SkillsHttpServer.Dispatch` 改用 `BatchPersistence.HasActiveJobs()` 替代冷路径全量作业列表扫描。
+- **Token 等级滑块左端圆角与扫光/星尘几何瑕疵** — `TokenLevelSliderWidget` 的 `AddAngledSweep` 改为直接按 `CapTrig` 全部半圆弧行（`CapSegments = 20`，21 行）驱动并按裁剪后实际坐标重算余弦亮度，彻底消除左圆角上下两道深紫月牙切角与外沿锯齿；`AddStarfield` 按每个星尘顶点自身 `y` 坐标精确裁切左圆角弧界，继续保持单批次零 GC 与低顶点开销。
+
+### Docs
+
+- **补全本地静态 CI 门禁说明** — `.github/CONTRIBUTING.md` 补充架构规范、代码图、本地化、Skill 清单与全套脚本测试等静态检查命令。
+
 ## [3.5.0] - 2026-12-15
 
 > **致敬「3.5 时刻」：动作级 REST 重构、全链路上下文与 Token 减负、全新 Codex 风格等级滑动条及视觉/后台运行时验证** — 从早年的 GPT-3.5 到改写 Agent 编程体验的 Claude 3.5 Sonnet，「3.5」承载了太多里程碑式的瞬间，而未能发布的 Gemini 3.5 Pro 也留下了一点遗憾；本次从 `3.0.4` 直接跳到 `3.5.0`，正是为了纪念这些属于开发者的 3.5 时刻。功能上，原 873 个平铺技能收敛为 71 个入口（70 个资源共 736 个动作 + 独立 `prefab_edit`），支持按项目依赖自动推荐设计文档；面板换装零 GC 高刷的 Codex 风格胶囊等级滑动条；新增按需精简握手、多动作签名合查、推荐裁剪、可自愈精简回执与异步大结果防饥饿摘要，配套评测题包升至 2.0.0（49 题）。
