@@ -128,13 +128,13 @@ namespace UnitySkills.Tests.Core
         // ---------- helpers ----------
 
         /// <summary>
-        /// Makes GameObjectFinder build its scene index. Goes through the public find-by-path entry point,
-        /// not a private method — the result doesn't matter, what matters is that it calls GetOrBuildSceneCache internally.
+        /// Makes GameObjectFinder build its scene index. Goes through the public scene-object listing entry point,
+        /// not a private method — FindByPath now traverses directly on a cold cache without populating the index.
         /// </summary>
         private static void PrimeFinderCache()
         {
             GameObjectFinder.InvalidateCache();
-            GameObjectFinder.FindByPath("BatchCacheProbe");
+            GameObjectFinder.GetSceneObjects();
             Assert.That(IsCacheValid(), Is.True, "前置条件：缓存应已建立。");
         }
 
