@@ -48,6 +48,8 @@ namespace UnitySkills
 
         /// <summary>
         /// Finds a GameObject by Hierarchy path, e.g. "Canvas/Panel/Button".
+        /// Uses the warm request-level scene cache in O(1) when already built; otherwise traverses loaded
+        /// scene roots directly so cold-cache path lookups stay O(depth * siblings) without indexing the whole scene.
         /// </summary>
         public static GameObject FindByPath(string path)
         {
@@ -55,69 +57,169 @@ namespace UnitySkills
             if (string.IsNullOrEmpty(normalizedPath))
                 return null;
 
-            var cache = GetOrBuildSceneCache();
-            if (cache.ExactPathLookup.TryGetValue(normalizedPath, out var cachedGo) ||
-                cache.PathLookup.TryGetValue(normalizedPath, out cachedGo))
+            if (_cachedSceneData != null && _cacheValid)
             {
-                if (cachedGo != null)
-                    return cachedGo;
+                var cache = _cachedSceneData;
+                if (cache.ExactPathLookup.TryGetValue(normalizedPath, out var cachedGo))
+                {
+                    if (cachedGo != null)
+                        return cachedGo;
 
-                InvalidateCache();
+                    InvalidateCache();
+                }
+                else if (cache.PathLookup.TryGetValue(normalizedPath, out cachedGo))
+                {
+                    if (cachedGo != null)
+                        return cachedGo;
+
+                    InvalidateCache();
+                }
             }
 
-            var parts = normalizedPath.Split(new[] { '/' }, System.StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 0)
-                return null;
+            return FindByPathDirect(normalizedPath);
+        }
 
-            foreach (var scene in Enumerable.Range(0, SceneManager.sceneCount)
-                .Select(SceneManager.GetSceneAt)
-                .Where(scene => scene.IsValid() && scene.isLoaded))
+        private static GameObject FindByPathDirect(string normalizedPath)
+        {
+            GameObject firstCaseInsensitive = null;
+            List<GameObject> rootBuffer = null;
+
+            foreach (var scene in GetLoadedScenes())
             {
-                var rootObjects = scene.GetRootGameObjects();
-                int partIndex = 0;
-
-                if (parts.Length > 1 && scene.name.Equals(parts[0], System.StringComparison.OrdinalIgnoreCase))
-                    partIndex = 1;
-
-                if (partIndex >= parts.Length)
+                if (scene.rootCount == 0)
                     continue;
 
-                var rootName = parts[partIndex];
-                var current = rootObjects.FirstOrDefault(go => go.name.Equals(rootName, System.StringComparison.Ordinal)) ??
-                    rootObjects.FirstOrDefault(go => go.name.Equals(rootName, System.StringComparison.OrdinalIgnoreCase));
-                if (current == null)
-                    continue;
+                rootBuffer = rootBuffer ?? new List<GameObject>(scene.rootCount);
+                scene.GetRootGameObjects(rootBuffer);
 
-                partIndex++;
-                while (partIndex < parts.Length && current != null)
+                var exact = MatchPathInRoots(rootBuffer, scene.name, normalizedPath, ref firstCaseInsensitive);
+                if (exact != null)
+                    return exact;
+            }
+
+            if (EditorApplication.isPlaying)
+            {
+                var ddolRoots = GetDontDestroyOnLoadRoots();
+                if (ddolRoots.Count > 0)
                 {
-                    current = FindDirectChild(current, parts[partIndex]);
-                    partIndex++;
+                    var exact = MatchPathInRoots(ddolRoots, DontDestroyOnLoadSceneName, normalizedPath, ref firstCaseInsensitive);
+                    if (exact != null)
+                        return exact;
                 }
+            }
 
-                if (current != null)
-                    return current;
+            return firstCaseInsensitive;
+        }
+
+        private static GameObject MatchPathInRoots(
+            List<GameObject> roots,
+            string sceneName,
+            string normalizedPath,
+            ref GameObject firstCaseInsensitive)
+        {
+            bool hasScenePrefix = false;
+            bool scenePrefixExact = false;
+            int scenePathOffset = 0;
+
+            if (!string.IsNullOrEmpty(sceneName) &&
+                normalizedPath.Length > sceneName.Length + 1 &&
+                normalizedPath[sceneName.Length] == '/' &&
+                TryMatchSegment(normalizedPath, 0, sceneName, true, true, out scenePrefixExact))
+            {
+                hasScenePrefix = true;
+                scenePathOffset = sceneName.Length + 1;
+            }
+
+            for (int i = 0; i < roots.Count; i++)
+            {
+                var root = roots[i];
+                if (root == null)
+                    continue;
+
+                var rootTransform = root.transform;
+                var exact = MatchPathInSubtree(rootTransform, normalizedPath, 0, true, ref firstCaseInsensitive);
+                if (exact != null)
+                    return exact;
+
+                if (hasScenePrefix && (scenePrefixExact || firstCaseInsensitive == null))
+                {
+                    exact = MatchPathInSubtree(rootTransform, normalizedPath, scenePathOffset, scenePrefixExact, ref firstCaseInsensitive);
+                    if (exact != null)
+                        return exact;
+                }
             }
 
             return null;
         }
 
-        private static GameObject FindDirectChild(GameObject parent, string childName)
+        private static GameObject MatchPathInSubtree(
+            Transform current,
+            string fullPath,
+            int offset,
+            bool exactSoFar,
+            ref GameObject firstCaseInsensitive)
         {
-            if (parent == null || string.IsNullOrEmpty(childName))
+            var name = current.name;
+            int nameLength = name.Length;
+            int remainingLength = fullPath.Length - offset;
+            if (nameLength == 0 || nameLength > remainingLength)
                 return null;
 
-            var exact = parent.transform.Find(childName);
-            if (exact != null)
-                return exact.gameObject;
+            bool isLeafMatch = nameLength == remainingLength;
+            if (!isLeafMatch && fullPath[offset + nameLength] != '/')
+                return null;
 
-            foreach (Transform child in parent.transform)
+            if (!TryMatchSegment(fullPath, offset, name, exactSoFar, firstCaseInsensitive == null, out var nodeExact))
+                return null;
+
+            if (isLeafMatch)
             {
-                if (child.name.Equals(childName, System.StringComparison.OrdinalIgnoreCase))
-                    return child.gameObject;
+                if (nodeExact)
+                    return current.gameObject;
+
+                if (firstCaseInsensitive == null)
+                    firstCaseInsensitive = current.gameObject;
+                return null;
+            }
+
+            int nextOffset = offset + nameLength + 1;
+            int childCount = current.childCount;
+            for (int i = 0; i < childCount; i++)
+            {
+                var exact = MatchPathInSubtree(current.GetChild(i), fullPath, nextOffset, nodeExact, ref firstCaseInsensitive);
+                if (exact != null)
+                    return exact;
+
+                if (!nodeExact && firstCaseInsensitive != null)
+                    break;
             }
 
             return null;
+        }
+
+        private static bool TryMatchSegment(
+            string fullPath,
+            int offset,
+            string segment,
+            bool exactSoFar,
+            bool allowCaseInsensitive,
+            out bool matchedExact)
+        {
+            if (exactSoFar && string.Compare(fullPath, offset, segment, 0, segment.Length, System.StringComparison.Ordinal) == 0)
+            {
+                matchedExact = true;
+                return true;
+            }
+
+            if (allowCaseInsensitive &&
+                string.Compare(fullPath, offset, segment, 0, segment.Length, System.StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                matchedExact = false;
+                return true;
+            }
+
+            matchedExact = false;
+            return false;
         }
 
         /// <summary>

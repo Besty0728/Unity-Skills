@@ -151,6 +151,7 @@ namespace UnitySkills.Tests.Core
             var cachedFirst = Create("Book", shelf);
             Create("Book", shelf);
             GameObjectFinder.InvalidateCache();
+            GameObjectFinder.GetSceneObjects();
             Assert.That(GameObjectFinder.FindByPath("Shelf/Book"), Is.EqualTo(cachedFirst));
 
             // Created after the cache was built, so only the path walk can reach them.
@@ -516,6 +517,7 @@ namespace UnitySkills.Tests.Core
             var survivor = Create("SyncSurvivor");
 
             // Prime the cache and destroy synchronously without calling InvalidateCache().
+            GameObjectFinder.GetSceneObjects();
             Assert.That(GameObjectFinder.FindByPath("SyncVictim"), Is.EqualTo(victim));
             Object.DestroyImmediate(victim);
 
@@ -541,6 +543,167 @@ namespace UnitySkills.Tests.Core
             Assert.That(all.Count(o => o == extra), Is.EqualTo(1));
             Assert.That(all.Count(o => o == child), Is.EqualTo(1));
             Assert.That(GameObjectFinder.GetCachedPath(child), Is.EqualTo("ExtraRoot/ExtraChild"));
+        }
+
+        [Test]
+        public void FindByPath_ColdCache_ResolvesNestedAndMissingPathsWithoutBuildingCache()
+        {
+            var root = Create("Root");
+            var mid = Create("Mid", root);
+            var leaf = Create("Leaf", mid);
+            GameObjectFinder.InvalidateCache();
+
+            Assert.That(GameObjectFinder.FindByPath("Root/Mid/Leaf"), Is.EqualTo(leaf));
+            Assert.That(GameObjectFinder.FindByPath("/Root/Mid/Leaf/"), Is.EqualTo(leaf));
+            Assert.That(GameObjectFinder.Find(path: "Root/Mid/Leaf"), Is.EqualTo(leaf));
+            Assert.That(GameObjectFinder.FindOrError(path: "Root/Mid/Leaf").go, Is.EqualTo(leaf));
+            Assert.That(GameObjectFinder.FindByPath("NoSuchRoot/Child"), Is.Null);
+            Assert.That(GameObjectFinder.FindByPath("Root/Mid/Missing"), Is.Null);
+            var (missingGo, missingError) = GameObjectFinder.FindOrError(path: "Root/Mid/Missing");
+            Assert.That(missingGo, Is.Null);
+            Assert.That(missingError, Is.Not.Null);
+
+            AssertFinderCacheIsCold();
+        }
+
+        [Test]
+        public void FindByPath_ColdCache_FindsInactiveObjectsWithoutBuildingCache()
+        {
+            var root = Create("InactiveRoot");
+            var branch = Create("Branch", root);
+            var leaf = Create("HiddenLeaf", branch);
+            branch.SetActive(false);
+            leaf.SetActive(false);
+            root.SetActive(false);
+            GameObjectFinder.InvalidateCache();
+
+            Assert.That(GameObjectFinder.FindByPath("InactiveRoot/Branch/HiddenLeaf"), Is.EqualTo(leaf));
+            AssertFinderCacheIsCold();
+        }
+
+        [Test]
+        public void FindByPath_ColdCache_ResolvesScenePrefixedPathsExactAndCaseInsensitiveWithoutBuildingCache()
+        {
+            var createdTemp = EnsureSceneFolder();
+            try
+            {
+                var mainScene = SceneManager.GetActiveScene();
+                var mainRoot = Create("Shared");
+                Create("Leaf", mainRoot);
+                Assert.That(EditorSceneManager.SaveScene(mainScene, SceneFolder + "/ColdPathMain.unity"), Is.True);
+
+                var extra = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                Assert.That(EditorSceneManager.SaveScene(extra, SceneFolder + "/ColdPathExtra.unity"), Is.True);
+                var extraRoot = new GameObject("Shared");
+                SceneManager.MoveGameObjectToScene(extraRoot, extra);
+                var extraLeaf = Create("Leaf", extraRoot);
+                GameObjectFinder.InvalidateCache();
+
+                Assert.That(GameObjectFinder.FindByPath(extra.name + "/Shared/Leaf"), Is.EqualTo(extraLeaf));
+                Assert.That(GameObjectFinder.FindByPath(extra.name.ToLowerInvariant() + "/shared/leaf"), Is.EqualTo(extraLeaf));
+                AssertFinderCacheIsCold();
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                DeleteSceneFolder(createdTemp);
+            }
+        }
+
+        [Test]
+        public void FindByPath_ColdCache_PrefersExactCaseOverCaseInsensitiveAcrossRootsAndSiblings()
+        {
+            var lowerRoot = Create("group");
+            var lowerTarget = Create("Target", lowerRoot);
+            var exactRoot = Create("Group");
+            var exactLowerChild = Create("target", exactRoot);
+            var exactTarget = Create("Target", exactRoot);
+            GameObjectFinder.InvalidateCache();
+
+            Assert.That(GameObjectFinder.FindByPath("Group/Target"), Is.EqualTo(exactTarget));
+            Assert.That(GameObjectFinder.FindByPath("Group/target"), Is.EqualTo(exactLowerChild));
+            Assert.That(GameObjectFinder.FindByPath("GROUP/TARGET"), Is.EqualTo(lowerTarget),
+                "When no exact-case path exists, the first case-insensitive match in Hierarchy order wins.");
+            AssertFinderCacheIsCold();
+        }
+
+        [Test]
+        public void FindByPath_ColdCache_BacktracksAcrossDuplicateSiblingPrefixes()
+        {
+            var firstGroup = Create("Group");
+            Create("Other", firstGroup);
+            var firstSub = Create("Sub", firstGroup);
+            Create("Wrong", firstSub);
+
+            var secondGroup = Create("Group");
+            var targetUnderSecondRoot = Create("Target", secondGroup);
+            var secondSub = Create("Sub", firstGroup);
+            var leafUnderSecondSub = Create("Leaf", secondSub);
+            GameObjectFinder.InvalidateCache();
+
+            Assert.That(GameObjectFinder.FindByPath("Group/Target"), Is.EqualTo(targetUnderSecondRoot));
+            Assert.That(GameObjectFinder.FindByPath("Group/Sub/Leaf"), Is.EqualTo(leafUnderSecondSub));
+            AssertFinderCacheIsCold();
+        }
+
+        [Test]
+        public void FindByPath_ColdCache_SupportsLiteralSlashesInGameObjectNames()
+        {
+            var slashRoot = Create("UI/Overlay");
+            var slashMid = Create("Panel/Grid", slashRoot);
+            var slashLeaf = Create("Slot/1", slashMid);
+            GameObjectFinder.InvalidateCache();
+
+            Assert.That(GameObjectFinder.FindByPath("UI/Overlay"), Is.EqualTo(slashRoot));
+            Assert.That(GameObjectFinder.FindByPath("UI/Overlay/Panel/Grid/Slot/1"), Is.EqualTo(slashLeaf));
+            Assert.That(GameObjectFinder.FindByPath("ui/overlay/panel/grid/slot/1"), Is.EqualTo(slashLeaf));
+            AssertFinderCacheIsCold();
+        }
+
+        [Test]
+        public void FindByPath_WarmCache_UsesCacheAndHandlesDestroyedCachedEntriesCleanly()
+        {
+            var root = Create("WarmRoot");
+            var lower = Create("item", root);
+            var exact = Create("Item", root);
+            var solo = Create("Solo", root);
+            GameObjectFinder.InvalidateCache();
+
+            // Explicitly warm the scene cache.
+            GameObjectFinder.GetSceneObjects();
+            Assert.That(IsFinderCacheValid(), Is.True);
+            Assert.That(IsFinderCacheAllocated(), Is.True);
+
+            Assert.That(GameObjectFinder.FindByPath("WarmRoot/Item"), Is.EqualTo(exact));
+            Assert.That(GameObjectFinder.FindByPath("WARMROOT/ITEM"), Is.EqualTo(lower));
+            Assert.That(GameObjectFinder.FindByPath("WarmRoot/Solo"), Is.EqualTo(solo));
+            Assert.That(IsFinderCacheValid(), Is.True);
+
+            // Destroy cached exact target synchronously without invalidating cache:
+            // FindByPath must invalidate and fall back cleanly to the live scene's case-insensitive match.
+            Object.DestroyImmediate(exact);
+            Assert.That(GameObjectFinder.FindByPath("WarmRoot/Item"), Is.EqualTo(lower));
+            AssertFinderCacheIsCold();
+
+            // Re-warm, destroy the only matching target, and confirm null return + clean invalidation.
+            GameObjectFinder.GetSceneObjects();
+            Assert.That(IsFinderCacheValid(), Is.True);
+            Object.DestroyImmediate(solo);
+            Assert.That(GameObjectFinder.FindByPath("WarmRoot/Solo"), Is.Null);
+            AssertFinderCacheIsCold();
+        }
+
+        private static void AssertFinderCacheIsCold()
+        {
+            Assert.That(IsFinderCacheValid(), Is.False, "FindByPath must not mark the full scene cache valid.");
+            Assert.That(IsFinderCacheAllocated(), Is.False, "FindByPath must not allocate _cachedSceneData.");
+        }
+
+        private static bool IsFinderCacheAllocated()
+        {
+            var field = typeof(GameObjectFinder).GetField("_cachedSceneData", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(field, Is.Not.Null);
+            return field.GetValue(null) != null;
         }
 
         private static bool IsFinderCacheValid()

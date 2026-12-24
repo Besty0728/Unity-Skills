@@ -306,7 +306,7 @@ namespace UnitySkills
             return parts.Length == 0 ? null : string.Join("/", parts);
         }
 
-        private static IEnumerable<GameObject> GetLoadedSceneRoots()
+        private static IEnumerable<Scene> GetLoadedScenes()
         {
 #if UNITY_6000_4_OR_NEWER
             // On Unity 6000.4+ the sceneCount/GetSceneAt scan can skip a freshly created active scene,
@@ -326,17 +326,22 @@ namespace UnitySkills
                     activeSceneEnumerated = true;
 #endif
 
-                foreach (var root in scene.GetRootGameObjects())
-                    yield return root;
+                yield return scene;
             }
 
 #if UNITY_6000_4_OR_NEWER
             if (!activeSceneEnumerated && activeScene.IsValid() && activeScene.isLoaded)
+                yield return activeScene;
+#endif
+        }
+
+        private static IEnumerable<GameObject> GetLoadedSceneRoots()
+        {
+            foreach (var scene in GetLoadedScenes())
             {
-                foreach (var root in activeScene.GetRootGameObjects())
+                foreach (var root in scene.GetRootGameObjects())
                     yield return root;
             }
-#endif
 
             foreach (var root in GetDontDestroyOnLoadRoots())
                 yield return root;
