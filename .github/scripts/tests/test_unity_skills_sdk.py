@@ -16,11 +16,12 @@ class SkillSdkTests(unittest.TestCase):
         self.addCleanup(self.editor._session.close)
 
     def response(self, data, status=200):
-        response = self.sdk.requests.Response()
-        response.status_code = status
-        response.headers["X-Unity-Instance"] = "Editor_1"
-        response._content = json.dumps(data).encode("utf-8")
-        return response
+        return self.sdk._HttpResponse(
+            status_code=status,
+            headers={"X-Unity-Instance": "Editor_1"},
+            content=json.dumps(data).encode("utf-8"),
+            encoding="utf-8",
+        )
 
     def test_recommendation_notes_are_explicit_and_keep_repeated_intents(self):
         payload = {"wire": "v2", "intents": [{"results": []}], "schemas": {}}
@@ -312,7 +313,7 @@ class SkillSdkTests(unittest.TestCase):
         redirect.headers["Location"] = "http://localhost:8092/skills/schema"
         for editor, options in [(self.editor, {"allow_redirects": False}), (discovered, {})]:
             with self.subTest(options=options), mock.patch.object(
-                self.sdk.requests.Session, "get", autospec=True, return_value=redirect,
+                self.sdk._HttpSession, "get", autospec=True, return_value=redirect,
             ) as get:
                 result = editor.signatures("component:get")
                 get.assert_called_once()
@@ -370,7 +371,7 @@ class SkillSdkTests(unittest.TestCase):
     def test_raw_call_preserves_unknown_outcome_from_http_and_transport_failures(self):
         failure = {"status": "error", "errorCode": "TIMEOUT", "error": "Editor lost the request", "results": []}
         with mock.patch.object(self.editor._session, "post", side_effect=[
-                self.response(failure, 504), self.sdk.requests.exceptions.Timeout,
+                self.response(failure, 504), self.sdk.HttpTimeoutError,
         ]) as post:
             server_error = self.editor.call("scene:save", _raw_response=True)
             transport_error = self.editor.call("scene:save", _raw_response=True)

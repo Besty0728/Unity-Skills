@@ -13,7 +13,9 @@ if sys.platform == 'win32':
     if hasattr(sys.stderr, 'buffer'):
         sys.stderr = codecs.getwriter('utf-8')(sys.stderr.buffer, 'replace')
 
-import requests
+import gzip
+import http.client
+import socket
 import time
 import json
 import os
@@ -24,7 +26,7 @@ import threading
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 __version__ = "3.5.1"
 
@@ -305,12 +307,264 @@ def _structured_retry_after(data: Dict[str, Any], status_code: Optional[int] = N
     return min(float(retry_after), _MAX_STRUCTURED_RETRY_SECONDS)
 
 
+class HttpTransportError(OSError):
+    """Base transport error raised by the stdlib HTTP client."""
+
+
+class HttpTimeoutError(HttpTransportError):
+    """Raised when connecting or waiting for an HTTP response times out."""
+
+
+class HttpConnectionError(HttpTransportError):
+    """Raised when a connection cannot be established or drops mid-exchange."""
+    def __init__(self, message: str, *, after_send: bool = False):
+        super().__init__(message)
+        self.after_send = after_send
+
+
+class _CaseInsensitiveHeaders(dict):
+    """Minimal case-insensitive HTTP header mapping matching response.headers usage."""
+    def __init__(self, items=None):
+        super().__init__()
+        self._lower: Dict[str, str] = {}
+        if items:
+            if isinstance(items, dict):
+                items = items.items()
+            for key, value in items:
+                self[key] = value
+
+    def __setitem__(self, key: str, value: str) -> None:
+        lower = key.lower()
+        existing = self._lower.get(lower)
+        if existing is not None and existing != key:
+            super().__delitem__(existing)
+        self._lower[lower] = key
+        super().__setitem__(key, value)
+
+    def __getitem__(self, key: str) -> str:
+        actual = self._lower.get(key.lower())
+        if actual is None:
+            raise KeyError(key)
+        return super().__getitem__(actual)
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and key.lower() in self._lower
+
+    def get(self, key: str, default: Any = None) -> Any:
+        actual = self._lower.get(key.lower())
+        if actual is None:
+            return default
+        return super().__getitem__(actual)
+
+
+class _HttpResponse:
+    """Lightweight HTTP response returned by _HttpSession."""
+    def __init__(self, status_code: int = 200, headers=None, content: bytes = b"", encoding: str = "utf-8"):
+        self.status_code = int(status_code)
+        self.headers = _CaseInsensitiveHeaders(headers)
+        self._content = content if isinstance(content, (bytes, bytearray)) else bytes(content or b"")
+        self.encoding = encoding
+
+    @property
+    def content(self) -> bytes:
+        return self._content
+
+    @content.setter
+    def content(self, value: bytes) -> None:
+        self._content = value if isinstance(value, (bytes, bytearray)) else bytes(value or b"")
+
+    @property
+    def ok(self) -> bool:
+        return 200 <= self.status_code < 400
+
+    @property
+    def text(self) -> str:
+        return self._content.decode(self.encoding or "utf-8", errors="replace")
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+
+class _HttpSession:
+    """Thread-safe, stdlib-only HTTP session with keep-alive reuse and safe drop classification."""
+    _REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+    _MAX_REDIRECTS = 5
+
+    def __init__(self):
+        self.headers: Dict[str, str] = {}
+        self._lock = threading.Lock()
+        self._conn_key: Optional[Tuple[str, str, int]] = None
+        self._conn: Optional[http.client.HTTPConnection] = None
+
+    def __enter__(self) -> "_HttpSession":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def _close_locked(self) -> None:
+        conn = self._conn
+        self._conn = None
+        self._conn_key = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _open_connection(self, scheme: str, host: str, port: int, timeout: Optional[float]) -> http.client.HTTPConnection:
+        if scheme == "https":
+            return http.client.HTTPSConnection(host, port, timeout=timeout)
+        return http.client.HTTPConnection(host, port, timeout=timeout)
+
+    def _send_once(self, method: str, url: str, body: Optional[bytes],
+                   req_headers: Dict[str, str], timeout: Optional[float]) -> _HttpResponse:
+        parts = urlsplit(url)
+        scheme = (parts.scheme or "http").lower()
+        host = parts.hostname or "localhost"
+        port = parts.port or (443 if scheme == "https" else 80)
+        target = parts.path or "/"
+        if parts.query:
+            target = f"{target}?{parts.query}"
+
+        key = (scheme, host, port)
+        effective_timeout = float(timeout) if timeout is not None else float(DEFAULT_CALL_TIMEOUT)
+
+        with self._lock:
+            for reuse_attempt in range(2):
+                reused = False
+                if self._conn is not None and self._conn_key == key and self._conn.sock is not None:
+                    conn = self._conn
+                    reused = True
+                    try:
+                        conn.timeout = effective_timeout
+                        conn.sock.settimeout(effective_timeout)
+                    except OSError:
+                        self._close_locked()
+                        conn = self._open_connection(scheme, host, port, effective_timeout)
+                        reused = False
+                else:
+                    self._close_locked()
+                    conn = self._open_connection(scheme, host, port, effective_timeout)
+
+                if not reused:
+                    try:
+                        conn.connect()
+                    except (socket.timeout, TimeoutError) as exc:
+                        self._close_locked()
+                        raise HttpTimeoutError(f"Connection timed out: {exc}") from exc
+                    except OSError as exc:
+                        self._close_locked()
+                        raise HttpConnectionError(
+                            f"Failed to establish a new connection: {exc}", after_send=False
+                        ) from exc
+                    self._conn = conn
+                    self._conn_key = key
+
+                try:
+                    conn.request(method.upper(), target, body=body, headers=req_headers)
+                except (socket.timeout, TimeoutError) as exc:
+                    self._close_locked()
+                    raise HttpTimeoutError(f"Request timed out while sending: {exc}") from exc
+                except (http.client.RemoteDisconnected, http.client.CannotSendRequest,
+                        BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as exc:
+                    self._close_locked()
+                    if reused and reuse_attempt == 0:
+                        # Stale idle keep-alive socket closed before request dispatch: reconnect once.
+                        continue
+                    raise HttpConnectionError(f"Connection aborted while sending: {exc}", after_send=True) from exc
+
+                try:
+                    raw_resp = conn.getresponse()
+                    raw_body = raw_resp.read()
+                    status_code = raw_resp.status
+                    resp_headers = _CaseInsensitiveHeaders(raw_resp.getheaders())
+                    will_close = getattr(raw_resp, "will_close", False)
+                except (socket.timeout, TimeoutError) as exc:
+                    self._close_locked()
+                    raise HttpTimeoutError(f"Read timed out: {exc}") from exc
+                except (http.client.RemoteDisconnected, http.client.BadStatusLine,
+                        http.client.IncompleteRead, http.client.HTTPException,
+                        BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as exc:
+                    self._close_locked()
+                    if reused and reuse_attempt == 0 and method.upper() in ("GET", "HEAD", "OPTIONS"):
+                        # Idempotent read hit a keep-alive EOF right after dispatch; reconnect once.
+                        continue
+                    raise HttpConnectionError(f"Connection aborted: {exc}", after_send=True) from exc
+
+                if will_close or resp_headers.get("Connection", "").lower() == "close":
+                    self._close_locked()
+
+                if resp_headers.get("Content-Encoding", "").strip().lower() == "gzip" and raw_body:
+                    try:
+                        raw_body = gzip.decompress(raw_body)
+                    except OSError:
+                        pass
+
+                return _HttpResponse(status_code=status_code, headers=resp_headers, content=raw_body, encoding="utf-8")
+
+        raise HttpConnectionError("Failed to establish a new connection", after_send=False)
+
+    def request(self, method: str, url: str, *, data: Union[bytes, str, None] = None,
+                headers: Optional[Dict[str, str]] = None, timeout: Optional[float] = None,
+                allow_redirects: bool = True) -> _HttpResponse:
+        body: Optional[bytes]
+        if data is None:
+            body = None
+        elif isinstance(data, (bytes, bytearray)):
+            body = bytes(data)
+        elif isinstance(data, str):
+            body = data.encode("utf-8")
+        else:
+            body = str(data).encode("utf-8")
+
+        current_method = method.upper()
+        current_url = url
+        current_body = body
+
+        for _ in range(self._MAX_REDIRECTS + 1):
+            merged = dict(self.headers)
+            if headers:
+                merged.update(headers)
+            merged.setdefault("Connection", "keep-alive")
+            resp = self._send_once(current_method, current_url, current_body, merged, timeout)
+            if not allow_redirects or resp.status_code not in self._REDIRECT_STATUSES:
+                return resp
+            location = resp.headers.get("Location")
+            if not location:
+                return resp
+            current_url = urljoin(current_url, location)
+            if resp.status_code == 303 or (resp.status_code in (301, 302) and current_method == "POST"):
+                current_method = "GET"
+                current_body = None
+        return resp
+
+    def get(self, url: str, *, headers: Optional[Dict[str, str]] = None,
+            timeout: Optional[float] = None, allow_redirects: bool = True) -> _HttpResponse:
+        return self.request("GET", url, headers=headers, timeout=timeout, allow_redirects=allow_redirects)
+
+    def post(self, url: str, *, data: Union[bytes, str, None] = None,
+             headers: Optional[Dict[str, str]] = None, timeout: Optional[float] = None,
+             allow_redirects: bool = True) -> _HttpResponse:
+        return self.request("POST", url, data=data, headers=headers, timeout=timeout, allow_redirects=allow_redirects)
+
+
+def _http_get(url: str, *, headers: Optional[Dict[str, str]] = None,
+              timeout: Optional[float] = None, allow_redirects: bool = True) -> _HttpResponse:
+    """One-shot stdlib GET that closes its socket before returning."""
+    with _HttpSession() as session:
+        return session.get(url, headers=headers, timeout=timeout, allow_redirects=allow_redirects)
+
+
 def _connection_dropped_after_send(exc: Exception) -> bool:
-    """True when a requests ConnectionError says the connection closed after the request went
-    out (RemoteDisconnected, a reset while waiting for the answer): the server may have run it.
-    urllib3 raises those as ProtocolError('Connection aborted.', ...); a refused or failed
-    connect, where nothing was sent, is a NewConnectionError instead."""
-    return 'Connection aborted' in str(exc)
+    """True when a connection error says the socket closed after the request went out
+    (RemoteDisconnected, a reset while waiting for the answer): the server may have run it.
+    A refused or failed connect, where nothing was sent, leaves after_send=False."""
+    return bool(getattr(exc, 'after_send', False)) or 'Connection aborted' in str(exc)
 
 
 def _retry_after_header(response) -> Optional[float]:
@@ -350,7 +604,7 @@ def _transient_read_wait(response) -> Optional[float]:
 
 
 def _get_with_retries(client: "UnitySkills", path: str, headers: Optional[Dict[str, str]] = None,
-                      retries: int = 3) -> requests.Response:
+                      retries: int = 3) -> _HttpResponse:
     """GET for the read-only helpers below. A read is always safe to repeat, so a refused or dropped
     connection and a transient answer (see _transient_read_wait) are retried up to `retries` times,
     waiting the server's Retry-After / retryAfterSeconds. The last response is returned as is."""
@@ -359,7 +613,7 @@ def _get_with_retries(client: "UnitySkills", path: str, headers: Optional[Dict[s
     while True:
         try:
             response = client._session.get(f"{client.url}{path}", headers=headers, timeout=client.timeout, **options)
-        except requests.exceptions.ConnectionError:
+        except HttpConnectionError:
             if attempt >= retries:
                 raise
             time.sleep(_DEFAULT_STRUCTURED_RETRY_SECONDS * (attempt + 1))
@@ -461,7 +715,7 @@ class UnitySkills:
         self.agent_id = agent_id or _get_agent_id()
         self.timeout = timeout or DEFAULT_CALL_TIMEOUT
         # Reuse a Session so TCP connections stay warm across requests.
-        self._session = requests.Session()
+        self._session = _HttpSession()
         self._session.headers.update({
             'X-Agent-Id': self.agent_id,
             'User-Agent': f'unity-skills-python/{__version__}',
@@ -519,7 +773,7 @@ class UnitySkills:
                 if isinstance(data, dict):
                     _remember_request_timeout(data)
                     return data
-        except (requests.exceptions.RequestException, ValueError):
+        except (HttpTransportError, ValueError):
             pass
         return None
 
@@ -761,26 +1015,26 @@ class UnitySkills:
 
             for port in ports_without_version:
                 try:
-                    resp = requests.get(f"http://localhost:{port}/health", timeout=HEALTH_TIMEOUT)
+                    resp = _http_get(f"http://localhost:{port}/health", timeout=HEALTH_TIMEOUT)
                     if resp.status_code == 200:
                         health_data = resp.json()
                         health_version = health_data.get('unityVersion')
                         if health_version and _version_matches(health_version, version):
                             return port
-                except (requests.exceptions.RequestException, ValueError):
+                except (HttpTransportError, ValueError):
                     continue
 
         # Stage 3: Scan port range (fallback when registry is empty/missing)
         if not registry_data:
             for port in range(PORT_RANGE_START, PORT_RANGE_END + 1):
                 try:
-                    resp = requests.get(f"http://localhost:{port}/health", timeout=SCAN_TIMEOUT)
+                    resp = _http_get(f"http://localhost:{port}/health", timeout=SCAN_TIMEOUT)
                     if resp.status_code == 200:
                         health_data = resp.json()
                         health_version = health_data.get('unityVersion')
                         if health_version and _version_matches(health_version, version):
                             return port
-                except (requests.exceptions.RequestException, ValueError):
+                except (HttpTransportError, ValueError):
                     continue
 
         return None
@@ -869,7 +1123,7 @@ class UnitySkills:
         Pass _reconnect=False and _retries=0 for a single POST attempt.
 
         Returns one of:
-          {'ok': True, 'response': <requests.Response>, 'data': <parsed JSON dict>}
+          {'ok': True, 'response': <_HttpResponse>, 'data': <parsed JSON dict>}
           {'ok': False, 'transport_error': <dict from _timeout_error_result/_dropped_connection_result/_connection_error_result>}
           {'ok': False, 'invalid_json': <response.text>, 'outcome_unknown': <bool>}
           {'ok': False, 'exception': <str(exc)>}   # any other exception, not retried
@@ -888,13 +1142,13 @@ class UnitySkills:
             try:
                 response = self._post_skill(skill_name, payload, mode=mode, timeout=timeout,
                                             dry_run_token=dry_run_token, **options)
-            except requests.exceptions.Timeout:
+            except HttpTimeoutError:
                 if preview and attempt < _retries:
                     time.sleep(_retry_delay * (attempt + 1))
                     attempt += 1
                     continue
                 return {'ok': False, 'transport_error': self._timeout_error_result(timeout)}
-            except requests.exceptions.ConnectionError as exc:
+            except HttpConnectionError as exc:
                 if preview and attempt < _retries:
                     time.sleep(_retry_delay * (attempt + 1))
                     attempt += 1
@@ -1236,11 +1490,11 @@ class UnitySkills:
                             '_httpStatus': resp.status_code}
             result['_httpStatus'] = resp.status_code
             return result
-        except requests.exceptions.Timeout:
+        except HttpTimeoutError:
             return self._timeout_error_result(timeout)
-        except requests.exceptions.ConnectionError:
+        except HttpConnectionError:
             return self._connection_error_result()
-        except requests.exceptions.RequestException as exc:
+        except HttpTransportError as exc:
             return {'status': 'error', 'success': False, 'error': str(exc),
                     'transportError': 'connection', 'retryable': True}
 
@@ -1556,7 +1810,7 @@ class UnitySkills:
                     timeout=effective_timeout,
                     **options,
                 )
-            except requests.exceptions.Timeout:
+            except HttpTimeoutError:
                 if preview and attempt < _retries:
                     time.sleep(_retry_delay * (attempt + 1))
                     attempt += 1
@@ -1565,7 +1819,7 @@ class UnitySkills:
                 if not preview:
                     result['requestOutcomeUnknown'] = True
                 return result
-            except requests.exceptions.ConnectionError as exc:
+            except HttpConnectionError as exc:
                 if preview and attempt < _retries:
                     time.sleep(_retry_delay * (attempt + 1))
                     attempt += 1
@@ -2324,7 +2578,7 @@ def _read_signature_schema(client: UnitySkills, action: str, names: List[str], *
         with reader._session:
             response = _get_with_retries(reader, f"/skills/schema?{urlencode(query)}")
             data = response.json()
-    except (requests.exceptions.RequestException, ValueError) as exc:
+    except (HttpTransportError, ValueError) as exc:
         return None, {"error": str(exc)}
     if isinstance(data, dict) and (not response.ok or data.get("errorCode") or data.get("status") == "error"):
         return None, data
@@ -2502,7 +2756,7 @@ def health() -> bool:
         response = client._session.get(f"{client.url}/health", timeout=HEALTH_TIMEOUT)
         response.encoding = 'utf-8'
         return response.json().get("status") == "ok"
-    except (requests.exceptions.RequestException, ValueError):
+    except (HttpTransportError, ValueError):
         return False
 
 
@@ -2698,7 +2952,7 @@ def wait_for_health(timeout: float = 600.0, check_interval: float = 3.0, project
             data = resp.json()
             if data.get('status') == 'ok':
                 return data
-        except (requests.exceptions.RequestException, ValueError, RuntimeError, ConnectionError):
+        except (HttpTransportError, ValueError, RuntimeError, ConnectionError):
             pass
         time.sleep(check_interval)
     return None
@@ -2711,7 +2965,7 @@ def get_server_status() -> Dict[str, Any]:
         response = client._session.get(f"{client.url}/health", timeout=HEALTH_TIMEOUT)
         response.encoding = 'utf-8'
         return response.json()
-    except requests.exceptions.ConnectionError:
+    except HttpConnectionError:
         return {'status': 'offline', 'reason': 'Server not running or Unity recompiling'}
     except Exception as e:
         return {'status': 'error', 'reason': str(e)}

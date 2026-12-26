@@ -19,10 +19,6 @@ CLI = os.path.join(REPO, "SkillsForUnity", "unity-skills~", "scripts", "unity_sk
 
 
 def load_cli():
-    try:
-        import requests  # noqa: F401
-    except ImportError:
-        sys.modules["requests"] = types.ModuleType("requests")
     spec = importlib.util.spec_from_file_location("unity_skills_under_test", CLI)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -65,7 +61,7 @@ class EditorPidsTests(unittest.TestCase):
 class PinnedHealthTests(unittest.TestCase):
     def setUp(self):
         self.cli = load_cli()
-        self.session = mock.patch.object(self.cli.requests, 'Session', create=True)
+        self.session = mock.patch.object(self.cli, '_HttpSession')
         self.session.start()
         self.addCleanup(self.session.stop)
 

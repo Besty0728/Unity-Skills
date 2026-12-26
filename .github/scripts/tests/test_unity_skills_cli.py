@@ -23,11 +23,6 @@ CLI = os.path.join(REPO, "SkillsForUnity", "unity-skills~", "scripts", "unity_sk
 
 
 def load_cli():
-    # The client imports requests at module level. Transport tests use mock sessions.
-    try:
-        import requests  # noqa: F401
-    except ImportError:
-        sys.modules["requests"] = types.ModuleType("requests")
     spec = importlib.util.spec_from_file_location("unity_skills_under_test", CLI)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -230,7 +225,7 @@ class CliInputAndResultTests(unittest.TestCase):
                 session.get.return_value = mock.Mock(status_code=200, **{"json.return_value": {"instanceId": pin}})
                 session.post.return_value = mock.Mock(status_code=code, headers={"X-Unity-Instance": pin},
                                                       **{"json.return_value": raw})
-                with mock.patch.object(self.cli.requests, "Session", return_value=session), \
+                with mock.patch.object(self.cli, "_HttpSession", return_value=session), \
                         mock.patch.object(self.cli, "_find_registry_entry", return_value={"id": pin, "port": 8098}) as registry:
                     exit_code, output = self.run_main(["--port", "8091", "--expect-instance", pin,
                                                        "--result-file", str(output_path), *argv])

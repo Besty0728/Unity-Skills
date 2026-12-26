@@ -246,7 +246,7 @@ class JobRecoveryTests(unittest.TestCase):
         self.client._session.get.assert_called_once()
 
     def test_write_is_not_replayed_after_unknown_transport_timeout(self):
-        self.client._post_skill = mock.Mock(side_effect=client_module.requests.exceptions.Timeout())
+        self.client._post_skill = mock.Mock(side_effect=client_module.HttpTimeoutError())
         with mock.patch.object(client_module.time, "sleep") as sleep:
             result = self.client._post_skill_with_retries("script_create", {}, _retries=10)
         self.assertFalse(result["ok"])

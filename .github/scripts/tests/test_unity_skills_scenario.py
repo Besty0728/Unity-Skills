@@ -19,7 +19,7 @@ class ScenarioVerificationTests(unittest.TestCase):
         self.instance_id = "Verification_1"
         self.job_id = "scenario-1"
         self.session = mock.Mock(headers={})
-        session_patch = mock.patch.object(self.cli.requests, "Session", return_value=self.session)
+        session_patch = mock.patch.object(self.cli, "_HttpSession", return_value=self.session)
         session_patch.start()
         self.addCleanup(session_patch.stop)
         temporary = tempfile.TemporaryDirectory()
@@ -43,11 +43,12 @@ class ScenarioVerificationTests(unittest.TestCase):
                                                         "waitUrl": "/jobs/scenario-1/wait"}}
 
     def response(self, data, status=200, origin=None):
-        response = self.cli.requests.Response()
-        response.status_code = status
-        response.headers["X-Unity-Instance"] = self.instance_id if origin is None else origin
-        response.encoding = "utf-8"
-        response._content = json.dumps(data).encode("utf-8")
+        response = self.cli._HttpResponse(
+            status_code=status,
+            headers={"X-Unity-Instance": self.instance_id if origin is None else origin},
+            content=json.dumps(data).encode("utf-8"),
+            encoding="utf-8",
+        )
         return response
 
     def health(self):
@@ -138,7 +139,7 @@ class ScenarioVerificationTests(unittest.TestCase):
     def test_execution_errors_preserve_server_details_and_never_retry(self):
         refusal = {"status": "error", "errorCode": "DRYRUN_REQUIRED", "error": "Token expired.",
                    "details": {"dryRunToken": "fresh-token"}}
-        for reply in (self.response(refusal), self.cli.requests.exceptions.Timeout()):
+        for reply in (self.response(refusal), self.cli.HttpTimeoutError()):
             with self.subTest(reply=reply):
                 self.session.post.reset_mock()
                 self.session.get.reset_mock()

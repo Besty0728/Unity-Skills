@@ -46,14 +46,13 @@ def answer(status, data=None, headers=None):
 
 
 def dropped():
-    return client_module.requests.exceptions.ConnectionError(
-        "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))")
+    return client_module.HttpConnectionError(
+        "Connection aborted: Remote end closed connection without response", after_send=True)
 
 
 def refused():
-    return client_module.requests.exceptions.ConnectionError(
-        "HTTPConnectionPool(host='localhost', port=8090): Max retries exceeded (Caused by NewConnectionError("
-        "'Failed to establish a new connection: [Errno 61] Connection refused'))")
+    return client_module.HttpConnectionError(
+        "Failed to establish a new connection: [Errno 61] Connection refused", after_send=False)
 
 
 class ReloadAnswerTests(unittest.TestCase):
