@@ -57,6 +57,14 @@ jq 'if .resultData.passed == true then
 
 For the AI client's finite compile → scenario → repair → rerun loop, use [Runtime verification and bounded repair](../../../references/protocol-runtime-verification.md). The shipped helper accepts a caller-supplied repair callback and enforces at most three repairs and a thirty-minute budget. Optional CLI/SDK users can also run a saved scenario file via `scripts/unity_skills.py --scenario case.json --result-file result.json` or `editor.verify_scenario(case, result_file=path)`.
 
+### Reusable Regression Scenario Suite (`*.scenario.json`)
+
+Committed regression scenarios can live under `Tests/Scenarios/*.scenario.json` with optional metadata fields (`schemaVersion`, `name`, `description`, `tags`) alongside standard `play_scenario:run` fields (`executionMode`, `timeoutSeconds`, `captureOnFailure`, `steps`). The Python CLI strips local metadata fields automatically before posting to `/skill/play_scenario`.
+
+- Scaffold a starter scenario: `python3 scripts/unity_skills.py --init-scenario Tests/Scenarios/smoke.scenario.json`
+- Run a full suite (optional `--tag` filter and CI exit code): `python3 scripts/unity_skills.py --scenario-dir Tests/Scenarios [--tag regression] [--result-file report.json]`
+- When `captureOnFailure` is enabled (default `true` for Play Mode scenarios), a failing Play Mode run automatically saves a failure frame under `Library/UnitySkills/visual-evidence/<jobId>_failure.png` and reports it in `resultData.failureEvidence`.
+
 ## play_scenario:input_simulate
 
 Queue input while Play Mode is running with the Input System active. Set `device` to `Keyboard`, `Mouse` or `Gamepad`, and provide the control path such as `space`, `leftButton`, `position`, `scroll`, `leftStick` or `leftTrigger`. Buttons and axes use `value` (defaults to 1). Vector2 controls use `x` and `y`. A mouse button can also take `x` and `y` in bottom-left screen pixels.

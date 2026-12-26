@@ -1343,8 +1343,13 @@ class UnitySkills:
             return dict(report, status='error', phase='input', error="Scenario action must be 'run' when provided.")
         if type(job_timeout) not in (int, float) or not 0 < job_timeout <= sys.float_info.max:
             return dict(report, status='error', phase='input', error='job_timeout must be a finite positive number.')
+        payload_scenario = {k: v for k, v in scenario.items() if k not in _SCENARIO_METADATA_KEYS}
+        if isinstance(scenario.get('name'), str) and scenario['name'].strip():
+            report['name'] = scenario['name'].strip()
+        if isinstance(scenario.get('tags'), list):
+            report['tags'] = [str(t) for t in scenario['tags'] if isinstance(t, str) and t.strip()]
         try:
-            body = json.dumps(dict(scenario, action='run'), ensure_ascii=False, allow_nan=False,
+            body = json.dumps(dict(payload_scenario, action='run'), ensure_ascii=False, allow_nan=False,
                               separators=(',', ':')).encode('utf-8')
         except (TypeError, ValueError, RecursionError) as exc:
             return dict(report, status='error', phase='input', error=f'Cannot encode scenario JSON: {exc}')
@@ -1434,6 +1439,8 @@ class UnitySkills:
             report['failedSteps'] = failure_steps
         if 'lastConditionActual' in result:
             report['lastConditionActual'] = result['lastConditionActual']
+        if isinstance(result.get('failureEvidence'), dict):
+            report['failureEvidence'] = result['failureEvidence']
         window = result.get('logWindow')
         if isinstance(window, dict) and isinstance(window.get('complete'), bool):
             report['logCoverage'] = window['complete']
@@ -1648,7 +1655,7 @@ class UnitySkills:
 
             # Priority 2: compilation verdict and top-level failure/invocation evidence before large lists.
             for key in ('compilation', 'error', 'cleanupError', 'exception', 'lastConditionActual',
-                        'returnValue', 'refOut', 'signature', 'retainedByPackages'):
+                        'returnValue', 'refOut', 'signature', 'retainedByPackages', 'failureEvidence'):
                 if key in result_data and result_data[key] is not None:
                     handled.add(key)
                     compact[key] = copy_bounded(result_data[key], node_limit=48)
@@ -3331,6 +3338,701 @@ def _module_helper_names() -> set:
     }
 
 
+_SCENARIO_METADATA_KEYS = ('name', 'description', 'tags', 'schemaVersion')
+
+UPM_PACKAGE_NAME = 'com.besty.unity-skills'
+UPM_STABLE_GIT_URL = 'https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity'
+UPM_BETA_GIT_URL = 'https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#beta'
+BOOTSTRAP_SIGNAL_TTL_SECONDS = 900
+
+_PROJECT_SCAN_SKIP_DIRS = {
+    '.git', 'Library', 'Temp', 'Obj', 'Logs', 'UserSettings', 'Builds',
+    'node_modules', '.venv', 'venv', '__pycache__', '.vs', '.idea',
+}
+
+_KNOWN_FRAMEWORK_PACKAGES = (
+    ('com.unity.render-pipelines.universal', 'URP'),
+    ('com.unity.render-pipelines.high-definition', 'HDRP'),
+    ('com.unity.addressables', 'Addressables'),
+    ('com.unity.cinemachine', 'Cinemachine'),
+    ('com.unity.inputsystem', 'Input System'),
+    ('com.unity.netcode.gameobjects', 'Netcode for GameObjects'),
+    ('com.unity.localization', 'Localization'),
+    ('com.unity.probuilder', 'ProBuilder'),
+    ('com.unity.behavior', 'Unity Behavior'),
+    ('com.unity.xr.interaction.toolkit', 'XR Interaction Toolkit'),
+    ('com.unity.ui', 'UI Toolkit'),
+    ('com.unity.ugui', 'uGUI'),
+    ('com.unity.pipeline', 'Unity Pipeline'),
+    ('com.tuyoogame.yooasset', 'YooAsset'),
+    ('com.code-philosophy.hybridclr', 'HybridCLR'),
+    ('com.cysharp.unitask', 'UniTask'),
+    ('com.cysharp.r3', 'R3'),
+    ('jp.hadashikick.vcontainer', 'VContainer'),
+    ('com.demigiant.dotween', 'DOTween'),
+    ('com.kyrylokuzyk.primetween', 'PrimeTween'),
+    ('com.esotericsoftware.spine.spine-unity', 'Spine'),
+    ('com.focus-creative-games.luban', 'Luban'),
+)
+
+
+def _is_unity_project_dir(directory: Path) -> bool:
+    return (directory / 'ProjectSettings' / 'ProjectVersion.txt').is_file() and (
+        directory / 'Packages' / 'manifest.json'
+    ).is_file()
+
+
+def _find_unity_projects(root_dir: Union[str, Path], max_depth: int = 2) -> List[Path]:
+    root = Path(root_dir).resolve()
+    if _is_unity_project_dir(root):
+        return [root]
+    found: List[Path] = []
+
+    def walk(current: Path, depth: int) -> None:
+        if depth > max_depth:
+            return
+        try:
+            entries = sorted(current.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for entry in entries:
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            if entry.name in _PROJECT_SCAN_SKIP_DIRS or entry.name.startswith('.'):
+                continue
+            if _is_unity_project_dir(entry):
+                found.append(entry)
+                continue
+            walk(entry, depth + 1)
+
+    walk(root, 1)
+    return found
+
+
+def _read_unity_editor_version(project_dir: Path) -> str:
+    version_file = project_dir / 'ProjectSettings' / 'ProjectVersion.txt'
+    try:
+        text = version_file.read_text(encoding='utf-8-sig', errors='replace')
+    except OSError:
+        return ''
+    match = re.search(r'^m_EditorVersion:\s*(\S+)', text, re.MULTILINE)
+    return match.group(1).strip() if match else ''
+
+
+def _read_manifest_dependencies(project_dir: Path) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    manifest_path = project_dir / 'Packages' / 'manifest.json'
+    try:
+        raw = manifest_path.read_text(encoding='utf-8-sig')
+        data = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        return None, str(exc)
+    if not isinstance(data, dict):
+        return None, 'Packages/manifest.json root must be a JSON object.'
+    return data, None
+
+
+def _detect_json_indent(raw_text: str) -> int:
+    for line in raw_text.splitlines():
+        stripped = line.lstrip(' ')
+        if stripped.startswith('"dependencies"') or stripped.startswith('"'):
+            spaces = len(line) - len(stripped)
+            if spaces in (2, 4):
+                return spaces
+    return 2
+
+
+def _check_git_available() -> Dict[str, Any]:
+    try:
+        proc = subprocess.run(['git', '--version'], capture_output=True, text=True, timeout=5)
+        if proc.returncode == 0:
+            return {'available': True, 'version': (proc.stdout or proc.stderr).strip()}
+        return {'available': False, 'error': (proc.stderr or proc.stdout).strip() or f'exit {proc.returncode}'}
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {'available': False, 'error': str(exc)}
+
+
+def _inspect_skill_dir(path: Path) -> Dict[str, Any]:
+    is_symlink = path.is_symlink()
+    has_skill = (path / 'SKILL.md').is_file()
+    if not has_skill and not is_symlink:
+        return {'installed': False, 'path': str(path)}
+    scripts = path / 'scripts'
+    has_panel_stamp = (scripts / 'install_manifest.json').is_file() or (scripts / 'agent_config.json').is_file()
+    externally_managed = is_symlink or (has_skill and (scripts / 'unity_skills.py').is_file() and not has_panel_stamp)
+    version = None
+    if (scripts / 'agent_config.json').is_file():
+        try:
+            version = json.loads((scripts / 'agent_config.json').read_text(encoding='utf-8-sig')).get('version')
+        except (OSError, ValueError):
+            pass
+    if not version and (scripts / 'unity_skills.py').is_file():
+        try:
+            m = re.search(r'^__version__\s*=\s*"([^"]+)"', (scripts / 'unity_skills.py').read_text(encoding='utf-8-sig'), re.MULTILINE)
+            if m:
+                version = m.group(1)
+        except OSError:
+            pass
+    return {
+        'installed': has_skill,
+        'path': str(path),
+        'symlink': is_symlink,
+        'externallyManaged': externally_managed,
+        'version': version,
+    }
+
+
+def _detect_agent_installs(project_dir: Optional[Path] = None) -> Dict[str, Any]:
+    home = Path.home()
+    kimi_env = os.environ.get('KIMI_CODE_HOME', '').strip()
+    kimi_home = Path(os.path.expanduser(kimi_env)) if kimi_env else (home / '.kimi-code')
+    proj = project_dir or Path.cwd()
+    shared_proj = _inspect_skill_dir(proj / '.agents' / 'skills' / 'unity-skills')
+    shared_glob = _inspect_skill_dir(home / '.agents' / 'skills' / 'unity-skills')
+    shared_active = bool(shared_proj['installed'] or shared_glob['installed'])
+    specs = {
+        'claude_code': (proj / '.claude' / 'skills' / 'unity-skills', home / '.claude' / 'skills' / 'unity-skills', False),
+        'codex': (proj / '.agents' / 'skills' / 'unity-skills', home / '.agents' / 'skills' / 'unity-skills', False),
+        'antigravity': (proj / '.agents' / 'skills' / 'unity-skills', home / '.gemini' / 'config' / 'skills' / 'unity-skills', True),
+        'cursor': (proj / '.cursor' / 'skills' / 'unity-skills', home / '.cursor' / 'skills' / 'unity-skills', True),
+        'opencode': (proj / '.opencode' / 'skills' / 'unity-skills', home / '.config' / 'opencode' / 'skills' / 'unity-skills', True),
+        'kimi_code': (proj / '.kimi-code' / 'skills' / 'unity-skills', kimi_home / 'skills' / 'unity-skills', True),
+    }
+    report: Dict[str, Any] = {
+        'sharedAgents': {'project': shared_proj, 'global': shared_glob},
+        'agents': {},
+    }
+    for key, (p_path, g_path, supports_shared) in specs.items():
+        p_info = _inspect_skill_dir(p_path)
+        g_info = _inspect_skill_dir(g_path)
+        entry: Dict[str, Any] = {'project': p_info, 'global': g_info}
+        if supports_shared and not p_info['installed'] and not g_info['installed'] and shared_active:
+            entry['sharedActive'] = True
+        report['agents'][key] = entry
+    return report
+
+
+def _probe_live_instances() -> List[Dict[str, Any]]:
+    live: List[Dict[str, Any]] = []
+    seen_ports = set()
+    candidates = [entry['port'] for entry in _registry_entries()]
+    for port in range(PORT_RANGE_START, PORT_RANGE_END + 1):
+        if port not in candidates:
+            candidates.append(port)
+    for port in candidates:
+        if port in seen_ports:
+            continue
+        seen_ports.add(port)
+        try:
+            resp = _http_get(f'http://localhost:{port}/health?summary=1', timeout=0.6)
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict) and data.get('status') == 'ok':
+                    live.append({
+                        'port': port,
+                        'instanceId': data.get('instanceId'),
+                        'projectName': data.get('projectName'),
+                        'projectPath': data.get('projectPath'),
+                        'currentMode': data.get('currentMode'),
+                        'surfaceProfile': data.get('surfaceProfile'),
+                        'editorFocused': data.get('editorFocused'),
+                    })
+        except (HttpTransportError, ValueError):
+            continue
+    return live
+
+
+def doctor(project_root: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Inspect workspace Unity projects, UPM package presence, git availability, live Editors, and IDE skill installs."""
+    workspace = Path(project_root).resolve() if project_root else Path.cwd().resolve()
+    projects = _find_unity_projects(workspace)
+    project_infos = []
+    for proj in projects:
+        manifest, err = _read_manifest_dependencies(proj)
+        deps = manifest.get('dependencies') if isinstance(manifest, dict) and isinstance(manifest.get('dependencies'), dict) else {}
+        pkg_spec = deps.get(UPM_PACKAGE_NAME)
+        project_infos.append({
+            'path': str(proj),
+            'name': proj.name,
+            'unityVersion': _read_unity_editor_version(proj),
+            'hasUnitySkillsPackage': pkg_spec is not None,
+            'packageSpec': pkg_spec,
+            **({'manifestError': err} if err else {}),
+        })
+
+    git_info = _check_git_available()
+    live = _probe_live_instances()
+    primary_project = projects[0] if len(projects) == 1 else workspace
+    installs = _detect_agent_installs(primary_project)
+
+    ready = False
+    next_action = 'No Unity project detected in this workspace.'
+    if len(project_infos) == 1:
+        p = project_infos[0]
+        matched_live = [inst for inst in live if _project_path_match_score(p['path'], inst.get('projectPath') or '') > 0]
+        if matched_live:
+            ready = True
+            next_action = f"Connected to live Editor on port {matched_live[0]['port']}."
+        elif p['hasUnitySkillsPackage']:
+            next_action = 'UPM package is already installed; open Unity and start the server in Window > UnitySkills (Alt+Shift+U).'
+        elif not git_info['available']:
+            next_action = 'Install Git on PATH first, then add com.besty.unity-skills via Package Manager or --bootstrap --apply.'
+        else:
+            next_action = 'UPM package is missing; ask the user for approval, then run --bootstrap --apply.'
+    elif len(project_infos) > 1:
+        next_action = 'Multiple Unity projects detected; pass --project <path> to select one.'
+
+    return {
+        'status': 'ok',
+        'clientVersion': __version__,
+        'workspace': str(workspace),
+        'unityProjects': project_infos,
+        'git': git_info,
+        'activeInstances': live,
+        'agentInstalls': installs,
+        'ready': ready,
+        'nextAction': next_action,
+    }
+
+
+def _resolve_bootstrap_url(channel: str = 'stable', git_ref: Optional[str] = None) -> str:
+    if git_ref:
+        ref = git_ref.strip().lstrip('#')
+        return f'{UPM_STABLE_GIT_URL}#{ref}' if ref else UPM_STABLE_GIT_URL
+    if str(channel or 'stable').strip().lower() == 'beta':
+        return UPM_BETA_GIT_URL
+    return UPM_STABLE_GIT_URL
+
+
+def bootstrap_project(project_root: Optional[Union[str, Path]] = None, *, channel: str = 'stable',
+                      git_ref: Optional[str] = None, apply: bool = False,
+                      wait_seconds: float = 120.0) -> Dict[str, Any]:
+    """Preview (default) or apply first-run UPM setup in Packages/manifest.json + one-shot bootstrap_autostart.json."""
+    workspace = Path(project_root).resolve() if project_root else Path.cwd().resolve()
+    projects = _find_unity_projects(workspace)
+    if not projects:
+        return {'status': 'error', 'error': f'No Unity project found under {workspace}.', 'applied': False}
+    if len(projects) > 1:
+        return {
+            'status': 'error',
+            'error': 'Multiple Unity projects found; specify --project <path>.',
+            'unityProjects': [str(p) for p in projects],
+            'applied': False,
+        }
+
+    project_dir = projects[0]
+    manifest_path = project_dir / 'Packages' / 'manifest.json'
+    manifest, err = _read_manifest_dependencies(project_dir)
+    if err or manifest is None:
+        return {'status': 'error', 'error': f'Cannot read {manifest_path}: {err}', 'applied': False}
+
+    deps = manifest.get('dependencies')
+    if not isinstance(deps, dict):
+        return {'status': 'error', 'error': f'{manifest_path} is missing a "dependencies" object.', 'applied': False}
+
+    if UPM_PACKAGE_NAME in deps:
+        return {
+            'status': 'already_installed',
+            'applied': False,
+            'projectPath': str(project_dir),
+            'manifestPath': str(manifest_path),
+            'existingSpec': deps[UPM_PACKAGE_NAME],
+            'message': 'com.besty.unity-skills is already present in Packages/manifest.json (left untouched).',
+        }
+
+    package_url = _resolve_bootstrap_url(channel=channel, git_ref=git_ref)
+    signal_path = project_dir / 'Library' / 'UnitySkills' / 'bootstrap_autostart.json'
+    now_iso = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    signal_payload = {
+        'schemaVersion': 1,
+        'createdAtUtc': now_iso,
+        'ttlSeconds': BOOTSTRAP_SIGNAL_TTL_SECONDS,
+        'source': 'skill-bootstrap',
+    }
+    git_info = _check_git_available()
+
+    if not apply:
+        return {
+            'status': 'dry_run',
+            'applied': False,
+            'projectPath': str(project_dir),
+            'unityVersion': _read_unity_editor_version(project_dir),
+            'manifestPath': str(manifest_path),
+            'dependencyEntry': {UPM_PACKAGE_NAME: package_url},
+            'signalPath': str(signal_path),
+            'signalPayload': signal_payload,
+            'git': git_info,
+            'message': 'Preview only. Ask the user for explicit approval, then rerun with --apply.',
+        }
+
+    if not git_info['available']:
+        return {
+            'status': 'error',
+            'applied': False,
+            'projectPath': str(project_dir),
+            'git': git_info,
+            'error': 'Git is not available on PATH; Unity Package Manager requires Git for Git URL packages.',
+        }
+
+    raw_manifest = manifest_path.read_text(encoding='utf-8-sig')
+    indent = _detect_json_indent(raw_manifest)
+    new_deps = dict(deps)
+    new_deps[UPM_PACKAGE_NAME] = package_url
+    updated_manifest = dict(manifest)
+    updated_manifest['dependencies'] = new_deps
+
+    rendered = json.dumps(updated_manifest, ensure_ascii=False, indent=indent) + '\n'
+    tmp_manifest = manifest_path.with_suffix('.json.tmp')
+    try:
+        tmp_manifest.write_text(rendered, encoding='utf-8')
+        os.replace(tmp_manifest, manifest_path)
+    finally:
+        if tmp_manifest.exists():
+            try:
+                tmp_manifest.unlink()
+            except OSError:
+                pass
+
+    signal_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_result_file(signal_path, signal_payload)
+
+    result: Dict[str, Any] = {
+        'status': 'applied',
+        'applied': True,
+        'projectPath': str(project_dir),
+        'manifestPath': str(manifest_path),
+        'dependencyEntry': {UPM_PACKAGE_NAME: package_url},
+        'signalPath': str(signal_path),
+        'connected': False,
+        'nextStep': 'Open or focus the Unity Editor window so Package Manager resolves and compiles the package.',
+    }
+    if wait_seconds and wait_seconds > 0:
+        health_payload = wait_for_health(
+            timeout=float(wait_seconds),
+            check_interval=2.0,
+            project_root=str(project_dir),
+            wake_after=min(15.0, float(wait_seconds) / 2.0),
+        )
+        if isinstance(health_payload, dict) and health_payload.get('status') == 'ok':
+            result['connected'] = True
+            result['health'] = health_payload
+            result['nextStep'] = 'Connected to UnitySkills REST server; ready to proceed.'
+    return result
+
+
+def _slugify_skill_name(raw_name: str) -> str:
+    slug = re.sub(r'[^a-z0-9]+', '-', (raw_name or 'unity-project').strip().lower()).strip('-')
+    slug = re.sub(r'-{2,}', '-', slug) or 'unity-project'
+    if not slug.startswith('unity-'):
+        slug = f'unity-{slug}'
+    if not slug.endswith('-conventions'):
+        slug = f'{slug}-conventions'
+    return slug[:64].strip('-')
+
+
+def scout_project(project_root: Optional[Union[str, Path]] = None, *, include_live_health: bool = True) -> Dict[str, Any]:
+    """Scan a Unity project's stack, asmdefs, folder layout, and C# conventions (optionally enriched with live /health)."""
+    workspace = Path(project_root).resolve() if project_root else Path.cwd().resolve()
+    projects = _find_unity_projects(workspace)
+    if not projects:
+        return {'status': 'error', 'error': f'No Unity project found under {workspace}.'}
+    if len(projects) > 1:
+        return {'status': 'error', 'error': 'Multiple Unity projects found; specify --project <path>.',
+                'unityProjects': [str(p) for p in projects]}
+
+    project_dir = projects[0]
+    unity_version = _read_unity_editor_version(project_dir)
+    manifest, _ = _read_manifest_dependencies(project_dir)
+    deps = manifest.get('dependencies') if isinstance(manifest, dict) and isinstance(manifest.get('dependencies'), dict) else {}
+
+    render_pipeline = 'Built-in'
+    if 'com.unity.render-pipelines.universal' in deps:
+        render_pipeline = 'URP'
+    elif 'com.unity.render-pipelines.high-definition' in deps:
+        render_pipeline = 'HDRP'
+
+    frameworks = []
+    for pkg_id, label in _KNOWN_FRAMEWORK_PACKAGES:
+        if pkg_id in deps:
+            frameworks.append({'package': pkg_id, 'name': label, 'version': deps[pkg_id]})
+
+    assets_dir = project_dir / 'Assets'
+    top_folders: List[str] = []
+    if assets_dir.is_dir():
+        top_folders = sorted(
+            entry.name for entry in assets_dir.iterdir()
+            if entry.is_dir() and not entry.name.startswith('.')
+        )[:30]
+
+    asmdefs = []
+    if assets_dir.is_dir():
+        for asm_path in sorted(assets_dir.rglob('*.asmdef'))[:50]:
+            try:
+                data = json.loads(asm_path.read_text(encoding='utf-8-sig'))
+                asmdefs.append({
+                    'name': data.get('name', asm_path.stem),
+                    'path': asm_path.relative_to(project_dir).as_posix(),
+                    'references': data.get('references') if isinstance(data.get('references'), list) else [],
+                    'includePlatforms': data.get('includePlatforms') if isinstance(data.get('includePlatforms'), list) else [],
+                })
+            except (OSError, ValueError):
+                continue
+
+    namespaces: Dict[str, int] = {}
+    script_samples = 0
+    if assets_dir.is_dir():
+        for cs_path in sorted(assets_dir.rglob('*.cs'))[:80]:
+            script_samples += 1
+            try:
+                head = cs_path.read_text(encoding='utf-8-sig', errors='ignore')[:2048]
+            except OSError:
+                continue
+            m = re.search(r'^\s*namespace\s+([A-Za-z0-9_.]+)', head, re.MULTILINE)
+            if m:
+                ns = m.group(1)
+                namespaces[ns] = namespaces.get(ns, 0) + 1
+    top_namespaces = [ns for ns, _ in sorted(namespaces.items(), key=lambda kv: (-kv[1], kv[0]))[:10]]
+
+    live_health = None
+    if include_live_health:
+        for inst in _probe_live_instances():
+            if _project_path_match_score(str(project_dir), inst.get('projectPath') or '') > 0:
+                try:
+                    resp = _http_get(f"http://localhost:{inst['port']}/health?summary=1", timeout=1.0)
+                    if resp.status_code == 200:
+                        live_health = resp.json()
+                except (HttpTransportError, ValueError):
+                    pass
+                break
+
+    return {
+        'status': 'ok',
+        'projectName': project_dir.name,
+        'projectPath': str(project_dir),
+        'unityVersion': unity_version,
+        'renderPipeline': render_pipeline,
+        'frameworks': frameworks,
+        'topAssetFolders': top_folders,
+        'asmdefs': asmdefs,
+        'sampleScriptCount': script_samples,
+        'topNamespaces': top_namespaces,
+        'activeDesignDocs': live_health.get('activeDesignDocs', []) if isinstance(live_health, dict) else [],
+        'suggestedSkillName': _slugify_skill_name(project_dir.name),
+    }
+
+
+def render_project_conventions_skill(scout_data: Dict[str, Any], skill_name: Optional[str] = None) -> Tuple[str, str]:
+    """Render an Agent Skills compliant project-conventions SKILL.md (<= 250 char description, no BOM)."""
+    name = _slugify_skill_name(skill_name) if skill_name else scout_data.get('suggestedSkillName') or _slugify_skill_name(scout_data.get('projectName', 'unity-project'))
+    proj_name = scout_data.get('projectName', 'this Unity project')
+    pipeline = scout_data.get('renderPipeline', 'Built-in')
+    unity_ver = scout_data.get('unityVersion') or 'Unity'
+    description = f"Project-specific Unity architecture, asmdef boundaries, and coding conventions for {proj_name} ({unity_ver}, {pipeline}). Read before creating or refactoring scripts, prefabs, or assets."
+    if len(description) > 245:
+        description = description[:242].rstrip() + '...'
+
+    fw_lines = [f"- `{fw['name']}` (`{fw['package']}`: `{fw['version']}`)" for fw in scout_data.get('frameworks', [])]
+    asm_lines = [
+        f"- `{a['name']}` (`{a['path']}`) -> refs: {', '.join(a['references']) if a['references'] else 'none'}"
+        for a in scout_data.get('asmdefs', [])[:20]
+    ]
+    folder_lines = [f"- `Assets/{folder}/`" for folder in scout_data.get('topAssetFolders', [])[:20]]
+    ns_lines = [f"- `{ns}`" for ns in scout_data.get('topNamespaces', [])]
+    design_docs = scout_data.get('activeDesignDocs') or []
+
+    sections = [
+        '---',
+        f'name: {name}',
+        f'description: {description}',
+        '---',
+        '',
+        f'# {proj_name} — Unity Project Conventions',
+        '',
+        '## Technical Baseline',
+        f'- **Unity Version**: `{unity_ver}`',
+        f'- **Render Pipeline**: `{pipeline}`',
+        '',
+        '## Detected Frameworks & Packages',
+        *(fw_lines or ['- Standard Unity built-in packages only.']),
+        '',
+        '## Assembly Definitions (`asmdef`)',
+        *(asm_lines or ['- No custom `.asmdef` detected yet (default `Assembly-CSharp`).']),
+        '',
+        '## Top-Level `Assets/` Layout',
+        *(folder_lines or ['- Inspect `Assets/` before adding new root directories.']),
+        '',
+        '## Observed C# Namespaces',
+        *(ns_lines or ['- Confirm team namespace convention before adding new scripts.']),
+    ]
+    if design_docs:
+        sections.extend([
+            '',
+            '## Active UnitySkills Design Guides',
+            *[f'- `{doc}`' for doc in design_docs],
+        ])
+    sections.extend([
+        '',
+        '## Project Guardrails',
+        '- Respect existing `asmdef` boundaries; never add circular assembly references.',
+        '- Follow existing folder structure and naming conventions instead of introducing parallel roots.',
+        '- Prefer `unity-skills` REST actions for scene/prefab/asset edits and verify changes before finishing.',
+        '',
+    ])
+    return name, '\n'.join(sections)
+
+
+def write_project_conventions_skill(project_root: Optional[Union[str, Path]] = None, *,
+                                    skill_name: Optional[str] = None,
+                                    output_dir: Optional[Union[str, Path]] = None,
+                                    force: bool = False) -> Dict[str, Any]:
+    """Scout a Unity project and write `.agents/skills/<name>/SKILL.md` for team-wide cross-agent sharing."""
+    scout = scout_project(project_root)
+    if scout.get('status') != 'ok':
+        return scout
+    name, content = render_project_conventions_skill(scout, skill_name=skill_name)
+    base_dir = Path(output_dir).resolve() if output_dir else (Path(scout['projectPath']) / '.agents' / 'skills' / name)
+    skill_path = base_dir / 'SKILL.md'
+    if skill_path.exists() and not force:
+        return {
+            'status': 'exists',
+            'written': False,
+            'skillName': name,
+            'skillPath': str(skill_path),
+            'error': f'{skill_path} already exists; pass --force to overwrite.',
+        }
+    base_dir.mkdir(parents=True, exist_ok=True)
+    skill_path.write_bytes(content.encode('utf-8'))
+    return {
+        'status': 'ok',
+        'written': True,
+        'skillName': name,
+        'skillPath': str(skill_path),
+        'bytes': len(content.encode('utf-8')),
+        'scout': scout,
+    }
+
+
+def capture_visual_diff(before_path: str, after_path: str, *, diff_path: Optional[str] = None,
+                        threshold: int = 5, include_occlusion: bool = False,
+                        client: Optional[UnitySkills] = None) -> Dict[str, Any]:
+    """Compare two captured PNG frames via visual_capture:compare and optionally append UI occlusion diagnostics."""
+    active_client = client or _get_default_client()
+    params: Dict[str, Any] = {'action': 'compare', 'beforePath': before_path, 'afterPath': after_path, 'threshold': int(threshold)}
+    if diff_path:
+        params['diffPath'] = diff_path
+    compare_res = active_client.call('visual_capture', **params)
+    out: Dict[str, Any] = {'compare': compare_res, 'success': bool(compare_res.get('success'))}
+    if include_occlusion:
+        out['occlusion'] = active_client.call('ui_runtime', action='check_occlusion')
+    return out
+
+
+def create_scenario_template(path: Union[str, Path], *, name: Optional[str] = None,
+                             execution_mode: str = 'play', force: bool = False) -> Dict[str, Any]:
+    """Write a starter reusable *.scenario.json asset compatible with --scenario and --scenario-dir."""
+    target = Path(path).resolve()
+    if target.exists() and not force:
+        return {'status': 'exists', 'written': False, 'path': str(target),
+                'error': f'{target} already exists; pass --force to overwrite.'}
+    scenario_name = name or target.stem.replace('.scenario', '')
+    template = {
+        'schemaVersion': 1,
+        'name': scenario_name,
+        'description': f'Reusable PlayMode regression scenario for {scenario_name}.',
+        'tags': ['regression'],
+        'executionMode': execution_mode,
+        'timeoutSeconds': 30,
+        'captureOnFailure': True,
+        'steps': [
+            {'kind': 'wait_frames', 'frames': 2},
+            {
+                'kind': 'assert',
+                'skill': 'editor',
+                'args': {'action': 'get_state'},
+                'select': 'isPlaying',
+                'expected': execution_mode == 'play',
+            },
+        ],
+    }
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _write_result_file(target, template)
+    return {'status': 'ok', 'written': True, 'path': str(target), 'name': scenario_name}
+
+
+def _discover_scenario_files(directory: Union[str, Path]) -> List[Path]:
+    root = Path(directory).resolve()
+    if not root.is_dir():
+        return []
+    files = [
+        p for p in root.rglob('*.json')
+        if p.is_file() and (p.name.endswith('.scenario.json') or p.name.endswith('.unityskills-scenario.json'))
+    ]
+    return sorted(files, key=lambda p: p.as_posix().lower())
+
+
+def run_scenario_suite(directory: Union[str, Path], *, tag: Optional[str] = None,
+                       job_timeout: float = DEFAULT_SCENARIO_JOB_TIMEOUT,
+                       result_file: Optional[Union[str, Path]] = None,
+                       client: Optional[UnitySkills] = None) -> Dict[str, Any]:
+    """Discover and execute reusable *.scenario.json files in deterministic order."""
+    root = Path(directory).resolve()
+    if not root.is_dir():
+        report = {'status': 'error', 'passed': False, 'directory': str(root),
+                  'error': f'Scenario directory does not exist: {root}', 'total': 0, 'passedCount': 0, 'failedCount': 0, 'results': []}
+        return _save_scenario_report(report, result_file)
+
+    files = _discover_scenario_files(root)
+    active_client = client or _get_default_client()
+    results: List[Dict[str, Any]] = []
+    skipped = 0
+    tag_filter = tag.strip().lower() if isinstance(tag, str) and tag.strip() else None
+
+    for file_path in files:
+        scenario, err = _read_params_file(str(file_path), '--scenario-dir')
+        rel = file_path.relative_to(root).as_posix()
+        if err or not isinstance(scenario, dict):
+            results.append({'file': rel, 'status': 'error', 'passed': False, 'error': err or 'Invalid scenario JSON'})
+            continue
+        tags = [str(t).strip().lower() for t in (scenario.get('tags') or []) if isinstance(t, str)]
+        if tag_filter and tag_filter not in tags:
+            skipped += 1
+            continue
+        one = active_client.verify_scenario(scenario, job_timeout=job_timeout)
+        assertions = one.get('assertions') or []
+        entry: Dict[str, Any] = {
+            'file': rel,
+            'name': one.get('name') or scenario.get('name') or file_path.stem,
+            'tags': scenario.get('tags') if isinstance(scenario.get('tags'), list) else [],
+            'status': one.get('status'),
+            'passed': bool(one.get('passed')),
+            'jobId': one.get('jobId'),
+            'assertionsCount': len(assertions),
+            'failedAssertionsCount': sum(1 for a in assertions if a.get('passed') is not True),
+        }
+        if one.get('error'):
+            entry['error'] = one['error']
+        if one.get('failureEvidence'):
+            entry['failureEvidence'] = one['failureEvidence']
+        results.append(entry)
+
+    passed_count = sum(1 for item in results if item['passed'])
+    failed_count = len(results) - passed_count
+    all_passed = len(results) > 0 and failed_count == 0
+    report = {
+        'status': 'passed' if all_passed else ('empty' if not results else 'failed'),
+        'passed': all_passed,
+        'directory': str(root),
+        **({'tag': tag_filter} if tag_filter else {}),
+        'total': len(results),
+        'passedCount': passed_count,
+        'failedCount': failed_count,
+        'skippedCount': skipped,
+        'results': results,
+    }
+    if not results:
+        report['error'] = f'No matching *.scenario.json files found under {root}.'
+    return _save_scenario_report(report, result_file)
+
+
 # ============================================================
 # Main CLI Entry Point
 # ============================================================
@@ -3358,10 +4060,40 @@ def main():
                         help='Execute a batch from a JSON file ({"steps":[...],"continueOnError":false}) via POST /skills/batch')
     parser.add_argument('--scenario', metavar='JSON_FILE',
                         help='Preview and verify one play_scenario run from a JSON object with a steps array')
+    parser.add_argument('--scenario-dir', metavar='DIR',
+                        help='Discover and run all *.scenario.json regression scenarios under a directory')
+    parser.add_argument('--tag', type=str, default=None, metavar='TAG',
+                        help='With --scenario-dir, run only scenarios carrying this tag')
+    parser.add_argument('--init-scenario', metavar='JSON_FILE',
+                        help='Write a starter reusable *.scenario.json template to JSON_FILE')
+    parser.add_argument('--doctor', action='store_true',
+                        help='Inspect workspace Unity projects, UPM package status, git, live Editors, and IDE skill installs')
+    parser.add_argument('--bootstrap', action='store_true',
+                        help='Preview (default) or apply (--apply) UPM package setup in Packages/manifest.json with one-shot auto-start')
+    parser.add_argument('--scout-project', action='store_true',
+                        help='Scan Unity project stack/asmdefs/layout; add --write-skill to generate a project-conventions SKILL.md')
+    parser.add_argument('--project', type=str, default=None, metavar='DIR',
+                        help='Workspace or Unity project root for --doctor, --bootstrap, or --scout-project')
+    parser.add_argument('--beta', action='store_true',
+                        help='With --bootstrap: target the #beta UPM branch instead of stable main')
+    parser.add_argument('--ref', type=str, default=None, metavar='GIT_REF',
+                        help='With --bootstrap: pin a specific git tag or branch (e.g. v3.6.0)')
+    parser.add_argument('--apply', action='store_true',
+                        help='With --bootstrap: write Packages/manifest.json and Library/UnitySkills/bootstrap_autostart.json after user consent')
+    parser.add_argument('--wait-seconds', type=float, default=120.0, metavar='SECONDS',
+                        help='With --bootstrap --apply: seconds to poll for /health after writing (0 skips polling)')
+    parser.add_argument('--write-skill', action='store_true',
+                        help='With --scout-project: generate .agents/skills/<name>/SKILL.md')
+    parser.add_argument('--skill-name', type=str, default=None, metavar='NAME',
+                        help='With --scout-project --write-skill: custom lowercase-hyphen skill name')
+    parser.add_argument('--output-dir', type=str, default=None, metavar='DIR',
+                        help='With --scout-project --write-skill: override target directory for SKILL.md')
+    parser.add_argument('--force', action='store_true',
+                        help='Overwrite existing files for --write-skill or --init-scenario')
     parser.add_argument('--result-file', metavar='JSON_FILE',
                         help='Save a skill or batch response, or scenario evidence, and print a compact summary')
     parser.add_argument('--job-timeout', type=float, metavar='SECONDS',
-                        help=f'With --scenario, bound job polling time (default {DEFAULT_SCENARIO_JOB_TIMEOUT:g} seconds)')
+                        help=f'With --scenario or --scenario-dir, bound job polling time (default {DEFAULT_SCENARIO_JOB_TIMEOUT:g} seconds)')
     parser.add_argument('--batch-mode', type=str, default=None, choices=['dryRun', 'transactional'],
                         help='With --batch: query-string mode override (dryRun validates without executing; transactional is all-or-nothing)')
     parser.add_argument('--batch-wire', choices=['v1', 'v2'], default=None,
@@ -3388,17 +4120,76 @@ def main():
     if args.no_notes and not args.signatures:
         parser.error('--no-notes requires --signatures')
 
+    if args.doctor:
+        print(json.dumps(doctor(args.project), ensure_ascii=False, indent=2))
+        return
+
+    if args.bootstrap:
+        res = bootstrap_project(
+            args.project,
+            channel='beta' if args.beta else 'stable',
+            git_ref=args.ref,
+            apply=args.apply,
+            wait_seconds=args.wait_seconds,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        if res.get('status') == 'error':
+            sys.exit(1)
+        return
+
+    if args.scout_project:
+        if args.write_skill:
+            res = write_project_conventions_skill(
+                args.project,
+                skill_name=args.skill_name,
+                output_dir=args.output_dir,
+                force=args.force,
+            )
+        else:
+            res = scout_project(args.project)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        if res.get('status') not in ('ok',):
+            sys.exit(1)
+        return
+
+    if args.init_scenario is not None:
+        res = create_scenario_template(args.init_scenario, force=args.force)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        if not res.get('written'):
+            sys.exit(1)
+        return
+
     if args.scenario is not None:
         if (args.skill_name or args.signatures or args.search is not None or args.list or args.list_instances
-                or args.meta or args.batch is not None or args.params_file or args.dry_run_token):
+                or args.meta or args.batch is not None or args.params_file or args.dry_run_token
+                or args.scenario_dir is not None):
             parser.error('--scenario runs as a standalone command')
         _run_scenario_cli(args)
         return
+
+    if args.scenario_dir is not None:
+        if (args.skill_name or args.signatures or args.search is not None or args.list or args.list_instances
+                or args.meta or args.batch is not None or args.params_file or args.dry_run_token):
+            parser.error('--scenario-dir runs as a standalone command')
+        try:
+            client = connect(port=args.port, url=args.url, version=args.unity_version,
+                             expect_instance=args.expect_instance)
+        except ValueError as exc:
+            print(json.dumps({'status': 'error', 'passed': False, 'error': str(exc)}, ensure_ascii=False))
+            sys.exit(1)
+        job_timeout = DEFAULT_SCENARIO_JOB_TIMEOUT if args.job_timeout is None else args.job_timeout
+        report = run_scenario_suite(args.scenario_dir, tag=args.tag, job_timeout=job_timeout,
+                                    result_file=args.result_file, client=client)
+        print(json.dumps(report, ensure_ascii=False, separators=(',', ':')))
+        if not report.get('passed') or 'resultFileError' in report:
+            sys.exit(1)
+        return
+
     if args.job_timeout is not None:
-        parser.error('--job-timeout requires --scenario')
+        parser.error('--job-timeout requires --scenario or --scenario-dir')
     if args.result_file is not None and (args.signatures or args.search is not None or args.list
                                          or args.list_instances or args.meta or not (args.batch or args.skill_name)):
-        parser.error('--result-file requires a skill call, --batch or --scenario')
+        parser.error('--result-file requires a skill call, --batch, --scenario or --scenario-dir')
 
     if args.port or args.unity_version or args.url or args.expect_instance is not None:
         global _default_client

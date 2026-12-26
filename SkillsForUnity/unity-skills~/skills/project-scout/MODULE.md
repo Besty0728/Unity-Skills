@@ -24,6 +24,11 @@ Collect only what is needed to avoid clashing with the current project:
 - Constraints for future suggestions
 - Unknowns that still need confirmation
 
+## Optional: Generate a Team Project-Conventions Skill
+When working repeatedly in a repository, you can offer to distill the scouted stack, `asmdef` boundaries, folder layout, and namespace conventions into a shared `.agents/skills/<project>-conventions/SKILL.md` so every supported AI tool inherits the same team rules:
+- Preview scan (read-only): `python3 <skill-dir>/scripts/unity_skills.py --scout-project`
+- Generate after user approval: `python3 <skill-dir>/scripts/unity_skills.py --scout-project --write-skill`
+
 ## Pitfalls
 - Do not propose a clean-slate architecture if the project already has a consistent pattern.
 - Do not recommend new dependencies until the current stack is clear.

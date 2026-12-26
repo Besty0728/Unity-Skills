@@ -4,6 +4,30 @@ Read this file **only** when `localhost:8090-8100` is unreachable, `~/.unity_ski
 
 > **Never read or run this for pure Unity design/architecture questions** (answer those directly from `skills/INDEX.md` and `*-design` modules without asking to install anything).
 
+## Fast Deterministic Path (Recommended)
+
+Prefer the zero-dependency bundled helper `scripts/unity_skills.py` (Python 3.9+ stdlib only) instead of hand-editing JSON:
+
+1. **Diagnose workspace & running Editors** (read-only):
+   ```bash
+   python3 <skill-dir>/scripts/unity_skills.py --doctor
+   ```
+   Checks Unity projects (root + up to 2 subfolder levels), `Packages/manifest.json`, `git`, active Editors, and IDE skill copies.
+2. **Preview UPM setup** (dry-run, writes nothing):
+   ```bash
+   python3 <skill-dir>/scripts/unity_skills.py --bootstrap [--project <dir>] [--beta]
+   ```
+3. **Ask for explicit user approval**, showing the returned `manifestPath`, `dependencyEntry`, and `signalPath`.
+4. **Apply & wait for auto-connect** (only after user approval):
+   ```bash
+   python3 <skill-dir>/scripts/unity_skills.py --bootstrap --apply [--project <dir>] [--beta] --wait-seconds 120
+   ```
+   Atomically updates `Packages/manifest.json` (never overwrites an existing entry), writes the 15-minute one-shot `Library/UnitySkills/bootstrap_autostart.json` signal, and polls `/health?summary=1` while asking the user to open/focus Unity.
+
+## Manual Fallback Rules
+
+If you cannot run the helper script directly, follow the exact rules below:
+
 ## 1. Locate the Unity project
 
 Inspect the workspace root (and up to 2 levels of subdirectories if the root is a monorepo) for a folder containing both:
