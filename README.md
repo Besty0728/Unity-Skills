@@ -92,6 +92,8 @@ This project is a deep refactoring and feature extension based on the excellent 
 - 🌍 **Multi-Instance Control**: Automatic port discovery and global registry for controlling multiple Unity projects at once.
 - 🔗 **Stable Long Connections**: Configurable request timeout (default 15 minutes), automatic recovery after Domain Reload.
 - 🛡️ **Anti-Hallucination Guardrails**: Each Skill module includes DO NOT lists and routing rules.
+- 🩺 **Deterministic Bootstrap & Project Skill Incubator**: Zero-dependency Python CLI supports `--doctor` / `--bootstrap` health checks and `--scout-project --write-skill` to generate a team-shared project conventions Skill under `.agents/skills/`.
+- 👁️ **Visual Evidence & Reusable PlayMode Regression Suites**: Auto-captures failure frames (`Library/UnitySkills/visual-evidence/`) with Audit Log thumbnail previews, Before/After visual diff helpers, and Git-friendly `*.scenario.json` suites (`--init-scenario` / `--scenario-dir`).
 
 ---
 
@@ -165,7 +167,8 @@ npx skills add Besty0728/Unity-Skills
 
 Installs the `unity-skills` skill (powered by [skills.sh](https://skills.sh/) / `vercel-labs/skills`) into your AI coding tool (Claude Code, Codex, Cursor, Antigravity, OpenCode, Kimi Code, etc.) with zero Python third-party dependencies.
 
-- **First-run environment check**: when you ask the AI to work on a Unity project and no local server is running, it checks your workspace's `Packages/manifest.json`. If `com.besty.unity-skills` is missing, the AI shows the exact dependency line and asks your permission to add it (Stable `main` by default; mention `#beta` if you want beta).
+- **First-run environment check**: when you ask the AI to work on a Unity project and no local server is running, it runs `python3 scripts/unity_skills.py --doctor` / `--bootstrap` to inspect `Packages/manifest.json` and the server status. If `com.besty.unity-skills` is missing, the AI shows the exact dependency line and asks your permission to run `--bootstrap --apply` (Stable `main` by default; pass `--beta` or `--ref <tag>` if needed).
+- **Project Skill incubator & regression suites**: run `--scout-project --write-skill` to generate a project-specific conventions Skill under `.agents/skills/` for your team, and use `--init-scenario` / `--scenario-dir` to run Git-versioned PlayMode regression suites (with automatic failure frame capture visible in the Audit Log window).
 - **One-shot auto-connect**: upon approval, the AI also writes a 15-minute one-shot signal under `Library/UnitySkills/` so Unity starts the local REST server once in the default safe **Auto** mode as soon as you focus/open the Unity Editor (deleted on consumption; never runs in `batchmode`).
 - **Ownership boundary & panel detection**: copies installed via `npx skills` are recognized by Unity's **AI Config** panel (directly for Claude Code / Codex / Antigravity, or as **Shared** via `.agents/skills` / `~/.agents/skills` for Cursor / OpenCode / Kimi Code and global-shared Antigravity so you don't install duplicates) and are never silently overwritten by Unity's auto-sync — update them with `npx skills update`, or click **Update** in Unity's AI Config panel to explicitly take over management.
 

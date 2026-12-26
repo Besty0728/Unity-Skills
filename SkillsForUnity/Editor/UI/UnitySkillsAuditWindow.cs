@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO;
 using UnityEngine;
 using UnityEditor;
 using UnitySkills.Internal;
@@ -61,6 +62,7 @@ namespace UnitySkills
             "allowlist_add", "allowlist_remove", "allowlist_clear", "allowlist_migrated",
             "audit_deleted", "audit_cleared",
             "dryrun_passed", "dryrun_policy_changed",
+            "visual_evidence",
             "revoke", "revoke_all",
         };
 
@@ -69,12 +71,17 @@ namespace UnitySkills
         private DropdownField _typeFilter;
         private Label         _countLabel;
         private ListView      _list;
+        private VisualElement _detailPane;
         private Label         _detailTitle;
+        private VisualElement _visualStrip;
+        private Label         _visualHint;
+        private VisualElement _visualThumbs;
         private TextField     _detailJson;
 
         private string _logPath = "";
         private readonly List<AuditEntry> _all = new List<AuditEntry>();
         private List<AuditEntry> _filtered = new List<AuditEntry>();
+        private readonly List<Texture2D> _previewTextures = new List<Texture2D>();
 
         public static void ShowWindow()
         {
@@ -87,10 +94,16 @@ namespace UnitySkills
         // ----- Language follow: the whole tree rebuilds (including the window title) when the main panel switches language -----
 
         private void OnEnable() => SkillsLocalization.LanguageChanged += RebuildForLanguage;
-        private void OnDisable() => SkillsLocalization.LanguageChanged -= RebuildForLanguage;
+        private void OnDisable()
+        {
+            SkillsLocalization.LanguageChanged -= RebuildForLanguage;
+            DisposePreviewTextures();
+        }
+        private void OnDestroy() => DisposePreviewTextures();
 
         private void RebuildForLanguage()
         {
+            DisposePreviewTextures();
             titleContent = new GUIContent(
                 SkillsLocalization.Get("perm_audit_window_title"));
             rootVisualElement.Clear();
@@ -119,13 +132,17 @@ namespace UnitySkills
             }
             uxml.CloneTree(rootVisualElement);
 
-            _pathField   = rootVisualElement.Q<TextField>("audit-path-field");
-            _searchField = rootVisualElement.Q<TextField>("audit-search");
-            _typeFilter  = rootVisualElement.Q<DropdownField>("audit-type-filter");
-            _countLabel  = rootVisualElement.Q<Label>("audit-count-label");
-            _list        = rootVisualElement.Q<ListView>("audit-list");
-            _detailTitle = rootVisualElement.Q<Label>("audit-detail-title");
-            _detailJson  = rootVisualElement.Q<TextField>("audit-detail-json");
+            _pathField    = rootVisualElement.Q<TextField>("audit-path-field");
+            _searchField  = rootVisualElement.Q<TextField>("audit-search");
+            _typeFilter   = rootVisualElement.Q<DropdownField>("audit-type-filter");
+            _countLabel   = rootVisualElement.Q<Label>("audit-count-label");
+            _list         = rootVisualElement.Q<ListView>("audit-list");
+            _detailPane   = rootVisualElement.Q<VisualElement>("audit-detail-pane");
+            _detailTitle  = rootVisualElement.Q<Label>("audit-detail-title");
+            _visualStrip  = rootVisualElement.Q<VisualElement>("audit-visual-strip");
+            _visualHint   = rootVisualElement.Q<Label>("audit-visual-hint");
+            _visualThumbs = rootVisualElement.Q<VisualElement>("audit-visual-thumbs");
+            _detailJson   = rootVisualElement.Q<TextField>("audit-detail-json");
 
             var revealBtn  = rootVisualElement.Q<Button>("audit-reveal-btn");
             var refreshBtn = rootVisualElement.Q<Button>("audit-refresh-btn");
@@ -170,6 +187,9 @@ namespace UnitySkills
 
             if (_detailTitle != null)
                 _detailTitle.text = SkillsLocalization.Get("perm_audit_select_hint");
+            if (_visualHint != null)
+                _visualHint.text = SkillsLocalization.Get("perm_audit_visual_hint");
+            _visualStrip?.SetVisible(false);
 
             if (_detailJson != null)
             {
@@ -271,6 +291,7 @@ namespace UnitySkills
                 if (_detailTitle != null)
                     _detailTitle.text = SkillsLocalization.Get("perm_audit_select_hint");
                 if (_detailJson != null) _detailJson.SetValueWithoutNotify("");
+                RefreshVisualPreview(null);
                 return;
             }
             var entry = _filtered[idx];
@@ -278,6 +299,161 @@ namespace UnitySkills
                 _detailTitle.text = $"[{entry.ShortTime}]  {entry.Type}";
             if (_detailJson != null)
                 _detailJson.SetValueWithoutNotify(PrettifyJson(entry.RawJson));
+            RefreshVisualPreview(entry);
+        }
+
+        private void DisposePreviewTextures()
+        {
+            for (int i = 0; i < _previewTextures.Count; i++)
+            {
+                if (_previewTextures[i] != null)
+                    DestroyImmediate(_previewTextures[i]);
+            }
+            _previewTextures.Clear();
+        }
+
+        private void RefreshVisualPreview(AuditEntry entry)
+        {
+            DisposePreviewTextures();
+            _visualThumbs?.Clear();
+
+            if (_visualStrip == null || _visualThumbs == null || entry == null)
+            {
+                _visualStrip?.SetVisible(false);
+                _detailPane?.RemoveFromClassList("audit-detail-pane--with-visual");
+                return;
+            }
+
+            var paths = ExtractImagePaths(entry.RawJson);
+            int shown = 0;
+            for (int i = 0; i < paths.Count; i++)
+            {
+                string diskPath = ResolveDiskPath(paths[i]);
+                if (string.IsNullOrEmpty(diskPath) || !File.Exists(diskPath))
+                    continue;
+                Texture2D tex = LoadPreviewTexture(diskPath);
+                if (tex == null)
+                    continue;
+                _previewTextures.Add(tex);
+
+                string capturedDiskPath = diskPath;
+                var card = new Button(() => EditorUtility.RevealInFinder(capturedDiskPath));
+                card.AddToClassList("audit-visual-card");
+                card.tooltip = $"{paths[i]} ({tex.width}x{tex.height})";
+
+                var thumb = new Image { image = tex, scaleMode = ScaleMode.ScaleToFit };
+                thumb.AddToClassList("audit-visual-thumb");
+                card.Add(thumb);
+
+                var caption = new Label(Path.GetFileName(diskPath));
+                caption.AddToClassList("audit-visual-caption");
+                card.Add(caption);
+
+                _visualThumbs.Add(card);
+                shown++;
+            }
+
+            bool hasVisual = shown > 0;
+            _visualStrip.SetVisible(hasVisual);
+            _detailPane?.EnableInClassList("audit-detail-pane--with-visual", hasVisual);
+        }
+
+        private static Texture2D LoadPreviewTexture(string diskPath)
+        {
+            try
+            {
+                var info = new FileInfo(diskPath);
+                if (!info.Exists || info.Length == 0 || info.Length > 20 * 1024 * 1024)
+                    return null;
+                byte[] bytes = File.ReadAllBytes(diskPath);
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                tex.hideFlags = HideFlags.HideAndDontSave;
+                if (!tex.LoadImage(bytes, markNonReadable: true))
+                {
+                    DestroyImmediate(tex);
+                    return null;
+                }
+                return tex;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static string ResolveDiskPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            try
+            {
+                if (Path.IsPathRooted(path))
+                    return Path.GetFullPath(path);
+                string projectRoot = Path.GetDirectoryName(Application.dataPath);
+                return string.IsNullOrEmpty(projectRoot)
+                    ? Path.GetFullPath(path)
+                    : Path.GetFullPath(Path.Combine(projectRoot, path));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static List<string> ExtractImagePaths(string rawJson)
+        {
+            var results = new List<string>();
+            if (string.IsNullOrWhiteSpace(rawJson)) return results;
+            try
+            {
+                var root = Newtonsoft.Json.Linq.JToken.Parse(rawJson);
+                var seenResolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                CollectImagePaths(root, results, seenResolved);
+            }
+            catch { }
+            return results;
+        }
+
+        private static void CollectImagePaths(Newtonsoft.Json.Linq.JToken token, List<string> results, HashSet<string> seenResolved)
+        {
+            if (token == null || results.Count >= 4) return;
+            if (token.Type == Newtonsoft.Json.Linq.JTokenType.String)
+            {
+                string candidate = token.ToString();
+                if (IsSupportedImagePath(candidate))
+                {
+                    string key = ResolveDiskPath(candidate) ?? candidate;
+                    if (seenResolved.Add(key))
+                        results.Add(candidate);
+                }
+                return;
+            }
+            if (token is Newtonsoft.Json.Linq.JObject obj)
+            {
+                foreach (var prop in obj.Properties())
+                {
+                    if (string.Equals(prop.Name, "image", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(prop.Name, "imageBase64", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    CollectImagePaths(prop.Value, results, seenResolved);
+                    if (results.Count >= 4) return;
+                }
+            }
+            else if (token is Newtonsoft.Json.Linq.JArray arr)
+            {
+                foreach (var item in arr)
+                {
+                    CollectImagePaths(item, results, seenResolved);
+                    if (results.Count >= 4) return;
+                }
+            }
+        }
+
+        private static bool IsSupportedImagePath(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 512) return false;
+            return value.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                || value.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+                || value.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string PrettifyJson(string raw)
@@ -366,6 +542,7 @@ namespace UnitySkills
             badge.RemoveFromClassList("badge-grant");
             badge.RemoveFromClassList("badge-deny");
             badge.RemoveFromClassList("badge-revoke");
+            badge.RemoveFromClassList("badge-visual");
             badge.RemoveFromClassList("badge-other");
         }
 
@@ -387,6 +564,7 @@ namespace UnitySkills
             public string Channel;
             public string Source;
             public string ArgsSummary;
+            public string ImagePath;
             public string Policy;
             public string To;
             public int? TokenAgeSec;
@@ -417,6 +595,7 @@ namespace UnitySkills
                 Channel     = obj["channel"]?.ToString(),
                 Source      = obj["source"]?.ToString(),
                 ArgsSummary = obj["argsSummary"]?.ToString(),
+                ImagePath   = obj["path"]?.ToString(),
                 Policy      = obj["policy"]?.ToString(),
                 To          = obj["to"]?.ToString(),
                 TokenAgeSec = (int?)obj["tokenAgeSec"],
@@ -472,6 +651,7 @@ namespace UnitySkills
                 case "audit_cleared":       e.Icon = "X"; e.BadgeText = "AUDIT CLR";  e.BadgeClass = "badge-deny";       break;
                 case "dryrun_passed":       e.Icon = ">"; e.BadgeText = "DRYRUN OK";  e.BadgeClass = "badge-allow";      break;
                 case "dryrun_policy_changed": e.Icon = "M"; e.BadgeText = "DRYRUN POL"; e.BadgeClass = "badge-mode";     break;
+                case "visual_evidence":     e.Icon = "V"; e.BadgeText = "VISUAL";     e.BadgeClass = "badge-visual";   break;
                 case "revoke":              e.Icon = "<"; e.BadgeText = "REVOKE";     e.BadgeClass = "badge-revoke";     break;
                 case "revoke_all":          e.Icon = "<<";e.BadgeText = "REVOKE ALL"; e.BadgeClass = "badge-revoke";     break;
                 default:
@@ -510,6 +690,8 @@ namespace UnitySkills
                 parts.Add(e.Channel);
             if (!string.IsNullOrEmpty(e.Source))
                 parts.Add(e.Source);
+            if (!string.IsNullOrEmpty(e.ImagePath))
+                parts.Add(Path.GetFileName(e.ImagePath));
             if (e.TokenAgeSec.HasValue)
                 parts.Add($"{e.TokenAgeSec}s");
             return string.Join(" · ", parts);

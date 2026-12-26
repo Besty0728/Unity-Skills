@@ -92,6 +92,8 @@
 - 🌍 **多实例同时控制**：自动端口发现与全局注册表，同时操控多个 Unity 项目。
 - 🔗 **超长稳定连接**：请求超时可配（默认 15 分钟），Domain Reload 后自动恢复。
 - 🛡️ **防幻觉 Guardrails**：每个 Skill 模块内置 DO NOT 清单与路由规则。
+- 🩺 **确定性体检引导与项目专属 Skill 孵化**：纯标准库 CLI 支持 `--doctor` / `--bootstrap` 一键体检建桥，以及 `--scout-project --write-skill` 自动沉淀团队共享的 `.agents/skills/` 工程规范技能。
+- 👁️ **视觉取证闭环与可复用 PlayMode 回归套件**：PlayMode 断言失败自动抓帧存证（`Library/UnitySkills/visual-evidence/`）并在审计日志窗内直接预览缩略图，支持 Before/After 视觉对比与 Git 版本化的 `*.scenario.json` 批量回归（`--init-scenario` / `--scenario-dir`）。
 
 ---
 
@@ -165,7 +167,8 @@ npx skills add Besty0728/Unity-Skills
 
 基于 [skills.sh](https://skills.sh/)（`vercel-labs/skills`）将 `unity-skills` 安装到你的 AI 编程工具（Claude Code / Codex / Cursor / Antigravity / OpenCode / Kimi Code 等），Python 辅助脚本纯标准库零第三方依赖。
 
-- **首次环境自检**：当你让 AI 操作 Unity 工程但未检测到本地服务时，AI 会检查工作区的 `Packages/manifest.json`；若缺少 `com.besty.unity-skills`，会展示精确变更并向你申请添加（默认写入 Stable `main`，如需测试版可指定 `#beta`）。
+- **首次环境自检**：当你让 AI 操作 Unity 工程但未检测到本地服务时，AI 会调用 `python3 scripts/unity_skills.py --doctor` / `--bootstrap` 检查工作区 `Packages/manifest.json` 与服务状态；若缺少 `com.besty.unity-skills`，会展示精确变更并向你申请执行 `--bootstrap --apply`（默认写入 Stable `main`，如需测试版可指定 `--beta` 或 `--ref <tag>`）。
+- **工程专属 Skill 孵化与回归套件**：执行 `--scout-project --write-skill` 可把当前工程的渲染管线、命名与目录规范沉淀为团队共享的 `.agents/skills/` 技能；配合 `--init-scenario` / `--scenario-dir` 可批量运行 Git 管理的 PlayMode 回归剧本，失败时自动抓帧并在审计日志窗口中预览缩略图。
 - **一次性安全自动接通**：经你同意后，AI 会同步在 `Library/UnitySkills/` 写入 15 分钟有效期的一次性标记；你切回或打开 Unity 完成包编译后，插件会在默认的 **Auto 安全模式**下自动拉起一次服务（消费即删，绝不在 `batchmode` 运行）。
 - **所有权分治与面板识别**：通过 `npx skills` 安装的副本会被 Unity **AI Config** 面板正确识别（Claude Code / Codex / Antigravity 直接显示为已安装并标注外部托管；Cursor / OpenCode / Kimi Code 及仅装在 `~/.agents/skills` 时的 Antigravity 显示为 **共享生效**，避免重复安装），且不会被 Unity 自动同步静默覆盖；请使用 `npx skills update` 更新，或在 Unity 面板中点击更新手动接管。
 

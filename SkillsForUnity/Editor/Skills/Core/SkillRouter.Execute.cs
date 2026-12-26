@@ -437,6 +437,9 @@ namespace UnitySkills
                 // the diff can never break the response, and a skill that reported an error above never reaches this point anyway.
                 JToken sceneDiff = BuildSceneDiff(captureDiff, policy, diffCapture, result);
 
+                // Side-channel visual evidence audit entry for camera / visual_capture results containing image paths.
+                TryRecordVisualEvidenceAudit(name, action, result);
+
                 // Explicit paging keys page the response whatever verbose says; verbose only governs the automatic truncation.
                 bool explicitPaging = offset.HasValue || limit.HasValue;
                 if ((!verbose || explicitPaging) && result != null)
@@ -606,6 +609,70 @@ namespace UnitySkills
             foreach (var property in page.Properties().Where(property => property.Name != "items"))
                 preserved[property.Name] = property.Value;
             return preserved;
+        }
+
+        private static readonly string[] VisualEvidencePathKeys =
+        {
+            "path", "absolutePath", "beforePath", "afterPath", "diffPath",
+            "outputPath", "filmstripPath", "screenshotPath"
+        };
+
+        internal static List<string> TryExtractVisualEvidencePaths(object result)
+        {
+            var paths = new List<string>();
+            if (result == null) return paths;
+            try
+            {
+                var token = result as JToken ?? JToken.FromObject(result, JsonSerializer.Create(SkillsCommon.JsonSettings));
+                if (!(token is JObject obj)) return paths;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var key in VisualEvidencePathKeys)
+                {
+                    var value = obj[key]?.Type == JTokenType.String ? obj[key].Value<string>() : null;
+                    if (IsVisualImagePath(value) && seen.Add(value))
+                        paths.Add(value);
+                }
+                if (obj["paths"] is JArray arr)
+                {
+                    foreach (var item in arr)
+                    {
+                        var value = item?.Type == JTokenType.String ? item.Value<string>() : null;
+                        if (IsVisualImagePath(value) && seen.Add(value))
+                            paths.Add(value);
+                    }
+                }
+            }
+            catch { }
+            return paths;
+        }
+
+        private static bool IsVisualImagePath(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            return value.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                || value.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+                || value.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void TryRecordVisualEvidenceAudit(string skillName, string action, object result)
+        {
+            if (!string.Equals(skillName, "visual_capture", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(skillName, "camera", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            try
+            {
+                var paths = TryExtractVisualEvidencePaths(result);
+                if (paths.Count == 0) return;
+                SkillsAuditLog.Append("visual_evidence", new
+                {
+                    skill = string.IsNullOrEmpty(action) ? skillName : $"{skillName}:{action}",
+                    source = "visual_capture",
+                    path = paths[0],
+                    paths = paths.Count > 1 ? paths.ToArray() : null
+                });
+            }
+            catch { }
         }
 
         /// <summary>

@@ -188,6 +188,7 @@
 .badge-grant      { color: var(--color-accent);        border-color: var(--color-accent); }
 .badge-mode       { color: var(--color-accent-hover);  border-color: var(--color-accent-dark); }
 .badge-revoke     { color: var(--color-muted);         border-color: var(--color-muted); }
+.badge-visual     { color: var(--color-accent);        border-color: var(--color-accent); }
 .badge-other      { color: var(--color-text-secondary); border-color: var(--color-card-border); }
 
 /* ---------- Detail pane ---------- */
@@ -200,6 +201,67 @@
     border-top-color: var(--color-border-hard);
     background-color: var(--color-panel);
     padding: 5px 8px;
+}
+
+.audit-detail-pane--with-visual {
+    height: 256px;
+}
+
+.audit-visual-strip {
+    flex-direction: column;
+    margin-bottom: 5px;
+    padding: 4px 6px;
+    background-color: var(--color-bg);
+    border-width: 1px;
+    border-color: var(--color-card-border);
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+.audit-visual-hint {
+    color: var(--color-text-secondary);
+    font-size: 9px;
+    margin-bottom: 4px;
+}
+
+.audit-visual-thumbs {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+}
+
+.audit-visual-card {
+    flex-direction: column;
+    align-items: center;
+    padding: 3px;
+    margin-right: 6px;
+    background-color: var(--color-button-bg);
+    border-width: 1px;
+    border-color: var(--color-card-border);
+    border-radius: 3px;
+    width: 132px;
+}
+
+.audit-visual-card:hover {
+    border-color: var(--color-accent);
+    background-color: var(--color-button-hover);
+}
+
+.audit-visual-thumb {
+    width: 124px;
+    height: 70px;
+    background-color: var(--color-chrome-bg);
+    margin-bottom: 2px;
+}
+
+.audit-visual-caption {
+    width: 124px;
+    font-size: 9px;
+    color: var(--color-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -unity-text-align: middle-center;
 }
 
 .audit-detail-title {

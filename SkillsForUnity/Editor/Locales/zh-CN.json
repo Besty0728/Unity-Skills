@@ -1256,6 +1256,7 @@
   "perm_audit_delete_row_confirm_fmt": "确定删除这条审计记录吗？\n\n[{0}]  {1}\n{2}",
   "perm_audit_search_tip": "按技能名 / token / 参数过滤",
   "perm_audit_select_hint": "选择一行查看原始 JSON",
+  "perm_audit_visual_hint": "视觉预览（点击定位文件）",
   "perm_audit_window_title": "UnitySkills 审计日志",
   "perm_deny": "拒绝",
   "perm_first_run_toast_dismiss": "知道了",

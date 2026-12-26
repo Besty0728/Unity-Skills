@@ -1256,6 +1256,7 @@
   "perm_audit_delete_row_confirm_fmt": "Delete this audit entry?\n\n[{0}]  {1}\n{2}",
   "perm_audit_search_tip": "Filter by skill name, token or args",
   "perm_audit_select_hint": "Select an entry to view raw JSON",
+  "perm_audit_visual_hint": "Visual preview (click to reveal file)",
   "perm_audit_window_title": "UnitySkills Audit Log",
   "perm_deny": "Deny",
   "perm_first_run_toast_dismiss": "OK",

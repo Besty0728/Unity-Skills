@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -24,6 +25,7 @@ namespace UnitySkills
         internal static Func<bool> BackgroundForTests;
         internal static Action<bool> SetBackgroundForTests;
         internal static Func<bool> CompileFailedForTests;
+        internal static Func<string, object> FailureCaptureForTests;
         private static IDisposable _backgroundScope;
         private static string _backgroundScopeJobId;
         private static bool _legacyBackgroundGuarded;
@@ -134,7 +136,7 @@ namespace UnitySkills
             catch (Exception ex) { return Error(ex.Message); }
         }
 
-        internal static object Start(string steps, string executionMode, int timeoutSeconds, string filmstripPath = null)
+        internal static object Start(string steps, string executionMode, int timeoutSeconds, string filmstripPath = null, bool captureOnFailure = true)
         {
             JArray parsed;
             try
@@ -159,7 +161,7 @@ namespace UnitySkills
                     ["startedPlayMode"] = startedPlay, ["originalRunInBackground"] = Background,
                     ["timeoutSeconds"] = timeoutSeconds, ["deadlineTicks"] = DateTime.UtcNow.AddSeconds(startedPlay ? PlayEntryTimeoutSeconds : timeoutSeconds).Ticks,
                     ["scenarioStage"] = startedPlay ? "entering_play_mode" : "running", ["stepIndex"] = 0,
-                    ["filmstripPath"] = filmstripPath,
+                    ["filmstripPath"] = filmstripPath, ["captureOnFailure"] = captureOnFailure,
                     ["startedUtcTicks"] = DateTime.UtcNow.Ticks, ["startLogSeq"] = LogSeqForTests?.Invoke() ?? ConsoleLogHistoryService.GetCurrentSeq(),
                     ["callerActive"] = caller.Active, ["callerRemotePort"] = caller.RemotePort,
                     ["callerAgentId"] = caller.FallbackAgentId, ["callerExplicit"] = caller.AgentIdIsExplicit
@@ -475,6 +477,8 @@ namespace UnitySkills
         private static void Finish(BatchJobRecord job, bool passed, string error, string failureStage = "failed")
         {
             CancelChild(job);
+            if (!passed && ShouldCaptureFailureEvidence(job))
+                TryAttachFailureEvidence(job, error, failureStage);
             job.resultData["passed"] = passed;
             if (error != null) job.resultData["error"] = error;
             job.metadata["failureStage"] = failureStage;
@@ -490,6 +494,107 @@ namespace UnitySkills
                 if (Playing) return;
             }
             Complete(job);
+        }
+
+        private static bool ShouldCaptureFailureEvidence(BatchJobRecord job)
+        {
+            if (job == null || job.resultData.ContainsKey("failureEvidence"))
+                return false;
+            if (job.metadata.ContainsKey("captureOnFailure") && !Flag(job, "captureOnFailure"))
+                return false;
+            return true;
+        }
+
+        private static void TryAttachFailureEvidence(BatchJobRecord job, string error, string failureStage)
+        {
+            try
+            {
+                string safeId = string.IsNullOrEmpty(job.jobId) ? Guid.NewGuid().ToString("N").Substring(0, 8) : job.jobId;
+                string relativePath = $"Library/UnitySkills/visual-evidence/{safeId}_failure.png";
+                string projectRoot = Path.GetDirectoryName(Application.dataPath) ?? Directory.GetCurrentDirectory();
+                string fullPath = Path.GetFullPath(Path.Combine(projectRoot, relativePath));
+
+                if (FailureCaptureForTests != null)
+                {
+                    var testEvidence = FailureCaptureForTests(fullPath);
+                    if (testEvidence == null)
+                        return;
+                    job.resultData["failureEvidence"] = testEvidence;
+                    RecordFailureEvidenceAudit(job.jobId, relativePath, fullPath, error, testEvidence);
+                    return;
+                }
+
+                if (!VisualCaptureService.HasGraphics)
+                    return;
+
+                Texture2D frame = null;
+                try
+                {
+                    frame = VisualCaptureService.ReadGameViewFrame(forceRender: true);
+                    if (frame == null || frame.width <= 0 || frame.height <= 0)
+                    {
+                        if (frame != null) { UnityEngine.Object.DestroyImmediate(frame); frame = null; }
+                        var cam = VisualCaptureService.GameViewCamera();
+                        if (cam != null)
+                            frame = VisualCaptureService.RenderCamera(cam, 960, 540);
+                    }
+                    if (frame == null || frame.width <= 0 || frame.height <= 0)
+                        return;
+
+                    string dir = Path.GetDirectoryName(fullPath);
+                    if (!string.IsNullOrEmpty(dir))
+                        Directory.CreateDirectory(dir);
+                    File.WriteAllBytes(fullPath, frame.EncodeToPNG());
+                    var evidence = new Dictionary<string, object>
+                    {
+                        ["path"] = relativePath,
+                        ["absolutePath"] = fullPath,
+                        ["width"] = frame.width,
+                        ["height"] = frame.height,
+                        ["stage"] = failureStage,
+                        ["reason"] = error
+                    };
+                    job.resultData["failureEvidence"] = evidence;
+                    RecordFailureEvidenceAudit(job.jobId, relativePath, fullPath, error, evidence);
+                }
+                finally
+                {
+                    if (frame != null)
+                        UnityEngine.Object.DestroyImmediate(frame);
+                }
+            }
+            catch (Exception ex)
+            {
+                SkillsLogger.LogVerbose($"[RuntimeScenario] Failure evidence capture skipped: {ex.Message}");
+            }
+        }
+
+        private static void RecordFailureEvidenceAudit(string jobId, string fallbackRelPath, string fallbackFullPath, string reason, object evidence)
+        {
+            string relPath = fallbackRelPath;
+            string absPath = fallbackFullPath;
+            try
+            {
+                var token = JToken.FromObject(evidence, JsonSerializer.Create(SkillsCommon.JsonSettings)) as JObject;
+                if (token != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(token.Value<string>("path")))
+                        relPath = token.Value<string>("path");
+                    if (!string.IsNullOrWhiteSpace(token.Value<string>("absolutePath")))
+                        absPath = token.Value<string>("absolutePath");
+                }
+            }
+            catch { }
+
+            SkillsAuditLog.Append("visual_evidence", new
+            {
+                skill = "play_scenario:run",
+                source = "failure_capture",
+                jobId,
+                path = relPath,
+                absolutePath = absPath,
+                reason
+            });
         }
         private static void CaptureEvidence(BatchJobRecord job)
         {

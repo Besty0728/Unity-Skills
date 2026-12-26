@@ -25,10 +25,15 @@
         <!-- Entries list -->
         <ui:ListView name="audit-list" class="audit-list" />
 
-        <!-- Detail pane: raw JSON of the selected entry -->
+        <!-- Detail pane: visual evidence strip + raw JSON of the selected entry -->
         <ui:VisualElement name="audit-detail-pane" class="audit-detail-pane">
             <ui:Label name="audit-detail-title" class="audit-detail-title"
                       text="Select an entry to view raw JSON" />
+            <ui:VisualElement name="audit-visual-strip" class="audit-visual-strip is-hidden">
+                <ui:Label name="audit-visual-hint" class="audit-visual-hint"
+                          text="Visual preview (click to reveal file)" />
+                <ui:VisualElement name="audit-visual-thumbs" class="audit-visual-thumbs" />
+            </ui:VisualElement>
             <ui:TextField name="audit-detail-json" multiline="true"
                           class="audit-detail-json" />
         </ui:VisualElement>

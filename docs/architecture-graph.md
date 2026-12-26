@@ -5,25 +5,25 @@
 
 ## Summary
 
-- **Production C# Files**: 371 (170,720 LOC)
+- **Production C# Files**: 371 (171,074 LOC)
 - **Top-Level Types**: 288 (55 partial types aggregated)
 - **Over Hard-Cap Files**: 0
-- **Cross-File Dependency Edges**: 4659
+- **Cross-File Dependency Edges**: 4662
 - **Type-Level Cycle Groups (SCC)**: 9
-- **EditMode Tests Mapped**: 202 files / 217 fixtures covering 194/288 types
+- **EditMode Tests Mapped**: 203 files / 218 fixtures covering 195/288 types
 
 ## Layered Dependency Flowchart
 
 ```mermaid
 flowchart TD
-    ui["Editor UI (37 files, 13,589 LOC, overCap=0)"]
-    core["Core / Infra (111 files, 42,682 LOC, overCap=0)"]
-    service["Services / Helpers (84 files, 37,088 LOC, overCap=0)"]
+    ui["Editor UI (37 files, 13,771 LOC, overCap=0)"]
+    core["Core / Infra (111 files, 42,749 LOC, overCap=0)"]
+    service["Services / Helpers (84 files, 37,193 LOC, overCap=0)"]
     skill_facade["Skill Facades (130 files, 73,570 LOC, overCap=0)"]
     versioning["Versioning (9 files, 3,791 LOC, overCap=0)"]
     core -->|"231 edges"| service
     core -->|"76 edges"| skill_facade
-    service -->|"718 edges"| core
+    service -->|"719 edges"| core
     service -->|"92 edges"| skill_facade
     skill_facade -->|"1677 edges"| core
     skill_facade -->|"441 edges"| service
@@ -39,9 +39,9 @@ flowchart TD
 
 | Tier | Files | LOC | Soft Cap | Hard Cap | Over Cap |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `ui` (Editor UI) | 37 | 13,589 | 600 | 800 | 0 |
-| `core` (Core / Infra) | 111 | 42,682 | 600 | 800 | 0 |
-| `service` (Services / Helpers) | 84 | 37,088 | 600 | 800 | 0 |
+| `ui` (Editor UI) | 37 | 13,771 | 600 | 800 | 0 |
+| `core` (Core / Infra) | 111 | 42,749 | 600 | 800 | 0 |
+| `service` (Services / Helpers) | 84 | 37,193 | 600 | 800 | 0 |
 | `skill_facade` (Skill Facades) | 130 | 73,570 | 800 | 1000 | 0 |
 | `versioning` (Versioning) | 9 | 3,791 | 600 | 800 | 0 |
 | `runtime` (Runtime) | 0 | 0 | 600 | 800 | 0 |
@@ -54,15 +54,15 @@ flowchart TD
 | 2 | `SkillsForUnity/Editor/Skills/Core/SkillsHttpServer.Batch.cs` | `core` | 737 / 800 | 9 | 60 | 6 | 9.63 |
 | 3 | `SkillsForUnity/Editor/Skills/Core/SkillsHttpServer.Health.cs` | `core` | 638 / 800 | 17 | 58 | 6 | 8.41 |
 | 4 | `SkillsForUnity/Editor/UI/UnitySkillsWindow.cs` | `ui` | 715 / 800 | 30 | 44 | 12 | 8.13 |
-| 5 | `SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs` | `ui` | 768 / 800 | 12 | 38 | 1 | 7.01 |
-| 6 | `SkillsForUnity/Editor/Skills/Modules/Assets/AssetSkills.cs` | `skill_facade` | 932 / 1000 | 24 | 35 | 0 | 6.94 |
-| 7 | `SkillsForUnity/Editor/Skills/Services/AsyncJobService.Execution.cs` | `service` | 585 / 800 | 17 | 49 | 24 | 6.73 |
-| 8 | `SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs` | `ui` | 574 / 800 | 32 | 45 | 1 | 6.71 |
-| 9 | `SkillsForUnity/Editor/Skills/Modules/Assets/PrefabSkills.cs` | `skill_facade` | 945 / 1000 | 26 | 31 | 0 | 6.57 |
-| 10 | `SkillsForUnity/Editor/Skills/Core/SkillSceneDiff.cs` | `core` | 586 / 800 | 19 | 45 | 3 | 6.37 |
-| 11 | `SkillsForUnity/Editor/Skills/Core/SkillsHttpServer.Dispatch.cs` | `core` | 707 / 800 | 13 | 37 | 6 | 6.36 |
-| 12 | `SkillsForUnity/Editor/Skills/Services/RuntimeScenarioService.cs` | `service` | 551 / 800 | 31 | 42 | 4 | 6.10 |
-| 13 | `SkillsForUnity/Editor/Skills/Core/SkillRouter.Execute.cs` | `core` | 624 / 800 | 6 | 42 | 51 | 5.93 |
+| 5 | `SkillsForUnity/Editor/Skills/Services/RuntimeScenarioService.cs` | `service` | 656 / 800 | 34 | 43 | 4 | 7.50 |
+| 6 | `SkillsForUnity/Editor/UI/Controllers/SettingsDrawerController.cs` | `ui` | 768 / 800 | 12 | 38 | 1 | 7.01 |
+| 7 | `SkillsForUnity/Editor/Skills/Core/SkillRouter.Execute.cs` | `core` | 691 / 800 | 9 | 44 | 51 | 6.95 |
+| 8 | `SkillsForUnity/Editor/Skills/Modules/Assets/AssetSkills.cs` | `skill_facade` | 932 / 1000 | 24 | 35 | 0 | 6.94 |
+| 9 | `SkillsForUnity/Editor/Skills/Services/AsyncJobService.Execution.cs` | `service` | 585 / 800 | 17 | 49 | 24 | 6.73 |
+| 10 | `SkillsForUnity/Editor/UI/Controllers/HistoryTabController.cs` | `ui` | 574 / 800 | 32 | 45 | 1 | 6.71 |
+| 11 | `SkillsForUnity/Editor/Skills/Modules/Assets/PrefabSkills.cs` | `skill_facade` | 945 / 1000 | 26 | 31 | 0 | 6.57 |
+| 12 | `SkillsForUnity/Editor/Skills/Core/SkillSceneDiff.cs` | `core` | 586 / 800 | 19 | 45 | 3 | 6.37 |
+| 13 | `SkillsForUnity/Editor/Skills/Core/SkillsHttpServer.Dispatch.cs` | `core` | 707 / 800 | 13 | 37 | 6 | 6.36 |
 | 14 | `SkillsForUnity/Editor/Skills/Workflow/WorkflowManager.cs` | `core` | 784 / 800 | 40 | 20 | 96 | 5.88 |
 | 15 | `SkillsForUnity/Editor/Skills/Modules/Assets/LocalizationSkills.cs` | `skill_facade` | 822 / 1000 | 40 | 26 | 0 | 5.67 |
 

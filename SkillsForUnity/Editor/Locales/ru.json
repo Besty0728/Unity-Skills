@@ -1223,6 +1223,7 @@
   "perm_audit_delete_not_found": "Запись не найдена в активном журнале (возможно, уже ротирована).",
   "perm_audit_search_tip": "Фильтр по имени skill, token или аргументам",
   "perm_audit_select_hint": "Выберите запись для просмотра исходного JSON",
+  "perm_audit_visual_hint": "Превью (нажмите, чтобы открыть файл)",
   "perm_audit_count_fmt": "{0} / {1} записей",
   "perm_picker_title": "Добавить skills в белый список",
   "perm_picker_whole_skill": "Все действия ({0})",

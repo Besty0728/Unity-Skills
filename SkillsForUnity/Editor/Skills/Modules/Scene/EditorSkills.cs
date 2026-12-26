@@ -127,7 +127,7 @@ namespace UnitySkills
         [SkillAction("run", "Run persisted assertions, waits, reads, invocations, UI interactions, inputs and frame captures. Optional filmstripPath composes capture_frame steps into one PNG.",
             Operation = SkillOperation.Execute | SkillOperation.Analyze, MutatesScene = true, MutatesAssets = true,
             MayTriggerReload = true, MayEnterPlayMode = true, RiskLevel = "high",
-            Params = new[] { "steps", "executionMode", "timeoutSeconds", "filmstripPath" }, RequiredParams = new[] { "steps" },
+            Params = new[] { "steps", "executionMode", "timeoutSeconds", "filmstripPath", "captureOnFailure" }, RequiredParams = new[] { "steps" },
             Outputs = new[] { "jobId", "kind", "waitUrl" })]
         [SkillAction("play_capture", "Enter Play Mode, observe runtime errors for a fixed duration, optionally capture the Game View, then exit and return a job report.",
             Operation = SkillOperation.Execute | SkillOperation.Analyze, MayEnterPlayMode = true, SupportsDryRun = false,
@@ -141,7 +141,7 @@ namespace UnitySkills
         public static object ManagePlayScenario(string action,
             string steps = null, string executionMode = "play", int timeoutSeconds = 60, int durationSeconds = 10,
             bool captureScreenshot = false, string screenshotFilename = null, int maxErrors = 50,
-            string filmstripPath = null, string device = null,
+            string filmstripPath = null, bool captureOnFailure = true, string device = null,
             [SkillParam("Input control on the device, such as space, leftButton, scroll, leftStick or leftTrigger.")]
             string control = null,
             [SkillParam("Scalar input value, default 1 (pressed). Use x and y for a Vector2 input.")]
@@ -150,7 +150,7 @@ namespace UnitySkills
             switch (action?.Trim().ToLowerInvariant())
             {
                 case "run":
-                    return RuntimeScenarioService.Start(steps, executionMode, timeoutSeconds, filmstripPath);
+                    return RuntimeScenarioService.Start(steps, executionMode, timeoutSeconds, filmstripPath, captureOnFailure);
                 case "play_capture":
                     return EditorPlayCapture(durationSeconds, captureScreenshot, screenshotFilename, maxErrors);
                 case "input_simulate":
