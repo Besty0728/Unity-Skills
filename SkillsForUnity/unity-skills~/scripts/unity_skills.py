@@ -312,7 +312,7 @@ class HttpTransportError(OSError):
 
 
 class HttpTimeoutError(HttpTransportError):
-    """Raised when connecting or waiting for an HTTP response times out."""
+    """Raised when sending or waiting for an HTTP response times out."""
 
 
 class HttpConnectionError(HttpTransportError):
@@ -456,7 +456,12 @@ class _HttpSession:
                         conn.connect()
                     except (socket.timeout, TimeoutError) as exc:
                         self._close_locked()
-                        raise HttpTimeoutError(f"Connection timed out: {exc}") from exc
+                        # No request bytes were sent before TCP handshake completed (e.g. Windows
+                        # ~2s loopback SYN retransmission on a closed port with short timeout).
+                        raise HttpConnectionError(
+                            f"Failed to establish a new connection (connect timed out): {exc}",
+                            after_send=False,
+                        ) from exc
                     except OSError as exc:
                         self._close_locked()
                         raise HttpConnectionError(

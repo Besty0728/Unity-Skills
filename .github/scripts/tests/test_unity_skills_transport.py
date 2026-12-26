@@ -162,6 +162,15 @@ class StdlibTransportTests(unittest.TestCase):
         self.assertEqual(result.get("transportError"), "connection")
         self.assertNotIn("requestOutcomeUnknown", result)
 
+    def test_connect_timeout_is_classified_as_before_send_connection_error(self):
+        client = self.sdk.UnitySkills(url=self.base_url, expect_instance="Loopback_1", timeout=1)
+        self.addCleanup(client._session.close)
+        with mock.patch("http.client.HTTPConnection.connect", side_effect=socket.timeout("timed out")):
+            result = client.call("echo", action="ping", _retries=0)
+        self.assertFalse(result["success"])
+        self.assertEqual(result.get("transportError"), "connection")
+        self.assertNotIn("requestOutcomeUnknown", result)
+
 
 if __name__ == "__main__":
     unittest.main()
