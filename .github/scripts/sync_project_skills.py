@@ -27,12 +27,25 @@ def read_source(path: Path) -> tuple[dict[str, str], str]:
         raise ValueError("missing closing frontmatter delimiter") from exc
 
     metadata: dict[str, str] = {}
+    in_metadata = False
+    internal = False
     for line in lines[1:closing]:
+        stripped = line.strip()
+        if line.startswith((" ", "\t")):
+            if in_metadata:
+                sub_key, sub_sep, sub_val = stripped.partition(":")
+                if sub_sep and sub_key.strip() == "internal" and sub_val.strip().lower() in ("true", "1"):
+                    internal = True
+            continue
         key, separator, value = line.partition(":")
-        if separator and key.strip() in ("name", "description"):
-            if key.strip() in metadata:
-                raise ValueError(f"duplicate {key.strip()} field")
-            metadata[key.strip()] = value.strip()
+        key_clean = key.strip()
+        in_metadata = bool(separator and key_clean == "metadata" and not value.strip())
+        if separator and key_clean in ("name", "description"):
+            if key_clean in metadata:
+                raise ValueError(f"duplicate {key_clean} field")
+            metadata[key_clean] = value.strip()
+    if internal:
+        metadata["internal"] = "true"
     for key in ("name", "description"):
         value = metadata.get(key, "")
         if not value or value in ("|", ">", "|-", ">-", "|+", ">+"):
@@ -41,7 +54,8 @@ def read_source(path: Path) -> tuple[dict[str, str], str]:
 
 
 def render_mirror(metadata: dict[str, str], body: str) -> bytes:
-    text = f"---\nname: {metadata['name']}\ndescription: {metadata['description']}\n---\n{body}"
+    internal_block = "metadata:\n  internal: true\n" if metadata.get("internal") == "true" else ""
+    text = f"---\nname: {metadata['name']}\ndescription: {metadata['description']}\n{internal_block}---\n{body}"
     return text.encode("utf-8")
 
 

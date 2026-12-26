@@ -429,6 +429,7 @@ namespace UnitySkills
         private static int _restoreRetryCount = 0;
         private static bool _editorLaunchPending;
         private static bool _cliColdStartPending;
+        private static bool _bootstrapAutoStartPending;
         private const int MaxRestoreRetries = 3;
         private static readonly double[] RestoreRetryDelays = { 1.0, 2.0, 4.0 }; // unit: seconds
 
@@ -437,7 +438,8 @@ namespace UnitySkills
             None,
             DomainReload,
             EditorLaunch,
-            CliColdStart
+            CliColdStart,
+            BootstrapAutoStart
         }
 
         /// <summary>
@@ -457,7 +459,15 @@ namespace UnitySkills
             if (_cliColdStartPending && _restoreRetryCount == 0)
                 SkillsLogger.Log("Unity CLI cold start detected — auto-starting server.");
 
-            var reason = GetAutoStartReason(shouldRun && AutoStart, editorLaunchRequested, _cliColdStartPending);
+            if (!Application.isBatchMode)
+            {
+                bool bootstrapTriggered = BootstrapAutoStartService.ConsumeBootstrapRequest();
+                if (bootstrapTriggered && !_bootstrapAutoStartPending)
+                    SkillsLogger.Log("Bootstrap auto-start signal detected — starting server in current permission mode.");
+                _bootstrapAutoStartPending |= bootstrapTriggered;
+            }
+
+            var reason = GetAutoStartReason(shouldRun && AutoStart, editorLaunchRequested, _cliColdStartPending, _bootstrapAutoStartPending);
             if (reason != AutoStartReason.None && !_isRunning)
             {
                 bool domainReload = reason == AutoStartReason.DomainReload;
@@ -539,12 +549,15 @@ namespace UnitySkills
                     CompletePendingAutoStart(AutoStartReason.EditorLaunch);
                 if (_cliColdStartPending && _isRunning)
                     CompletePendingAutoStart(AutoStartReason.CliColdStart);
+                if (_bootstrapAutoStartPending && _isRunning)
+                    CompletePendingAutoStart(AutoStartReason.BootstrapAutoStart);
             }
         }
 
-        internal static AutoStartReason GetAutoStartReason(bool restoreRequested, bool editorLaunchRequested, bool cliColdStart)
+        internal static AutoStartReason GetAutoStartReason(bool restoreRequested, bool editorLaunchRequested, bool cliColdStart, bool bootstrapAutoStart = false)
         {
             if (cliColdStart) return AutoStartReason.CliColdStart;
+            if (bootstrapAutoStart) return AutoStartReason.BootstrapAutoStart;
             if (editorLaunchRequested) return AutoStartReason.EditorLaunch;
             if (restoreRequested) return AutoStartReason.DomainReload;
             return AutoStartReason.None;
@@ -561,6 +574,11 @@ namespace UnitySkills
             if (reason == AutoStartReason.CliColdStart)
             {
                 _cliColdStartPending = false;
+            }
+
+            if (reason == AutoStartReason.BootstrapAutoStart)
+            {
+                _bootstrapAutoStartPending = false;
             }
         }
 

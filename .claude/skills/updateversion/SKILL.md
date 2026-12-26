@@ -2,7 +2,9 @@
 name: updateversion
 description: 安全更新项目版本锚点并生成 CHANGELOG（只准备候选，不发布）
 argument-hint: "<MAJOR.MINOR.PATCH>"
-allowed-tools: Bash(git fetch:*), Bash(git status:*), Bash(git branch --show-current:*), Bash(git rev-parse:*), Bash(git log:*), Bash(git diff:*), Bash(git show:*), Bash(git tag -l:*), Bash(git ls-remote:*), Bash(git merge-base:*), Bash(gh api:*), Bash(gh release view:*), Bash(python3 .github/scripts/check_project_version.py:*), Bash(python3 .github/scripts/check_meta_files.py:*), Bash(python3 .github/scripts/check_locales.py:*), Bash(python3 -m json.tool:*), Read, Grep, Glob, Edit
+allowed-tools: Bash(git fetch:*), Bash(git status:*), Bash(git branch --show-current:*), Bash(git rev-parse:*), Bash(git log:*), Bash(git diff:*), Bash(git show:*), Bash(git tag -l:*), Bash(git ls-remote:*), Bash(git merge-base:*), Bash(gh api:*), Bash(gh release view:*), Bash(python3 .github/scripts/check_project_version.py:*), Bash(python3 .github/scripts/check_meta_files.py:*), Bash(python3 .github/scripts/check_locales.py:*), Bash(python3 .github/scripts/check_skill_frontmatter.py:*), Bash(/usr/bin/python3 .github/scripts/check_skill_frontmatter.py:*), Bash(python3 .github/scripts/skill_inventory.py:*), Bash(/usr/bin/python3 .github/scripts/skill_inventory.py:*), Bash(python3 .github/scripts/sync_project_skills.py:*), Bash(python3 .github/scripts/check_code_architecture.py:*), Bash(python3 .github/scripts/build_code_graph.py:*), Bash(python3 -m json.tool:*), Read, Grep, Glob, Edit
+metadata:
+  internal: true
 ---
 
 # Update Version — 安全更新项目版本 + 生成 CHANGELOG
@@ -42,7 +44,7 @@ Unity 内的更新提醒使用 `SkillsLogger.Version` 与 GitHub `releases/lates
    有输出即停止：本地 `beta` 落后于远端，必须先同步或处理分歧。`origin/main` 相对 `beta` 的检查与 `/release` 完全相同：执行 `.claude/skills/release/SKILL.md`「共享规则」第 2 条的两条 Star History 豁免检查，均须无输出。
 6. 从 `origin/main` 的 `SkillsLogger.Version` 读取当前稳定版本 `{OLD_VER}`，不要依赖可能过期的本地 `main`：
    ```bash
-   git show origin/main:SkillsForUnity/Editor/Skills/SkillsLogger.cs
+   git show origin/main:SkillsForUnity/Editor/Skills/Core/SkillsLogger.cs
    ```
 7. 按 `.claude/skills/release/SKILL.md`「共享规则」第 3 条查询 GitHub 当前最新稳定 Release：
    - 正常情况下其版本应等于 `{OLD_VER}`；若不一致，停止并报告“main 当前版本与 latest Release 已错位”，不要猜测基准版本。
@@ -92,8 +94,9 @@ git status --short
 - `SkillsForUnity/Editor/**/*.cs`
 - `SkillsForUnity/Editor/**/*.uxml`、`*.uss`
 - `SkillsForUnity/Editor/Locales/*.json`
-- `SkillsForUnity/unity-skills~/skills/**/*.md`
+- `SkillsForUnity/unity-skills~/SKILL.md`、`SkillsForUnity/unity-skills~/references/**`、`SkillsForUnity/unity-skills~/skills/**/*.md`
 - `SkillsForUnity/unity-skills~/scripts/unity_skills.py`
+- `SkillsForUnity/unity-skills-eval~/SKILL.md`、`skills.sh.json`
 - `.github/workflows/**` 与 `.github/scripts/**`
 - 用户可感知的 README、安装和兼容性变化
 
@@ -112,13 +115,13 @@ git status --short
 
 | 文件 | 唯一允许修改的版本锚点 |
 |------|------------------------|
-| `SkillsForUnity/Editor/Skills/SkillsLogger.cs` | `public const string Version = "{OLD_VER}";` |
+| `SkillsForUnity/Editor/Skills/Core/SkillsLogger.cs` | `public const string Version = "{OLD_VER}";` |
 | `SkillsForUnity/package.json` | 顶层 `"version": "{OLD_VER}"` |
 | `SkillsForUnity/unity-skills~/scripts/unity_skills.py` | `__version__ = "{OLD_VER}"` |
 | `AGENTS.md` | 项目表格行 `| Version | {OLD_VER} |` |
 | `CHANGELOG.md` | 在原最新条目前插入 `## [{NEW_VER}] - {TODAY}` 与本次变更内容 |
 
-> README×2 不再承载版本锚点，`check_project_version.py` 已同步；不要往 README 回加版本标记。
+> README×2 不再承载版本锚点，`check_project_version.py` 已同步；不要往 README 回加版本标记。`skills.sh.json` 与 `SkillsForUnity/unity-skills~/references/bootstrap.md` 的 Stable UPM URL 均跟随 `main`，不承载版本号，不要往里硬编码 tag；`/release` 将 `main` 推进后，`npx skills add` / `npx skills update` 会自动拉取新版本及对应 `unity_skills.py.__version__`。
 
 CHANGELOG 的 `Changed` 中追加：
 
@@ -166,9 +169,15 @@ CHANGELOG 的 `Changed` 中追加：
 
 ```bash
 python3 .github/scripts/check_project_version.py . --expected "{NEW_VER}"
+/usr/bin/python3 .github/scripts/check_skill_frontmatter.py .
+/usr/bin/python3 .github/scripts/skill_inventory.py .
+python3 .github/scripts/sync_project_skills.py .
 python3 .github/scripts/check_meta_files.py .
 python3 .github/scripts/check_locales.py .
+python3 .github/scripts/check_code_architecture.py .
+python3 .github/scripts/build_code_graph.py . --check
 python3 -m json.tool SkillsForUnity/package.json >/dev/null
+python3 -m json.tool skills.sh.json >/dev/null
 git diff --check
 ```
 

@@ -26,7 +26,7 @@ namespace UnitySkills
     ///   Antigravity  project: AGENTS.md                 global: ~/.gemini/GEMINI.md (shared with Gemini CLI)
     ///   Cursor       project: AGENTS.md                 global: none reliable (~/.cursor/rules is not auto-loaded)
     ///   OpenCode     project: AGENTS.md                 global: ~/.config/opencode/AGENTS.md
-    ///   Kimi Code    project: AGENTS.md                 global: $KIMI_CODE_HOME/AGENTS.md (~/.kimi)
+    ///   Kimi Code    project: AGENTS.md                 global: $KIMI_CODE_HOME/AGENTS.md (~/.kimi-code)
     /// </summary>
     public static class AgentInstructionService
     {

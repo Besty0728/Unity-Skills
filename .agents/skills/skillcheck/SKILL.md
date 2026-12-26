@@ -1,6 +1,8 @@
 ---
 name: skillcheck
 description: C# [UnitySkill] 与模块文档一致性审计 + 技能数量同步（脚本驱动）
+metadata:
+  internal: true
 ---
 
 # Skill Check — 脚本跑机械比对，你只做判断

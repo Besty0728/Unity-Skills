@@ -2,6 +2,8 @@
 name: unity-skills-eval
 description: Run the UnitySkills evaluation benchmark on this Unity project when explicitly asked (跑测评集 / 评测集测试 / /unity-skills-eval). Never use it for ordinary Unity work or testing the user's game.
 disable-model-invocation: true
+metadata:
+  internal: true
 ---
 
 # UnitySkills Evaluation

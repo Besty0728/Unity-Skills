@@ -105,6 +105,42 @@ namespace UnitySkills.Tests.Core
             Assert.That(result.success, Is.False);
             StringAssert.Contains("not installed", result.message);
         }
+
+        [Test]
+        public void Uninstall_SymlinkTarget_RemovesOnlyLinkAndPreservesCanonicalDir()
+        {
+            if (UnityEngine.Application.platform == UnityEngine.RuntimePlatform.WindowsEditor)
+                Assert.Ignore("POSIX symlink test runs on macOS/Linux editors.");
+
+            string canonical = Path.Combine(_tempRoot, "canonical", "unity-skills");
+            Directory.CreateDirectory(Path.Combine(canonical, "scripts"));
+            string canonicalSkill = Path.Combine(canonical, "SKILL.md");
+            File.WriteAllText(canonicalSkill, "canonical content");
+            File.WriteAllText(Path.Combine(canonical, "scripts", "unity_skills.py"), "__version__ = \"3.5.0\"\n");
+
+            string linkDir = Path.Combine(_tempRoot, "agent", "unity-skills");
+            Directory.CreateDirectory(Path.GetDirectoryName(linkDir));
+            using (var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "/bin/ln",
+                Arguments = $"-s \"{canonical}\" \"{linkDir}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }))
+            {
+                proc.WaitForExit(5000);
+                Assert.That(proc.ExitCode, Is.EqualTo(0), "Failed to create test symlink.");
+            }
+
+            Assert.That(SkillInstaller.IsSymbolicLink(linkDir), Is.True);
+            Assert.That(SkillInstaller.IsExternallyManaged(linkDir), Is.True);
+
+            var result = SkillInstaller.UninstallSkill(linkDir, "TestAgent");
+
+            Assert.That(result.success, Is.True, result.message);
+            Assert.That(Directory.Exists(linkDir), Is.False, "Symlink itself should be removed.");
+            Assert.That(File.Exists(canonicalSkill), Is.True, "Canonical directory behind the symlink must remain untouched.");
+        }
     }
 }
 

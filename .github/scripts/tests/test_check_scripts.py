@@ -268,6 +268,28 @@ class FrontmatterCheckTests(unittest.TestCase):
             write(repo, "SkillsForUnity/unity-skills~/SKILL.md", "---\nname: unity-skills\ndescription: short\ncompatibility: " + "c" * 501 + "\n---\nbody\n")
             self.assertNotEqual(run_script("check_skill_frontmatter.py", repo).returncode, 0)
 
+    def test_skills_sh_config_validates_paths_and_enforces_internal_metadata(self):
+        with tempfile.TemporaryDirectory() as repo:
+            write(repo, "skills.sh.json", json.dumps({"paths": ["./SkillsForUnity"]}) + "\n")
+            write(repo, "SkillsForUnity/unity-skills~/SKILL.md", "---\nname: unity-skills\ndescription: short\n---\nbody\n")
+            write(repo, "SkillsForUnity/unity-skills-eval~/SKILL.md", "---\nname: unity-skills-eval\ndescription: short\n---\nbody\n")
+            write(repo, ".claude/skills/skillcheck/SKILL.md", "---\nname: skillcheck\ndescription: short\n---\nbody\n")
+            missing_internal = run_script("check_skill_frontmatter.py", repo)
+            self.assertNotEqual(missing_internal.returncode, 0)
+            self.assertIn("metadata.internal: true", missing_internal.stdout)
+
+            write(repo, "SkillsForUnity/unity-skills-eval~/SKILL.md",
+                  "---\nname: unity-skills-eval\ndescription: short\nmetadata:\n  internal: true\n---\nbody\n")
+            write(repo, ".claude/skills/skillcheck/SKILL.md",
+                  "---\nname: skillcheck\ndescription: short\nmetadata:\n  internal: true\n---\nbody\n")
+            ok = run_script("check_skill_frontmatter.py", repo)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+            write(repo, "skills.sh.json", json.dumps({"paths": ["SkillsForUnity"]}) + "\n")
+            bad_path = run_script("check_skill_frontmatter.py", repo)
+            self.assertNotEqual(bad_path.returncode, 0)
+            self.assertIn("skills.sh.json", bad_path.stdout)
+
 
 class ProjectSkillSyncTests(unittest.TestCase):
     NAMES = ("skillcheck", "metacheck", "updateversion", "release")
@@ -330,6 +352,19 @@ class ProjectSkillSyncTests(unittest.TestCase):
             result = run_script("sync_project_skills.py", repo, "--write")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("description", result.stderr)
+
+    def test_write_preserves_internal_metadata_in_mirrors(self):
+        with tempfile.TemporaryDirectory() as repo:
+            for name in self.NAMES:
+                write(repo, f".claude/skills/{name}/SKILL.md",
+                      f"---\nname: {name}\ndescription: Test {name}\nmetadata:\n  internal: true\n---\n\n# {name}\n")
+            result = run_script("sync_project_skills.py", repo, "--write")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for name in self.NAMES:
+                with open(os.path.join(repo, ".agents", "skills", name, "SKILL.md"), encoding="utf-8") as handle:
+                    content = handle.read()
+                self.assertIn("metadata:\n  internal: true\n", content)
+            self.assertEqual(run_script("sync_project_skills.py", repo).returncode, 0)
 
 
 class ProjectVersionCheckTests(unittest.TestCase):

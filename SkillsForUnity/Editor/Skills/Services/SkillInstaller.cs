@@ -248,11 +248,60 @@ namespace UnitySkills
             string.Equals(NormalizeTargetPath(a), NormalizeTargetPath(b),
                 Application.platform == RuntimePlatform.WindowsEditor ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
+        /// <summary>
+        /// True when <paramref name="path"/> itself is a symlink or Windows directory junction (ReparsePoint).
+        /// </summary>
+        internal static bool IsSymbolicLink(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return false;
+            try
+            {
+                if (!Directory.Exists(path) && !File.Exists(path))
+                    return false;
+                return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// True when an installed skill copy at <paramref name="targetPath"/> is managed externally (for example by
+        /// <c>npx skills add</c>) rather than by the UnitySkills panel: either the folder itself is a symlink/junction,
+        /// or it is a full shipped copy (<c>SKILL.md</c> + <c>scripts/unity_skills.py</c>) lacking both
+        /// <c>scripts/install_manifest.json</c> and <c>scripts/agent_config.json</c>. Legacy 2.9.x panel installs carry
+        /// <c>agent_config.json</c> and therefore remain panel-managed.
+        /// </summary>
+        internal static bool IsExternallyManaged(string targetPath)
+        {
+            if (string.IsNullOrEmpty(targetPath))
+                return false;
+            if (IsSymbolicLink(targetPath))
+                return true;
+            if (!Directory.Exists(targetPath) || !File.Exists(Path.Combine(targetPath, "SKILL.md")))
+                return false;
+
+            string scriptsDir = Path.Combine(targetPath, "scripts");
+            if (!File.Exists(Path.Combine(scriptsDir, "unity_skills.py")))
+                return false;
+
+            bool hasPanelStamp =
+                File.Exists(Path.Combine(scriptsDir, InstallManifestFileName)) ||
+                File.Exists(Path.Combine(scriptsDir, "agent_config.json"));
+            return !hasPanelStamp;
+        }
+
         // internal: the uninstall regression tests drive this against a temp target directly (tests are
         // InternalsVisibleTo this assembly), so the fixture never has to reach a real install location.
         internal static (bool success, string message) UninstallSkill(string targetPath, string name)
         {
-            if (!Directory.Exists(targetPath))
+            if (!Directory.Exists(targetPath) && !IsSymbolicLink(targetPath))
                 return (false, $"{name} skill not installed at this location");
 
             UninstallFolder(targetPath, GetSkillTemplateRoot);
@@ -263,6 +312,13 @@ namespace UnitySkills
 
         private static void UninstallFolder(string folderPath, Func<string> resolveTemplateRoot)
         {
+            if (IsSymbolicLink(folderPath))
+            {
+                // Remove only the symlink/junction itself so external canonical skill stores stay intact.
+                Directory.Delete(folderPath, recursive: false);
+                return;
+            }
+
             if (!Directory.Exists(folderPath))
                 return;
 
@@ -381,6 +437,12 @@ namespace UnitySkills
         /// <summary>Copies one template folder into <paramref name="targetPath"/>, then writes its agent config and install manifest.</summary>
         private static void InstallFolder(string targetPath, string templateRoot, string agentId)
         {
+            if (IsSymbolicLink(targetPath))
+            {
+                // Replace an externally managed symlink with a standalone copy when the user explicitly takes over.
+                Directory.Delete(targetPath, recursive: false);
+            }
+
             if (!Directory.Exists(targetPath))
                 Directory.CreateDirectory(targetPath);
 

@@ -76,6 +76,8 @@ namespace UnitySkills
             public readonly List<string> Failed = new List<string>();
             /// <summary>Copies already carrying a newer version than this package ("DisplayName (x.y.z)"), left untouched.</summary>
             public readonly List<string> SkippedNewer = new List<string>();
+            /// <summary>Copies managed externally (e.g. npx skills / symlink), left untouched by auto-sync.</summary>
+            public readonly List<string> SkippedExternal = new List<string>();
             public int SkippedUpToDate;
             public int SkippedNotInstalled;
             public int SkippedDuplicatePath;
@@ -203,6 +205,12 @@ namespace UnitySkills
                         continue;
                     }
 
+                    if (!string.IsNullOrEmpty(target.Path) && SkillInstaller.IsExternallyManaged(target.Path))
+                    {
+                        report.SkippedExternal.Add(target.DisplayName);
+                        continue;
+                    }
+
                     var installedVersion = target.InstalledVersion?.Invoke();
                     switch (SkillInstaller.CompareInstalledVersion(installedVersion, SkillsLogger.Version))
                     {
@@ -255,7 +263,7 @@ namespace UnitySkills
                       "Автосинхронизация AI-инструментов: обновлено установленных целей: {0}, версия {1} — {2}"),
                     report.Updated.Count, version, string.Join(", ", report.Updated)));
             }
-            else if (report.Failed.Count == 0 && report.SkippedNewer.Count == 0 && report.SkippedUpToDate == 0)
+            else if (report.Failed.Count == 0 && report.SkippedNewer.Count == 0 && report.SkippedExternal.Count == 0 && report.SkippedUpToDate == 0)
             {
                 SkillsLogger.LogVerbose(string.Format(
                     L("AI tool auto-sync: no installed AI tool copies found, nothing to update for {0}.",
@@ -263,7 +271,7 @@ namespace UnitySkills
                       "Автосинхронизация AI-инструментов: установленных копий не найдено, для {0} обновлять нечего."),
                     version));
             }
-            else if (report.Failed.Count == 0 && report.SkippedNewer.Count == 0)
+            else if (report.Failed.Count == 0 && report.SkippedNewer.Count == 0 && report.SkippedExternal.Count == 0)
             {
                 SkillsLogger.LogVerbose(string.Format(
                     L("AI tool auto-sync: {0} installed target(s) already at {1}, nothing to update.",
@@ -279,6 +287,15 @@ namespace UnitySkills
                       "AI 工具自动同步：{0} 个目标已由其他工程安装了更新的副本 —— {1}；{2} 未覆盖。",
                       "Автосинхронизация AI-инструментов: у целей ({0}) уже установлена более новая копия из другого проекта — {1}; версия {2} их не трогает."),
                     report.SkippedNewer.Count, string.Join(", ", report.SkippedNewer), version));
+            }
+
+            if (report.SkippedExternal.Count > 0)
+            {
+                SkillsLogger.Log(string.Format(
+                    L("AI tool auto-sync: skipped {0} externally managed target(s) (e.g. npx skills) — {1}. Update via `npx skills update` or click Update in AI Config to take over.",
+                      "AI 工具自动同步：已跳过 {0} 个外部托管目标（如 npx skills）—— {1}。请使用 `npx skills update` 更新，或在 AI Config 面板点击更新接管。",
+                      "Автосинхронизация AI-инструментов: пропущено внешних целей ({0}, например npx skills) — {1}. Обновите через `npx skills update` или нажмите «Обновить» на вкладке AI Config для передачи управления."),
+                    report.SkippedExternal.Count, string.Join(", ", report.SkippedExternal)));
             }
 
             if (report.Failed.Count > 0)

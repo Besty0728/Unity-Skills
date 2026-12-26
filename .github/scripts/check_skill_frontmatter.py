@@ -29,6 +29,7 @@ to invalid SKILL.md files"）。v2.3.0 发布曾因超限 skill 被发现器拒�
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import sys
@@ -51,6 +52,42 @@ PACKAGE_DIR = os.path.join("SkillsForUnity", "unity-skills~")
 EVAL_PACKAGE_DIR = os.path.join("SkillsForUnity", "unity-skills-eval~")
 ROOT_DOC = "SKILL.md"
 OPENAI_MANIFEST_REL = os.path.join("agents", "openai.yaml")
+SKILLS_SH_CONFIG = "skills.sh.json"
+
+
+def _is_internal_metadata(data: dict) -> bool:
+    meta = data.get("metadata")
+    if not isinstance(meta, dict):
+        return False
+    val = meta.get("internal")
+    return val is True or val in ("true", "1")
+
+
+def check_skills_sh_config(repo_root: str) -> tuple[bool, list[str]]:
+    """校验根目录可选的 skills.sh.json，存在时验证其 paths 符合 Vercel skills CLI 规范。"""
+    config_path = os.path.join(repo_root, SKILLS_SH_CONFIG)
+    if not os.path.isfile(config_path):
+        return False, []
+    violations: list[str] = []
+    with open(config_path, "rb") as f:
+        raw = f.read()
+    if raw.startswith(BOM):
+        violations.append(f"{SKILLS_SH_CONFIG}: 文件开头含 UTF-8 BOM，应存为 UTF-8 无 BOM")
+        raw = raw[len(BOM):]
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return True, violations + [f"{SKILLS_SH_CONFIG}: JSON 解析失败 — {exc}"]
+    if not isinstance(data, dict) or not isinstance(data.get("paths"), list) or not data["paths"]:
+        return True, violations + [f"{SKILLS_SH_CONFIG}: 缺少非空数组字段 `paths`"]
+    for entry in data["paths"]:
+        if not isinstance(entry, str) or not entry.startswith("./") or "\\" in entry:
+            violations.append(f"{SKILLS_SH_CONFIG}: path `{entry}` 必须是以 `./` 开头的 POSIX 相对路径")
+            continue
+        target = os.path.normpath(os.path.join(repo_root, entry))
+        if not os.path.isdir(target):
+            violations.append(f"{SKILLS_SH_CONFIG}: path `{entry}` 指向的目录不存在")
+    return True, violations
 
 
 def find_misnamed_skill_docs(repo_root: str) -> list[str]:
@@ -139,7 +176,13 @@ def check_openai_manifest(skill_dir: str, repo_root: str) -> list[str]:
     return violations
 
 
-def check_root_doc(path: str, rel_path: str, warnings: list[str] | None = None) -> tuple[list[str], int]:
+def check_root_doc(
+    path: str,
+    rel_path: str,
+    warnings: list[str] | None = None,
+    *,
+    require_internal: bool = False,
+) -> tuple[list[str], int]:
     """返回 (违规列表, description 字符数)。"""
     violations: list[str] = []
 
@@ -177,6 +220,9 @@ def check_root_doc(path: str, rel_path: str, warnings: list[str] | None = None) 
     if body_line_count > MAX_BODY_LINES:
         violations.append(f"{rel_path}: 正文行数 {body_line_count} > {MAX_BODY_LINES}")
 
+    if require_internal and not _is_internal_metadata(data):
+        violations.append(f"{rel_path}: 启用 skills.sh.json 分发时，内部/评测技能必须声明 `metadata.internal: true`")
+
     if not description or not str(description).strip():
         violations.append(f"{rel_path}: frontmatter 缺少必填键 `description` 或为空")
         return violations, 0
@@ -203,8 +249,10 @@ def main() -> int:
         return 1
 
     warnings: list[str] = []
+    has_skills_sh, skills_sh_violations = check_skills_sh_config(repo_root)
     rel_root = os.path.relpath(root_doc, repo_root).replace(os.sep, "/")
     violations, desc_len = check_root_doc(root_doc, rel_root, warnings)
+    violations.extend(skills_sh_violations)
     violations.extend(check_openai_manifest(os.path.dirname(root_doc), repo_root))
 
     eval_doc = os.path.join(repo_root, EVAL_PACKAGE_DIR, ROOT_DOC)
@@ -212,14 +260,14 @@ def main() -> int:
     if os.path.isfile(eval_doc):
         eval_checked = 1
         rel_eval = os.path.relpath(eval_doc, repo_root).replace(os.sep, "/")
-        eval_violations, _ = check_root_doc(eval_doc, rel_eval, warnings)
+        eval_violations, _ = check_root_doc(eval_doc, rel_eval, warnings, require_internal=has_skills_sh)
         violations.extend(eval_violations)
         violations.extend(check_openai_manifest(os.path.dirname(eval_doc), repo_root))
 
     project_docs = find_project_skill_docs(repo_root)
     for path in project_docs:
         rel_path = os.path.relpath(path, repo_root).replace(os.sep, "/")
-        doc_violations, _ = check_root_doc(path, rel_path, warnings)
+        doc_violations, _ = check_root_doc(path, rel_path, warnings, require_internal=has_skills_sh)
         violations.extend(doc_violations)
         violations.extend(check_openai_manifest(os.path.dirname(path), repo_root))
     for path in find_misnamed_skill_docs(repo_root):

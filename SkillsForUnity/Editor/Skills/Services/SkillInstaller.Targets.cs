@@ -24,6 +24,17 @@ namespace UnitySkills
         public static string CodexProjectPath => Path.Combine(Application.dataPath, "..", ".agents", "skills", SkillFolderName);
         public static string CodexGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".agents", "skills", SkillFolderName);
 
+        // Open Agent Skills shared canonical locations (.agents/skills / ~/.agents/skills), also used by `npx skills add`
+        // for universal agents (Codex, Cursor, OpenCode, Kimi Code, Antigravity workspace).
+        internal static string SharedAgentsProjectPath => CodexProjectPath;
+        internal static string SharedAgentsGlobalPath => CodexGlobalPath;
+
+        internal static bool HasSharedAgentsInstall(bool global) =>
+            HasSkill(global ? SharedAgentsGlobalPath : SharedAgentsProjectPath);
+
+        internal static bool HasAnySharedAgentsInstall() =>
+            HasSharedAgentsInstall(false) || HasSharedAgentsInstall(true);
+
         // Cursor path - https://cursor.com/docs/context/skills
         public static string CursorProjectPath => Path.Combine(Application.dataPath, "..", ".cursor", "skills", SkillFolderName);
         public static string CursorGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cursor", "skills", SkillFolderName);
@@ -33,15 +44,15 @@ namespace UnitySkills
         public static string OpenCodeGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "opencode", "skills", SkillFolderName);
 
         // Kimi Code path - https://www.kimi.com/code/docs/kimi-code-cli/customization/skills.html
-        // Current official Kimi Code brand paths are .kimi/skills (project) and ~/.kimi/skills (global, or $KIMI_CODE_HOME).
-        // Legacy .kimi-code/skills copies are still detected and migrated cleanly on install/uninstall.
-        public static string KimiCodeProjectPath => Path.Combine(Application.dataPath, "..", ".kimi", "skills", SkillFolderName);
+        // Official Kimi Code CLI brand paths are .kimi-code/skills (project) and $KIMI_CODE_HOME/skills (default ~/.kimi-code/skills).
+        // Legacy .kimi/skills copies (from older kimi-cli / v3.5.0) are still detected and migrated cleanly on install/uninstall.
+        public static string KimiCodeProjectPath => Path.Combine(Application.dataPath, "..", ".kimi-code", "skills", SkillFolderName);
         public static string KimiCodeGlobalPath => Path.Combine(KimiCodeHome, "skills", SkillFolderName);
-        internal static string LegacyKimiCodeProjectPath => Path.Combine(Application.dataPath, "..", ".kimi-code", "skills", SkillFolderName);
-        internal static string LegacyKimiCodeGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".kimi-code", "skills", SkillFolderName);
+        internal static string LegacyKimiCodeProjectPath => Path.Combine(Application.dataPath, "..", ".kimi", "skills", SkillFolderName);
+        internal static string LegacyKimiCodeGlobalPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".kimi", "skills", SkillFolderName);
 
         /// <summary>
-        /// Resolves $KIMI_CODE_HOME (default ~/.kimi). Only visible when Unity was launched
+        /// Resolves $KIMI_CODE_HOME (default ~/.kimi-code). Only visible when Unity was launched
         /// from a shell that exported this variable; otherwise falls back to the documented default.
         /// Internal so AgentInstructionService can point at the same home for the AGENTS.md guide line.
         /// </summary>
@@ -52,7 +63,7 @@ namespace UnitySkills
                 var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 var configured = Environment.GetEnvironmentVariable("KIMI_CODE_HOME");
                 if (string.IsNullOrWhiteSpace(configured))
-                    return Path.Combine(home, ".kimi");
+                    return Path.Combine(home, ".kimi-code");
 
                 configured = configured.Trim();
                 // A shell doesn't expand a leading "~" when it's inside quotes, so it's handled here manually,

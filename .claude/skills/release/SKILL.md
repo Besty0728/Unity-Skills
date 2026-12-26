@@ -3,6 +3,8 @@ name: release
 description: 正式发布：候选矩阵 → beta/main 同步 → annotated tag → 稳定 GitHub Release
 argument-hint: "[version]"
 allowed-tools: Bash(git fetch:*), Bash(git status:*), Bash(git branch --show-current:*), Bash(git rev-parse:*), Bash(git log:*), Bash(git diff:*), Bash(git show:*), Bash(git tag -l:*), Bash(git ls-remote:*), Bash(git merge-base:*), Bash(gh run list:*), Bash(gh run view:*), Bash(gh run watch:*), Bash(gh api:*), Bash(gh release view:*), Bash(gh repo view:*), Bash(python3 .github/scripts/check_project_version.py:*), Bash(test:*), Read, Grep, Glob, Edit, Write
+metadata:
+  internal: true
 ---
 
 # Release Workflow — 候选矩阵 → main/tag → 正式 Release
@@ -326,9 +328,9 @@ GitHub API 可能有短暂传播延迟；在有限时间内轮询共享规则 3 
 - `html_url == https://github.com/${REPO}/releases/tag/v{VERSION}`（`REPO` 须重新取值：`gh repo view --json nameWithOwner --jq .nameWithOwner`）
 - 远端 tag 展开后的 commit 等于 `RELEASE_SHA`
 - `main`、`beta`、`origin/main`、`origin/beta` 均等于 `RELEASE_SHA`
-- tag 触发的完整矩阵结论为 `success`
+- tag 触发的完整矩阵结论为 `success`（含 `skill-frontmatter-check` 对 `skills.sh.json` 与内部技能隐藏的校验）
 
-只有全部满足后，才能报告：Unity 的稳定版更新提醒现在会把旧版本用户引导到这个 Release 页面。客户端对成功结果有缓存，因此已打开的 Unity 不保证立刻刷新。
+只有全部满足后，才能报告：Unity 的稳定版更新提醒现在会把旧版本用户引导到这个 Release 页面，同时 `npx skills add Besty0728/Unity-Skills` 与 `npx skills update` 也会同步指向本次发布的 `main` 稳定版本。客户端对成功结果有缓存，因此已打开的 Unity 不保证立刻刷新。
 
 ## 阶段 10：重新生成 main 的 Star History 图表
 

@@ -37,6 +37,7 @@ namespace UnitySkills
             public Func<bool, (bool success, string message)> installFunc;
             public Func<bool, (bool success, string message)> uninstallFunc;
             public Func<bool, string, string> getInstallSuccessMsg;
+            public bool supportsSharedAgents; // True for universal tools that auto-discover .agents/skills (~/.agents/skills)
         }
 
         private List<AgentConfig> _agentConfigs;
@@ -105,7 +106,8 @@ namespace UnitySkills
                         ? SkillInstaller.ReadAntigravityGlobalInstalledVersion()
                         : SkillInstaller.ReadInstalledVersion(SkillInstaller.AntigravityProjectPath),
                     installFunc = SkillInstaller.InstallAntigravity,
-                    uninstallFunc = SkillInstaller.UninstallAntigravity
+                    uninstallFunc = SkillInstaller.UninstallAntigravity,
+                    supportsSharedAgents = true
                 },
                 new AgentConfig
                 {
@@ -115,7 +117,8 @@ namespace UnitySkills
                     isGlobInstalled = () => SkillInstaller.IsCursorGlobalInstalled,
                     getPath = global => global ? SkillInstaller.CursorGlobalPath : SkillInstaller.CursorProjectPath,
                     installFunc = SkillInstaller.InstallCursor,
-                    uninstallFunc = SkillInstaller.UninstallCursor
+                    uninstallFunc = SkillInstaller.UninstallCursor,
+                    supportsSharedAgents = true
                 },
                 new AgentConfig
                 {
@@ -125,7 +128,8 @@ namespace UnitySkills
                     isGlobInstalled = () => SkillInstaller.IsOpenCodeGlobalInstalled,
                     getPath = global => global ? SkillInstaller.OpenCodeGlobalPath : SkillInstaller.OpenCodeProjectPath,
                     installFunc = SkillInstaller.InstallOpenCode,
-                    uninstallFunc = SkillInstaller.UninstallOpenCode
+                    uninstallFunc = SkillInstaller.UninstallOpenCode,
+                    supportsSharedAgents = true
                 },
                 new AgentConfig
                 {
@@ -136,7 +140,8 @@ namespace UnitySkills
                     getPath = global => global ? SkillInstaller.KimiCodeGlobalPath : SkillInstaller.KimiCodeProjectPath,
                     getInstalledVersion = SkillInstaller.ReadKimiCodeInstalledVersion,
                     installFunc = SkillInstaller.InstallKimiCode,
-                    uninstallFunc = SkillInstaller.UninstallKimiCode
+                    uninstallFunc = SkillInstaller.UninstallKimiCode,
+                    supportsSharedAgents = true
                 }
             };
         }
@@ -163,6 +168,7 @@ namespace UnitySkills
             bool projInstalled = cfg.isProjInstalled();
             bool globInstalled = cfg.isGlobInstalled();
             bool anyInstalled = projInstalled || globInstalled;
+            bool sharedActive = cfg.supportsSharedAgents && !anyInstalled && SkillInstaller.HasAnySharedAgentsInstall();
 
             var card = new VisualElement();
             card.AddToClassList("agent-card");
@@ -188,10 +194,12 @@ namespace UnitySkills
             nameLabel.AddToClassList("agent-name");
             head.Add(nameLabel);
 
-            var statusBadge = new Label(SkillsLocalization.Get(
-                anyInstalled ? "agent_status_installed" : "agent_status_not_installed"));
+            string badgeKey = anyInstalled
+                ? "agent_status_installed"
+                : sharedActive ? "agent_status_shared" : "agent_status_not_installed";
+            var statusBadge = new Label(SkillsLocalization.Get(badgeKey));
             statusBadge.AddToClassList("agent-status");
-            statusBadge.AddToClassList(anyInstalled ? "installed" : "not-installed");
+            statusBadge.AddToClassList(anyInstalled || sharedActive ? "installed" : "not-installed");
             head.Add(statusBadge);
 
             card.Add(head);
@@ -224,6 +232,25 @@ namespace UnitySkills
             actions.Add(uninstallBtn);
 
             card.Add(actions);
+            bool anyExternal =
+                (projInstalled && cfg.getPath != null && SkillInstaller.IsExternallyManaged(cfg.getPath(false))) ||
+                (globInstalled && cfg.getPath != null && SkillInstaller.IsExternallyManaged(cfg.getPath(true)));
+            if (anyExternal)
+            {
+                var externalHint = new Label(SkillsLocalization.Get("agent_external_managed_hint"));
+                externalHint.AddToClassList("agent-path");
+                externalHint.tooltip = externalHint.text;
+                externalHint.style.whiteSpace = WhiteSpace.Normal;
+                card.Add(externalHint);
+            }
+            else if (sharedActive)
+            {
+                var sharedHint = new Label(SkillsLocalization.Get("agent_shared_agents_hint"));
+                sharedHint.AddToClassList("agent-path");
+                sharedHint.tooltip = sharedHint.text;
+                sharedHint.style.whiteSpace = WhiteSpace.Normal;
+                card.Add(sharedHint);
+            }
             if (cfg.id == "codex" && anyInstalled &&
                 SkillInstaller.HasLegacyCodexSkill(
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -488,8 +515,18 @@ namespace UnitySkills
 
         private void OnRememberedInstallClick(SkillInstaller.CustomTarget target, bool installed)
         {
-            if (installed && ShouldSkipUpdate(SkillInstaller.ReadInstalledVersion(target.path), target.path, withEvalSkill: false))
-                return;
+            if (installed)
+            {
+                if (SkillInstaller.IsExternallyManaged(target.path))
+                {
+                    if (!ConfirmExternalTakeover(target.path))
+                        return;
+                }
+                else if (ShouldSkipUpdate(SkillInstaller.ReadInstalledVersion(target.path), target.path, withEvalSkill: false))
+                {
+                    return;
+                }
+            }
             var result = SkillInstaller.InstallCustom(target.path, target.name);
             if (result.success)
                 EditorUtility.DisplayDialog(SkillsLocalization.Get("dialog_success"), SkillsLocalization.Get("install_success"), SkillsLocalization.Get("dialog_ok"));
@@ -557,16 +594,33 @@ namespace UnitySkills
             }
         }
 
+        private static bool ConfirmExternalTakeover(string targetPath)
+        {
+            return EditorUtility.DisplayDialog(
+                SkillsLocalization.Get("dialog_info"),
+                string.Format(SkillsLocalization.Get("agent_external_takeover_confirm"), targetPath),
+                SkillsLocalization.Get("dialog_ok"),
+                SkillsLocalization.Get("dialog_cancel"));
+        }
+
         private void OnInstallClick(AgentConfig cfg, bool isGlobal, bool isUpdate)
         {
             if (isUpdate)
             {
                 string targetPath = cfg.getPath != null ? cfg.getPath(isGlobal) : null;
-                string installedVersion = cfg.getInstalledVersion != null
-                    ? cfg.getInstalledVersion(isGlobal)
-                    : targetPath != null ? SkillInstaller.ReadInstalledVersion(targetPath) : null;
-                if (targetPath != null && ShouldSkipUpdate(installedVersion, targetPath))
-                    return;
+                if (targetPath != null && SkillInstaller.IsExternallyManaged(targetPath))
+                {
+                    if (!ConfirmExternalTakeover(targetPath))
+                        return;
+                }
+                else
+                {
+                    string installedVersion = cfg.getInstalledVersion != null
+                        ? cfg.getInstalledVersion(isGlobal)
+                        : targetPath != null ? SkillInstaller.ReadInstalledVersion(targetPath) : null;
+                    if (targetPath != null && ShouldSkipUpdate(installedVersion, targetPath))
+                        return;
+                }
             }
 
             var result = cfg.installFunc(isGlobal);
@@ -617,9 +671,18 @@ namespace UnitySkills
                 EditorUtility.DisplayDialog(SkillsLocalization.Get("dialog_error"), msg, SkillsLocalization.Get("dialog_ok"));
                 return;
             }
-            if (File.Exists(Path.Combine(_customPath, "SKILL.md")) &&
-                ShouldSkipUpdate(SkillInstaller.ReadInstalledVersion(_customPath), _customPath, withEvalSkill: false))
-                return;
+            if (File.Exists(Path.Combine(_customPath, "SKILL.md")))
+            {
+                if (SkillInstaller.IsExternallyManaged(_customPath))
+                {
+                    if (!ConfirmExternalTakeover(_customPath))
+                        return;
+                }
+                else if (ShouldSkipUpdate(SkillInstaller.ReadInstalledVersion(_customPath), _customPath, withEvalSkill: false))
+                {
+                    return;
+                }
+            }
 
             var result = SkillInstaller.InstallCustom(_customPath, _customName);
             if (result.success)

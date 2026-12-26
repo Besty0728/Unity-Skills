@@ -14,17 +14,17 @@ Use REST for Editor work. Load [design docs](skills/INDEX.md) for advice; before
 
 Ports `8090`-`8100`: pin writes via `?expectProject=<project>`, `?expectInstance=<id>` or `X-Expect-Instance` (`409 INSTANCE_MISMATCH`).
 
-Start with `GET /health?summary=1` (instanceId, currentMode, surfaceProfile, dryRunPolicy, editorFocused; adds activeDesignDocs/unityCli/pendingCount/domainReload/pendingScriptChanges if active). Recheck on refusal/409/503/odd mode; full `/health` for diagnostics. `bypass` runs writes directly. In `auto`/`approval`, `approvalBehavior:forbid` (deletes, reloads, Play Mode, `scene:save`) needs bypass/Allowlist; `auto` asks first on >=5-object batches, prefab apply, scene-level/irreversible edits or overwrites; `approval` gates FullAuto via grant/Allowlist ([modes](references/protocol-operating-mode.md)).
+Start with `GET /health?summary=1` (instanceId, currentMode, surfaceProfile, dryRunPolicy, editorFocused; plus activeDesignDocs/unityCli/pendingCount/domainReload/pendingScriptChanges if active). Recheck on refusal/409/503/odd mode; full `/health` for diagnostics. `bypass` writes directly. In `auto`/`approval`, `approvalBehavior:forbid` (deletes, reloads, Play Mode, `scene:save`) needs bypass/Allowlist; `auto` asks first on >=5-object batches, prefab apply, scene-level/irreversible edits or overwrites; `approval` gates FullAuto via grant/Allowlist ([modes](references/protocol-operating-mode.md)).
 
-Domain reload: 503/refused while `~/.unity_skills/registry.json` reads `reloading` -> retry same port, never another instance.
+Domain reload: 503/refused while `~/.unity_skills/registry.json` reads `reloading` -> retry same port, never another instance. If unreachable & not reloading (and task needs Editor), follow [bootstrap](references/bootstrap.md).
 
 ## Quick reference
 
-Use 1 inline Python `urllib.request` script per stage; print only requested values, errors & evidence.
+1 inline Python `urllib.request` script per stage; print only requested values, errors & evidence.
 
 **`POST /skill/<name>`** for all actions (JSON body, even reads). Target by `name`, `path` or `entityId`. Samples: `verbose:false` + `pageLimit`/`sampleLimit`/`limit`; check totals ([paging](references/protocol-operating-mode.md#token-level)).
 
-Call listed actions directly. 1-field read = 1 POST after health. Absolute moves: send changed axes only, verify position (read first for relative).
+Call listed actions directly. 1-field read = 1 POST after health. Absolute moves: changed axes only, verify position (read first for relative).
 
 | Call |
 |---|
@@ -48,7 +48,7 @@ Call listed actions directly. 1-field read = 1 POST after health. Absolute moves
 
 ## Discover signatures
 
-Unknown params -> GET `/skills/schema?wire=v2&names=material:patch,physics:material` (read `sharedParams`). Pass known `methodName` to `component:get_methods`. Unknown actions -> GET `/skills/recommend?wire=v2&includeSchema=true&schemaScope=top&topN=3&intent=<need1>&intent=<need2>` (read `schemas[result.schemaRef]`; fetch missing via `/skills/schema`; [matches](references/protocol-discovery.md)). Add `notes=0` if familiar. Never search/open local `MODULE.md`, `references/*.md` or `scripts/unity_skills.py` unless cited by schema `doc`, errors/`recommendedDocs` or `activeDesignDocs`.
+Unknown params -> GET `/skills/schema?wire=v2&names=material:patch,physics:material` (`sharedParams`). Pass known `methodName` to `component:get_methods`. Unknown actions -> GET `/skills/recommend?wire=v2&includeSchema=true&schemaScope=top&topN=3&intent=<need1>&intent=<need2>` (`schemas[result.schemaRef]`; fetch missing via `/skills/schema`; [matches](references/protocol-discovery.md)). Add `notes=0` if familiar. Never search/open local `MODULE.md`, `references/*.md` or `scripts/unity_skills.py` unless cited here, by schema `doc`, errors/`recommendedDocs` or `activeDesignDocs`.
 
 ## Execute
 
@@ -65,19 +65,18 @@ Batches stop on error unless `continueOnError:true`. Check `status/executed/fail
 
 **Undo** `workflow {action:"restore", to:"last"}` or id/label from `workflow:list` ([workflow](skills/workflow/MODULE.md)).
 
-## Verify from read-backs and Play Mode
+## Verify
 
 Verify each outcome once via write receipts (`position`, `valueSet`, `material`, `entityId`); batch missing checks, explicit reads, `readBack:false` & `resolutionNotes`.
 
-**Test discovery:** `test {action:"discover",testMode}`, then poll `test {action:"discovery_result",jobId,limit:1}` for `count` & first test (raise `limit` if needed; `test:list` may be cached).
+**Tests:** `test {action:"discover",testMode}`, then poll `test {action:"discovery_result",jobId,limit:1}` for `count` & first test (raise `limit` if needed; `test:list` may be cached).
 
-**Jobs.** External shell/file C# edits stay silent (`pendingScriptChanges:true`, no mid-edit auto-compile): finish all edits, then call `asset {action:"refresh"}` once and poll `waitUrl` (if skipped, dependent skills trigger `503 COMPILING` with `details.waitUrl`). GET any `waitUrl` (`script:*`, `asset:refresh` `compileTriggered:true`, or `503` `details.waitUrl`; `&summary=1` for compile jobs only) across reloads/`waitTimedOut:true` until `terminal:true`. Check failures; GET `detailsUrl` for omitted data; reconcile unknown writes before retry ([jobs](references/protocol-observability.md)).
+**Jobs.** External C# edits stay silent (`pendingScriptChanges:true`, no mid-edit auto-compile): finish edits, call `asset {action:"refresh"}` once, poll `waitUrl` (else dependent skills return `503 COMPILING` with `details.waitUrl`). GET any `waitUrl` (`script:*`, `asset:refresh` `compileTriggered:true`, `503` `details.waitUrl`; `&summary=1` compile jobs only) across reloads/`waitTimedOut:true` until `terminal:true`. Check failures; GET `detailsUrl` for omitted data; reconcile unknown writes before retry ([jobs](references/protocol-observability.md)).
 
-**Play Mode (bypass/Allowlist).** Always run both POSTs for `play_scenario:run`, even in bypass (`client.verify_scenario(scenario)` in Python):
-
-1. POST `/skill/play_scenario?expectProject=<project>&mode=dryRun&wire=v2` with `{action:"run",executionMode,timeoutSeconds,steps}` (>=1 `assert`/`wait_condition`). Kinds: `wait_frames`/`wait_seconds`, `read`, `invoke`, `assert` (`{kind:"assert",skill,args,select,expected}`), `wait_condition` ([steps](skills/editor/reference/play_scenario.md)).
+**Play Mode (bypass/Allowlist).** Run both POSTs for `play_scenario:run`, even in bypass (`client.verify_scenario(scenario)`):
+1. POST `/skill/play_scenario?expectProject=<project>&mode=dryRun&wire=v2` `{action:"run",executionMode,timeoutSeconds,steps}` (>=1 `assert`/`wait_condition`). Kinds: `wait_frames`/`wait_seconds`, `read`, `invoke`, `assert` (`{kind:"assert",skill,args,select,expected}`), `wait_condition` ([steps](skills/editor/reference/play_scenario.md)).
 2. If valid & allowed, POST same body to `/skill/play_scenario?expectProject=<project>` once. Poll full job for logs or `&summary=scenario` for asserts. Check `resultData.passed`, `steps` (actual/expected/passed) & `logWindow.complete`; GET `detailsUrl` for logs. Never rerun passing scenarios.
 
-## Surface profile and errors
+## Surface & errors
 
 `surfaceProfile` `guide`/`noSceneAuthoring` hides writes (`SURFACE_EXCLUDED`): finish the rest, never retry/bypass ([profiles](references/protocol-operating-mode.md#surface-profile)). `MISSING_PACKAGE`: tell user. Refs: [errors](references/protocol-error-codes.md) · [jobs](references/protocol-observability.md) · [cli](references/protocol-unity-cli.md) · [windows](references/windows.md) · `scripts/unity_skills.py`.

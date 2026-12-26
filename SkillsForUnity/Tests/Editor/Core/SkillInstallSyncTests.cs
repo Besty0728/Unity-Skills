@@ -422,6 +422,55 @@ namespace UnitySkills.Tests.Core
             Assert.That(report.SkippedUpToDate, Is.EqualTo(0));
         }
 
+        [Test]
+        public void IsExternallyManaged_DistinguishesNpxCopiesFromPanelAndLegacyCopies()
+        {
+            string npxCopy = Path.Combine(_tempRoot, "npx-copy");
+            Directory.CreateDirectory(Path.Combine(npxCopy, "scripts"));
+            File.WriteAllText(Path.Combine(npxCopy, "SKILL.md"), "---\nname: unity-skills\n---\n");
+            File.WriteAllText(Path.Combine(npxCopy, "scripts", "unity_skills.py"), "__version__ = \"0.0.1\"\n");
+
+            Assert.That(SkillInstaller.IsExternallyManaged(npxCopy), Is.True,
+                "A full template copy without install_manifest.json or agent_config.json comes from an external installer such as npx skills.");
+
+            // Legacy 2.9.x panel installs carried agent_config.json without install_manifest.json.
+            File.WriteAllText(Path.Combine(npxCopy, "scripts", "agent_config.json"), "{\"agentId\":\"ClaudeCode\"}");
+            Assert.That(SkillInstaller.IsExternallyManaged(npxCopy), Is.False,
+                "Legacy 2.9.x panel copies carrying agent_config.json must stay panel-managed.");
+
+            // Current panel installs carry both install_manifest.json and agent_config.json.
+            string panelCopy = Path.Combine(_tempRoot, "panel-copy");
+            Assert.That(SkillInstaller.InstallCustom(panelCopy, "TestAgent").success, Is.True);
+            Assert.That(SkillInstaller.IsExternallyManaged(panelCopy), Is.False);
+        }
+
+        [Test]
+        public void SyncTargets_SkipsExternallyManagedTargetWithoutOverwriting()
+        {
+            string npxCopy = Path.Combine(_tempRoot, "npx-managed");
+            Directory.CreateDirectory(Path.Combine(npxCopy, "scripts"));
+            File.WriteAllText(Path.Combine(npxCopy, "SKILL.md"), "npx original");
+            File.WriteAllText(Path.Combine(npxCopy, "scripts", "unity_skills.py"), "__version__ = \"0.0.1\"\n");
+            bool installCalled = false;
+
+            var report = SkillInstallSyncService.SyncTargets(new[]
+            {
+                new SkillInstaller.InstallTarget
+                {
+                    DisplayName = "Claude Code (Global)",
+                    Path = npxCopy,
+                    IsInstalled = () => File.Exists(Path.Combine(npxCopy, "SKILL.md")),
+                    InstalledVersion = () => SkillInstaller.ReadInstalledVersion(npxCopy),
+                    Install = () => { installCalled = true; return (true, npxCopy); }
+                }
+            });
+
+            Assert.That(installCalled, Is.False, "Auto-sync must never overwrite externally managed copies.");
+            Assert.That(report.Updated, Is.Empty);
+            Assert.That(report.SkippedExternal, Is.EqualTo(new[] { "Claude Code (Global)" }));
+            Assert.That(File.ReadAllText(Path.Combine(npxCopy, "SKILL.md")), Is.EqualTo("npx original"));
+        }
+
         // ===== Installed targets only =====
 
         [Test]
@@ -614,11 +663,17 @@ namespace UnitySkills.Tests.Core
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             Assert.That(SkillInstaller.CodexGlobalPath,
                 Is.EqualTo(Path.Combine(home, ".agents", "skills", "unity-skills")));
+            Assert.That(SkillInstaller.SharedAgentsProjectPath, Is.EqualTo(SkillInstaller.CodexProjectPath));
+            Assert.That(SkillInstaller.SharedAgentsGlobalPath, Is.EqualTo(SkillInstaller.CodexGlobalPath));
             Assert.That(SkillInstaller.AntigravityProjectPath, Is.EqualTo(SkillInstaller.CodexProjectPath));
+            Assert.That(SkillInstaller.KimiCodeProjectPath,
+                Is.EqualTo(Path.Combine(UnityEngine.Application.dataPath, "..", ".kimi-code", "skills", "unity-skills")));
             Assert.That(SkillInstaller.KimiCodeGlobalPath,
                 Is.EqualTo(Path.Combine(SkillInstaller.KimiCodeHome, "skills", "unity-skills")));
+            Assert.That(SkillInstaller.LegacyKimiCodeProjectPath,
+                Is.EqualTo(Path.Combine(UnityEngine.Application.dataPath, "..", ".kimi", "skills", "unity-skills")));
             Assert.That(SkillInstaller.LegacyKimiCodeGlobalPath,
-                Is.EqualTo(Path.Combine(home, ".kimi-code", "skills", "unity-skills")));
+                Is.EqualTo(Path.Combine(home, ".kimi", "skills", "unity-skills")));
         }
 
         [Test]

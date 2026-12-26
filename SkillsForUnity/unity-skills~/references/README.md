@@ -14,6 +14,7 @@ These are the sunk detail of the root `../SKILL.md`, not background reading. Ope
 | `protocol-observability.md` | You need to close the loop after a mutation — the `GET /jobs/{id}?wait=` long poll, compilation status, the `GET /events` long-poll, analytics. |
 | `protocol-unity-cli.md` | The user opted into Unity CLI cold start and you must launch a closed Editor. Per-command detail lives in `../skills/unity-cli/MODULE.md`. |
 | `protocol-runtime-verification.md` | You verify behaviour in Play Mode: `component` (`get_methods` → `invoke`) / `play_scenario:run`, then the bounded compile → scenario → repair → rerun loop (`scripts/runtime_verification.py`). |
+| `bootstrap.md` | All Editor ports (`8090`-`8100`) are unreachable, `~/.unity_skills/registry.json` is not `reloading`, and the task needs the Unity Editor: inspect the workspace for a Unity project, ask permission to add `com.besty.unity-skills` to `Packages/manifest.json`, and connect via the one-shot bootstrap signal. |
 
 `../SKILL.md` stays small by living off these six; treat them as its chapters.
 
