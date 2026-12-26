@@ -52,7 +52,7 @@ The repository ships one verification matrix: **Unity Package Compile Matrix** (
 | Job | What it checks | 检查内容 |
 |-----|----------------|----------|
 | `Project Version & Release Tag Consistency` | All version anchors agree | 所有版本锚点一致 |
-| `SKILL.md Frontmatter Compliance` | Skill docs frontmatter | Skill 文档 frontmatter |
+| `SKILL.md Frontmatter Compliance` | Skill docs frontmatter, `skills.sh.json` & internal-skill hiding | Skill 文档 frontmatter、`skills.sh.json` 与内部技能隐藏 |
 | `Skill Inventory & Count Sync` | C# `[UnitySkill]` <-> `MODULE.md` & count anchors | 技能清单与文档数量同步 |
 | `.meta Pairing & GUID Uniqueness` | `.meta` pairing, duplicate GUIDs | `.meta` 配对与 GUID 重复 |
 | `Locale JSON Compliance & Tri-Language Parity` | Locale JSONs & C# key references | 多语言 JSON 与 C# 键一致 |
@@ -110,7 +110,7 @@ Types | 类型：
 - Reuse the shared helpers instead of rewriting them: `GameObjectFinder`, `Validate`, `BatchExecutor`, `SkillsCommon.JsonSettings`, `AsyncJobService` | 复用公共辅助层而不是重写：`GameObjectFinder`、`Validate`、`BatchExecutor`、`SkillsCommon.JsonSettings`、`AsyncJobService`
 
 ### Python
-- The bundled client (`unity-skills~/scripts/unity_skills.py`) is synchronous and depends only on the stdlib plus `requests` — keep it that way; do not introduce new third-party dependencies or an async rewrite | 随包分发的客户端（`unity-skills~/scripts/unity_skills.py`）是同步实现，只依赖标准库与 `requests`——请保持现状，不要引入新的第三方依赖或改写为 async
+- The bundled client (`unity-skills~/scripts/unity_skills.py`) is synchronous and stdlib-only (zero third-party dependencies — no `requests`) — keep it that way; do not introduce third-party dependencies or an async rewrite | 随包分发的客户端（`unity-skills~/scripts/unity_skills.py`）是同步纯标准库实现（零第三方依赖，不依赖 `requests`）——请保持现状，不要引入第三方依赖或改写为 async
 - Keep type annotations | 保留类型注解
 - Comments in English, same rule as C# | 注释使用英文，与 C# 同一规则
 - `.github/scripts/*.py` are stdlib-only, except `check_skill_frontmatter.py` which may use `pyyaml` (the workflow installs it) | `.github/scripts/*.py` 只用标准库，`check_skill_frontmatter.py` 可用 `pyyaml`（工作流会安装）
@@ -148,16 +148,14 @@ Maintainer-only. `/updateversion <version>` updates the explicit project-version
 
 | File | Location |
 |------|----------|
-| `SkillsForUnity/Editor/Skills/SkillsLogger.cs` | `Version` constant (single C# source of truth) |
+| `SkillsForUnity/Editor/Skills/Core/SkillsLogger.cs` | `Version` constant (single C# source of truth) |
 | `AGENTS.md` | Version table |
 | `SkillsForUnity/package.json` | `"version"` field |
 | `CHANGELOG.md` | Add new entry at top |
 | `SkillsForUnity/unity-skills~/scripts/unity_skills.py` | `__version__` |
-| `README.md` | Explicit `Current: v...` marker only |
-| `README_CN.md` | Explicit `当前：v...` marker only |
 | `.github/SECURITY.md` | Supported-versions table — **minor / major bumps only**, never patch |
 
-> If Unity baseline, skill counts, advisory-module counts, or install layout change, also update the matching `.github` docs/templates. | 若 Unity 基线、技能数、advisory 模块数或安装结构有变化，也要同步更新 `.github` 下相关文档和模板。
+> `README.md` / `README_CN.md`, `skills.sh.json`, and `references/bootstrap.md` do not carry version anchors; after `/release` advances `main`, `npx skills add` / `npx skills update` automatically serve the new version. If Unity baseline, skill counts, advisory-module counts, or install layout change, also update the matching `.github` docs/templates. | `README.md` / `README_CN.md`、`skills.sh.json` 与 `references/bootstrap.md` 不承载版本锚点；`/release` 推进 `main` 后，`npx skills add` / `npx skills update` 自动同步到新版本。若 Unity 基线、技能数、advisory 模块数或安装结构有变化，也要同步更新 `.github` 下相关文档和模板。
 
 Version consistency check (no argument = every anchor must agree with `SkillsLogger.Version`) | 版本一致性检查（不带参数即校验所有锚点与 `SkillsLogger.Version` 一致）：
 ```bash

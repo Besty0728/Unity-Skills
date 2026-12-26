@@ -8,7 +8,9 @@
 
 - **Unity**: `2022.3+` (LTS recommended; Unity 6 fully supported)
 - **Network**: localhost loopback (`127.0.0.1` / `localhost`)
-- **Python** (optional): 3.7+ with `requests` package, for the Python client helper
+- **Python** (optional): 3.9+ (stdlib only, no third-party packages required) for the Python client helper
+
+> **Fastest Start (`npx skills`)**: Run `npx skills add Besty0728/Unity-Skills` to install the `unity-skills` skill first. When the AI first needs to operate your Unity project and no local server is running, it checks `Packages/manifest.json`, asks your permission to add `com.besty.unity-skills`, and writes a 15-minute one-shot signal under `Library/UnitySkills/` so Unity auto-starts the server once in safe **Auto** mode upon focusing/opening the Editor. Externally managed (`npx skills`) copies are skipped by Unity's auto-sync so ownership stays clean — update with `npx skills update` or take over manually in the AI Config tab.
 
 > **v2.0.0 Efficiency Boost**: Schema caching + exponential backoff polling + BATCH-FIRST guidance → Token consumption ↓ 96%, simple task calls ↓ 75-83%. See [Release Notes](https://github.com/Besty0728/Unity-Skills/releases/tag/v2.0.0).
 
@@ -95,11 +97,11 @@ If one-click installation is not available for your tool, manually copy the cont
 | Tool | Workspace | Global |
 |------|-----------|--------|
 | Claude Code | `.claude/skills/` | `~/.claude/skills/` |
-| Antigravity | `.agents/skills/` (shared with Codex) | `~/.gemini/config/skills/` (shared by App / CLI / IDE) |
+| Antigravity | `.agents/skills/` (shared with Codex) | `~/.gemini/config/skills/` (shared by App / CLI / IDE; also reads `~/.agents/skills/`) |
 | Codex | `.agents/skills/` (shared with Antigravity) | `~/.agents/skills/` |
-| Cursor | `.cursor/skills/` | `~/.cursor/skills/` |
-| OpenCode | `.opencode/skills/` | `~/.config/opencode/skills/` |
-| Kimi Code | `.kimi-code/skills/` | `~/.kimi-code/skills/` (or `$KIMI_CODE_HOME/skills/`) |
+| Cursor | `.cursor/skills/` (also `.agents/skills/`) | `~/.cursor/skills/` (also `~/.agents/skills/`) |
+| OpenCode | `.opencode/skills/` (also `.agents/skills/`) | `~/.config/opencode/skills/` (also `~/.agents/skills/`) |
+| Kimi Code | `.kimi-code/skills/` (also `.agents/skills/`) | `~/.kimi-code/skills/` (or `$KIMI_CODE_HOME/skills/`; also `~/.agents/skills/`) |
 
 ### Supported AI Tools
 

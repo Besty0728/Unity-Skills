@@ -8,7 +8,9 @@
 
 - **Unity**：`2022.3+`（推荐 LTS；完整支持 Unity 6）
 - **网络**：本地回环地址 `localhost` / `127.0.0.1`
-- **Python**（可选）：3.7+，需安装 `requests` 包，用于 Python 客户端
+- **Python**（可选）：3.9+（纯标准库，无需安装第三方包），用于 Python 客户端
+
+> **最快上手（`npx skills`）**：先运行 `npx skills add Besty0728/Unity-Skills` 安装 `unity-skills`。当 AI 首次需要操作 Unity 工程但未连上本地服务时，会自动检查 `Packages/manifest.json`，经你确认后添加 `com.besty.unity-skills` 并在 `Library/UnitySkills/` 写入 15 分钟一次性信号，切回或打开 Unity 编译完成后即在默认 **Auto 安全模式**下自动拉起一次服务。外部托管（`npx skills`）副本不会被 Unity 自动同步静默覆盖，请通过 `npx skills update` 更新或在 AI Config 面板点击更新手动接管。
 
 > **v2.0.0 效率提升**：Schema 缓存 + 指数退避轮询 + BATCH-FIRST 引导 → Token 消耗 ↓ 96%，简单任务调用次数 ↓ 75-83%。详见 [Release Notes](https://github.com/Besty0728/Unity-Skills/releases/tag/v2.0.0)。
 
@@ -95,11 +97,11 @@ references/                 # Unity 开发参考文档
 | 工具 | 工作区 | 全局 |
 |------|--------|------|
 | Claude Code | `.claude/skills/` | `~/.claude/skills/` |
-| Antigravity | `.agents/skills/`（与 Codex 共享） | `~/.gemini/config/skills/`（App / CLI / IDE 共用） |
+| Antigravity | `.agents/skills/`（与 Codex 共享） | `~/.gemini/config/skills/`（App / CLI / IDE 共用；也会读取 `~/.agents/skills/`） |
 | Codex | `.agents/skills/`（与 Antigravity 共享） | `~/.agents/skills/` |
-| Cursor | `.cursor/skills/` | `~/.cursor/skills/` |
-| OpenCode | `.opencode/skills/` | `~/.config/opencode/skills/` |
-| Kimi Code | `.kimi-code/skills/` | `~/.kimi-code/skills/`（或 `$KIMI_CODE_HOME/skills/`） |
+| Cursor | `.cursor/skills/`（亦扫 `.agents/skills/`） | `~/.cursor/skills/`（亦扫 `~/.agents/skills/`） |
+| OpenCode | `.opencode/skills/`（亦扫 `.agents/skills/`） | `~/.config/opencode/skills/`（亦扫 `~/.agents/skills/`） |
+| Kimi Code | `.kimi-code/skills/`（亦扫 `.agents/skills/`） | `~/.kimi-code/skills/`（或 `$KIMI_CODE_HOME/skills/`；亦扫 `~/.agents/skills/`） |
 
 ### 支持的 AI 工具
 

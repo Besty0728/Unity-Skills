@@ -153,7 +153,25 @@ This project has been deeply optimized for the following environments (tools not
 
 ## 🏁 Quick Start
 
-> **Overview**: Install Unity Plugin → Start UnitySkills Server → AI Uses Skills
+> **Two ways to start**:
+> - **Option A (Fastest via `npx`)**: Install the Skill first → let AI detect your Unity project and ask to add the UPM package automatically.
+> - **Option B (Unity-first)**: Install Unity Plugin → Start UnitySkills Server → One-click AI Config in Unity.
+
+### Option A: One-Line Terminal Install (`npx skills`)
+
+```bash
+npx skills add Besty0728/Unity-Skills
+```
+
+Installs the `unity-skills` skill (powered by [skills.sh](https://skills.sh/) / `vercel-labs/skills`) into your AI coding tool (Claude Code, Codex, Cursor, Antigravity, OpenCode, Kimi Code, etc.) with zero Python third-party dependencies.
+
+- **First-run environment check**: when you ask the AI to work on a Unity project and no local server is running, it checks your workspace's `Packages/manifest.json`. If `com.besty.unity-skills` is missing, the AI shows the exact dependency line and asks your permission to add it (Stable `main` by default; mention `#beta` if you want beta).
+- **One-shot auto-connect**: upon approval, the AI also writes a 15-minute one-shot signal under `Library/UnitySkills/` so Unity starts the local REST server once in the default safe **Auto** mode as soon as you focus/open the Unity Editor (deleted on consumption; never runs in `batchmode`).
+- **Ownership boundary & panel detection**: copies installed via `npx skills` are recognized by Unity's **AI Config** panel (directly for Claude Code / Codex / Antigravity, or as **Shared** via `.agents/skills` / `~/.agents/skills` for Cursor / OpenCode / Kimi Code and global-shared Antigravity so you don't install duplicates) and are never silently overwritten by Unity's auto-sync — update them with `npx skills update`, or click **Update** in Unity's AI Config panel to explicitly take over management.
+
+---
+
+### Option B: Unity-First Installation
 
 <p align="center">
   <img src="docs/images/installation-demo.gif" alt="一键安装演示" width="800">
@@ -188,7 +206,7 @@ In Unity, open menu: `Window > UnitySkills` (or press <kbd>Alt</kbd>+<kbd>Shift<
 1. Open `Window > UnitySkills` and go to the **AI Config** tab.
 2. Select the corresponding terminal icon and click **"Install"** — the installer copies the `unity-skills~/` template from the package to the target location, plus the `unity-skills-eval~/` evaluation skill into a sibling `unity-skills-eval/` folder (invoke it with `/unity-skills-eval`); no manual copying needed. A Custom Path install writes only the main skill.
 
-> 🔄 **Auto-sync on update**: after you upgrade the package, tools you already installed are refreshed to the new version automatically (nothing new is ever installed for you); turn it off in ⚙ Settings ▸ **AI Tools**.
+> 🔄 **Auto-sync on update**: after you upgrade the package, panel-managed tools you already installed are refreshed to the new version automatically (nothing new is ever installed for you, and externally managed `npx skills` copies are skipped with a notice); turn it off in ⚙ Settings ▸ **AI Tools**.
 >
 > **Codex Note**: Antigravity and Codex share `.agents/skills/` in workspace mode — installing once makes the skill available to both; no `AGENTS.md` declaration needed for Codex.
 >
@@ -225,12 +243,12 @@ If one-click installation is not supported or preferred, follow this **standard 
 #### 🔎 Common Tool Directory Reference
 The following are verified default directories (if the tool has a custom path configured, use that instead):
 
-- Claude Code: `~/.claude/skills/`
-- Antigravity: `~/.gemini/config/skills/` (global, shared by App / CLI / IDE) or `.agents/skills/` (workspace, shared with Codex)
+- Claude Code: `~/.claude/skills/` (global) or `.claude/skills/` (project)
+- Antigravity: `~/.gemini/config/skills/` (global, shared by App / CLI / IDE; also reads `~/.agents/skills/`) or `.agents/skills/` (workspace, shared with Codex)
 - OpenAI Codex: `~/.agents/skills/` (global) or `.agents/skills/` (workspace, shared with Antigravity)
-- Cursor: `~/.cursor/skills/` (global) or `.cursor/skills/` (workspace); also auto-discovers `.agents/skills/`
-- OpenCode: `~/.config/opencode/skills/` (global) or `.opencode/skills/` (workspace)
-- Kimi Code: `~/.kimi/skills/` (global, or `$KIMI_CODE_HOME/skills/`) or `.kimi/skills/` (project; legacy `.kimi-code/skills/` copies migrate automatically); also auto-discovers `.agents/skills/`
+- Cursor: `~/.cursor/skills/` (global) or `.cursor/skills/` (workspace); also auto-discovers `.agents/skills/` and `~/.agents/skills/`
+- OpenCode: `~/.config/opencode/skills/` (global) or `.opencode/skills/` (workspace); also auto-discovers `.agents/skills/` and `~/.agents/skills/`
+- Kimi Code: `~/.kimi-code/skills/` (global, or `$KIMI_CODE_HOME/skills/`) or `.kimi-code/skills/` (project; legacy `.kimi/skills/` copies migrate automatically); also auto-discovers `.agents/skills/` and `~/.agents/skills/`
 
 #### 🧩 Other Tools Supporting Skills
 If you're using other tools that support Skills, install according to the Skills root directory specified in that tool's documentation. As long as the **standard installation specification** is met (root directory contains `SKILL.md` and maintains `skills/`, `references/`, and `scripts/` structure), it will be correctly recognized.
@@ -335,14 +353,15 @@ Each task temporarily adds assets under `Assets/__UnitySkillsEval/` and the runn
 
 ```bash
 .
+├── skills.sh.json                  # Vercel `npx skills add` discovery root (`./SkillsForUnity`)
 ├── SkillsForUnity/                 # Unity Editor Plugin (UPM Package)
 │   ├── package.json                # com.besty.unity-skills
 │   ├── unity-skills~/              # Cross-platform AI Skill Template (tilde-hidden, bundled with package)
 │   │   ├── SKILL.md                # Main Skill Definitions (AI-readable)
 │   │   ├── scripts/
-│   │   │   └── unity_skills.py     # Python Client Library
+│   │   │   └── unity_skills.py     # Python Client Library (stdlib-only, zero third-party deps)
 │   │   ├── skills/                 # 95 module docs (56 REST/module docs + 39 documentation-only docs)
-│   │   └── references/             # Unity Development References
+│   │   └── references/             # Protocol guides & first-run `bootstrap.md`
 │   ├── unity-skills-eval~/         # /unity-skills-eval evaluation skill, installed beside unity-skills
 │   │   └── SKILL.md
 │   ├── Evaluation~/                # Evaluation set: run_eval.py runner, usk_eval/, pack/ (manifest + 41 tasks)

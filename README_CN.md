@@ -153,7 +153,25 @@ UnitySkills 引入真正的服务端权限系统，对齐 Claude Code permission
 
 ## 🏁 快速开始
 
-> **总体路线**：安装 Unity 插件 → 开启 UnitySkills 服务器 → AI 使用 Skill
+> **两种上手路线**：
+> - **方式 A（终端一行 `npx`，最快）**：先装 Skill → AI 首次操作 Unity 工程时自动检查并申请添加 UPM 包。
+> - **方式 B（Unity 优先）**：先装 Unity 插件 → 开启 UnitySkills 服务 → 在面板一键配置 AI Skills。
+
+### 方式 A：终端一行安装（`npx skills`）
+
+```bash
+npx skills add Besty0728/Unity-Skills
+```
+
+基于 [skills.sh](https://skills.sh/)（`vercel-labs/skills`）将 `unity-skills` 安装到你的 AI 编程工具（Claude Code / Codex / Cursor / Antigravity / OpenCode / Kimi Code 等），Python 辅助脚本纯标准库零第三方依赖。
+
+- **首次环境自检**：当你让 AI 操作 Unity 工程但未检测到本地服务时，AI 会检查工作区的 `Packages/manifest.json`；若缺少 `com.besty.unity-skills`，会展示精确变更并向你申请添加（默认写入 Stable `main`，如需测试版可指定 `#beta`）。
+- **一次性安全自动接通**：经你同意后，AI 会同步在 `Library/UnitySkills/` 写入 15 分钟有效期的一次性标记；你切回或打开 Unity 完成包编译后，插件会在默认的 **Auto 安全模式**下自动拉起一次服务（消费即删，绝不在 `batchmode` 运行）。
+- **所有权分治与面板识别**：通过 `npx skills` 安装的副本会被 Unity **AI Config** 面板正确识别（Claude Code / Codex / Antigravity 直接显示为已安装并标注外部托管；Cursor / OpenCode / Kimi Code 及仅装在 `~/.agents/skills` 时的 Antigravity 显示为 **共享生效**，避免重复安装），且不会被 Unity 自动同步静默覆盖；请使用 `npx skills update` 更新，或在 Unity 面板中点击更新手动接管。
+
+---
+
+### 方式 B：Unity 端优先安装
 
 <p align="center">
   <img src="docs/images/installation-demo.gif" alt="一键安装演示" width="800">
@@ -188,7 +206,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 1. 打开 `Window > UnitySkills`，切到 **AI Config** 标签页。
 2. 选择对应的终端图标，点击 **"Install"** 即完成配置——安装器会把包内 `unity-skills~/` 模板复制到目标位置，并把评测技能 `unity-skills-eval~/` 装到旁边的 `unity-skills-eval/` 目录（用 `/unity-skills-eval` 调用），无需手动拷贝。Custom Path 安装只装主技能。
 
-> 🔄 **更新自动同步**：升级插件后，已安装过的 AI 工具会自动同步到新版本（不会自动安装新目标）；可在 ⚙ 设置抽屉的 **AI 工具** 区关闭。
+> 🔄 **更新自动同步**：升级插件后，由面板安装过的 AI 工具会自动同步到新版本（不会自动安装新目标，且会跳过 `npx skills` 等外部托管副本并给出提示）；可在 ⚙ 设置抽屉的 **AI 工具** 区关闭。
 >
 > **Codex 特别说明**：Antigravity 和 Codex 工作区共享 `.agents/skills/`——装一次即两边可用，Codex 无需在 `AGENTS.md` 中声明。
 >
@@ -225,12 +243,12 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 #### 🔎 常见工具目录参考
 以下为已验证的默认目录（若工具配置过自定义路径，请以自定义为准）：
 
-- Claude Code：`~/.claude/skills/`
-- Antigravity：`~/.gemini/config/skills/`（全局，App / CLI / IDE 共用）或 `.agents/skills/`（工作区，与 Codex 共享）
+- Claude Code：`~/.claude/skills/`（全局）或 `.claude/skills/`（项目）
+- Antigravity：`~/.gemini/config/skills/`（全局，App / CLI / IDE 共用；也会读取 `~/.agents/skills/`）或 `.agents/skills/`（工作区，与 Codex 共享）
 - OpenAI Codex：`~/.agents/skills/`（全局）或 `.agents/skills/`（工作区，与 Antigravity 共享）
-- Cursor：`~/.cursor/skills/`（全局）或 `.cursor/skills/`（工作区）；也会自动扫描 `.agents/skills/`
-- OpenCode：`~/.config/opencode/skills/`（全局）或 `.opencode/skills/`（工作区）
-- Kimi Code：`~/.kimi/skills/`（全局，或 `$KIMI_CODE_HOME/skills/`）或 `.kimi/skills/`（项目，旧 `.kimi-code/skills/` 自动兼容迁移）；也会自动扫描 `.agents/skills/`
+- Cursor：`~/.cursor/skills/`（全局）或 `.cursor/skills/`（工作区）；也会自动扫描 `.agents/skills/` 与 `~/.agents/skills/`
+- OpenCode：`~/.config/opencode/skills/`（全局）或 `.opencode/skills/`（工作区）；也会自动扫描 `.agents/skills/` 与 `~/.agents/skills/`
+- Kimi Code：`~/.kimi-code/skills/`（全局，或 `$KIMI_CODE_HOME/skills/`）或 `.kimi-code/skills/`（项目，旧 `.kimi/skills/` 自动兼容迁移）；也会自动扫描 `.agents/skills/` 与 `~/.agents/skills/`
 
 #### 🧩 其他支持 Skills 的工具
 若你使用的是其他支持 Skills 的工具，请按照该工具文档指定的 Skills 根目录进行安装。只要满足**标准安装规范**（根目录包含 `SKILL.md` 并保持 `skills/`、`references/` 与 `scripts/` 结构），即可被正确识别。
@@ -335,14 +353,15 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 
 ```bash
 .
+├── skills.sh.json                  # Vercel `npx skills add` 发现配置（指向 `./SkillsForUnity`）
 ├── SkillsForUnity/                 # Unity 编辑器插件 (UPM Package)
 │   ├── package.json                # com.besty.unity-skills
 │   ├── unity-skills~/              # 跨平台 AI Skill 模板 (波浪线隐藏目录, 随包分发)
 │   │   ├── SKILL.md                # 主 Skill 定义 (AI 读取)
 │   │   ├── scripts/
-│   │   │   └── unity_skills.py     # Python 客户端库
+│   │   │   └── unity_skills.py     # Python 客户端库（纯标准库，零第三方依赖）
 │   │   ├── skills/                 # 95 个模块文档（56 个 REST/模块文档 + 39 个 advisory 文档）
-│   │   └── references/             # Unity 开发参考文档
+│   │   └── references/             # 协议指南与首次自检引导 `bootstrap.md`
 │   ├── unity-skills-eval~/         # /unity-skills-eval 评测技能，装在 unity-skills 旁边
 │   │   └── SKILL.md
 │   ├── Evaluation~/                # 评测集：run_eval.py 运行器、usk_eval/、pack/（manifest + 41 题）

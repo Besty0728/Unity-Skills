@@ -12,16 +12,17 @@ Load this guide before editing `SkillsForUnity/Tests/**`, `SkillsForUnity/unity-
   - `ImportWorkerGateTests` — ensures every editor entry point gates `ImportWorkerGate.IsWorkerProcess`.
   - `EntityIdCoverageGuardTests` — verifies every `instanceId` / `xInstanceId` has an `entityId` / `xEntityId` twin.
   - `SkillCountDocsTests` — matches live registry counts against `AGENTS.md`, `README.md`, and `README_CN.md`.
-  - `SkillInstallSyncTests` & `AgentInstructionServiceTests` — cover the 6 built-in quick-install targets (12 tool×scope entries) and Kimi `.kimi/skills/` + legacy migration.
+  - `SkillInstallSyncTests` & `AgentInstructionServiceTests` — cover the 6 built-in quick-install targets (12 tool×scope entries) and Kimi `.kimi-code/skills/` + legacy `.kimi/skills/` migration.
   - `UISkillsFontTests`, `SkillsLocalizationTests`, `SelfUpdateBoundaryTests`, `SkillMisnomersTests`.
 
 ## Shipped skill templates (`unity-skills~/` & `unity-skills-eval~/`)
 
-- `SkillsForUnity/unity-skills~/SKILL.md`: **≤ 8,192 bytes**, no BOM, frontmatter `description` **≤ 250 chars** (zero truncation across 2026 agents), body ≤ 500 lines, valid `name` regex, `compatibility` ≤ 500 chars. Put deep protocol material in `references/`.
-- `SkillsForUnity/unity-skills-eval~/SKILL.md`: must include `disable-model-invocation: true` so daily Unity work never auto-triggers evaluation runs.
+- `SkillsForUnity/unity-skills~/SKILL.md`: **≤ 8,192 bytes**, no BOM, frontmatter `description` **≤ 250 chars** (zero truncation across 2026 agents), body ≤ 500 lines, valid `name` regex, `compatibility` ≤ 500 chars. Put deep protocol material (including first-run `bootstrap.md`) in `references/`.
+- `SkillsForUnity/unity-skills-eval~/SKILL.md`: must include `disable-model-invocation: true` and `metadata.internal: true` so daily Unity work and default `npx skills add` never surface evaluation runs.
+- Root `skills.sh.json` (`{"paths": ["./SkillsForUnity"]}`, no BOM) exposes `unity-skills` to Vercel `npx skills add`; all maintainer skills (`.claude/skills/*` → `.agents/skills/*`) and `unity-skills-eval~` must keep `metadata.internal: true` (enforced by `check_skill_frontmatter.py` and mirrored by `sync_project_skills.py`).
 - Both packages ship Codex metadata in `agents/openai.yaml`.
 - Module docs under `unity-skills~/skills/<module>/MODULE.md` must have **no YAML frontmatter** and must **never be named `SKILL.md`** (agent scanners register every `SKILL.md` as a top-level skill; `check_skill_frontmatter.py` rejects violations).
-- Shipped `unity-skills~/scripts/unity_skills.py` starts with `#!/usr/bin/env python3` (no BOM). All other repo `.py` and `.cs` files use UTF-8 with BOM and end with a blank line + `// Producer:Betsy` (`# Producer:Betsy`) + newline.
+- Shipped `unity-skills~/scripts/unity_skills.py` starts with `#!/usr/bin/env python3` (no BOM) and is **Python 3.9+ stdlib-only** (zero third-party dependencies). All other repo `.py` and `.cs` files use UTF-8 with BOM and end with a blank line + `// Producer:Betsy` (`# Producer:Betsy`) + newline.
 - `.meta` hygiene: always byte-copy a sibling's full `.meta` (trailing spaces + final newline preserved) and replace only the `guid:` with a fresh uuid4. Hand-written two-line `.meta` files get rewritten by Unity 2022 on import, dirtying git-clone installs and blocking local self-update.
 
 ## Maintainer skills & release flow
