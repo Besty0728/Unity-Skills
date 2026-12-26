@@ -16,17 +16,20 @@
   <i>让 AI 通过 Skills 直接掌控 Unity 场景</i>
 </p>
 
-<p align="center">
-  🎉 我们已被 <b>DeepWiki</b> 收录！<br>
-  有问题？查阅 AI 生成的项目文档 → <a href="https://deepwiki.com/Besty0728/Unity-Skills"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
-</p>
+<div align="center">
+
+🎉 我们已被 **DeepWiki** 收录！有问题？查阅 AI 生成的项目文档 →
+
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Besty0728/Unity-Skills)
+
+</div>
 
 > 当前官方维护基线为 **Unity 2022.3+**。仓库中仍可能保留部分对 Unity 2021 的兼容逻辑，但后续功能开发、回归验证与适配工作将以 **2022.3+ / Unity 6** 为主。
 
 ## 💖 赞助商
 
 <!-- sponsors:start -->
-<details open>
+<details>
   <summary>赞助横幅</summary>
   <p align="center">
     <a href="https://www.infistar.cc/register?aff=E96F8GCU&amp;ref_source=link" title="Infistar"><img src="docs/sponsors/infistar-cn.png" alt="Unity-Skills × Infistar 无限星河AI" width="800"></a>
@@ -155,6 +158,10 @@ UnitySkills 引入真正的服务端权限系统，对齐 Claude Code permission
 
 ## 🏁 快速开始
 
+<p align="center">
+  <img src="docs/images/installation-demo.gif" alt="UnitySkills 快速开始演示 — npx skills 一行安装与 Unity 6 面板一键配置" width="820">
+</p>
+
 > **两种上手路线**：
 > - **方式 A（终端一行 `npx`，最快）**：先装 Skill → AI 首次操作 Unity 工程时自动检查并申请添加 UPM 包。
 > - **方式 B（Unity 优先）**：先装 Unity 插件 → 开启 UnitySkills 服务 → 在面板一键配置 AI Skills。
@@ -175,10 +182,6 @@ npx skills add Besty0728/Unity-Skills
 ---
 
 ### 方式 B：Unity 端优先安装
-
-<p align="center">
-  <img src="docs/images/installation-demo.gif" alt="一键安装演示" width="800">
-</p>
 
 ### 1. 安装 Unity 插件
 通过 Unity Package Manager 直接添加 Git URL：

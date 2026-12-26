@@ -16,17 +16,20 @@
   <i>Let AI control Unity scenes directly through Skills</i>
 </p>
 
-<p align="center">
-  🎉 We are now indexed by <b>DeepWiki</b>!<br>
-  Got questions? Check out the AI-generated docs → <a href="https://deepwiki.com/Besty0728/Unity-Skills"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
-</p>
+<div align="center">
+
+🎉 We are now indexed by **DeepWiki**! Got questions? Check out the AI-generated docs →
+
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Besty0728/Unity-Skills)
+
+</div>
 
 > The current official maintenance baseline is **Unity 2022.3+**. Some Unity 2021 compatibility logic may still remain in the codebase, but future feature work, regression testing, and adaptation will focus on **2022.3+ / Unity 6**.
 
 ## 💖 Sponsors
 
 <!-- sponsors:start -->
-<details open>
+<details>
   <summary>Infistar sponsor banner</summary>
   <p align="center">
     <a href="https://www.infistar.cc/register?aff=E96F8GCU&amp;ref_source=link" title="Infistar"><img src="docs/sponsors/infistar-bilingual.png" alt="Unity-Skills × Infistar (无限星河AI)" width="800"></a>
@@ -155,6 +158,10 @@ This project has been deeply optimized for the following environments (tools not
 
 ## 🏁 Quick Start
 
+<p align="center">
+  <img src="docs/images/installation-demo.gif" alt="UnitySkills Quick Start — npx skills install & Unity 6 Panel One-Click Setup" width="820">
+</p>
+
 > **Two ways to start**:
 > - **Option A (Fastest via `npx`)**: Install the Skill first → let AI detect your Unity project and ask to add the UPM package automatically.
 > - **Option B (Unity-first)**: Install Unity Plugin → Start UnitySkills Server → One-click AI Config in Unity.
@@ -175,10 +182,6 @@ Installs the `unity-skills` skill (powered by [skills.sh](https://skills.sh/) / 
 ---
 
 ### Option B: Unity-First Installation
-
-<p align="center">
-  <img src="docs/images/installation-demo.gif" alt="一键安装演示" width="800">
-</p>
 
 ### 1. Install Unity Plugin
 Add via Unity Package Manager using Git URL:
