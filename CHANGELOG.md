@@ -2,6 +2,28 @@
 
 All notable changes to **UnitySkills** will be documented in this file.
 
+## [3.5.2] - 2026-12-26
+
+> **`npx skills` 一行安装与首次 UPM 自举、纯标准库零依赖 Python 客户端、工程专属 Skill 孵化、视觉失败自动取证与审计缩略图，以及可复用 PlayMode 回归套件** — 全面打通“终端一行装 Skill → AI 自动体检并经确认写入 UPM → Unity 安全自启接通”的极简上手链路，同时为日常工程协作补齐团队规范 Skill 生成、PlayMode 失败自动抓帧取证、审计窗口缩略图预览与版本化回归套件；并重录 macOS Retina 跟鼠放大演示 GIF（纳入 Git LFS 追踪）。
+
+### Added
+
+- **`npx skills` 一行终端分发与外部托管所有权分治** — 新增根目录 `skills.sh.json` 对接 `vercel-labs/skills`（`npx skills add Besty0728/Unity-Skills`），对外仅暴露主技能 `unity-skills`（维护技能与评测技能标记 `metadata.internal: true` 保持隐藏）；`SkillInstallSyncService` 与 **AI Config** 面板自动识别外部托管副本并在升级自动同步时跳过提示（支持点击 Update 显式接管），对经 `.agents/skills` / `~/.agents/skills` 共享生效的工具（Cursor / OpenCode / Kimi Code 与全局共享 Antigravity）标注 **Shared** 绿标，避免重复安装。
+- **首次环境自检、确定性 UPM 自举与一次性安全自动接通** — 新增 `BootstrapAutoStartService` 与 `references/bootstrap.md`；`unity_skills.py` 新增 `--doctor` 与 `--bootstrap [--beta|--ref <tag>] [--apply] [--wait-seconds]`，自动检测 Unity 工程根目录、`Packages/manifest.json` 与本地服务存活，经用户授权后写入 UPM 依赖并在 `Library/UnitySkills/` 落盘 15 分钟 TTL 一次性自启信号，切回 Unity 完成编译后于默认 **Auto** 安全模式自动启动服务一次（消费即删，绝不在 `batchmode` 运行）。
+- **工程专属 Skill 孵化器（`--scout-project`）** — `unity_skills.py` 新增 `--scout-project [--write-skill] [--skill-name] [--output-dir] [--force]`，扫描当前 Unity 工程的渲染管线、关键包依赖、目录结构与核心约定，直接沉淀为团队共享的 `.agents/skills/<name>/SKILL.md`。
+- **视觉 Before/After 闭环、PlayMode 失败自动抓帧与审计缩略图** — `play_scenario:run` 新增默认开启的 `captureOnFailure = true`，在断言失败退出 Play Mode 前自动抓帧存至 `Library/UnitySkills/visual-evidence/<jobId>_failure.png`（不污染 `Assets/`），写入 `failureEvidence` 并记录 `visual_evidence` 审计事件；`visual_capture` / `camera` 成功产出图片路径时同步记录 `visual_evidence`；**Audit Log** 窗口新增 `visual_evidence` 过滤类型与底部缩略图预览条（点击定位原图，切行/关闭显式释放 `Texture2D`），三语词条扩展至 2,277 条；`unity_skills.py` 新增 `capture_visual_diff()` 并在精简快照与 `verify_scenario` 中透传 `failureEvidence`。
+- **Git 友好型可复用 PlayMode 回归剧本套件** — `unity_skills.py` 新增 `--init-scenario` 与 `--scenario-dir [--tag]`，支持批量执行版本化 `*.scenario.json` 回归剧本并自动剥离 `name` / `description` / `tags` / `schemaVersion` 本地元字段。
+
+### Changed
+
+- **Python 客户端零第三方依赖重写** — `unity_skills.py` HTTP 传输层改为 Python 3 纯标准库（`http.client` / `socket` / `gzip` / `urllib.parse`）实现并移除 `requests` 依赖，保留持久连接复用、超时控制与完整 275 项 Python 单元测试覆盖。
+- **6 大 Agent 官方技能目录核验对齐与 Kimi Code 路径回正** — 逐一对照官方规范校正安装目录：Kimi Code 回正为 `.kimi-code/skills/`（全局 `$KIMI_CODE_HOME/skills/`，默认 `~/.kimi-code/skills/`，兼容自动迁移旧 `.kimi/skills/`），Antigravity 全局补齐对 `~/.agents/skills/` 共享目录的识别，并同步维护指南与同步脚本门禁。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `3.5.2`。
+
+### Docs
+
+- **全新 macOS Retina 33.33 fps 跟鼠放大演示 GIF（Git LFS）与 README 优化** — 基于 Unity 6.3 LTS 实机重录双段式安装演示 GIF（`npx skills add` 终端一行安装 → Unity 6 启动服务与 AI Config 一键配置），由 50 MB 降至 27.4 MB 并通过 `.gitattributes` 启用 Git LFS 追踪；同步更新中英文 README 新工作流介绍、赞助商横幅默认折叠收起，DeepWiki 徽章切换为官方标准 Markdown 写法以启用自动定期刷新。
+
 ## [3.5.1] - 2026-12-24
 
 > **超大场景性能与长会话内存稳定性更新** — 面向数万至近十万 GameObject 开放世界场景与长时间编辑器运行会话，根治 `GameObjectFinder` $O(N^2)$ 缓存校验阻塞、`FindByPath` 冷缓存全场景索引、`EditorChangeTrackerService.RebuildCatalog()` 全量遍历开销，以及 `BatchPersistence` / `ConsoleLogHistoryService` / `EditorBackgroundKeepAlive` 的 Mono Boehm LOH 与每帧分配；同时打磨 Codex 风格 Token 等级滑块左端圆角与扫光/星尘几何边界。
